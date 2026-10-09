@@ -18,11 +18,13 @@ class NativeCoreHostJvmTest {
         val root = Files.createTempDirectory("kleer-native-jni").toFile()
         try {
             val first = NativeCoreHost.start(root)
-            val snapshot = JSONObject(first.snapshot())
-            val profile = snapshot.getJSONObject("ctx").getJSONObject("profile")
-            assertTrue(profile.getJSONArray("addons").length() > 0)
-            assertTrue(snapshot.has("library"))
-            first.close()
+            val profile = first.use {
+                val snapshot = JSONObject(it.snapshot())
+                val value = snapshot.getJSONObject("ctx").getJSONObject("profile")
+                assertTrue(value.getJSONArray("addons").length() > 0)
+                assertTrue(snapshot.has("library"))
+                value
+            }
             first.close()
             assertThrows(IllegalStateException::class.java) { first.snapshot() }
             val installation = File(root, "installation_id").readText()

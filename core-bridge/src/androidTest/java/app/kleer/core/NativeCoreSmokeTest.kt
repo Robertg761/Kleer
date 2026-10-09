@@ -17,10 +17,12 @@ class NativeCoreSmokeTest {
         val storage = File(context.noBackupFilesDir, "native-smoke-${System.nanoTime()}")
         try {
             val first = NativeCoreHost.start(storage)
-            val state = JSONObject(first.snapshot())
-            assertTrue(state.getJSONObject("ctx").getJSONObject("profile").getJSONArray("addons").length() > 0)
-            assertTrue(state.has("library"))
-            first.close()
+            val state = first.use {
+                JSONObject(it.snapshot()).also { value ->
+                    assertTrue(value.getJSONObject("ctx").getJSONObject("profile").getJSONArray("addons").length() > 0)
+                    assertTrue(value.has("library"))
+                }
+            }
             first.close() // Resource cleanup is idempotent.
             assertThrows(IllegalStateException::class.java) { first.snapshot() }
             // An upstream environment value really persisted through JNI Storage, not Kotlin state.

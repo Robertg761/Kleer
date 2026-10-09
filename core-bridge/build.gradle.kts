@@ -22,6 +22,8 @@ val buildNative by tasks.registering(Exec::class) {
     })
     inputs.property("abis", System.getenv("KLEER_ABIS") ?: "arm64-v8a,armeabi-v7a,x86_64")
     outputs.dir(layout.buildDirectory.dir("generated/jniLibs"))
+    // Cargo tracks native source/toolchain freshness; Gradle must not bypass its check.
+    outputs.upToDateWhen { false }
 }
 tasks.named("preBuild").configure { dependsOn(buildNative) }
 dependencies {
