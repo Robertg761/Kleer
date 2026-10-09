@@ -22,7 +22,17 @@ android {
     kotlinOptions { jvmTarget = "17" }
     buildTypes { release { isMinifyEnabled = true; proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro") } }
     packaging { jniLibs { useLegacyPackaging = false; keepDebugSymbols += "**/libstremio_core_kotlin.so" } }
+    sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("generated/noticeAssets"))
 }
+val bundleThirdPartyNotices by tasks.registering(Sync::class) {
+    into(layout.buildDirectory.dir("generated/noticeAssets/third_party"))
+    from(rootProject.file("THIRD_PARTY_NOTICES.md"))
+    from(rootProject.file("vendor/stremio-core-kotlin/CORE_LICENSE.md")) { rename { "STREMIO_CORE_LICENSE.md" } }
+    from(rootProject.file("vendor/stremio-core-kotlin/stremio-core-kotlin/LICENSE.md")) { rename { "STREMIO_BRIDGE_LICENSE.md" } }
+    from(rootProject.file("vendor/stremio-core-kotlin/stremio-core-protobuf/LICENSE.md")) { rename { "STREMIO_PROTOBUF_LICENSE.md" } }
+    from(rootProject.file("vendor/licenses/APACHE-2.0.txt"))
+}
+tasks.named("preBuild").configure { dependsOn(bundleThirdPartyNotices) }
 dependencies {
     implementation(project(":core-bridge"))
     implementation(project(":playback"))

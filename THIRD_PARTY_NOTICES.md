@@ -9,6 +9,13 @@ Kleer includes the Stremio Rust core and its maintained JNI bridge. Source reuse
 | Gradle wrapper | Gradle 8.9 (wrapper bootstrap from pinned bridge) | Apache-2.0, https://github.com/gradle/gradle/blob/v8.9.0/LICENSE |
 | AndroidX, Compose, Compose for TV | Exact versions in `gradle/libs.versions.toml` | Apache-2.0; https://android.googlesource.com/platform/frameworks/support/ |
 | Kotlin | 2.0.21 | Apache-2.0; https://github.com/JetBrains/kotlin |
+| AndroidX Media3 (ExoPlayer, HLS, DASH, UI, session, OkHttp data source) | 1.5.1 | Apache-2.0; https://github.com/androidx/media |
+| Coil (Compose artwork loading) | 2.7.0 | Apache-2.0; https://github.com/coil-kt/coil |
+| OkHttp | 4.12.0 | Apache-2.0; https://github.com/square/okhttp |
+| ZXing core (configuration QR) | 3.5.3 | Apache-2.0; https://github.com/zxing/zxing |
+| Kotlin coroutines / serialization JSON | 1.9.0 / 1.7.3 | Apache-2.0; https://github.com/Kotlin/kotlinx.coroutines and https://github.com/Kotlin/kotlinx.serialization |
+
+The APK bundles this inventory and the complete core, JNI bridge and protobuf bridge MIT notices under `assets/third_party/`. It also includes the Apache-2.0 license text retained at `vendor/licenses/APACHE-2.0.txt`. The primary Android library license declarations are available in their pinned Maven POMs; ZXing inherits its declaration from the ZXing parent POM. The bundle is built from these tracked files, and the distribution exporter checks their bytes against the APK contents.
 
 The Rust transitive dependency inventory and versions are in `vendor/stremio-core-kotlin/Cargo.lock`; `Cargo.lock.upstream` is the byte-for-byte baseline. Preserve crate license notices when redistributing release artifacts. A full release dependency notice bundle is still required before distribution beyond development.
 

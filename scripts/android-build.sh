@@ -26,24 +26,28 @@ gradle() {
   flock "${KLEER_GRADLE_LOCK:-$KLEER_TOOLCHAINS/gradle-build.lock}" "$KLEER_ROOT/gradlew" -p "$KLEER_ROOT" --no-daemon \
     "-Pandroid.aapt2FromMavenOverride=$KLEER_TOOLCHAINS/bin/aapt2" "$@"
 }
+export_foundation() {
+  python3 "$KLEER_ROOT/scripts/export-foundation.py" --aapt2 "$KLEER_TOOLCHAINS/bin/aapt2"
+}
 case "${1:-assemble}" in
   doctor) doctor ;;
   bootstrap) exec python3 "$KLEER_ROOT/scripts/bootstrap-toolchains.py" ;;
   native) exec "$KLEER_ROOT/scripts/build-native.sh" ;;
-  assemble) doctor; gradle :app:assembleDebug ;;
+  assemble) doctor; gradle :app:assembleDebug; export_foundation ;;
   test) doctor; gradle testDebugUnitTest ;;
   test-core) exec "$KLEER_ROOT/scripts/test-native-host.sh" ;;
   verify-build)
     doctor
     python3 -m unittest discover -s "$KLEER_ROOT/scripts/tests"
+    python3 -m unittest discover -s "$KLEER_ROOT/fixtures/tests"
     gradle testDebugUnitTest :app:assembleDebug
+    export_foundation
     "$KLEER_ROOT/scripts/test-native-host.sh"
-    python3 "$KLEER_ROOT/scripts/inspect-apk.py" "$KLEER_ROOT/app/build/outputs/apk/debug/app-debug.apk"
     echo "Build checks passed. Android runtime remains unverified; run verify-foundation with an attached device."
     ;;
   verify-foundation)
     "$KLEER_ROOT/scripts/android-build.sh" verify-build
-    exec "$KLEER_ROOT/scripts/android-build.sh" verify-core
+    exec python3 "$KLEER_ROOT/scripts/verify-foundation.py"
     ;;
   verify-core)
     doctor

@@ -49,16 +49,16 @@ Sources: [Android SDK repository metadata](https://dl.google.com/android/reposit
 | --- | --- |
 | `doctor` | Tool execution and real cross compilation/linking; lists attached adb devices |
 | `native` | `cargo build --locked` for arm64-v8a, armeabi-v7a, and x86_64; copies JNI libraries into the bridge build directory |
-| `assemble` | Doctor and debug APK assembly |
+| `assemble` | Doctor, debug APK assembly and inspected export to `dist/kleer-foundation-debug.apk` with SHA-256/manifest/ABI/notice evidence |
 | `test-core` | Real native core/JNI lifecycle on the Linux host through bridge JUnit tests |
 | `test` | Gradle JVM unit tests |
 | `inspect APK` | All three packaged core ABIs, ELF machine values, ELF LOAD alignment and uncompressed APK native library ZIP alignment |
-| `verify-build` | Helper tests, host JNI tests, Gradle unit tests, debug APK assembly and inspection |
+| `verify-build` | Helper and fixture tests, host JNI tests, Gradle unit tests, debug APK assembly and inspected distribution export |
 | `verify-core` | Locked native builds, debug assembly, connected Android native smoke test and APK inspection; fails without an attached Android device |
-| `verify-foundation` | `verify-build` followed by strict `verify-core`; never skips missing Android instrumentation |
+| `verify-foundation` | `verify-build`, then fresh-device native/Keystore, real Media3, addon, phone/TV Compose and two-process restart/resume journeys; fails explicitly without a device |
 | `gradle ARGS...` | Gradle wrapper with workspace environment and aapt2 override |
 
-The debug APK is generated at `app/build/outputs/apk/debug/app-debug.apk`. Inspect it using:
+The assembled debug APK is generated at `app/build/outputs/apk/debug/app-debug.apk`; `assemble` and `verify-build` also export the inspected artifact at `dist/kleer-foundation-debug.apk` with exact SHA-256, source revision/dirty state, manifest, bundled-notice and ABI/alignment evidence. These exports do not mark runtime checks passed. Inspect it using:
 
 ```sh
 scripts/android-build.sh inspect app/build/outputs/apk/debug/app-debug.apk
@@ -72,7 +72,7 @@ The host JNI check links the real Rust core and JNI exports and exercises the Ko
 
 The workspace-native adb executes, but `adb devices -l` reported no attached devices during toolchain setup. `/dev/kvm` is accessible and returns API version 12, but the host is ARM64 and Google's SDK repository offers a Linux **x86_64** emulator. ARM KVM cannot accelerate that emulator. Native Linux ARM emulator support would require a separate compatible emulator build and system image; it has not been provisioned here. No network device scanning was performed.
 
-To run Android instrumentation, attach and authorize an Android API 28+ device, or provide a working compatible Android emulator visible to workspace adb, then run `scripts/android-build.sh verify-core`. Until that command succeeds, Android runtime validation remains incomplete even when an APK assembles and host JNI tests pass. On another workstation, standard Android SDK tools and an emulator can satisfy this requirement, but the included bootstrap is specifically for this ARM Linux environment.
+To run Android instrumentation, attach and authorize an Android API 28+ device, or provide a working compatible Android emulator visible to workspace adb, then run `ANDROID_SERIAL=DEVICE_SERIAL scripts/android-build.sh verify-foundation` on a disposable device/profile without any Kleer/test packages or a reverse port 8765 mapping. The runner refuses to overwrite pre-existing state, installs its own test packages and cleans those packages and its fixture mapping afterward. `verify-core` remains a narrower native smoke command; it does not establish the foundation journeys. Android runtime validation remains incomplete until the actual journeys pass, even when an APK assembles and host JNI tests pass. See [foundation validation](validation/foundation.md) for the exact phases, evidence and outstanding phone/TV/hardware work. On another workstation, standard Android SDK tools and an emulator can satisfy this requirement, but the included bootstrap is specifically for this ARM Linux environment.
 
 ## Helper checks
 

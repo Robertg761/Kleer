@@ -1,0 +1,44 @@
+# Kleer — Android / Google TV foundation
+
+Kleer is an early native Android media app built around a maintained Stremio Rust core, Kotlin/Compose and Media3. This foundation implements addon installation and management, separate catalog browsing, source selection, direct HTTP playback and local library/progress storage. Android device execution is **unverified** until the checks in [the validation record](docs/validation/foundation.md) are run on actual devices or emulators.
+
+**This is not full Stremio parity or the completed Comet install-and-watch milestone.** Direct torrent playback is not implemented; torrent, Usenet and unsupported source rows remain explicit unsupported choices. Accounts/sync, other engines, casting, profiles, downloads and the remaining [parity checklist](docs/stremio-parity.md) are required future work.
+
+## Build and install
+
+The supported workspace build targets Android 9/API 28+ with ARM64, ARMv7 and x86_64 in one debug APK. The included bootstrap supports the project's Arch Linux ARM64 host without root, Docker or changes to global toolchains. See [building details and pins](docs/building.md).
+
+```sh
+scripts/android-build.sh bootstrap
+scripts/android-build.sh assemble
+```
+
+`assemble` builds and inspects the APK, then exports `dist/kleer-foundation-debug.apk`, its SHA-256 file, manifest dump, native ABI/alignment report and `foundation-build.json`. It does not run Android runtime checks. The generated evidence refers to the exact APK bytes; inspect the validation record for what actually passed.
+
+To sideload on an authorized device:
+
+```sh
+source scripts/android-env.sh
+adb devices -l
+adb -s YOUR_DEVICE_SERIAL install dist/kleer-foundation-debug.apk
+adb -s YOUR_DEVICE_SERIAL shell am start -n app.kleer/.MainActivity
+```
+
+Open Addons, paste your complete configured manifest URL or `stremio://` installation link, preview it and select Install. A stream provider such as Comet does not provide a catalog: keep Cinemeta or install a compatible catalog separately, then browse a title and select a direct source. A working live Comet/debrid service, its authorization and hardware decoding have not been demonstrated by synthetic fixture tests. Keep configured links private; they may contain credentials. Routine app diagnostics redact transport URLs.
+
+## Verify
+
+```sh
+scripts/android-build.sh verify-build
+ANDROID_SERIAL=YOUR_DISPOSABLE_DEVICE_SERIAL scripts/android-build.sh verify-foundation
+```
+
+`verify-build` runs Python fixture/helper tests, JVM checks, real host JNI tests, assembly and packaging inspection. `verify-foundation` then requires an authorized API 28+ Android device and runs native/Keystore, real Media3, addon and Compose browse/input tests plus the two-process foundation journey. It fails explicitly when no device is available, after exporting the build artifact.
+
+Use a disposable device or profile with **none** of `app.kleer`, `app.kleer.test`, `app.kleer.core.test` or `app.kleer.playback.test` installed and no existing `adb reverse tcp:8765` mapping. The runner refuses to overwrite those packages/mapping, creates an isolated host fixture server, installs its own packages, and removes only what it created. It clears only its own fresh app data before the restart test. Run phone and TV configurations separately; a test using D-pad events on a phone is not physical TV evidence.
+
+The foundation journey installs a protected/configured synthetic stream addon and a separate catalog, browses a Kitsu episode, renders redirected header-protected video, saves at approximately 90 seconds and waits for encrypted disk persistence. The host force-stops the app and checks process exit; a fresh instrumentation process verifies addon identity/library state and resumes through the real player. It never substitutes reopening the facade for process restart. [Fixture details](fixtures/README.md) and [validation boundaries](docs/validation/foundation.md) describe the remaining device/service work.
+
+## Source and notices
+
+The maintained bridge starts from `2a8083f1026603e7c49f104473340d110902a72c`, paired with core `9a827fdd6f319ba3c22a96436c5f61292cb24ff1`. Local corrections are recorded in the vendored `KLEER_PATCHES.md` files; dependency pins and the upstream lockfile are retained. The debug APK includes primary MIT/Apache notices under `assets/third_party/`; the [notice inventory](THIRD_PARTY_NOTICES.md) tracks the remaining full release audit. No store/cloud publication or hosted-service entitlement is implied.
