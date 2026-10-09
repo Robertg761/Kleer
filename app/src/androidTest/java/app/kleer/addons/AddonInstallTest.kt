@@ -3,7 +3,7 @@ package app.kleer.addons
 import android.content.Intent
 import android.net.Uri
 import android.text.SpannableString
-import androidx.test.core.app.ActivityScenario
+import android.os.SystemClock
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -100,14 +100,37 @@ class AddonInstallTest {
             .putExtra(Intent.EXTRA_TEXT, SpannableString(manifest) as CharSequence)
         assertEquals(manifest, AddonIntentInput.read(styledShare))
         val launch = Intent(context, MainActivity::class.java).setAction(Intent.ACTION_VIEW).setData(Uri.parse(manifest))
-        ActivityScenario.launch<MainActivity>(launch).use { scenario ->
-            scenario.onActivity { activity ->
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        // ActivityScenario matches the original Intent data on every lifecycle event.
+        // MainActivity deliberately erases consumed credentials, so monitor its class instead.
+        val monitor = instrumentation.addMonitor(MainActivity::class.java.name, null, false)
+        var launched: MainActivity? = null
+        try {
+            context.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+            val activity = instrumentation.waitForMonitorWithTimeout(monitor, 10_000) as? MainActivity
+            assertNotNull("Cold VIEW must launch the real MainActivity", activity)
+            launched = requireNotNull(activity)
+            instrumentation.runOnMainSync {
+                assertEquals(Intent.ACTION_VIEW, activity.intent.action)
                 assertNull(activity.intent.data)
                 activity.startActivity(Intent(activity, MainActivity::class.java).setAction(Intent.ACTION_SEND)
                     .setType("text/plain").putExtra(Intent.EXTRA_TEXT, SpannableString(manifest) as CharSequence).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP))
             }
-            InstrumentationRegistry.getInstrumentation().waitForIdleSync()
-            scenario.onActivity { assertNull(it.intent.getCharSequenceExtra(Intent.EXTRA_TEXT)) }
+            val deadline = SystemClock.uptimeMillis() + 10_000
+            var delivered = false
+            while (!delivered && SystemClock.uptimeMillis() < deadline) {
+                instrumentation.runOnMainSync { delivered = activity.intent.action == Intent.ACTION_SEND }
+                if (!delivered) SystemClock.sleep(50)
+            }
+            assertTrue("Warm SEND must reach the same MainActivity", delivered)
+            instrumentation.runOnMainSync {
+                assertNull(activity.intent.data)
+                assertNull(activity.intent.getCharSequenceExtra(Intent.EXTRA_TEXT))
+                assertNull(activity.intent.clipData)
+            }
+        } finally {
+            instrumentation.removeMonitor(monitor)
+            launched?.let { activity -> instrumentation.runOnMainSync { activity.finish() } }
         }
         assertThrows(IllegalArgumentException::class.java) {
             InstallLinkParser().parse(requireNotNull(AddonIntentInput.read(Intent(Intent.ACTION_VIEW, Uri.parse("stremio:///detail/movie/tt1254207")))))

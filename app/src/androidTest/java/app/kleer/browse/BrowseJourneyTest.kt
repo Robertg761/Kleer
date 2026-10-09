@@ -2,6 +2,9 @@ package app.kleer.browse
 
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.*
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
@@ -23,7 +26,7 @@ import java.net.ServerSocket
 import java.io.Closeable
 
 /** Fixture journey; requires installed native libraries, device and the README fixture server. */
-@OptIn(ExperimentalTestApi::class)
+@OptIn(ExperimentalTestApi::class, ExperimentalComposeUiApi::class)
 class BrowseJourneyTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
     private val base get() = InstrumentationRegistry.getArguments().getString("fixtureBase") ?: "http://10.0.2.2:8765"
@@ -54,6 +57,10 @@ class BrowseJourneyTest {
             var pane by mutableStateOf("catalog")
             var chosen: SelectedStream? = null
             compose.setContent {
+                val inputMode = LocalInputModeManager.current
+                LaunchedEffect(television) {
+                    if (television) inputMode.requestInputMode(InputMode.Keyboard)
+                }
                 val state by model.state.collectAsState()
                 KleerTheme(television) {
                     when (pane) {
@@ -67,16 +74,20 @@ class BrowseJourneyTest {
             compose.waitUntil(15_000) { model.state.value.catalogRows.any { row -> row.items.any { it.id == "kitsu:123" } } }
             activate(compose.onNodeWithContentDescription("Synthetic kitsu:123").performScrollTo(), television)
             compose.waitUntil(15_000) { model.state.value.details?.id == "kitsu:123" }
-            activate(compose.onNodeWithText("Episode 7 · Synthetic episode").performScrollTo(), television)
+            compose.onAllNodes(hasScrollToIndexAction()).onFirst().performScrollToNode(hasText("Episode 7 · Synthetic episode"))
+            activate(compose.onNodeWithText("Episode 7 · Synthetic episode"), television)
             compose.waitUntil(15_000) { model.state.value.streams.any { it.streams.size == 5 } }
             compose.onNodeWithText("Choose your source").assertExists()
             if (delayed) compose.waitUntil(15_000) { model.state.value.streams.any { it.error != null } }
 
-            activate(compose.onAllNodesWithText("Select Fixture Direct A").onFirst().performScrollTo(), television)
+            compose.onAllNodes(hasScrollToIndexAction()).onFirst().performScrollToNode(hasText("Select Fixture Direct A"))
+            activate(compose.onAllNodesWithText("Select Fixture Direct A").onFirst(), television)
             assertEquals("kitsu:123:7", chosen?.videoId)
             assertEquals("kitsu:123", chosen?.metaId)
             val requests = fixtureRequests().drop(firstRequest)
-            assertTrue(requests.any { it.jsonObject["path"]?.jsonPrimitive?.content?.contains("/stream/series/kitsu:123:7.json") == true })
+            assertTrue("Opaque episode ID must reach the configured provider without decoding", requests.any {
+                it.jsonObject["path"]?.jsonPrimitive?.content == "/comet/config-one/stream/series/kitsu%3A123%3A7.json"
+            })
             assertFalse(requests.any { request -> request.jsonObject["path"]?.jsonPrimitive?.content.orEmpty().let { it.startsWith("/playback/") || it.startsWith("/media/") } })
             // UI has selected a descriptor only; test intentionally never creates the player.
         } finally {
@@ -107,6 +118,7 @@ class BrowseJourneyTest {
     private fun activate(node: SemanticsNodeInteraction, television: Boolean) {
         if (television) {
             node.performSemanticsAction(SemanticsActions.RequestFocus)
+            node.assertIsFocused()
             node.performKeyInput { pressKey(Key.DirectionCenter) }
         } else node.performClick()
     }
