@@ -1,0 +1,10 @@
+Kleer original synthetic test video
+
+fixtures/media/test-pattern.mp4 was generated solely from FFmpeg's testsrc2
+video generator and sine audio generator. No external video or audio was used.
+
+To the extent copyright or related rights attach to the generated test fixture,
+the contributors dedicate those rights to the public domain under CC0 1.0
+Universal: https://creativecommons.org/publicdomain/zero/1.0/
+
+The license applies to the generated media asset, not to FFmpeg or its encoders.

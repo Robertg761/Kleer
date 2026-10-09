@@ -1,0 +1,14 @@
+{
+  "id": "org.kleer.fixture.catalog",
+  "version": "1.0.0",
+  "name": "Kleer Fixture Catalog",
+  "description": "Synthetic metadata for testing. All streams show an original test pattern.",
+  "resources": ["catalog", "meta", "subtitles"],
+  "types": ["movie", "series"],
+  "idPrefixes": ["tt", "kitsu"],
+  "catalogs": [
+    {"type": "movie", "id": "featured", "name": "Fixture Movies", "extra": [{"name": "skip"}]},
+    {"type": "series", "id": "featured", "name": "Fixture Episodes", "extra": [{"name": "skip"}]},
+    {"type": "movie", "id": "search", "name": "Fixture Search", "extra": [{"name": "search", "isRequired": true}, {"name": "skip"}]}
+  ]
+}

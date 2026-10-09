@@ -1,0 +1,10 @@
+{
+  "id": "org.kleer.fixture.comet",
+  "version": "1.0.0",
+  "name": "Kleer Fixture Comet",
+  "description": "Synthetic Comet-compatible resources. No live debrid or torrent service.",
+  "resources": [{"name": "stream", "types": ["movie", "series"], "idPrefixes": ["tt", "kitsu"]}],
+  "types": ["movie", "series"],
+  "catalogs": [],
+  "behaviorHints": {"configurable": true, "configurationRequired": false}
+}
