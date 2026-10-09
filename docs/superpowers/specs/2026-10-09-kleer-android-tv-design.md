@@ -1,26 +1,28 @@
 # Kleer Android and Google TV design
 
-Status: proposed design for review. No application implementation exists yet.
+Status: the user accepted the Android/Comet direction and added full Stremio feature parity. This revision carries that scope into the architecture and delivery contract. No application implementation exists yet.
 
 ## Outcome
 
 Build a native Android media app that also works on Google TV. A person installs their existing Comet addon link, browses movies or series, selects a stream, and watches. Kleer automatically handles direct/debrid URLs and direct torrent references. The addon uses the same configuration and protocol it uses with Stremio.
 
-The first release improves day-to-day use through predictable TV focus, clear stream choices, persistent resume history, and addon failures that do not freeze the rest of the app. These are design choices inferred from the request for a better alternative; Android, Google TV, Stremio-style installation, Comet, and direct torrent playback are confirmed requirements.
+Kleer must retain Stremio's functionality while improving day-to-day use through predictable TV focus, clear stream choices, persistent resume history, and addon failures that do not freeze the rest of the app. The [feature parity checklist](../../stremio-parity.md) defines the broader release contract, including accounts/sync, Trakt, additional engines and source types, casting, TV integration, profiles, and downloads. An initial runnable build is an intermediate milestone, not completion of that contract.
 
 ## Architecture choice
 
-Use Kotlin, coroutines, Compose for phones, Compose for TV, Media3 ExoPlayer, and libtorrent4j. Share networking, addon protocol, library state, and playback between form factors while tailoring the screens to touch or a remote. Native Android gives direct access to playback, lifecycle, and TV controls. A Flutter application would still need native torrent and playback integration; a web shell would add browser limitations to the primary use case.
+Use Kotlin, coroutines, Compose for phones, Compose for TV, and a maintained adapter to the public Stremio Rust core. Start actual playback with Media3 ExoPlayer and libtorrent4j, then add the other required playback capabilities. Share core state and playback between form factors while tailoring the screens to touch or a remote. Native Android gives direct access to playback, lifecycle, and TV controls. Core reuse reduces differences in addon, library, watched-state, calendar, and episode behavior; it does not itself supply media decoding or hosted services. [Core architecture](https://github.com/Stremio/stremio-core)
+
+Start with the matched public Kotlin/JNI bridge at `2a8083f1026603e7c49f104473340d110902a72c` and core at `9a827fdd6f319ba3c22a96436c5f61292cb24ff1`, preserving their lockfile. The bridge is archived and must be maintained in the project with its MIT notices. Prove it builds and round-trips state before substantial UI work; the pinned version is an integration baseline, not the final feature ceiling. [Pinned bridge](https://github.com/Stremio/stremio-core-kotlin/tree/2a8083f1026603e7c49f104473340d110902a72c)
 
 Target Android 9 and later, with minimum SDK 28, because the selected libtorrent4j release 2.1.0-39 requires it. Build ARM64 and ARMv7 device packages and an x86_64 emulator package. Pin the remaining build and library versions after verifying their mutual compatibility and artifact availability during implementation. [libtorrent4j release](https://github.com/aldenml/libtorrent4j/releases/tag/v2.1.0-39), [Compose for TV](https://developer.android.com/training/tv/playback/compose)
 
 Use three modules:
 
-- `addon-protocol`: JVM Kotlin models, URL handling, manifest validation, resource matching, and addon response parsing. This module has no Android dependencies and supports deterministic fixture tests.
+- `core-bridge`: maintained native core binding and a Kotlin facade for actions, state, storage, addon validation, and fixture-driven compatibility tests. Delegate existing behavior to the core; keep Kleer-specific URL validation and UI projections small.
 - `playback`: Android Media3 integration, session lifecycle, direct network media, subtitle attachment, and torrent session/data source support. The torrent adapter exposes playable media without leaking engine details into the UI.
-- `app`: repositories, private persistence, screen state, and separate phone and TV UI trees. Room stores library/history records; DataStore stores simple preferences. Configured addon URLs are encrypted with an Android Keystore-backed key and excluded from app backup.
+- `app`: screen state and separate phone and TV UI trees. Core storage owns library/history; Room is reserved for Kleer-specific data such as downloads rather than a second source of truth for watched state. DataStore stores device preferences. Core credentials and configured addon URLs are encrypted with an Android Keystore-backed key and excluded from app backup.
 
-Use explicit constructor injection initially. Addons communicate through HTTP; their code is never loaded into the app. No Kleer server or account is required for this first release.
+Use explicit constructor injection initially. Addons communicate through HTTP; their code is never loaded into the app. Guest operation remains local. Account, device-link, synchronization, and Trakt integrations are required parity work with explicit end-to-end tests. Core source reuse does not confer control of Stremio's hosted services: isolate these integrations, respect authenticated access, and keep any unavailable feature marked incomplete. Do not present a mock sync service as a working account system.
 
 ## Install and browse
 
@@ -30,7 +32,7 @@ The installer accepts HTTPS manifest URLs and `stremio://` links. It validates t
 
 Preserve the full configured transport prefix, including Comet's `/s/{token}` and encoded configuration paths. Only replace the terminal manifest component when forming resource endpoints. Keep configuration opaque instead of decoding or rewriting Comet settings. Distinct configured URLs remain separate installations even if their manifest IDs match. Routine diagnostics must redact configured paths, query strings, and playback URLs.
 
-Offer Configure, enable/disable, reorder, and uninstall actions. Open the addon's configuration page in an available browser; on a TV without a browser, offer a Show configuration QR action and keep the manifest input available. Preserve required protected prefixes in configuration links. Display a QR only when requested, since protected configuration links can carry access credentials; never include the link in routine diagnostics. Automatic phone-to-TV pairing and cloud synchronization are outside this first release.
+Offer Configure, enable/disable, reorder, and uninstall actions. Open the addon's configuration page in an available browser; on a TV without a browser, offer a Show configuration QR action and keep the manifest input available. Preserve required protected prefixes in configuration links. Display a QR only when requested, since protected configuration links can carry access credentials; never include the link in routine diagnostics. Device linking and synchronization are later implementation milestones within the required release scope.
 
 Support modern HTTP addon resources `catalog`, `meta`, `stream`, and `subtitles`; respect object and string resource declarations and their type/ID constraints. Honor search, genre, pagination, and required catalog extras. Treat video IDs as opaque, including IMDb episode and Kitsu IDs. Use metadata-embedded streams when the protocol says they are authoritative. Encode resource arguments without corrupting the configured base path.
 
@@ -40,7 +42,7 @@ Provide Home, Search, Library, Addons, and Settings. Home contains Continue Watc
 
 The TV UI has a clear focus indicator, predictable D-pad traversal, sensible initial focus, and focus restoration on returning from details or playback. Every control is reachable without touch. Phone screens use touch-sized controls and adapt to rotation. Use a dark, high-contrast palette with restrained artwork and motion; do not autoplay background trailers.
 
-The stream picker retains addon ordering and descriptions and identifies the addon providing each result. It must distinguish playable sources, unsupported source types, and addon notice rows. Preserve Comet's provider/ranking choices instead of applying a guessed quality algorithm. Remember the selected source for the current playback session; next-episode autoplay is off by default.
+The stream picker retains addon ordering and descriptions and identifies the addon providing each result. It must distinguish playable sources, unsupported source types, and addon notice rows. Preserve Comet's provider/ranking choices instead of applying a guessed quality algorithm. Support configurable next-episode playback and popup timing, preserving source-group, language, player, and speed choices when possible. Stream filtering and per-profile preferences remain part of parity.
 
 ## Direct and debrid playback
 
@@ -68,7 +70,7 @@ Close and cancel pending reads, torrent work, and media resources on stop or str
 
 Bound concurrent addon requests, give each request a timeout, cancel obsolete searches, and show per-addon errors with retry. Avoid caching expired playback URLs. Keep enabled addon ordering and library state across restarts. Clearing an addon must not erase watch history.
 
-The first release covers modern HTTP addon installation, movie/series catalogs, metadata, streams, subtitles, watchlist, resume history, Comet debrid playback, and direct torrents. YouTube/external links use an available external app when possible. Legacy addon transports, IPFS/IPNS, native NZB/archive extraction, accounts/cloud sync, live-TV programme guides, downloads for offline viewing, and store publication are separate work. Unsupported stream variants are shown honestly and do not crash playback.
+The complete release must satisfy the parity checklist. Earlier exclusions of Usenet/archive playback, accounts/cloud sync, profiles, downloads, and live-TV guides are superseded by the user's full-feature requirement. Implement these as separate, testable milestones. Additional transports and platform-specific features require explicit comparison evidence. Unsupported variants in an intermediate build are shown honestly and remain missing in the checklist. Store publication is a distribution step after a verified build, not evidence of feature completeness.
 
 ## Acceptance and delivery
 
@@ -80,6 +82,6 @@ The first release covers modern HTTP addon installation, movie/series catalogs, 
 6. Complete install, browse, search, episode selection, play, subtitle selection, and resume with a TV remote and with phone touch controls. Check focus restoration and process restart.
 7. Confirm slow/broken addons, malformed responses, Comet notices, expired playback links, and unsupported codecs remain recoverable and do not disclose configured URLs in logs.
 
-Unit/fixture tests run without private credentials. Android builds, instrumentation, and a controlled local torrent exercise are separate checks. A real Comet instance and physical Google TV playback are integration checks; report them as unverified until actually exercised. Toolchain setup is required because no Java or Android SDK was present at the initial environment check.
+Unit/fixture tests run without private credentials. Android builds, instrumentation, and a controlled local torrent exercise are separate checks. A real Comet instance and physical Google TV playback are integration checks; report them as unverified until actually exercised. This aarch64 host lacks Java, Rust and the Android SDK, and Docker socket access was denied. Establish a working x86-64 native-build environment or compatible isolated userspace emulation; do not change host permissions or claim an APK exists merely because build scripts were written.
 
-Deliver implementation in three connected milestones: addon installation and browsing; direct playback and library state; direct torrent playback and complete TV validation. The release is not considered Comet-compatible merely because the first milestone installs its manifest. The user-requested build includes all three milestones.
+Deliver working builds incrementally: core integration plus addon/browser/direct-player foundation; native torrent and expanded playback; accounts/sync and integrations; profiles/downloads and remaining parity. The release is not considered Comet-compatible merely because a milestone installs its manifest. It is not considered feature-complete until the parity checklist and installed-app comparison are verified.

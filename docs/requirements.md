@@ -8,11 +8,12 @@ Kleer is a new Stremio alternative for Android phones and Google TV. It must ins
 - Existing Stremio addons must be installable using their normal manifest URLs.
 - Comet must work as an addon provider through the same install-and-play workflow used in Stremio.
 - Both Comet debrid URLs and direct torrent references are in scope. Kleer selects the appropriate playback backend automatically.
+- Match Stremio's features, not only Comet playback. The [feature parity checklist](stremio-parity.md) is the release contract; incomplete items stay visible until implemented and verified.
 - The app should improve on Stremio. A balanced improvement to browsing, remote navigation, addon management, and playback recovery is the proposed first-release direction.
 
 ## Proposed product direction
 
-Use a native Kotlin Android application with shared addon and media data layers, separate phone and TV Compose interfaces, and Media3 for direct video playback. Android's TV components provide remote-oriented interaction and focus behavior. Flutter would share more UI with possible future platforms but still require native playback integration; a browser-based shell would make the primary TV experience and playback support harder to deliver. Native Android is the proposed approach for the platforms requested. [Android TV guidance](https://developer.android.com/training/tv/playback/compose)
+Use a native Kotlin Android application with shared addon and media data layers, separate phone and TV Compose interfaces, and Media3 for initial direct video playback. Reuse the public Stremio Rust core behind a maintained, pinned Kotlin/JNI adapter for application behavior; additional playback engines and services remain part of the parity work. Android's TV components provide remote-oriented interaction and focus behavior. [Android TV guidance](https://developer.android.com/training/tv/playback/compose), [Stremio core](https://github.com/Stremio/stremio-core)
 
 The proposed initial user journey is install addons, browse or search, open a movie or episode, select a stream, play, and resume later. TV screens must work with a D-pad and Back button, preserve focus when returning from details or playback, and expose stream and subtitle controls without requiring touch.
 
@@ -55,4 +56,4 @@ Debrid URLs use the ordinary network playback path. Direct torrent references re
 
 ## Build environment
 
-The project began empty. Initial inspection found no Java, Gradle, Android SDK, or Android device tools at the checked locations. Implementation needs a reproducible Android toolchain and a build check. Emulator tests alone will not establish physical Google TV codec, HDR, audio, or remote behavior.
+The project began empty. The host is aarch64 Linux. Java, Rust, Gradle, Android SDK, and Android device tools were not found at the checked locations. Docker is installed, but this session cannot access its socket. The official Linux NDK requires an x86-64 host, so native builds need a working compatible runner or an explicitly established emulation environment. Implementation needs a reproducible Android toolchain and a build check. Emulator tests alone will not establish physical Google TV codec, HDR, audio, or remote behavior.
