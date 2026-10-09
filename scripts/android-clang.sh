@@ -14,4 +14,4 @@ clang_headers="$(/usr/bin/clang -print-resource-dir)/include"
 exec /usr/bin/clang --target="$target" --sysroot="$ndk_host/sysroot" \
   -resource-dir="$ndk_host/lib/clang/18" -nobuiltininc -isystem "$clang_headers" \
   --ld-path="$KLEER_TOOLCHAINS/bin/ld.lld" \
-  -Wl,-z,max-page-size=16384 "$@"
+  -Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384 "$@"

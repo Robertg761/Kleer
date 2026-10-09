@@ -33,7 +33,37 @@ val bundleThirdPartyNotices by tasks.registering(Sync::class) {
     from(rootProject.file("vendor/licenses/APACHE-2.0.txt"))
 }
 tasks.named("preBuild").configure { dependsOn(bundleThirdPartyNotices) }
+
+// Retain the published 1.0.1 API/resources, rebuilding only its JNI for 16 KiB RELRO.
+val graphicsPathOriginal by configurations.creating {
+    isCanBeConsumed = false
+    isTransitive = false
+}
+configurations.configureEach {
+    if (name != graphicsPathOriginal.name) {
+        exclude(group = "androidx.graphics", module = "graphics-path")
+    }
+}
+val graphicsPathAar = layout.buildDirectory.file("generated/graphicsPath/graphics-path-1.0.1.aar")
+val rebuildGraphicsPath by tasks.registering(Exec::class) {
+    inputs.files(graphicsPathOriginal)
+    inputs.dir(rootProject.file("vendor/androidx-graphics-path"))
+    inputs.files(rootProject.files("scripts/rebuild-graphics-path.py", "scripts/android-clang.sh", "scripts/android-env.sh"))
+    outputs.file(graphicsPathAar)
+    outputs.file(layout.buildDirectory.file("generated/graphicsPath/graphics-path-1.0.1.provenance.json"))
+    doFirst {
+        commandLine("python3", rootProject.file("scripts/rebuild-graphics-path.py"),
+            "--input-aar", graphicsPathOriginal.singleFile, "--output-aar", graphicsPathAar.get().asFile)
+    }
+}
 dependencies {
+    add(graphicsPathOriginal.name, "androidx.graphics:graphics-path:1.0.1@aar")
+    implementation(files(graphicsPathAar).builtBy(rebuildGraphicsPath))
+    // Original graphics-path 1.0.1 POM dependencies remain in the same graph.
+    implementation("androidx.core:core:1.12.0")
+    // A constraint preserves the original transitive minimum without making
+    // Kotlin's plugin align JDK stdlib artifacts to a new direct request.
+    constraints { implementation("org.jetbrains.kotlin:kotlin-stdlib:1.8.22") }
     implementation(project(":core-bridge"))
     implementation(project(":playback"))
     implementation(platform(libs.compose.bom))

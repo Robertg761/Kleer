@@ -1,0 +1,11 @@
+AndroidX graphics-path 1.0.1 native sources
+Copyright 2022 The Android Open Source Project
+Copyright (C) 2006 The Android Open Source Project
+Copyright 2013 The Android Open Source Project
+Copyright (C) 2017 The Android Open Source Project
+
+Licensed under the Apache License, Version 2.0; see LICENSE.txt.
+
+Native code is rebuilt from the unmodified AndroidX 1.0.1 release sources at
+8a05a22af450d589ef911d772a001a49dcb05b71 using Android API 28 and 16 KiB maximum
+and common linker page sizes. Published Kotlin/classes/resources are unchanged.

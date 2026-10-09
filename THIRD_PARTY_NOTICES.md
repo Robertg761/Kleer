@@ -8,6 +8,7 @@ Kleer includes the Stremio Rust core and its maintained JNI bridge. Source reuse
 | Stremio core | https://github.com/Stremio/stremio-core commit `9a827fdd6f319ba3c22a96436c5f61292cb24ff1` | MIT, upstream `LICENSE.md` retained at `vendor/stremio-core-kotlin/CORE_LICENSE.md` |
 | Gradle wrapper | Gradle 8.9 (wrapper bootstrap from pinned bridge) | Apache-2.0, https://github.com/gradle/gradle/blob/v8.9.0/LICENSE |
 | AndroidX, Compose, Compose for TV | Exact versions in `gradle/libs.versions.toml` | Apache-2.0; https://android.googlesource.com/platform/frameworks/support/ |
+| AndroidX graphics-path | Published 1.0.1 API/resources; native source release `8a05a22af450d589ef911d772a001a49dcb05b71`, rebuilt for 16 KiB RELRO | Apache-2.0; complete license, notices and checksummed source provenance in `vendor/androidx-graphics-path/`; bundled in APK assets |
 | Kotlin | 2.0.21 | Apache-2.0; https://github.com/JetBrains/kotlin |
 | AndroidX Media3 (ExoPlayer, HLS, DASH, UI, session, OkHttp data source) | 1.5.1 | Apache-2.0; https://github.com/androidx/media |
 | Coil (Compose artwork loading) | 2.7.0 | Apache-2.0; https://github.com/coil-kt/coil |

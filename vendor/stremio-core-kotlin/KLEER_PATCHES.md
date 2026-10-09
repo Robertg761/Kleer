@@ -29,3 +29,7 @@ The foundation exposes initialization, snapshots and actions. Shutdown cancels u
 - Native runtime CoreEvent handling retains only bounded (16 maximum, deduplicated by fixed source kind) sanitized error state. Snapshot polling projects fixed operation/category/source labels; no raw event protobuf, source IDs, URLs or error text crosses a JNI event callback. A matching successful persistence/action event clears its prior error; unrelated successes do not. Async persistence failures are separate from synchronous typed dispatch outcomes.
 - Executors join before the final raw-stream/error-state clear, so follow-on effects cannot repopulate private sidecars after close.
 - Same-request generation protection resides in the maintained pinned core's loadables and Internal results (see its patch notice); raw-stream sidecar tickets continue protecting original response capture.
+
+## Android linker input tracking (2026-10-09)
+
+- The bridge's tiny `build.rs` declares the workspace Android compiler wrapper and environment script as Cargo inputs. Wrapper-only linker corrections now invalidate the bridge artifact and relink JNI; unchanged inputs retain Cargo's cache. The wrapper supplies both maximum and common 16 KiB page sizes so 64-bit GNU_RELRO ends are aligned as required by current Android guidance.

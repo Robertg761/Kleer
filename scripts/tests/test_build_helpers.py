@@ -40,29 +40,56 @@ class ApkInspectionTests(unittest.TestCase):
     def test_rejects_wrong_machine_under_arm64_directory(self):
         self._check_alignment(16384, success=False, machine=62)
 
-    def _check_alignment(self, alignment, success, machine=183):
+    def test_rejects_unaligned_relro_end_for_both_64_bit_abis(self):
+        for abi, machine in [('arm64-v8a', 183), ('x86_64', 62)]:
+            with self.subTest(abi=abi):
+                self._check_alignment(16384, success=False, machine=machine,
+                                      abi=abi, relro_end=0x6000, error='ELF RELRO end')
+
+    def test_accepts_aligned_relro_end(self):
+        self._check_alignment(16384, success=True, relro_end=0x8000)
+
+    def test_relro_end_requirement_does_not_apply_to_armv7(self):
+        self._check_alignment(16384, success=True, machine=40,
+                              abi='armeabi-v7a', relro_end=0x6000)
+
+    def test_rejects_load_offset_address_incongruence(self):
+        self._check_alignment(16384, success=False, address=4096,
+                              error='ELF LOAD offset/address incongruence')
+
+    def _check_alignment(self, alignment, success, machine=183, abi='arm64-v8a',
+                         relro_end=None, address=0, error=None):
         import struct
         import zipfile
-        elf = bytearray(120)
-        elf[:6] = b'\x7fELF\x02\x01'
+        is64 = abi != 'armeabi-v7a'
+        header_size, segment_size = (64, 56) if is64 else (52, 32)
+        count = 1 + (relro_end is not None)
+        elf = bytearray(header_size + segment_size * count)
+        elf[:6] = b'\x7fELF' + bytes([2 if is64 else 1, 1])
         struct.pack_into('<H', elf, 18, machine)
-        struct.pack_into('<Q', elf, 32, 64)
-        struct.pack_into('<HH', elf, 54, 56, 1)
-        struct.pack_into('<I', elf, 64, 1)
-        struct.pack_into('<Q', elf, 112, alignment)
+        struct.pack_into('<Q' if is64 else '<I', elf, 32 if is64 else 28, header_size)
+        struct.pack_into('<HH', elf, 54 if is64 else 42, segment_size, count)
+        struct.pack_into('<I', elf, header_size, 1)
+        struct.pack_into('<Q' if is64 else '<I', elf, header_size + (16 if is64 else 8), address)
+        struct.pack_into('<Q' if is64 else '<I', elf, header_size + (48 if is64 else 28), alignment)
+        if relro_end is not None:
+            offset = header_size + segment_size
+            struct.pack_into('<I', elf, offset, 0x6474e552)
+            struct.pack_into('<Q' if is64 else '<I', elf, offset + (16 if is64 else 8), 0x4000)
+            struct.pack_into('<Q' if is64 else '<I', elf, offset + (40 if is64 else 20), relro_end - 0x4000)
         with tempfile.TemporaryDirectory() as tmp:
             apk = pathlib.Path(tmp)/'fixture.apk'
-            info = zipfile.ZipInfo('lib/arm64-v8a/libstremio_core_kotlin.so')
+            info = zipfile.ZipInfo(f'lib/{abi}/libstremio_core_kotlin.so')
             padding = 16384 - 30 - len(info.filename)
             info.extra = struct.pack('<HH', 0xFFFF, padding - 4) + bytes(padding - 4)
             with zipfile.ZipFile(apk, 'w') as z:
                 z.writestr(info, elf)
-            result = subprocess.run(['python3', str(ROOT/'scripts/inspect-apk.py'), str(apk), '--abis', 'arm64-v8a'], text=True, capture_output=True)
+            result = subprocess.run(['python3', str(ROOT/'scripts/inspect-apk.py'), str(apk), '--abis', abi], text=True, capture_output=True)
             if success:
                 self.assertEqual(result.returncode, 0, result.stderr)
             else:
                 self.assertNotEqual(result.returncode, 0)
-                self.assertIn('ELF machine' if machine != 183 else 'ELF LOAD alignment 4096', result.stderr)
+                self.assertIn(error or ('ELF machine' if machine != 183 else 'ELF LOAD alignment 4096'), result.stderr)
 
 class NativeExecutionTests(unittest.TestCase):
     def test_host_jni_invocation_forces_execution_after_native_rebuild(self):

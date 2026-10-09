@@ -37,6 +37,12 @@ class AndroidClangTests(unittest.TestCase):
                     loads = [line for line in inspected.splitlines() if line.lstrip().startswith('LOAD ')]
                     self.assertTrue(loads, inspected)
                     self.assertTrue(all(line.split()[-1] == '0x4000' for line in loads), inspected)
+                    relro = [line.split() for line in inspected.splitlines()
+                             if line.lstrip().startswith('GNU_RELRO ')]
+                    self.assertTrue(relro, inspected)
+                    for segment in relro:
+                        end = int(segment[2], 16) + int(segment[5], 16)
+                        self.assertEqual(end % 16384, 0, f'RELRO end {end:#x}:\n{inspected}')
                     self.assertIn('Shared library: [libc.so]', inspected)
                     self.assertIn('Shared library: [liblog.so]', inspected)
                     self.assertNotIn('libc.so.6', inspected)

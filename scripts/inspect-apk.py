@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Verify packaged JNI ABIs and ELF/ZIP 16 KiB alignment without executing code."""
+"""Verify packaged JNI ABIs and ELF/ZIP 16 KiB alignment without executing code.
+
+64-bit RELRO follows https://developer.android.com/guide/practices/page-sizes#check-relro
+"""
 import argparse
 import struct
 import sys
@@ -23,6 +26,8 @@ def inspect(path, expected):
             if machine != expected_machine:
                 raise ValueError(f'{entry.filename}: ELF machine {machine} does not match ABI {abi}')
             bits = data[4]
+            if bits != (1 if abi == 'armeabi-v7a' else 2):
+                raise ValueError(f'{entry.filename}: ELF class does not match ABI {abi}')
             if bits == 2:
                 phoff = struct.unpack_from('<Q', data, 32)[0]
                 entsize, count = struct.unpack_from('<HH', data, 54)
@@ -36,11 +41,22 @@ def inspect(path, expected):
             loads = 0
             for i in range(count):
                 offset = phoff + i * entsize
-                if struct.unpack_from('<I', data, offset)[0] == 1:
+                kind = struct.unpack_from('<I', data, offset)[0]
+                if bits == 2:
+                    file_offset, virtual_address = struct.unpack_from('<QQ', data, offset + 8)
+                    mem_size = struct.unpack_from('<Q', data, offset + 40)[0]
+                else:
+                    file_offset, virtual_address = struct.unpack_from('<II', data, offset + 4)
+                    mem_size = struct.unpack_from('<I', data, offset + 20)[0]
+                if kind == 1:
                     loads += 1
                     align = struct.unpack_from(align_format, data, offset + align_offset)[0]
                     if align < 16384:
                         raise ValueError(f'{entry.filename}: ELF LOAD alignment {align} < 16384')
+                    if (virtual_address - file_offset) % 16384:
+                        raise ValueError(f'{entry.filename}: ELF LOAD offset/address incongruence')
+                elif kind == 0x6474e552 and bits == 2 and (virtual_address + mem_size) % 16384:
+                    raise ValueError(f'{entry.filename}: ELF RELRO end {virtual_address + mem_size:#x} is not 16 KiB aligned')
             if not loads:
                 raise ValueError(f'{entry.filename}: no ELF LOAD segments')
             if entry.compress_type != zipfile.ZIP_STORED:
@@ -50,7 +66,7 @@ def inspect(path, expected):
             data_offset = entry.header_offset + 30 + filename_len + extra_len
             if data_offset % 16384:
                 raise ValueError(f'{entry.filename}: ZIP data offset {data_offset} is not 16 KiB aligned')
-            print(f'{entry.filename}: ELF LOAD and APK ZIP alignment >= 16 KiB')
+            print(f'{entry.filename}: ELF LOAD/APK ZIP aligned to 16 KiB; 64-bit RELRO ends checked')
         print('Native APK inspection passed: ' + ', '.join(sorted(present)))
 
 
