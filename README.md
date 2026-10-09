@@ -1,6 +1,6 @@
 # Kleer — Android / Google TV foundation
 
-Kleer is an early native Android media app built around a maintained Stremio Rust core, Kotlin/Compose and Media3. This foundation implements addon installation and management, separate catalog browsing, source selection, direct HTTP playback and local library/progress storage. Android device execution is **unverified** until the checks in [the validation record](docs/validation/foundation.md) are run on actual devices or emulators.
+Kleer is an early native Android media app built around a maintained Stremio Rust core, Kotlin/Compose and Media3. This foundation implements addon installation and management, separate catalog browsing, source selection, direct HTTP playback and local library/progress storage. Full foundation device execution remains **unverified**; scoped Android core/Keystore checks have passed. See [the validation record](docs/validation/foundation.md) for exact results and outstanding device journeys.
 
 **This is not full Stremio parity or the completed Comet install-and-watch milestone.** Direct torrent playback is not implemented; torrent, Usenet and unsupported source rows remain explicit unsupported choices. Accounts/sync, other engines, casting, profiles, downloads and the remaining [parity checklist](docs/stremio-parity.md) are required future work.
 

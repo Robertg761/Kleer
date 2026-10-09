@@ -12,6 +12,7 @@ Recorded 2026-10-09. Scope: the first Android/Google TV foundation, not the full
 | Packaged manifest, ABIs and 16 KiB alignment | Pending final APK inspection; exporter writes `dist/foundation-manifest.txt` and `dist/foundation-native.txt` |
 | Bundled primary notices | Implemented byte-for-byte packaging check; final APK inspection pending |
 | Android phone device / emulator | Workspace ARM64 Android 14/API 34 runtime provisioned at `127.0.0.1:15555`; foundation execution pending |
+| Scoped Android core JNI / Keystore | `:core-bridge:connectedDebugAndroidTest` succeeded; 3/3 tests passed on `redroid14_arm64_only - 14`; full foundation still pending |
 | Android TV device / emulator | Not run; no TV configuration supplied |
 | Process-stop/resume foundation journey | Implemented and Kotlin-compiled; device execution pending |
 | Live Comet / debrid service | Not run; no personal credentials used |
@@ -49,7 +50,7 @@ source scripts/android-env.sh
 python3 scripts/verify-foundation.py --serial DEVICE_SERIAL --report dist/foundation-device-rerun.json
 ```
 
-Use a clean disposable API 28+ device/profile. The runner refuses pre-existing Kleer/test packages or reverse port 8765, uses `adb reverse` to a host loopback server on an ephemeral port, and cleans up its own packages/mapping on success or failure. Its result includes the actual serial, model, API and supported ABIs. Keep these local reports private if device identifiers are sensitive. Fixtures use only synthetic protected paths/tokens; no external addon URLs or user credentials are required.
+Use a clean disposable API 28+ device/profile. The runner refuses pre-existing Kleer/test packages or reverse port 8765, uses `adb reverse` to a host loopback server on an ephemeral port, and cleans up its own packages/mapping on success or failure. It records attempted mutations before sending them. If adb loses an install response, cleanup checks the installed APK's SHA-256 against the attempted APK before removal; reverse cleanup checks the exact target port. Different or uninspectable resources are preserved with explicit cleanup errors and recovery instructions. Its result includes the actual serial, model, API and supported ABIs. Keep these local reports private if device identifiers are sensitive. Fixtures use only synthetic protected paths/tokens; no external addon URLs or user credentials are required.
 
 ## What each layer proves
 
@@ -70,6 +71,12 @@ The foundation seed phase previews/installs the protected and encoded configured
 ## Checks performed during Task 6 authoring
 
 `scripts/android-build.sh gradle :app:compileDebugAndroidTestKotlin -x :core-bridge:buildNative` passed with the new journey. `python3 -m unittest discover -s scripts/tests` passed 22 tests; `python3 -m unittest discover -s fixtures/tests` passed 6 tests. These are development checks; all three instrumentation Kotlin targets and `:app:bundleThirdPartyNotices` compiled successfully with native rebuilding excluded. The foundation journey also requires a real rendered video frame in each process; the final Kotlin compile with that assertion passed. No Android journey, final native rebuild or final APK assembly was run by the Task 6 author.
+
+## Subsequent scoped Android execution
+
+On 2026-10-09, the root runner completed `:core-bridge:connectedDebugAndroidTest` successfully on `redroid14_arm64_only - 14` (Android 14/API 34/ARM64, serial `127.0.0.1:15555`). The [Gradle log](../../.superpowers/evidence/sdk-aapt-fix/connected-core-green.log) ends with `BUILD SUCCESSFUL in 20s`; the controller reported exit 0. The [test XML](../../.superpowers/evidence/sdk-aapt-fix/connected-core-results.xml), timestamp `2026-10-09T15:05:05`, records 3 tests, zero failures/errors/skips: encrypted Keystore persistence, native state/restart and native host ownership/storage isolation. This supersedes the earlier attempt whose tests passed but Gradle cleanup failed. It is core instrumentation evidence only; it does not validate the final distribution APK, rendered playback, full foundation process journey, phone/TV launch acceptance or any full parity row.
+
+The optional guest's observed kernel and Docker/module package versions are recorded in the [runtime instructions](../../scripts/android-runtime/README.md) and [provisioning report](../../.superpowers/sdd/2026-10-09-kleer-foundation/android-runtime-report.md). Host/VM downloads and the Redroid image are pinned; guest APT dependencies use mutable repositories. The entire guest is not bit-reproducible and complete preparation-script replay remains unverified.
 
 ## Outstanding acceptance
 

@@ -1,6 +1,7 @@
 import importlib.util
 import contextlib
 import io
+import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -51,24 +52,56 @@ class FoundationRunnerTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "absent"):
                 runner.select_device("adb", "c")
 
-    def simulate(self, *, existing=False, reverse=False, fail_test=False, fail_cleanup=False):
+    def simulate(self, *, existing=False, reverse=False, fail_test=False, fail_cleanup=False,
+                 uncertain_install=False, uncertain_reverse=False, foreign_install=False,
+                 foreign_reverse=False, disconnected_cleanup=False):
         calls = []
+        packages = {"com.example.unrelated"}
+        if existing:
+            packages.add("app.kleer")
+        mappings = {"tcp:9999": "tcp:9998"}
+        if reverse:
+            mappings["tcp:8765"] = "tcp:9999"
         def command(arguments, **kwargs):
             args = [str(arg) for arg in arguments]
             calls.append(args)
             if fail_cleanup and "uninstall" in args:
                 raise subprocess.TimeoutExpired(args, 60)
+            if disconnected_cleanup and (args[-4:-1] == ["shell", "pm", "path"] or
+                                         args[-2:] == ["reverse", "--list"] and "tcp:8765" in mappings):
+                raise RuntimeError("Device disconnected")
             output = ""
             if args == ["adb", "devices"]:
                 output = "List of devices attached\nfixture-device\tdevice\n"
             elif args[-3:] == ["pm", "list", "packages"]:
-                output = "package:app.kleer\n" if existing else ""
+                output = "\n".join(f"package:{package}" for package in sorted(packages)) + "\n"
             elif args[-2:] == ["reverse", "--list"]:
-                output = "fixture-device tcp:8765 tcp:9999\n" if reverse else ""
+                output = "\n".join(f"fixture-device {local} {remote}" for local, remote in mappings.items()) + "\n"
+            elif "--no-rebind" in args:
+                mappings[args[-2]] = "tcp:44444" if foreign_reverse else args[-1]
+                if uncertain_reverse:
+                    raise subprocess.TimeoutExpired(args, 600)
+            elif "--remove" in args:
+                mappings.pop(args[-1])
+            elif "install" in args:
+                package = next(package for package, path in runner.PACKAGES.items() if args[-1].endswith(path))
+                packages.add(package)
+                if uncertain_install:
+                    raise subprocess.TimeoutExpired(args, 600)
+                output = "Success\n"
+            elif args[-4:-1] == ["shell", "pm", "path"]:
+                if args[-1] in packages:
+                    output = f"package:/data/app/fixture/{args[-1]}/base.apk\n"
+            elif "sha256sum" in args:
+                digest = hashlib.sha256(b"foreign APK" if foreign_install else b"synthetic APK").hexdigest()
+                output = f"{digest}  {args[-1]}\n"
+            elif "uninstall" in args:
+                packages.remove(args[-1])
+                output = "Success\n"
             elif args[-1] == "ro.build.version.sdk": output = "35\n"
             elif args[-1] == "ro.product.model": output = "Synthetic device\n"
             elif args[-1] == "ro.product.cpu.abilist": output = "arm64-v8a\n"
-            elif "install" in args or "uninstall" in args or "clear" in args: output = "Success\n"
+            elif "clear" in args: output = "Success\n"
             elif "instrument" in args:
                 output = "FAILURES!!!\n" if fail_test else "OK (1 test)\n"
             return subprocess.CompletedProcess(args, 1 if "pidof" in args else 0, output, "")
@@ -83,10 +116,12 @@ class FoundationRunnerTests(unittest.TestCase):
                 try:
                     with contextlib.redirect_stdout(io.StringIO()):
                         runner.verify(serial="fixture-device", adb="adb")
-                except RuntimeError as failure:
+                except (RuntimeError, subprocess.TimeoutExpired) as failure:
                     error = failure
                 path = root / "dist/foundation-device-validation.json"
                 report = json.loads(path.read_text()) if path.is_file() else None
+            self.assertIn("com.example.unrelated", packages)
+            self.assertEqual(mappings.get("tcp:9999"), "tcp:9998")
             return calls, error, report
 
     def test_preexisting_user_installation_is_never_mutated(self):
@@ -123,10 +158,50 @@ class FoundationRunnerTests(unittest.TestCase):
 
     def test_cleanup_timeout_still_removes_mapping_and_writes_failed_evidence(self):
         calls, error, report = self.simulate(fail_cleanup=True)
-        self.assertIn("Could not uninstall", str(error))
+        self.assertIn("Could not reconcile/clean attempted package", str(error))
         self.assertEqual(report["status"], "failed")
         self.assertEqual(len(report["cleanupErrors"]), len(runner.PACKAGES))
         self.assertTrue(any("--remove" in call for call in calls))
+
+    def test_install_applied_then_host_timeout_is_reconciled_and_cleaned(self):
+        calls, error, report = self.simulate(uncertain_install=True)
+        self.assertIsInstance(error, subprocess.TimeoutExpired)
+        self.assertEqual(report["status"], "failed")
+        self.assertEqual(report["attemptedPackages"], ["app.kleer"])
+        self.assertEqual(report["cleanupErrors"], [])
+        self.assertTrue(any("sha256sum" in call for call in calls))
+        self.assertEqual([call[-1] for call in calls if "uninstall" in call], ["app.kleer"])
+        self.assertTrue(any("--remove" in call for call in calls))
+
+    def test_reverse_applied_then_host_timeout_is_reconciled_and_cleaned(self):
+        calls, error, report = self.simulate(uncertain_reverse=True)
+        self.assertIsInstance(error, subprocess.TimeoutExpired)
+        self.assertEqual(report["status"], "failed")
+        self.assertEqual(report["cleanupErrors"], [])
+        self.assertEqual(report["attemptedPackages"], [])
+        self.assertEqual(report["attemptedReverse"], {"local": "tcp:8765", "remote": "tcp:45678"})
+        self.assertFalse(any("install" in call or "uninstall" in call for call in calls))
+        self.assertTrue(any("--remove" in call for call in calls))
+
+    def test_uncertain_install_preserves_different_apk_and_reports_recovery(self):
+        calls, error, report = self.simulate(uncertain_install=True, foreign_install=True)
+        self.assertIn("differs from the attempted fixture APK; preserved", str(error))
+        self.assertIn("pm path app.kleer", report["cleanupErrors"][0])
+        self.assertFalse(any("uninstall" in call for call in calls))
+        self.assertTrue(any("--remove" in call for call in calls))
+
+    def test_uncertain_reverse_preserves_different_target_and_reports_recovery(self):
+        calls, error, report = self.simulate(uncertain_reverse=True, foreign_reverse=True)
+        self.assertIn("now points elsewhere; preserved", str(error))
+        self.assertIn("adb reverse --list", report["cleanupErrors"][0])
+        self.assertFalse(any("--remove" in call for call in calls))
+
+    def test_disconnection_records_unresolved_ownership_without_blind_cleanup(self):
+        calls, error, report = self.simulate(uncertain_install=True, disconnected_cleanup=True)
+        self.assertIn("Device disconnected", str(error))
+        self.assertEqual(report["status"], "failed")
+        self.assertEqual(len(report["cleanupErrors"]), 2)
+        self.assertFalse(any("uninstall" in call or "--remove" in call for call in calls))
 
 
 class FoundationExportTests(unittest.TestCase):

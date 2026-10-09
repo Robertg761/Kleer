@@ -103,14 +103,17 @@ def verify(serial=None, adb=None, report_path=None):
     }
     report_path = Path(report_path or ROOT / "dist/foundation-device-validation.json")
     installed = []
-    reversed_port = False
+    attempted_packages = []
+    attempted_reverse = None
     server = create_server("127.0.0.1", 0, "http://127.0.0.1:8765")
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
-        device("reverse", "--no-rebind", "tcp:8765", f"tcp:{server.server_port}")
-        reversed_port = True
+        # Record before sending: adb may lose the response after Android applied it.
+        attempted_reverse = f"tcp:{server.server_port}"
+        device("reverse", "--no-rebind", "tcp:8765", attempted_reverse)
         for package, path in PACKAGES.items():
+            attempted_packages.append(package)
             result = device("install", "-t", ROOT / path)
             if "Success" not in result.stdout:
                 raise RuntimeError(f"Install did not report success: {package}")
@@ -157,24 +160,48 @@ def verify(serial=None, adb=None, report_path=None):
         raise
     finally:
         cleanup_errors = []
-        for package in reversed(installed):
+        for package in reversed(attempted_packages):
             try:
+                if package not in installed:
+                    # The clean preflight bounds the namespace, while the APK hash
+                    # distinguishes our uncertain install from another install.
+                    found = device("shell", "pm", "path", package, check=False, timeout=60)
+                    if found.returncode in (0, 1) and not found.stdout.strip() and not found.stderr.strip():
+                        continue
+                    paths = found.stdout.strip().splitlines()
+                    if found.returncode or found.stderr.strip() or len(paths) != 1 or not re.fullmatch(
+                            r"package:/data/app/[A-Za-z0-9_./=+~-]+\.apk", paths[0]):
+                        raise RuntimeError("Installed APK location could not be established")
+                    remote_apk = paths[0].removeprefix("package:")
+                    checksum = device("shell", "sha256sum", remote_apk, timeout=60).stdout.split()
+                    expected = hashlib.sha256((ROOT / PACKAGES[package]).read_bytes()).hexdigest()
+                    if not checksum or checksum[0] != expected:
+                        raise RuntimeError("Installed APK differs from the attempted fixture APK; preserved")
                 result = device("uninstall", package, check=False, timeout=60)
                 if result.returncode or "Success" not in result.stdout:
                     cleanup_errors.append(f"Could not uninstall owned package {package}")
-            except (OSError, subprocess.TimeoutExpired):
-                cleanup_errors.append(f"Could not uninstall owned package {package}")
-        if reversed_port:
+            except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
+                cleanup_errors.append(f"Could not reconcile/clean attempted package {package}: {error}. "
+                                      f"Reconnect this device and inspect 'pm path {package}' before manual removal.")
+        if attempted_reverse is not None:
             try:
-                result = device("reverse", "--remove", "tcp:8765", check=False, timeout=60)
-                if result.returncode:
-                    cleanup_errors.append("Could not remove owned reverse tcp:8765")
-            except (OSError, subprocess.TimeoutExpired):
-                cleanup_errors.append("Could not remove owned reverse tcp:8765")
+                mappings = [line.split() for line in device("reverse", "--list", timeout=60).stdout.splitlines()]
+                matching = [fields for fields in mappings if len(fields) == 3 and fields[1] == "tcp:8765"]
+                if matching:
+                    if len(matching) != 1 or matching[0][2] != attempted_reverse:
+                        raise RuntimeError("Reverse tcp:8765 now points elsewhere; preserved")
+                    result = device("reverse", "--remove", "tcp:8765", check=False, timeout=60)
+                    if result.returncode:
+                        cleanup_errors.append("Could not remove owned reverse tcp:8765")
+            except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
+                cleanup_errors.append(f"Could not reconcile/clean attempted reverse tcp:8765: {error}. "
+                                      f"Reconnect this device and inspect 'adb reverse --list'; only remove tcp:8765 if it still targets {attempted_reverse}.")
         server.shutdown()
         server.server_close()
         thread.join(timeout=5)
         report["cleanupErrors"] = cleanup_errors
+        report["attemptedPackages"] = attempted_packages
+        report["attemptedReverse"] = {"local": "tcp:8765", "remote": attempted_reverse} if attempted_reverse else None
         report["finishedUtc"] = datetime.now(timezone.utc).isoformat()
         if cleanup_errors:
             report["status"] = "failed"
