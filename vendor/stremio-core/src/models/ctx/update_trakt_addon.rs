@@ -63,10 +63,11 @@ pub fn update_trakt_addon<E: Env + 'static>(
 
             trakt_uninstall_effects.join(eq_update(trakt_addon, None))
         }
-        Msg::Internal(Internal::ManifestRequestResult(transport_url, result)) => {
+        Msg::Internal(Internal::ManifestRequestResult(transport_url, generation, result)) => {
             let trakt_addon_effects = descriptor_update::<E>(
                 trakt_addon,
                 DescriptorAction::ManifestRequestResult {
+                    generation,
                     transport_url,
                     result,
                 },
@@ -91,7 +92,7 @@ pub fn update_trakt_addon<E: Env + 'static>(
                 .unchanged(),
                 _ => Effects::none().unchanged(),
             };
-            *trakt_addon = None;
+            if trakt_addon_effects.has_changed { *trakt_addon = None; }
             trakt_addon_effects.join(trakt_addon_events_effects)
         }
         Msg::Internal(Internal::CtxAuthResult(auth_request, result)) => match (status, result) {

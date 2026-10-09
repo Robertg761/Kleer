@@ -72,11 +72,13 @@ class CoreFacade internal constructor(private val driver: CoreDriver,
         mutableState.value = CoreSnapshot(old.addons, old.catalogRows, old.searchRows, old.details, old.streams, old.library,
             old.errors.filter { it.requestKey != "command" } + commandError!!, old.loading, old.searchQuery, old.selectedMetaId, old.selectedVideoId, old.selectedCatalog, old.subtitles, old.subtitlesLoading, old.subtitlesVideoId)
     }
-    suspend fun dispatch(command: CoreCommand) = withContext(Dispatchers.IO) {
+    suspend fun dispatch(command: CoreCommand) { dispatchWithResult(command) }
+    /** Captures synchronous rejection under the command mutex; native async errors remain in state. */
+    suspend fun dispatchWithResult(command: CoreCommand): CoreCommandResult = withContext(Dispatchers.IO) {
         commands.withLock {
-            check(!closed) { "Core is closed" }
             commandError = null
             try {
+                check(!closed) { "Core is closed" }
                 when (command) {
                     is CoreCommand.InstallAddon -> preview(command.manifestUrl)?.let { installDescriptor(it.descriptor) }
                     is CoreCommand.InstallPreview -> installDescriptor(command.preview.descriptor)
@@ -108,6 +110,13 @@ class CoreFacade internal constructor(private val driver: CoreDriver,
                             load("Board", "CatalogsWithExtra", obj("type" to command.type, "extra" to extras(command.extras)))
                         }
                         else load("Discover", "CatalogWithFilters", obj("request" to request(transport(command.addonKey), "catalog", requireNotNull(command.type), requireNotNull(command.catalogId), command.extras)))
+                    }
+                    is CoreCommand.RetryCatalog -> {
+                        val catalog = raw.obj("board").arr("catalogs").mapNotNull { it as? JsonArray }
+                            .firstOrNull { pages -> (pages.firstOrNull() as? JsonObject)?.obj("request")?.let { opaqueKey(it.toString()) } == command.rowKey }
+                            ?: throw IllegalArgumentException()
+                        val request = (catalog.lastOrNull() as? JsonObject)?.obj("request") ?: throw IllegalArgumentException()
+                        send("Board", "CatalogsWithExtra", "Retry", request)
                     }
                     is CoreCommand.Search -> {
                         if (command.forceReload) driver.dispatch("Search", obj("action" to "Unload"))
@@ -165,11 +174,13 @@ class CoreFacade internal constructor(private val driver: CoreDriver,
             catch (_: IllegalArgumentException) { fail(operation(command), CoreErrorCategory.INVALID_INPUT) }
             catch (_: CoreStorageException) { fail(CoreOperation.STORAGE, CoreErrorCategory.STORAGE) }
             catch (_: Exception) { fail(operation(command), CoreErrorCategory.UNAVAILABLE) }
+            commandError?.let(CoreCommandResult::Failure) ?: CoreCommandResult.Success
         }
     }
     suspend fun previewAddon(manifestUrl: String): AddonPreview? = withContext(Dispatchers.IO) {
         commands.withLock {
             check(!closed) { "Core is closed" }
+            commandError = null
             try { preview(manifestUrl) }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { fail(CoreOperation.INSTALL, CoreErrorCategory.INVALID_INPUT); null }
@@ -191,6 +202,8 @@ class CoreFacade internal constructor(private val driver: CoreDriver,
         val normalized = if (input.startsWith("stremio://", true)) "https://" + input.substringAfter("://") else input
         val uri = URI(normalized)
         require(uri.scheme in listOf("http", "https") && !uri.host.isNullOrBlank() && uri.rawPath.endsWith("/manifest.json") && uri.rawFragment == null)
+        // A user preview is a fresh attempt, including the same URL after a transient error.
+        driver.dispatch("AddonDetails", obj("action" to "Unload"))
         load("AddonDetails", "AddonDetails", obj("transportUrl" to normalized))
         val loaded = withTimeoutOrNull(35_000) {
             while (true) {
@@ -290,7 +303,7 @@ internal fun request(base: String, resource: String, type: String, id: String, e
 private fun operation(command: CoreCommand) = when (command) {
     is CoreCommand.InstallAddon, is CoreCommand.InstallPreview -> CoreOperation.INSTALL
     is CoreCommand.RemoveAddon, is CoreCommand.SetAddonEnabled, is CoreCommand.ReorderAddons -> CoreOperation.ADDONS
-    is CoreCommand.LoadCatalog -> CoreOperation.CATALOG
+    is CoreCommand.LoadCatalog, is CoreCommand.RetryCatalog -> CoreOperation.CATALOG
     is CoreCommand.Search -> CoreOperation.SEARCH
     is CoreCommand.LoadDetails -> CoreOperation.DETAILS
     is CoreCommand.LoadStreams -> CoreOperation.STREAMS

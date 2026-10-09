@@ -10,6 +10,8 @@ use url::Url;
 /// Fetching addons
 #[derive(PartialEq, Serialize, Clone, Debug)]
 pub struct DescriptorLoadable {
+    #[serde(skip)]
+    pub generation: u64,
     pub transport_url: Url,
     pub content: Loadable<Descriptor, EnvError>,
 }
@@ -23,6 +25,7 @@ pub enum DescriptorAction<'a> {
     /// Loads the manifest for the addon of the [`Descriptor`]
     ManifestRequestResult {
         transport_url: &'a Url,
+        generation: &'a u64,
         result: &'a Result<Manifest, EnvError>,
     },
 }
@@ -41,8 +44,10 @@ pub fn descriptor_update<E: Env + 'static>(
                 .map(|descriptor| &descriptor.transport_url)
                 != Some(transport_url)
             {
+                let generation = super::next_request_generation();
                 let transport_url = transport_url.to_owned();
                 *descriptor = Some(DescriptorLoadable {
+                    generation,
                     transport_url: transport_url.to_owned(),
                     content: Loadable::Loading,
                 });
@@ -50,7 +55,7 @@ pub fn descriptor_update<E: Env + 'static>(
                     E::addon_transport(&transport_url)
                         .manifest()
                         .map(move |result| {
-                            Msg::Internal(Internal::ManifestRequestResult(transport_url, result))
+                            Msg::Internal(Internal::ManifestRequestResult(transport_url, generation, result))
                         })
                         .boxed_env(),
                 ))
@@ -60,13 +65,16 @@ pub fn descriptor_update<E: Env + 'static>(
         }
         DescriptorAction::ManifestRequestResult {
             transport_url,
+            generation,
             result,
         } => match descriptor {
             Some(DescriptorLoadable {
+                generation: loading_generation,
                 transport_url: loading_transport_url,
                 content: Loadable::Loading,
-            }) if loading_transport_url == transport_url => {
+            }) if loading_transport_url == transport_url && loading_generation == generation => {
                 *descriptor = Some(DescriptorLoadable {
+                    generation: *generation,
                     transport_url: transport_url.to_owned(),
                     content: match result {
                         Ok(manifest) => Loadable::Ready(Descriptor {

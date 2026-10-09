@@ -23,4 +23,22 @@ class CoreFacadeTest {
         assertEquals(listOf("A", "B", "Notice"), streams.map { it.payload["name"]!!.jsonPrimitive.content })
         assertEquals(1, streams[0].payload["futureField"]!!.jsonPrimitive.int)
     }
+    @Test fun commandOutcomeCapturesSanitizedFailureAndSuccessfulRecovery() = kotlinx.coroutines.runBlocking {
+        var fail = true
+        val driver = object : CoreDriver {
+            override fun snapshot() = "{}"
+            override fun dispatch(field: String, action: JsonObject) { if (fail) throw CoreStorageException() }
+            override fun close() {}
+        }
+        val core = CoreFacade(driver)
+        try {
+            val result = core.dispatchWithResult(CoreCommand.ReportPlayback(90_000, 125_000, paused = true))
+            assertTrue(result is CoreCommandResult.Failure)
+            assertEquals(CoreErrorCategory.STORAGE, (result as CoreCommandResult.Failure).error.category)
+            fail = false
+            assertEquals(CoreCommandResult.Success, core.dispatchWithResult(CoreCommand.StopPlayback))
+            assertEquals(CoreErrorCategory.STORAGE, result.error.category)
+        } finally { fail = false; core.close() }
+    }
+
 }

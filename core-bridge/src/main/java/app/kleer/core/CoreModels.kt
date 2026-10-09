@@ -20,6 +20,7 @@ sealed class CoreCommand {
     class LoadCatalog(val addonKey: String? = null, val type: String? = null,
         val catalogId: String? = null, val extras: Map<String, String> = emptyMap(),
         val nextPage: Boolean = false, val forceReload: Boolean = false) : CoreCommand()
+    class RetryCatalog(val rowKey: String) : CoreCommand()
     class Search(val query: String, val type: String? = null, val forceReload: Boolean = false) : CoreCommand()
     class LoadDetails(val type: String, val id: String, val forceReload: Boolean = false) : CoreCommand()
     class LoadStreams(val type: String, val metaId: String, val videoId: String, val forceReload: Boolean = false) : CoreCommand()
@@ -30,6 +31,12 @@ sealed class CoreCommand {
     class ReportPlayback(val positionMs: Long, val durationMs: Long, val paused: Boolean = false,
         val seek: Boolean = false, val ended: Boolean = false) : CoreCommand()
     data object StopPlayback : CoreCommand()
+}
+
+/** A synchronous command-boundary outcome; asynchronous native effects are reported separately. */
+sealed interface CoreCommandResult {
+    data object Success : CoreCommandResult
+    data class Failure(val error: CoreError) : CoreCommandResult
 }
 
 enum class CoreOperation { INSTALL, ADDONS, CATALOG, SEARCH, DETAILS, STREAMS, LIBRARY, PLAYBACK, STORAGE, RUNTIME }

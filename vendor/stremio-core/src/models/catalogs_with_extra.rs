@@ -4,11 +4,10 @@ use crate::models::common::{
 };
 use crate::models::ctx::Ctx;
 use crate::runtime::msg::{Action, ActionCatalogsWithExtra, ActionLoad, Internal, Msg};
-use crate::runtime::{EffectFuture, Effects, Env, EnvFutureExt, UpdateWithCtx};
+use crate::runtime::{Effects, Env, UpdateWithCtx};
 use crate::types::addon::{AggrRequest, ExtraExt, ExtraValue, ResourcePath, ResourceRequest};
 use crate::types::profile::Profile;
 use crate::types::resource::MetaItemPreview;
-use futures::FutureExt;
 use serde::{Deserialize, Serialize};
 use std::ops::Range;
 
@@ -58,6 +57,13 @@ impl<E: Env + 'static> UpdateWithCtx<E> for CatalogsWithExtra {
                 let catalogs_effects = eq_update(&mut self.catalogs, vec![]);
                 selected_effects.join(catalogs_effects)
             }
+            Msg::Action(Action::CatalogsWithExtra(ActionCatalogsWithExtra::Retry(request))) => {
+                self.catalogs.iter_mut().filter_map(|catalog| catalog.last_mut())
+                    .find(|page| page.request == *request).map(|page| {
+                        page.content = None;
+                        resource_update_with_vector_content::<E, _>(page, ResourceAction::ResourceRequested { request })
+                    }).unwrap_or_else(|| Effects::none().unchanged())
+            }
             Msg::Action(Action::CatalogsWithExtra(ActionCatalogsWithExtra::LoadRange(range))) => {
                 catalogs_update::<E>(
                     &mut self.catalogs,
@@ -71,6 +77,7 @@ impl<E: Env + 'static> UpdateWithCtx<E> for CatalogsWithExtra {
             ))) => match self.catalogs.get_mut(*index) {
                 Some(catalog) => match catalog.last() {
                     Some(ResourceLoadable {
+                        generation: _,
                         content: Some(Loadable::Ready(items)),
                         request,
                     }) if ctx
@@ -113,37 +120,23 @@ impl<E: Env + 'static> UpdateWithCtx<E> for CatalogsWithExtra {
                                     .extend_one(&SKIP_EXTRA_PROP, Some(skip.to_string())),
                             },
                         };
-                        catalog.push(ResourceLoadable {
-                            request: request.to_owned(),
-                            content: Some(Loadable::Loading),
-                        });
-                        Effects::one(
-                            EffectFuture::Concurrent(
-                                E::addon_transport(&request.base)
-                                    .resource(&request.path)
-                                    .map(|result| {
-                                        Msg::Internal(Internal::ResourceRequestResult(
-                                            request,
-                                            Box::new(result),
-                                        ))
-                                    })
-                                    .boxed_env(),
-                            )
-                            .into(),
-                        )
+                        let mut page = ResourceLoadable { generation: 0, request: request.clone(), content: None };
+                        let effects = resource_update_with_vector_content::<E, _>(&mut page, ResourceAction::ResourceRequested { request: &request });
+                        catalog.push(page);
+                        effects
                     }
                     _ => Effects::none().unchanged(),
                 },
                 _ => Effects::none().unchanged(),
             },
-            Msg::Internal(Internal::ResourceRequestResult(request, result)) => self
+            Msg::Internal(Internal::ResourceRequestResult(request, generation, result)) => self
                 .catalogs
                 .iter_mut()
                 .find_map(|catalog| catalog.last_mut().filter(|page| page.request == *request))
                 .map(|page| {
                     resource_update_with_vector_content::<E, _>(
                         page,
-                        ResourceAction::ResourceRequestResult { request, result },
+                        ResourceAction::ResourceRequestResult { request, generation, result },
                     )
                 })
                 .unwrap_or_else(|| Effects::none().unchanged()),
@@ -187,28 +180,14 @@ fn catalogs_update<E: Env + 'static>(
                         })
                         .map(|catalog| (catalog.to_owned(), None))
                         .unwrap_or_else(|| match range {
-                            Some(range) if range.start <= index && index <= range.end => (
-                                vec![ResourceLoadable {
-                                    request: request.to_owned(),
-                                    content: Some(Loadable::Loading),
-                                }],
-                                Some(
-                                    EffectFuture::Concurrent(
-                                        E::addon_transport(&request.base)
-                                            .resource(&request.path)
-                                            .map(|result| {
-                                                Msg::Internal(Internal::ResourceRequestResult(
-                                                    request,
-                                                    Box::new(result),
-                                                ))
-                                            })
-                                            .boxed_env(),
-                                    )
-                                    .into(),
-                                ),
-                            ),
+                            Some(range) if range.start <= index && index <= range.end => {
+                                let mut page = ResourceLoadable { generation: 0, request: request.clone(), content: None };
+                                let effects = resource_update_with_vector_content::<E, _>(&mut page, ResourceAction::ResourceRequested { request: &request });
+                                (vec![page], Some(effects))
+                            },
                             _ => (
                                 vec![ResourceLoadable {
+                                    generation: 0,
                                     request,
                                     content: None,
                                 }],
@@ -220,7 +199,7 @@ fn catalogs_update<E: Env + 'static>(
         }
         _ => Default::default(),
     };
-    Effects::many(effects.into_iter().flatten().collect())
+    effects.into_iter().flatten().fold(Effects::none().unchanged(), Effects::join)
         .unchanged()
         .join(eq_update(catalogs, next_catalogs))
 }

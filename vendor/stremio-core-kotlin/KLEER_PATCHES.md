@@ -22,3 +22,10 @@ Lifecycle caveat for the next action milestone: shutdown cancels unfinished effe
 - Raw stream JSON is observed from the same HTTP response only for registered addon stream requests. Registration and projection share upstream's URL builder. Store bound: 32 requests, 2 MiB response JSON, 512 rows each; per-request tickets reject stale completions, failures clear prior content, close clears all secrets. Source-less notices, duplicate provider choices and future stream fields retain original order. The typed upstream result remains routing/loading/error authority.
 - Generated protobuf code now uses Cargo OUT_DIR and runtime CARGO_MANIFEST_DIR so independent checkouts cannot write generated source into each other through reused build-script artifacts.
 - `vendor/stremio-core` is the exact existing pinned revision plus the minimal maintained patch documented there. Cargo patch paths replace only three git source identities (core/derive/watched-bitfield); no versions or registry checksums change.
+
+
+## Task2 review corrections
+
+- Native runtime CoreEvent handling retains only bounded (16 maximum, deduplicated by fixed source kind) sanitized error state. Snapshot polling projects fixed operation/category/source labels; no raw event protobuf, source IDs, URLs or error text crosses a JNI event callback. A matching successful persistence/action event clears its prior error; unrelated successes do not. Async persistence failures are separate from synchronous typed dispatch outcomes.
+- Executors join before the final raw-stream/error-state clear, so follow-on effects cannot repopulate private sidecars after close.
+- Same-request generation protection resides in the maintained pinned core's loadables and Internal results (see its patch notice); raw-stream sidecar tickets continue protecting original response capture.

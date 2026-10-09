@@ -199,12 +199,12 @@ impl<E: Env + 'static> UpdateWithCtx<E> for MetaDetails {
                     _ => Effects::none().unchanged(),
                 }
             }
-            Msg::Internal(Internal::ResourceRequestResult(request, result))
+            Msg::Internal(Internal::ResourceRequestResult(request, generation, result))
                 if request.path.resource == META_RESOURCE_NAME =>
             {
                 let meta_items_effects = resources_update::<E, _>(
                     &mut self.meta_items,
-                    ResourcesAction::ResourceRequestResult { request, result },
+                    ResourcesAction::ResourceRequestResult { request, generation, result },
                 );
                 let selected_override_effects =
                     selected_guess_stream_update(&mut self.selected, &self.meta_items);
@@ -239,12 +239,12 @@ impl<E: Env + 'static> UpdateWithCtx<E> for MetaDetails {
                     .join(library_item_effects)
                     .join(watched_effects)
             }
-            Msg::Internal(Internal::ResourceRequestResult(request, result))
+            Msg::Internal(Internal::ResourceRequestResult(request, generation, result))
                 if request.path.resource == STREAM_RESOURCE_NAME =>
             {
                 let streams_effects = resources_update_with_vector_content::<E, _>(
                     &mut self.streams,
-                    ResourcesAction::ResourceRequestResult { request, result },
+                    ResourcesAction::ResourceRequestResult { request, generation, result },
                 );
                 let last_used_stream_effects = last_used_stream_update(
                     &mut self.last_used_stream,
@@ -576,6 +576,7 @@ fn meta_streams_update(
                 .iter()
                 .find_map(|meta_item| match meta_item {
                     ResourceLoadable {
+                        generation: _,
                         request,
                         content: Some(Loadable::Ready(meta_item)),
                     } => Some((request, meta_item)),
@@ -598,6 +599,7 @@ fn meta_streams_update(
                         .map(|streams| (request, streams))
                 })
                 .map(|(request, streams)| ResourceLoadable {
+                    generation: 0,
                     request: ResourceRequest {
                         base: request.base.to_owned(),
                         path: ResourcePath {
@@ -678,6 +680,7 @@ fn last_used_stream_update(
                             })
                             .and_then(|resource| match &resource.content {
                                 Some(Loadable::Ready(streams)) => Some(ResourceLoadable {
+                                    generation: 0,
                                     request: resource.request.clone(),
                                     content: Some(Loadable::Ready(
                                         streams
@@ -694,10 +697,12 @@ fn last_used_stream_update(
                                     )),
                                 }),
                                 Some(Loadable::Loading) => Some(ResourceLoadable {
+                                    generation: 0,
                                     request: resource.request.clone(),
                                     content: Some(Loadable::Loading),
                                 }),
                                 Some(Loadable::Err(error)) => Some(ResourceLoadable {
+                                    generation: 0,
                                     request: resource.request.clone(),
                                     content: Some(Loadable::Err(error.clone())),
                                 }),
@@ -706,6 +711,7 @@ fn last_used_stream_update(
                     })
                     .or_else(|| {
                         Some(ResourceLoadable {
+                            generation: 0,
                             request: meta_item_res.request.clone(),
                             content: Some(Loadable::Ready(None)),
                         })

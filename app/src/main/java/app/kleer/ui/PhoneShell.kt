@@ -41,7 +41,7 @@ import app.kleer.player.PlayerScreen
     LaunchedEffect(pane, section) { if (pane == "root") firstFocus.requestFocus() }
     fun back() {
         when (pane) {
-            "player" -> { player.stop(); pane = "streams" }
+            "player" -> { stopPlaybackForSourcePicker(player, model); pane = "streams" }
             "streams" -> { player.stop(); pane = "details" }
             else -> pane = "root"
         }
@@ -99,4 +99,11 @@ import app.kleer.player.PlayerScreen
         item { CinemaText("Addons", heading = true); CinemaText("Manage catalog and source providers, their order and configuration.", muted = true); CinemaAction("Manage addons", onClick = onAddons) }
         item { CinemaText("Kleer · 0.1.0", muted = true) }
     }
+}
+
+/** Terminate playback while returning to the still-open episode source picker. */
+internal fun stopPlaybackForSourcePicker(player: PlaybackController, model: BrowseViewModel) {
+    player.pause()
+    model.resumeAt(player.state.value.positionMs)
+    player.stop()
 }

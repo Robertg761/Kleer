@@ -99,7 +99,8 @@ import androidx.compose.ui.platform.LocalContext
         val rows = if (state.discovering) state.catalogRows else state.searchRows
         if (rows.isEmpty()) item { CinemaText(if (state.loading) "Loading…" else "Search your addons or choose a catalog above.", muted = true) }
         items(rows, key = { it.key }) { row -> CatalogShelf(row, state.addons.firstOrNull { it.key == row.addonKey }?.name.orEmpty(), focus, { focus = it }, onOpen,
-            onMore = null, onRetry = { if (state.discovering) model.retryCatalog(row) else model.retrySearch() }) }
+            onMore = null, onRetry = { if (state.discovering) model.retryCatalog(row) else model.retrySearch() },
+            retryLabel = if (state.discovering) "Retry catalog" else "Refresh search results") }
         if (state.discovering && state.selectedCatalog?.let { selected -> state.addons.firstOrNull { it.key == selected.addonKey }?.catalogs?.any { it.id == selected.catalogId && it.type == selected.type && "skip" in it.extraNames } } == true) item { CinemaAction("Load more", enabled = !state.loading) { model.nextPage() } }
     }
 }
@@ -116,12 +117,12 @@ import androidx.compose.ui.platform.LocalContext
 }
 
 @Composable fun CatalogShelf(row: CatalogRow, addonName: String, focus: String, onFocus: (String) -> Unit,
-    onOpen: (String, String) -> Unit, onMore: (() -> Unit)?, onRetry: () -> Unit) {
+    onOpen: (String, String) -> Unit, onMore: (() -> Unit)?, onRetry: () -> Unit, retryLabel: String = "Retry $addonName") {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         CinemaText(row.name, heading = true)
         CinemaText(addonName, muted = true)
         if (row.loading) CinemaText("Loading…", muted = true)
-        row.error?.let { CinemaText(it.message, muted = true); CinemaAction("Retry $addonName", onClick = onRetry) }
+        row.error?.let { CinemaText(it.message, muted = true); CinemaAction(retryLabel, onClick = onRetry) }
         if (!row.loading && row.error == null && row.items.isEmpty()) CinemaText("No results in this catalog.", muted = true)
         LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             items(row.items, key = { it.type + it.id }) { media ->

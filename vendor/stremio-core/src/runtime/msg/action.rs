@@ -112,6 +112,8 @@ pub enum ActionCatalogWithFilters {
 #[derive(Clone, Deserialize, Debug)]
 #[serde(tag = "action", content = "args")]
 pub enum ActionCatalogsWithExtra {
+    /// Retry one existing page without invalidating healthy rows.
+    Retry(crate::types::addon::ResourceRequest),
     LoadRange(Range<usize>),
     LoadNextPage(usize),
 }

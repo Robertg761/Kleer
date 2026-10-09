@@ -63,6 +63,22 @@ class BrowseViewModelTest {
         assertEquals(streams, h.model.state.value.streams.first().streams)
         assertEquals(error, h.model.state.value.streams.last().error)
     }
+    @Test fun homeRetryTargetsFailedRowAndKeepsHealthyShelfVisible() {
+        val h = Harness()
+        val healthy = CatalogRow("healthy", "a", "series", "featured", "Healthy", listOf(media("kitsu:123")), false)
+        val failed = CatalogRow("failed", "b", "movie", "featured", "Unavailable", emptyList(), false,
+            CoreError(CoreOperation.CATALOG, "failed", CoreErrorCategory.NETWORK))
+        h.source.value = CoreSnapshot(catalogRows = listOf(healthy, failed))
+        h.model.retryCatalog(failed)
+        assertEquals(1, h.commands.size)
+        assertTrue("Retry must target the failed core resource, not reload Board", h.commands.single() is CoreCommand.RetryCatalog)
+        assertEquals("failed", (h.commands.single() as CoreCommand.RetryCatalog).rowKey)
+        assertSame(healthy, h.model.state.value.catalogRows.first())
+        h.source.value = CoreSnapshot(catalogRows = listOf(healthy, failed.copy(loading = true, error = null)), loading = true)
+        assertSame(healthy, h.model.state.value.catalogRows.first())
+        assertEquals("kitsu:123", h.model.state.value.catalogRows.first().items.single().id)
+        assertTrue(h.model.state.value.catalogRows.last().loading)
+    }
     @Test fun savedLibraryAndResumeAreProjectedWithoutShadowStorage() {
         val h = Harness()
         val saved = LibraryEntry("kitsu:123", "series", "Saved", null, true, true, "kitsu:123:7", 90000, 125000)

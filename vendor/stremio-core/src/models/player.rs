@@ -162,6 +162,7 @@ impl<E: Env + 'static> UpdateWithCtx<E> for Player {
                         ),
                         _ => {
                             let mut meta_item = ResourceLoadable {
+                                generation: 0,
                                 request: meta_request.to_owned(),
                                 content: None,
                             };
@@ -710,14 +711,14 @@ impl<E: Env + 'static> UpdateWithCtx<E> for Player {
             Msg::Internal(Internal::StreamsChanged(_)) => {
                 stream_state_update(&mut self.stream_state, &self.selected, &ctx.streams)
             }
-            Msg::Internal(Internal::ResourceRequestResult(request, result))
+            Msg::Internal(Internal::ResourceRequestResult(request, generation, result))
                 if self.selected.is_some() =>
             {
                 let meta_item_effects = match &mut self.meta_item {
                     Some(meta_item) if request.path.resource == META_RESOURCE_NAME => {
                         resource_update::<E, _>(
                             meta_item,
-                            ResourceAction::ResourceRequestResult { request, result },
+                            ResourceAction::ResourceRequestResult { request, generation, result },
                         )
                     }
                     _ => Effects::none().unchanged(),
@@ -740,7 +741,7 @@ impl<E: Env + 'static> UpdateWithCtx<E> for Player {
                 let subtitles_effects = if request.path.resource == SUBTITLES_RESOURCE_NAME {
                     resources_update_with_vector_content::<E, _>(
                         &mut self.subtitles,
-                        ResourcesAction::ResourceRequestResult { request, result },
+                        ResourcesAction::ResourceRequestResult { request, generation, result },
                     )
                 } else {
                     Effects::none().unchanged()
@@ -750,7 +751,7 @@ impl<E: Env + 'static> UpdateWithCtx<E> for Player {
                     Some(next_streams) if request.path.resource == STREAM_RESOURCE_NAME => {
                         resource_update_with_vector_content::<E, _>(
                             next_streams,
-                            ResourceAction::ResourceRequestResult { request, result },
+                            ResourceAction::ResourceRequestResult { request, generation, result },
                         )
                     }
                     _ => Effects::none().unchanged(),
@@ -953,6 +954,7 @@ fn next_video_update(
                 ..
             }),
             Some(ResourceLoadable {
+                generation: _,
                 content: Some(Loadable::Ready(meta_item)),
                 ..
             }),
@@ -1020,6 +1022,7 @@ where
                 ),
                 None => {
                     let mut new_next_streams = ResourceLoadable {
+                        generation: 0,
                         request: stream_request.to_owned(),
                         content: None,
                     };
@@ -1048,6 +1051,7 @@ fn next_stream_update(
         (
             Some(Selected { stream, .. }),
             Some(ResourceLoadable {
+                generation: _,
                 content: Some(Loadable::Ready(streams)),
                 ..
             }),
@@ -1077,6 +1081,7 @@ fn series_info_update(
                 ..
             }),
             Some(ResourceLoadable {
+                generation: _,
                 content: Some(Loadable::Ready(meta_item)),
                 ..
             }),
@@ -1105,6 +1110,7 @@ fn library_item_update<E: Env + 'static>(
             let library_item = library.items.get(&meta_request.path.id);
             let meta_item = meta_item.as_ref().and_then(|meta_item| match meta_item {
                 ResourceLoadable {
+                    generation: _,
                     content: Some(Loadable::Ready(meta_item)),
                     ..
                 } => Some(meta_item),

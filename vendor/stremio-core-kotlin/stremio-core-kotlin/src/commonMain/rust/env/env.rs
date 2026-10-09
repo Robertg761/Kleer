@@ -125,12 +125,14 @@ impl AndroidEnv {
         Self::clear_session();
     }
     pub fn stop_workers() {
-        super::raw_streams::clear();
         let concurrent = CONCURRENT_RUNTIME.write().expect("executor write failed").take();
         let sequential = SEQUENTIAL_RUNTIME.write().expect("executor write failed").take();
         // Drop outside the slot locks. Tokio joins its threads and cancels tasks.
         drop(concurrent);
         drop(sequential);
+        // No executor can register a follow-on request after these final clears.
+        super::raw_streams::clear();
+        super::runtime_errors::clear();
     }
     pub fn clear_session() {
         *STORAGE.write().expect("storage write failed") = None;

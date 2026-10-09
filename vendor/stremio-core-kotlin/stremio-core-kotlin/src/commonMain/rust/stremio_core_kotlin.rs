@@ -32,7 +32,7 @@ use tracing::error;
 
 use crate::{
     bridge::ToJNIByteArray,
-    env::{android_log_write, AndroidEnv, KotlinClassName, PANIC_LOG_TAG},
+    env::{android_log_write, AndroidEnv, PANIC_LOG_TAG},
     jni_ext::ExceptionDescribeExt,
     model::{AndroidModel, AndroidModelField},
     protobuf::stremio::core::runtime::{self, Field},
@@ -126,25 +126,10 @@ pub unsafe extern "C" fn Java_com_stremio_core_Core_initializeNative(
                         effects.into_iter().collect::<Vec<_>>(),
                         1000,
                     );
-                    let java_vm = env.get_java_vm().expect("JavaVM get failed");
                     AndroidEnv::exec_concurrent(rx.for_each(move |event| {
-                        let classes = AndroidEnv::kotlin_classes().unwrap();
-                        let env = java_vm
-                            .attach_current_thread_as_daemon()
-                            .expect("JavaVM attach to current thread as deamon failed");
-                        let event = event
-                            .to_protobuf::<AndroidEnv>(&())
-                            .encode_to_vec()
-                            .to_jni_byte_array(&env);
-                        let event = env.auto_local(event);
-                        let _ = env
-                            .call_static_method(
-                                classes.get(&KotlinClassName::Core).unwrap(),
-                                "onRuntimeEvent",
-                                "([B)V",
-                                &[event.as_obj().into()],
-                            )
-                            .expect("onRuntimeEvent call failed");
+                        if let stremio_core::runtime::RuntimeEvent::CoreEvent(event) = event {
+                            crate::env::runtime_errors::record(&event);
+                        }
                         future::ready(())
                     }));
                     *RUNTIME.write().expect("RUNTIME write failed") =
@@ -273,6 +258,7 @@ pub unsafe extern "C" fn Java_com_stremio_core_Core_snapshotNative(env: JNIEnv, 
     };
     let model = runtime.model().expect("model read failed");
     let mut state = serde_json::json!({
+        "runtimeErrors": crate::env::runtime_errors::snapshot(),
         "ctx": model.ctx,
         "library": model.ctx.library,
         "rememberedStreams": model.ctx.streams,

@@ -207,14 +207,14 @@ where
                     _ => Effects::none().unchanged(),
                 }
             }
-            Msg::Internal(Internal::ResourceRequestResult(request, result)) => self
+            Msg::Internal(Internal::ResourceRequestResult(request, generation, result)) => self
                 .catalog
                 .iter_mut()
                 .find(|page| page.request == *request)
                 .map(|page| {
                     resource_update_with_vector_content::<E, _>(
                         page,
-                        ResourceAction::ResourceRequestResult { request, result },
+                        ResourceAction::ResourceRequestResult { request, generation, result },
                     )
                 })
                 .map(|catalog_effects| {
@@ -282,6 +282,7 @@ where
     Vec<T>: TryFrom<ResourceResponse, Error = derive_more::TryIntoError<ResourceResponse>>,
 {
     let mut page = ResourceLoadable {
+        generation: 0,
         request: request.to_owned(),
         content: None,
     };

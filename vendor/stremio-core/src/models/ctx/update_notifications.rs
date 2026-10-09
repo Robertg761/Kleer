@@ -157,10 +157,10 @@ pub fn update_notifications<E: Env + 'static>(
             }
             _ => Effects::none().unchanged(),
         },
-        Msg::Internal(Internal::ResourceRequestResult(request, result)) => {
+        Msg::Internal(Internal::ResourceRequestResult(request, generation, result)) => {
             let notification_catalogs_effects = resources_update_with_vector_content::<E, _>(
                 notification_catalogs,
-                ResourcesAction::ResourceRequestResult { request, result },
+                ResourcesAction::ResourceRequestResult { request, generation, result },
             );
             let notification_items_effects = if notification_catalogs_effects.has_changed {
                 update_notification_items::<E>(

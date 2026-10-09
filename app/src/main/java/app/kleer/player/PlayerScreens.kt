@@ -37,6 +37,10 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                 PlaybackPhase.ENDED -> "Playback ended"
                 else -> "${state.positionMs / 1000}s / ${state.durationMs / 1000}s"
             })
+            if (state.progressFailure != null) {
+                PlayerText("Playback history could not be saved.")
+                if (state.canRetryProgress) PlayerAction("Retry saving progress", controller::retryProgress)
+            }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 PlayerAction("Choose another source", { controller.pause(); onChooseSource() }, Modifier.focusRequester(focus))
                 if (state.phase != PlaybackPhase.FAILED) {

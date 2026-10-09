@@ -23,6 +23,13 @@ internal object CoreProjection {
                 }, supportsConfiguration = m.obj("behaviorHints").bool("configurable"))
         }
         val errors = mutableListOf<CoreError>()
+        val eventKeys = setOf("profile", "library", "streams", "search-history", "notifications", "dismissed", "servers", "addon-action", "library-action", "runtime-action")
+        root.arr("runtimeErrors").mapNotNull { it as? JsonObject }.forEach { event ->
+            val operation = CoreOperation.entries.firstOrNull { it.name == event.str("operation") }
+            val category = CoreErrorCategory.entries.firstOrNull { it.name == event.str("category") }
+            val key = event.str("key")
+            if (operation != null && category != null && key in eventKeys) errors += CoreError(operation, "runtime-$key", category)
+        }
         fun error(content: JsonObject, operation: CoreOperation, key: String): CoreError? {
             if (content.str("type") != "Err") return null
             val error = content.obj("content")

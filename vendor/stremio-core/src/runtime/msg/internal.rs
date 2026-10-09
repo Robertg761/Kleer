@@ -142,9 +142,9 @@ pub enum Internal {
         Result<Option<Statistics>, EnvError>,
     ),
     /// Result for fetching resource from addons.
-    ResourceRequestResult(ResourceRequest, Box<Result<ResourceResponse, EnvError>>),
+    ResourceRequestResult(ResourceRequest, u64, Box<Result<ResourceResponse, EnvError>>),
     /// Result for fetching manifest from addon.
-    ManifestRequestResult(Url, Result<Manifest, EnvError>),
+    ManifestRequestResult(Url, u64, Result<Manifest, EnvError>),
     /// TODO: write some obvious comment about what it is
     NotificationsRequestResult(ResourceRequest, Box<Result<ResourceResponse, EnvError>>),
     /// Result for requesting a `dataExport` of user data.

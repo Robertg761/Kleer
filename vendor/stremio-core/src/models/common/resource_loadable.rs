@@ -32,6 +32,9 @@ impl fmt::Display for ResourceError {
 /// When we want to fetch meta items, streams and catalogs
 #[derive(Clone, PartialEq, Serialize, Debug)]
 pub struct ResourceLoadable<T> {
+    /// Internal attempt identity. Never serialized into request URLs or state.
+    #[serde(skip)]
+    pub generation: u64,
     pub request: ResourceRequest,
     pub content: Option<Loadable<T, ResourceError>>,
 }
@@ -42,6 +45,7 @@ pub enum ResourceAction<'a> {
     },
     ResourceRequestResult {
         request: &'a ResourceRequest,
+        generation: &'a u64,
         result: &'a Result<ResourceResponse, EnvError>,
     },
 }
@@ -55,6 +59,7 @@ pub enum ResourcesAction<'a> {
     },
     ResourceRequestResult {
         request: &'a ResourceRequest,
+        generation: &'a u64,
         result: &'a Result<ResourceResponse, EnvError>,
     },
 }
@@ -108,18 +113,20 @@ where
         {
             request.clone_into(&mut resource.request);
             resource.content = Some(Loadable::Loading);
+            let generation = next_request_generation();
+            resource.generation = generation;
             Effects::future(EffectFuture::Concurrent(
                 E::addon_transport(&request.base)
                     .resource(&request.path)
                     .map(enclose!((request) move |result| {
-                        Msg::Internal(Internal::ResourceRequestResult(request, Box::new(result)))
+                        Msg::Internal(Internal::ResourceRequestResult(request, generation, Box::new(result)))
                     }))
                     .boxed_env(),
             ))
         }
         ResourceAction::ResourceRequestResult {
-            request, result, ..
-        } if resource.request == *request
+            request, generation, result, ..
+        } if resource.request == *request && resource.generation == *generation
             && matches!(resource.content, Some(Loadable::Loading)) =>
         {
             resource.content = Some(resource_content_from_result(result));
@@ -138,8 +145,8 @@ where
     Vec<T>: TryFrom<ResourceResponse, Error = derive_more::TryIntoError<ResourceResponse>>,
 {
     match action {
-        ResourceAction::ResourceRequestResult { request, result }
-            if resource.request == *request
+        ResourceAction::ResourceRequestResult { request, generation, result }
+            if resource.request == *request && resource.generation == *generation
                 && matches!(resource.content, Some(Loadable::Loading)) =>
         {
             resource.content = Some(resource_vector_content_from_result(result));
@@ -178,8 +185,10 @@ where
                         })
                         .map(|resource| (resource.to_owned(), None))
                         .unwrap_or_else(|| {
+                            let generation = next_request_generation();
                             (
                                 ResourceLoadable {
+                                    generation,
                                     request: request.to_owned(),
                                     content: Some(Loadable::Loading),
                                 },
@@ -187,9 +196,10 @@ where
                                     EffectFuture::Concurrent(
                                         E::addon_transport(&request.base)
                                             .resource(&request.path)
-                                            .map(|result| {
+                                            .map(move |result| {
                                                 Msg::Internal(Internal::ResourceRequestResult(
                                                     request,
+                                                    generation,
                                                     Box::new(result),
                                                 ))
                                             })
@@ -206,10 +216,10 @@ where
                 .join(eq_update(resources, next_resources))
         }
         ResourcesAction::ResourceRequestResult {
-            request, result, ..
+            request, generation, result, ..
         } => {
             match resources.iter_mut().find(|resource| {
-                resource.request == *request && matches!(resource.content, Some(Loadable::Loading))
+                resource.request == *request && resource.generation == *generation && matches!(resource.content, Some(Loadable::Loading))
             }) {
                 Some(resource) => {
                     resource.content = Some(resource_content_from_result(result));
@@ -231,9 +241,9 @@ where
     Vec<T>: TryFrom<ResourceResponse, Error = derive_more::TryIntoError<ResourceResponse>>,
 {
     match action {
-        ResourcesAction::ResourceRequestResult { request, result } => {
+        ResourcesAction::ResourceRequestResult { request, generation, result } => {
             match resources.iter_mut().find(|resource| {
-                resource.request == *request && matches!(resource.content, Some(Loadable::Loading))
+                resource.request == *request && resource.generation == *generation && matches!(resource.content, Some(Loadable::Loading))
             }) {
                 Some(resource) => {
                     resource.content = Some(resource_vector_content_from_result(result));
@@ -280,4 +290,11 @@ where
         },
         Err(error) => Loadable::Err(ResourceError::Env(error.to_owned())),
     }
+}
+
+/// Process-local monotonic IDs distinguish A→B→A and explicit same-request retries.
+pub fn next_request_generation() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
 }

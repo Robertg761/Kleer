@@ -149,10 +149,10 @@ impl<E: Env + 'static> UpdateWithCtx<E> for Calendar {
                     .join(selectable_effects)
                     .join(items_effects)
             }
-            Msg::Internal(Internal::ResourceRequestResult(request, result)) => {
+            Msg::Internal(Internal::ResourceRequestResult(request, generation, result)) => {
                 let meta_items_effects = resources_update_with_vector_content::<E, _>(
                     &mut self.meta_items,
-                    ResourcesAction::ResourceRequestResult { request, result },
+                    ResourcesAction::ResourceRequestResult { request, generation, result },
                 );
 
                 let items_effects = items_update(

@@ -29,6 +29,7 @@ pub fn update_streams<E: Env + 'static>(
             stream_request: Some(stream_request),
             meta_item:
                 ResourceLoadable {
+                    generation: _,
                     request: meta_request,
                     content: Some(meta_content),
                 },

@@ -80,3 +80,34 @@ impl AddonTransport for RecordingTransport {
         assert!(STORE.lock().unwrap().entries.is_empty());
     }
 }
+
+#[cfg(test)] mod typed_generation_tests {
+    use super::*;
+    use stremio_core::{models::common::{ResourceLoadable, ResourceAction, ResourcesAction, Loadable, resource_update_with_vector_content, resources_update_with_vector_content, DescriptorLoadable, DescriptorAction, descriptor_update}, runtime::EnvError, types::{addon::ResourceRequest, resource::Stream}};
+    #[test] fn typed_resource_and_manifest_ignore_old_success_and_failure() {
+        let request = ResourceRequest { base: Url::parse("http://127.0.0.1/manifest.json").unwrap(), path: ResourcePath::without_extra("stream", "movie", "opaque:id") };
+        let success: Result<ResourceResponse, EnvError> = serde_json::from_value(serde_json::json!({"streams":[{"url":"https://new.invalid/video"}]})).map_err(|_| EnvError::Other("test".into()));
+        let failure = Err(EnvError::Fetch("old failure".into()));
+        let mut page: ResourceLoadable<Vec<Stream>> = ResourceLoadable { generation: 2, request: request.clone(), content: Some(Loadable::Loading) };
+        for result in [&success, &failure] {
+            let effects = resource_update_with_vector_content::<AndroidEnv, _>(&mut page, ResourceAction::ResourceRequestResult { request: &request, generation: &1, result });
+            assert!(!effects.has_changed); assert!(matches!(page.content, Some(Loadable::Loading)));
+        }
+        let mut pages = vec![page.clone()];
+        for result in [&success, &failure] {
+            let effects = resources_update_with_vector_content::<AndroidEnv, _>(&mut pages, ResourcesAction::ResourceRequestResult { request: &request, generation: &1, result });
+            assert!(!effects.has_changed); assert!(matches!(pages[0].content, Some(Loadable::Loading)));
+        }
+        resource_update_with_vector_content::<AndroidEnv, _>(&mut page, ResourceAction::ResourceRequestResult { request: &request, generation: &2, result: &success });
+        assert!(matches!(page.content, Some(Loadable::Ready(_))));
+        assert!(!serde_json::to_string(&page).unwrap().contains("generation"));
+        let manifest: Manifest = serde_json::from_value(serde_json::json!({"id":"test","name":"Test","version":"1.0.0","resources":[],"types":[],"catalogs":[]})).unwrap();
+        let mut descriptor = Some(DescriptorLoadable { generation: 4, transport_url: request.base.clone(), content: Loadable::Loading });
+        for result in [Ok(manifest.clone()), Err(EnvError::Fetch("old failure".into()))] {
+            let effects = descriptor_update::<AndroidEnv>(&mut descriptor, DescriptorAction::ManifestRequestResult { transport_url: &request.base, generation: &3, result: &result });
+            assert!(!effects.has_changed); assert!(descriptor.as_ref().unwrap().content.is_loading());
+        }
+        descriptor_update::<AndroidEnv>(&mut descriptor, DescriptorAction::ManifestRequestResult { transport_url: &request.base, generation: &4, result: &Ok(manifest) });
+        assert!(matches!(descriptor.unwrap().content, Loadable::Ready(_)));
+    }
+}

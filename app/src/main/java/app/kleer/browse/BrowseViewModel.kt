@@ -67,7 +67,7 @@ class BrowseViewModel internal constructor(private val source: StateFlow<CoreSna
     fun retryCatalog(row: CatalogRow) {
         val selected = state.value.selectedCatalog
         if (state.value.discovering && selected != null) send(CoreCommand.LoadCatalog(selected.addonKey, selected.type, selected.catalogId, selected.extras, forceReload = true))
-        else send(CoreCommand.LoadCatalog(forceReload = true))
+        else send(CoreCommand.RetryCatalog(row.key))
     }
     fun retrySearch() { if (state.value.query.isNotBlank()) send(CoreCommand.Search(state.value.query, forceReload = true)) }
     fun openDetails(type: String, id: String) {

@@ -13,12 +13,13 @@ enum class PlaybackFailure(val message: String) {
     EXPIRED("This link expired. Choose a fresh source."),
     NETWORK("The source could not be reached. Try another source."),
     CODEC("This device cannot decode this source. Choose another source."),
+    CORE_STARTUP("Playback history could not start. Retry this source."),
     SOURCE("This source could not be played. Choose another source.")
 }
 data class PlaybackTrack(val id: String, val label: String, val selected: Boolean = false)
 data class PlaybackState(val phase: PlaybackPhase = PlaybackPhase.IDLE, val positionMs: Long = 0,
     val durationMs: Long = 0, val audio: List<PlaybackTrack> = emptyList(), val subtitles: List<PlaybackTrack> = emptyList(),
-    val failure: PlaybackFailure? = null)
+    val failure: PlaybackFailure? = null, val progressFailure: CoreErrorCategory? = null, val canRetryProgress: Boolean = false)
 sealed interface EngineEvent {
     data object Buffering : EngineEvent
     data object Playing : EngineEvent
@@ -49,7 +50,7 @@ interface PlaybackEngine {
 }
 /** Call from the owner scope's dispatcher (Android uses Main.immediate). */
 class PlaybackController(private val scope: CoroutineScope, private val factory: () -> PlaybackEngine,
-    private val dispatch: suspend (CoreCommand) -> Unit,
+    private val dispatch: suspend (CoreCommand) -> CoreCommandResult,
     private val subtitleResolver: SubtitleResolver = SubtitleResolver.StreamOnly,
     private val onStopped: () -> Unit = {}) {
     private val mutableState = MutableStateFlow(PlaybackState())
@@ -59,14 +60,37 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
     private var resolving: Job? = null
     private var ticker: Job? = null
     private var subtitleJob: Job? = null
-    private class Command(val value: CoreCommand, val done: CompletableDeferred<Unit> = CompletableDeferred())
+    private var retryJob: Job? = null
+    private var activeSelection: SelectedStream? = null
+    private var lastProgress: CoreCommand.ReportPlayback? = null
+    private class PendingProgress(val selection: SelectedStream, val report: CoreCommand.ReportPlayback, val token: Long)
+    private var pendingProgress: PendingProgress? = null
+    private class Command(val value: CoreCommand, val token: Long, val selection: SelectedStream?,
+        val recovery: CoreCommand.ReportPlayback?, val done: CompletableDeferred<CoreCommandResult> = CompletableDeferred())
     private val commands = kotlinx.coroutines.channels.Channel<Command>(kotlinx.coroutines.channels.Channel.UNLIMITED)
     init { scope.launch { for (command in commands) {
-        try { dispatch(command.value); command.done.complete(Unit) }
+        val result = try { dispatch(command.value) }
         catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) { command.done.complete(Unit) }
+        catch (_: CoreStorageException) { CoreCommandResult.Failure(CoreError(CoreOperation.STORAGE, "command", CoreErrorCategory.STORAGE)) }
+        catch (_: Exception) { CoreCommandResult.Failure(CoreError(CoreOperation.PLAYBACK, "command", CoreErrorCategory.UNAVAILABLE)) }
+        if (command.token == generation) {
+            if (result is CoreCommandResult.Failure && (command.value is CoreCommand.ReportPlayback || command.value is CoreCommand.StopPlayback)) {
+                val retry = command.selection?.let { selection -> command.recovery?.let { PendingProgress(selection, it, command.token) } }
+                progressFailed(result.error.category, retry)
+            } else if (result == CoreCommandResult.Success && command.value is CoreCommand.ReportPlayback) {
+                pendingProgress = null
+                mutableState.value = mutableState.value.copy(progressFailure = null, canRetryProgress = false)
+            }
+        }
+        command.done.complete(result)
     } } }
-    private fun send(command: CoreCommand): CompletableDeferred<Unit> = Command(command).also { commands.trySend(it) }.done
+    private fun progressFailed(category: CoreErrorCategory, retry: PendingProgress?) {
+        pendingProgress = retry
+        mutableState.value = mutableState.value.copy(progressFailure = category, canRetryProgress = retry != null)
+    }
+    private fun send(command: CoreCommand, token: Long = generation): CompletableDeferred<CoreCommandResult> =
+        Command(command, token, activeSelection, (command as? CoreCommand.ReportPlayback) ?: lastProgress)
+            .also { commands.trySend(it) }.done
     fun play(selection: SelectedStream) {
         clear(endService = false)
         val token = generation
@@ -81,12 +105,16 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
             else -> null
         }
         if (failure != null) { mutableState.value = PlaybackState(PlaybackPhase.FAILED, selection.resumeMs, failure = failure); onStopped(); return }
+        activeSelection = selection
         mutableState.value = PlaybackState(PlaybackPhase.RESOLVING, selection.resumeMs)
         resolving = scope.launch {
-            send(CoreCommand.StartPlayback(selection, selection.metaId ?: selection.videoId)).await()
-            val hints = payload.objectValue("behaviorHints")
-            send(CoreCommand.SetVideoParameters(hints.text("videoHash"), hints.text("videoSize")?.toLongOrNull(), hints.text("filename"))).await()
+            val started = send(CoreCommand.StartPlayback(selection, selection.metaId ?: selection.videoId), token).await()
             if (generation != token) return@launch
+            if (started is CoreCommandResult.Failure) { failStartup(selection, token); return@launch }
+            val hints = payload.objectValue("behaviorHints")
+            val parameters = send(CoreCommand.SetVideoParameters(hints.text("videoHash"), hints.text("videoSize")?.toLongOrNull(), hints.text("filename")), token).await()
+            if (generation != token) return@launch
+            if (parameters is CoreCommandResult.Failure) { failStartup(selection, token); return@launch }
             try {
                 val created = factory()
                 engine = created
@@ -109,6 +137,11 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
             }
         }
     }
+    private fun failStartup(selection: SelectedStream, token: Long) {
+        if (generation != token) return
+        clear(endService = true)
+        mutableState.value = PlaybackState(PlaybackPhase.FAILED, selection.resumeMs, failure = PlaybackFailure.CORE_STARTUP)
+    }
     private fun onEvent(event: EngineEvent) {
         if (event == EngineEvent.Stopped) { stop(); return }
         mutableState.value = when (event) {
@@ -124,9 +157,27 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         if (event == EngineEvent.Paused || event == EngineEvent.Ended || event is EngineEvent.Failed) report(ended = event == EngineEvent.Ended)
     }
     private fun updatePosition() { engine?.let { mutableState.value = mutableState.value.copy(positionMs = it.positionMs.coerceAtLeast(0), durationMs = it.durationMs.coerceAtLeast(0)) } }
-    private fun report(seek: Boolean = false, ended: Boolean = false, paused: Boolean = mutableState.value.phase != PlaybackPhase.PLAYING) { engine?.let {
-        send(CoreCommand.ReportPlayback(it.positionMs.coerceAtLeast(0), it.durationMs.coerceAtLeast(0), paused, seek, ended))
+    private fun report(seek: Boolean = false, ended: Boolean = false, paused: Boolean = mutableState.value.phase != PlaybackPhase.PLAYING, token: Long = generation) { engine?.let {
+        val report = CoreCommand.ReportPlayback(it.positionMs.coerceAtLeast(0), it.durationMs.coerceAtLeast(0), paused, seek, ended)
+        lastProgress = report
+        send(report, token)
     } }
+    fun retryProgress() {
+        val retry = pendingProgress ?: return
+        if (retry.token != generation || retryJob?.isActive == true) return
+        retryJob = scope.launch {
+            // After explicit stop the native Player is unloaded: restore only core identity, never a media engine.
+            val stopped = engine == null
+            if (stopped) {
+                val restored = send(CoreCommand.StartPlayback(retry.selection, retry.selection.metaId ?: retry.selection.videoId), retry.token).await()
+                if (generation != retry.token) return@launch
+                if (restored is CoreCommandResult.Failure) { progressFailed(restored.error.category, retry); return@launch }
+            }
+            send(retry.report, retry.token).await()
+            if (generation != retry.token) return@launch
+            if (stopped) send(CoreCommand.StopPlayback, retry.token).await()
+        }
+    }
     fun resume() { engine?.play() }
     fun pause() {
         if (mutableState.value.phase == PlaybackPhase.FAILED || engine == null) return
@@ -139,14 +190,19 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
     fun detachVideo(view: androidx.media3.ui.PlayerView) { (engine as? Media3Engine)?.detachVideo(view); view.player = null }
     fun stop() = clear(endService = true)
     private fun clear(endService: Boolean) {
+        val priorToken = generation
         generation++
+        retryJob?.cancel(); retryJob = null
+        pendingProgress = null
         resolving?.cancel(); resolving = null
         ticker?.cancel(); ticker = null
         subtitleJob?.cancel(); subtitleJob = null
-        report(paused = true)
-        engine?.release(); engine = null
-        send(CoreCommand.StopPlayback)
+        val outcomeToken = if (endService) generation else priorToken
         mutableState.value = PlaybackState()
+        report(paused = true, token = outcomeToken)
+        engine?.release(); engine = null
+        send(CoreCommand.StopPlayback, outcomeToken)
+        if (!endService) { activeSelection = null; lastProgress = null }
         if (endService) onStopped()
     }
 }

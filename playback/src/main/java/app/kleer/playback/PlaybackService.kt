@@ -30,7 +30,7 @@ object PlaybackRuntime {
                     if (next != null) application.startService(Intent(application, PlaybackService::class.java))
                 }
             }
-        }, core::dispatch, CoreSubtitleResolver(core), onStopped = {
+        }, core::dispatchWithResult, CoreSubtitleResolver(core), onStopped = {
             ++engineGeneration
             player = null
             // Clear registry before framework destruction; old onDestroy cannot stop a new playback.

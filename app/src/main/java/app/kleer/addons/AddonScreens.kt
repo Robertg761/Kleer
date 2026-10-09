@@ -10,6 +10,9 @@ import android.graphics.Bitmap
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -17,6 +20,15 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
@@ -121,11 +133,7 @@ fun AddonScreen(core: CoreFacade, controller: AddonController, television: Boole
             Spacer(Modifier.height(8.dp))
             AddonText("Install a catalog to discover titles, and stream addons such as Comet to find sources.", television)
             Spacer(Modifier.height(12.dp))
-            OutlinedTextField(value = input, onValueChange = { input = it }, modifier = Modifier.fillMaxWidth(),
-                label = { Text("Paste or type an addon manifest link") }, singleLine = true,
-                visualTransformation = PasswordVisualTransformation(),
-                colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White,
-                    focusedBorderColor = mint, unfocusedBorderColor = Color.Gray, focusedLabelColor = mint, unfocusedLabelColor = Color.LightGray))
+            AddonManifestInput(input, { input = it }, television)
             Spacer(Modifier.height(8.dp))
             AddonAction("Preview addon", television, !installer.loading && input.isNotBlank()) { preview(input) }
         }
@@ -205,3 +213,27 @@ internal fun configurationQr(url: String): Bitmap {
 internal fun safeAddonText(text: String): String = text.replace(Regex("(?i)(?:https?|stremio)://\\S+"), "[private link]").take(1200)
 
 private tailrec fun Context.activity(): Activity? = when (this) { is Activity -> this; is ContextWrapper -> baseContext.activity(); else -> null }
+
+/** The TV subtree has no phone Material controls; the raw value remains transient and masked. */
+@Composable
+internal fun AddonManifestInput(value: String, onValueChange: (String) -> Unit, television: Boolean) {
+    val label = "Paste or type an addon manifest link"
+    if (television) {
+        var focused by remember { mutableStateOf(false) }
+        val requester = remember { FocusRequester() }
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            androidx.tv.material3.Text(label, color = Color.LightGray)
+            BasicTextField(value, onValueChange, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
+                .testTag("addon-manifest-input").semantics { contentDescription = label }.focusRequester(requester).onFocusChanged { focused = it.isFocused }
+                .border(if (focused) 3.dp else 1.dp, if (focused) mint else Color.Gray, RoundedCornerShape(12.dp)).padding(16.dp),
+                singleLine = true, visualTransformation = PasswordVisualTransformation(),
+                textStyle = TextStyle(color = Color.White, fontSize = 18.sp), cursorBrush = SolidColor(mint))
+        }
+        LaunchedEffect(Unit) { requester.requestFocus() }
+    } else {
+        OutlinedTextField(value, onValueChange, modifier = Modifier.fillMaxWidth().testTag("addon-manifest-input"),
+            label = { Text(label) }, singleLine = true, visualTransformation = PasswordVisualTransformation(),
+            colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White,
+                focusedBorderColor = mint, unfocusedBorderColor = Color.Gray, focusedLabelColor = mint, unfocusedLabelColor = Color.LightGray))
+    }
+}
