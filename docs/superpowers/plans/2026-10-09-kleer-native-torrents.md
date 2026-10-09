@@ -46,11 +46,11 @@
 
 **Interfaces:** `TorrentFile(index: Int, path: String, offset: Long, size: Long)`; `TorrentLayout(pieceLength: Int, totalSize: Long, files: List<TorrentFile>)`; `selectTorrentFile(layout: TorrentLayout, explicitIndex: Int?): TorrentFile`. `VerifiedPieceSource` exposes `suspend fun readVerifiedPiece(readerId: Long, index: Int): ByteArray`, `fun prioritize(readerId: Long, firstPiece: Int, lastPiece: Int)` and `fun cancelReader(readerId: Long)`. `PieceReader` owns reader cancellation and maps selected-file offsets to verified piece slices. `TorrentDataSource.Factory` creates Media3 readers sharing the session source.
 
-- [ ] Add failing selection tests: explicit index wins, negative/out-of-range indexes fail, absent index selects largest recognized video, and no video fails clearly. File paths are display metadata, never trusted as paths for arbitrary host writes.
-- [ ] Add byte assertions across shared boundary pieces, final short pieces, zero-length reads/EOF, unknown DataSpec length and positions above `2_147_483_648L`. Reject overflow/out-of-range positions before calling native APIs.
-- [ ] Add cancellation tests where reader A is closed during an unavailable-piece wait, reader B then succeeds, and A's delayed callback cannot fill B's read. Assert unavailable pieces never return zeros or partial unverified disk data.
-- [ ] Implement a bounded verified-piece cache with a 16 MiB target and at most one oversized piece up to 32 MiB; keep transient copying bounded and reject larger advertised pieces with a typed error. Prioritize the current piece plus at most 8 MiB of lookahead, clearing obsolete deadlines/priorities on seeks.
-- [ ] Run focused JVM tests and Android DataSource compilation, then review and commit. These tests verify offset/cancellation logic independently of public peers.
+- [x] Add failing selection tests: explicit index wins, negative/out-of-range indexes fail, absent index selects largest recognized video, and no video fails clearly. File paths are display metadata, never trusted as paths for arbitrary host writes.
+- [x] Add byte assertions across shared boundary pieces, final short pieces, zero-length reads/EOF, unknown DataSpec length and positions above `2_147_483_648L`. Reject overflow/out-of-range positions before calling native APIs.
+- [x] Add cancellation tests where reader A is closed during an unavailable-piece wait, reader B then succeeds, and A's delayed callback cannot fill B's read. Assert unavailable pieces never return zeros or partial unverified disk data.
+- [x] Implement a bounded verified-piece cache with a 16 MiB target and at most one oversized piece up to 32 MiB; keep transient copying bounded and reject larger advertised pieces with a typed error. Prioritize the current piece plus at most 8 MiB of lookahead, clearing obsolete deadlines/priorities on seeks.
+- [x] Run focused JVM tests and Android DataSource compilation, then review and commit. These tests verify offset/cancellation logic independently of public peers.
 
 ## Task 3: Single native session and storage lifecycle
 

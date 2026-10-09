@@ -1,0 +1,177 @@
+package app.kleer.playback.torrent
+
+import java.util.LinkedHashMap
+import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.*
+import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+/**
+ * Returns an owned, immutable, complete verified piece. Never return sparse-file bytes.
+ * prioritize REPLACES only this reader's range, including obsolete native deadlines.
+ * cancelReader must promptly settle this reader's suspended requests and clear its priorities;
+ * it must preserve the session and other readers. Late native alerts are discarded by ID.
+ */
+interface VerifiedPieceSource {
+    suspend fun readVerifiedPiece(readerId: Long, index: Int): ByteArray
+    fun prioritize(readerId: Long, firstPiece: Int, lastPiece: Int)
+    fun cancelReader(readerId: Long)
+}
+
+/**
+ * One cache per source/layout (a Factory owns one); never share across torrents.
+ * Only one miss may allocate an owned piece at a time. Reserve space before asking the source.
+ * At most 1024 entries also bounds metadata overhead for malformed tiny-piece layouts.
+ * Cached arrays never escape: the consumer copies directly under the cache monitor.
+ * A pathological non-cooperative cancelled source retains the miss permit until it returns;
+ * newer misses cannot accumulate unbounded buffers behind it. Cache hits remain available.
+ */
+internal class VerifiedPieceCache {
+    private val monitor = Any()
+    private val miss = Mutex()
+    private val pieces = LinkedHashMap<Int, ByteArray>(16, 0.75f, true)
+    private var bytes = 0L
+
+    suspend fun <T> usePiece(index: Int, expectedBytes: Int, source: VerifiedPieceSource, readerId: Long, consume: (ByteArray) -> T): T {
+        synchronized(monitor) { pieces[index]?.let { return consume(it) } }
+        return miss.withLock {
+            currentCoroutineContext().ensureActive()
+            synchronized(monitor) {
+                pieces[index]?.let { return@withLock consume(it) }
+                val limit = maxOf(CACHE_TARGET_BYTES, expectedBytes).toLong()
+                val iterator = pieces.entries.iterator()
+                while ((bytes + expectedBytes > limit || pieces.size >= 1024) && iterator.hasNext()) {
+                    bytes -= iterator.next().value.size
+                    iterator.remove()
+                }
+            }
+            val owned = source.readVerifiedPiece(readerId, index)
+            currentCoroutineContext().ensureActive()
+            if (owned.size != expectedBytes) throw TorrentReadException(TorrentReadFailure.INVALID_PIECE, "Verified piece has an unexpected byte length")
+            synchronized(monitor) {
+                // consume checks the reader generation before any caller buffer mutation.
+                val result = consume(owned)
+                pieces[index] = owned
+                bytes += owned.size
+                result
+            }
+        }
+    }
+}
+
+/** Seekable selected-file view. close and seek may interrupt a read from another thread. */
+class PieceReader internal constructor(
+    private val layout: TorrentLayout,
+    private val file: TorrentFile,
+    private val source: VerifiedPieceSource,
+    private val cache: VerifiedPieceCache,
+) {
+    constructor(layout: TorrentLayout, file: TorrentFile, source: VerifiedPieceSource) : this(layout, file, source, VerifiedPieceCache())
+
+    private class Generation(val id: Long) {
+        val job = SupervisorJob()
+        val stopped = CompletableDeferred<Unit>()
+    }
+    private val monitor = Any()
+    private val reads = Mutex()
+    private var generation: Generation? = null
+    private var closed = false
+    private var position = 0L
+    private var remaining = 0L
+
+    init {
+        layout.validate()
+        if (file !in layout.files) throw TorrentReadException(TorrentReadFailure.INVALID_FILE, "Selected file is absent from the torrent layout")
+    }
+
+    /** length -1 means unknown. A known length is clipped to the selected file's end. */
+    fun seek(position: Long, length: Long = -1): Long = synchronized(monitor) {
+        if (closed) closedError()
+        if (position < 0 || position > file.size || length < -1 || (length >= 0 && position > Long.MAX_VALUE - length)) {
+            throw TorrentReadException(TorrentReadFailure.INVALID_RANGE, "Requested torrent byte range is invalid")
+        }
+        generation?.let(::stopGeneration)
+        val nextId = ids.incrementAndGet()
+        if (nextId <= 0) throw TorrentReadException(TorrentReadFailure.CLOSED, "Reader identity space exhausted")
+        val next = Generation(nextId)
+        generation = next
+        this.position = position
+        remaining = if (length == -1L) file.size - position else minOf(length, file.size - position)
+        if (remaining > 0) prioritize(next)
+        remaining
+    }
+
+    suspend fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        require(offset >= 0 && length >= 0 && offset <= buffer.size && length <= buffer.size - offset) { "Invalid destination byte range" }
+        val current = synchronized(monitor) {
+            if (closed) closedError()
+            val gen = generation ?: throw TorrentReadException(TorrentReadFailure.INVALID_RANGE, "Reader has not been positioned")
+            if (length == 0) return 0
+            if (remaining == 0L) return -1
+            gen
+        }
+        // The operation belongs to this reader, not the caller's structured job: cancellation
+        // must release Media3 immediately even if a broken source ignores cancellation.
+        val operation = CoroutineScope(currentCoroutineContext().minusKey(Job) + current.job).async {
+            reads.withLock {
+                val absolute = synchronized(monitor) {
+                    checkCurrent(current)
+                    if (remaining == 0L) return@withLock -1
+                    prioritize(current)
+                    file.offset + position // validated offset + size bounds this addition
+                }
+                val pieceIndex = (absolute / layout.pieceLength).toInt()
+                val within = (absolute % layout.pieceLength).toInt()
+                val pieceStart = pieceIndex.toLong() * layout.pieceLength
+                val expected = minOf(layout.pieceLength.toLong(), layout.totalSize - pieceStart).toInt()
+                cache.usePiece(pieceIndex, expected, source, current.id) { piece ->
+                    synchronized(monitor) {
+                        checkCurrent(current)
+                        val count = minOf(length.toLong(), remaining, (piece.size - within).toLong()).toInt()
+                        piece.copyInto(buffer, offset, within, within + count)
+                        position += count
+                        remaining -= count
+                        count
+                    }
+                }
+            }
+        }
+        return try {
+            select {
+                current.stopped.onAwait { throw CancellationException("Torrent reader was closed or repositioned") }
+                operation.onAwait { it }
+            }
+        } finally {
+            operation.cancel()
+        }
+    }
+
+    fun close() = synchronized(monitor) {
+        if (!closed) {
+            closed = true
+            generation?.let(::stopGeneration)
+            generation = null
+        }
+    }
+
+    private fun prioritize(current: Generation) {
+        val absolute = file.offset + position
+        val first = absolute / layout.pieceLength
+        val lastInRange = (absolute + remaining - 1) / layout.pieceLength
+        // Full pieces beyond the current piece must fit in the 8 MiB lookahead budget.
+        val last = minOf(lastInRange, first + LOOKAHEAD_BYTES / layout.pieceLength)
+        source.prioritize(current.id, first.toInt(), last.toInt())
+    }
+    private fun checkCurrent(current: Generation) {
+        if (closed || generation !== current || current.stopped.isCompleted) throw CancellationException("Stale torrent reader")
+    }
+    private fun stopGeneration(current: Generation) {
+        current.stopped.complete(Unit)
+        current.job.cancel()
+        source.cancelReader(current.id)
+    }
+    private fun closedError(): Nothing = throw TorrentReadException(TorrentReadFailure.CLOSED, "Torrent reader is closed")
+
+    private companion object { val ids = AtomicLong(0) }
+}
