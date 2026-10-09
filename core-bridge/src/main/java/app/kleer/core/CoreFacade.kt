@@ -94,14 +94,17 @@ class CoreFacade internal constructor(private val driver: CoreDriver,
                             send("Ctx", "Ctx", "InstallAddon", addon)
                             disabled.removeAll { key(it) == command.addonKey }; saveManagement(); refresh(); applyOrder()
                         } else {
-                            if (disabled.none { key(it) == command.addonKey }) disabled.add(addon)
-                            if (addonOrder.isEmpty()) addonOrder.addAll(state.value.addons.map { it.key })
-                            saveManagement(); send("Ctx", "Ctx", "UninstallAddon", addon)
+                            changeManagementBeforeNative {
+                                if (disabled.none { key(it) == command.addonKey }) disabled.add(addon)
+                                if (addonOrder.isEmpty()) addonOrder.addAll(state.value.addons.map { it.key })
+                            }
+                            send("Ctx", "Ctx", "UninstallAddon", addon)
                         }
                     }
                     is CoreCommand.ReorderAddons -> {
                         require(command.addonKeys.size == state.value.addons.size && command.addonKeys.toSet() == state.value.addons.map { it.key }.toSet())
-                        addonOrder = command.addonKeys.toMutableList(); saveManagement(); applyOrder()
+                        changeManagementBeforeNative { addonOrder = command.addonKeys.toMutableList() }
+                        applyOrder()
                     }
                     is CoreCommand.LoadCatalog -> {
                         if (command.forceReload) driver.dispatch(if (command.addonKey == null) "Board" else "Discover", obj("action" to "Unload"))
@@ -271,6 +274,20 @@ class CoreFacade internal constructor(private val driver: CoreDriver,
         val local = JsonObject(descriptor + ("flags" to JsonObject(descriptor.obj("flags") + ("protected" to JsonPrimitive(false)))))
         send("Ctx", "Ctx", "InstallAddon", local)
         disabled.removeAll { key(it) == key(local) }; saveManagement()
+    }
+    /** A failed prerequisite write must not leave an unapplied user action for a later retry/restart. */
+    private fun changeManagementBeforeNative(change: () -> Unit) {
+        val previousDisabled = disabled.toList()
+        val previousOrder = addonOrder.toMutableList()
+        try {
+            change()
+            saveManagement()
+        } catch (failure: Exception) {
+            disabled.clear(); disabled.addAll(previousDisabled)
+            addonOrder = previousOrder
+            // Keep saveManagement's sticky failure and revision; only a successful write acknowledges it.
+            throw failure
+        }
     }
     private fun saveManagement() {
         managementRevision++
