@@ -33,7 +33,7 @@ class CorePlaybackPersistenceIntegrationTest {
         override fun release() {}
     }
 
-    @Test fun acceptedProgressFailureIsPresentedAndRetryActuallyPersistsUnchangedNativeLibrary() = runBlocking {
+    @Test fun lateStoppedProgressFailureIsPresentedAndRetryActuallyPersistsUnchangedNativeLibrary() = runBlocking {
         assumeTrue(System.getProperty("kleer.nativeHostTest", "false") == "true")
         val root = generateSequence(File(requireNotNull(System.getProperty("user.dir")))) { it.parentFile }.first { File(it, "fixtures/server.py").exists() }
         val server = ProcessBuilder("python3", "-m", "fixtures.server", "--port", "0").directory(root).redirectErrorStream(true).start()
@@ -100,6 +100,9 @@ class CorePlaybackPersistenceIntegrationTest {
             assertEquals(CoreCommandResult.Success, accepted.await())
             assertEquals(0, failedWrites.get()) // Real storage completion is still blocked after acceptance.
             assertNull(controller.state.value.progressFailure)
+            controller.stop()
+            await { Json.parseToJsonElement(host.snapshot()).jsonObject.obj("player").obj("selected").isEmpty() }
+            assertEquals(PlaybackPhase.IDLE, controller.state.value.phase)
             failureGate.countDown()
             await { failedWrites.get() > 0 && controller.state.value.progressFailure == CoreErrorCategory.STORAGE }
             assertTrue(controller.state.value.canRetryProgress)

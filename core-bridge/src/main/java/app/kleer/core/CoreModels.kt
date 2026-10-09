@@ -31,6 +31,7 @@ sealed class CoreCommand {
     class ReportPlayback(val positionMs: Long, val durationMs: Long, val paused: Boolean = false,
         val seek: Boolean = false, val ended: Boolean = false) : CoreCommand()
     data object RetryLibraryPersistence : CoreCommand()
+    data object RetryProfilePersistence : CoreCommand()
     data object StopPlayback : CoreCommand()
 }
 
@@ -41,7 +42,7 @@ sealed interface CoreCommandResult {
 }
 
 enum class CoreOperation { INSTALL, ADDONS, CATALOG, SEARCH, DETAILS, STREAMS, LIBRARY, PLAYBACK, STORAGE, RUNTIME }
-enum class CoreErrorCategory { NETWORK, INVALID_RESPONSE, INVALID_INPUT, STORAGE, UNSUPPORTED, UNAVAILABLE, TIMEOUT }
+enum class CoreErrorCategory { NETWORK, INVALID_RESPONSE, INVALID_INPUT, STORAGE, UNSUPPORTED, UNAVAILABLE, TIMEOUT, CANCELLED }
 data class CoreError(val operation: CoreOperation, val requestKey: String, val category: CoreErrorCategory) {
     val message: String get() = when (category) {
         CoreErrorCategory.NETWORK -> "The addon could not be reached."
@@ -51,6 +52,7 @@ data class CoreError(val operation: CoreOperation, val requestKey: String, val c
         CoreErrorCategory.UNSUPPORTED -> "This operation is not supported."
         CoreErrorCategory.UNAVAILABLE -> "The requested item is unavailable."
         CoreErrorCategory.TIMEOUT -> "The request took too long."
+        CoreErrorCategory.CANCELLED -> "The request was cancelled."
     }
 }
 data class AddonCatalog(val id: String, val type: String, val name: String,
@@ -64,8 +66,13 @@ class MediaItem(val id: String, val type: String, val name: String, val poster: 
 data class VideoInfo(val id: String, val title: String, val season: Int?, val episode: Int?, val released: String?) { override fun toString() = "VideoInfo([private])" }
 data class CatalogRow(val key: String, val addonKey: String, val type: String, val catalogId: String,
     val name: String, val items: List<MediaItem>, val loading: Boolean, val error: CoreError? = null) { override fun toString() = "CatalogRow([private])" }
+enum class StreamOrigin { FETCHED, EMBEDDED }
 data class StreamGroup(val addonKey: String, val videoId: String, val type: String,
-    val streams: List<StreamDescriptor>, val loading: Boolean, val error: CoreError? = null) { override fun toString() = "StreamGroup([private])" }
+    val streams: List<StreamDescriptor>, val loading: Boolean, val error: CoreError? = null,
+    val origin: StreamOrigin = StreamOrigin.FETCHED) {
+    val key: String get() = "$addonKey:${origin.name}:" + opaqueKey("$type:$videoId")
+    override fun toString() = "StreamGroup([private])"
+}
 data class LibraryEntry(val id: String, val type: String, val name: String, val poster: String?,
     val inLibrary: Boolean, val watched: Boolean, val videoId: String?, val positionMs: Long, val durationMs: Long) { override fun toString() = "LibraryEntry([private])" }
 class CoreSnapshot(val addons: List<AddonInfo> = emptyList(), val catalogRows: List<CatalogRow> = emptyList(),

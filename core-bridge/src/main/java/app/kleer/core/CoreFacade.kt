@@ -25,6 +25,7 @@ class CoreFacade internal constructor(private val driver: CoreDriver,
     @Volatile private var raw = JsonObject(emptyMap())
     @Volatile private var closed = false
     private var commandError: CoreError? = null
+    private var managementPersistenceError: CoreError? = null
     private var lastSource: String? = null
     private var lastError: CoreError? = null
     private var managementRevision = 0L
@@ -63,14 +64,14 @@ class CoreFacade internal constructor(private val driver: CoreDriver,
         val addons = projected.addons.map { if (it.key in activeKeys) it else it.copy(enabled = false) }
             .sortedBy { addonOrder.indexOf(it.key).let { index -> if (index < 0) Int.MAX_VALUE else index } }
         mutableState.value = CoreSnapshot(addons, projected.catalogRows, projected.searchRows, projected.details,
-            projected.streams, projected.library, projected.errors + listOfNotNull(commandError), projected.loading, projected.searchQuery, projected.selectedMetaId, projected.selectedVideoId, projected.selectedCatalog, projected.subtitles, projected.subtitlesLoading, projected.subtitlesVideoId)
+            projected.streams, projected.library, projected.errors + listOfNotNull(commandError, managementPersistenceError), projected.loading, projected.searchQuery, projected.selectedMetaId, projected.selectedVideoId, projected.selectedCatalog, projected.subtitles, projected.subtitlesLoading, projected.subtitlesVideoId)
     }
     private fun fail(operation: CoreOperation, category: CoreErrorCategory) {
         diagnostics.record(operation, category)
         commandError = CoreError(operation, "command", category)
         val old = mutableState.value
         mutableState.value = CoreSnapshot(old.addons, old.catalogRows, old.searchRows, old.details, old.streams, old.library,
-            old.errors.filter { it.requestKey != "command" } + commandError!!, old.loading, old.searchQuery, old.selectedMetaId, old.selectedVideoId, old.selectedCatalog, old.subtitles, old.subtitlesLoading, old.subtitlesVideoId)
+            old.errors.filter { it.requestKey != "command" && it.requestKey != "addon-preferences" } + listOfNotNull(commandError, managementPersistenceError), old.loading, old.searchQuery, old.selectedMetaId, old.selectedVideoId, old.selectedCatalog, old.subtitles, old.subtitlesLoading, old.subtitlesVideoId)
     }
     suspend fun dispatch(command: CoreCommand) { dispatchWithResult(command) }
     /** Captures synchronous rejection under the command mutex; native async errors remain in state. */
@@ -155,6 +156,7 @@ class CoreFacade internal constructor(private val driver: CoreDriver,
                         load("Player", "Player", obj("stream" to JsonObject(s.stream.payload.filterKeys { it != "title" || "description" !in s.stream.payload }),
                             "streamRequest" to request(transport(s.stream.addonKey), "stream", s.type, s.videoId),
                             "metaRequest" to meta, "subtitlesPath" to path("subtitles", s.type, s.videoId)))
+                        awaitPlayer(s, command.metaId, meta)
                     }
                     is CoreCommand.SetVideoParameters -> send("Player", "Player", "VideoParamsChanged", obj("videoParams" to obj(
                         "hash" to command.videoHash, "size" to command.videoSize, "filename" to command.filename)))
@@ -167,10 +169,17 @@ class CoreFacade internal constructor(private val driver: CoreDriver,
                         if (command.ended) send("Player", "Player", "Ended")
                     }
                     CoreCommand.RetryLibraryPersistence -> send("Ctx", "Ctx", "RetryLibraryPersistence")
+                    CoreCommand.RetryProfilePersistence -> { saveManagement(); send("Ctx", "Ctx", "RetryProfilePersistence") }
                     CoreCommand.StopPlayback -> driver.dispatch("Player", obj("action" to "Unload"))
                 }
                 refresh()
-            } catch (cancelled: CancellationException) { throw cancelled }
+            } catch (cancelled: CancellationException) {
+                if (command is CoreCommand.StartPlayback) {
+                    driver.dispatch("Player", obj("action" to "Unload"))
+                    fail(CoreOperation.PLAYBACK, CoreErrorCategory.CANCELLED)
+                }
+                throw cancelled
+            }
             catch (_: UnsupportedOperationException) { fail(operation(command), CoreErrorCategory.UNSUPPORTED) }
             catch (_: IllegalArgumentException) { fail(operation(command), CoreErrorCategory.INVALID_INPUT) }
             catch (_: CoreStorageException) { fail(CoreOperation.STORAGE, CoreErrorCategory.STORAGE) }
@@ -233,6 +242,29 @@ class CoreFacade internal constructor(private val driver: CoreDriver,
         details(type, id, null)
         check(withTimeoutOrNull(35_000) { while (true) { refresh(); if (state.value.details?.let { it.id == id && it.type == type } == true) return@withTimeoutOrNull true; delay(40) }; false } == true)
     }
+    /** Player performs its own metadata request; MetaDetails readiness is not history readiness. */
+    private suspend fun awaitPlayer(selection: SelectedStream, metaId: String, metaRequest: JsonObject) {
+        val expectedStream = request(transport(selection.stream.addonKey), "stream", selection.type, selection.videoId)
+        val outcome = withTimeoutOrNull(35_000) {
+            while (true) {
+                refresh()
+                val player = raw.obj("player")
+                val selected = player.obj("selected")
+                if (selected.obj("metaRequest") != metaRequest || selected.obj("streamRequest") != expectedStream)
+                    return@withTimeoutOrNull CoreErrorCategory.CANCELLED
+                state.value.errors.firstOrNull { it.requestKey == "player-metadata" }?.let { return@withTimeoutOrNull it.category }
+                val item = player.obj("libraryItem")
+                if (item.str("_id") == metaId && item.str("type") == selection.type) return@withTimeoutOrNull null
+                delay(40)
+            }
+            @Suppress("UNREACHABLE_CODE") CoreErrorCategory.UNAVAILABLE
+        }
+        // Null also represents a successful identity match; recheck the authoritative identity.
+        val item = raw.obj("player").obj("libraryItem")
+        if (outcome != null) fail(CoreOperation.PLAYBACK, outcome)
+        else if (item.str("_id") != metaId || item.str("type") != selection.type)
+            fail(CoreOperation.PLAYBACK, CoreErrorCategory.TIMEOUT)
+    }
     private fun key(descriptor: JsonObject) = opaqueKey(descriptor.str("transportUrl").orEmpty())
     private fun installDescriptor(descriptor: JsonObject) {
         require(!descriptor.obj("manifest").obj("behaviorHints").bool("configurationRequired"))
@@ -243,7 +275,11 @@ class CoreFacade internal constructor(private val driver: CoreDriver,
     private fun saveManagement() {
         managementRevision++
         val value = obj("disabled" to JsonArray(disabled.toList()), "order" to JsonArray(addonOrder.map(::JsonPrimitive)))
-        if (storage?.set("kleer_addons", value.toString()) is Storage.Result.Err) throw CoreStorageException()
+        if (storage?.set("kleer_addons", value.toString()) is Storage.Result.Err) {
+            managementPersistenceError = CoreError(CoreOperation.STORAGE, "addon-preferences", CoreErrorCategory.STORAGE)
+            throw CoreStorageException()
+        }
+        managementPersistenceError = null
     }
     private fun applyOrder() {
         val active = raw.obj("ctx").obj("profile").arr("addons").mapNotNull { it as? JsonObject }
@@ -309,6 +345,6 @@ private fun operation(command: CoreCommand) = when (command) {
     is CoreCommand.LoadDetails -> CoreOperation.DETAILS
     is CoreCommand.LoadStreams -> CoreOperation.STREAMS
     is CoreCommand.SetLibraryMembership, is CoreCommand.SetWatched -> CoreOperation.LIBRARY
-    CoreCommand.RetryLibraryPersistence -> CoreOperation.STORAGE
+    CoreCommand.RetryLibraryPersistence, CoreCommand.RetryProfilePersistence -> CoreOperation.STORAGE
     else -> CoreOperation.PLAYBACK
 }

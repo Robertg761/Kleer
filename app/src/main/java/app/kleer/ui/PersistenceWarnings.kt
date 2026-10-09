@@ -1,0 +1,39 @@
+package app.kleer.ui
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import app.kleer.core.*
+import app.kleer.playback.PlaybackState
+
+/** Owned by the shell, so late native writes remain visible after leaving the player or addon pane. */
+@Composable internal fun PersistenceWarnings(errors: List<CoreError>, playback: PlaybackState,
+    retryProfile: () -> Unit, retryLibrary: () -> Unit, retryProgress: () -> Unit) {
+    val storage = errors.filter { it.operation == CoreOperation.STORAGE }
+    val profile = storage.any { it.requestKey == "runtime-profile" || it.requestKey == "addon-preferences" }
+    val library = storage.any { it.requestKey == "runtime-library" }
+    val other = storage.any { it.requestKey !in setOf("runtime-profile", "addon-preferences", "runtime-library", "command") } ||
+        (!profile && !library && storage.any { it.requestKey == "command" } && playback.progressFailure == null)
+    val libraryAction = errors.firstOrNull { it.operation == CoreOperation.LIBRARY }
+    if (!profile && !library && !other && playback.progressFailure == null && libraryAction == null) return
+    Column(Modifier.fillMaxWidth().heightIn(max = 240.dp).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (profile) {
+            CinemaText("Addon changes could not be saved.")
+            CinemaAction("Retry saving addons", onClick = retryProfile)
+        }
+        if (library) {
+            CinemaText("Library and playback history could not be saved.")
+            CinemaAction("Retry saving library", onClick = retryLibrary)
+        }
+        if (playback.progressFailure != null && !library) {
+            CinemaText("Playback history could not be saved.")
+            if (playback.canRetryProgress) CinemaAction("Retry saving progress", onClick = retryProgress)
+        }
+        if (other) CinemaText("Private storage is unavailable. Changes may not survive a restart.")
+        libraryAction?.let { CinemaText("Library change failed. ${it.message}") }
+    }
+}

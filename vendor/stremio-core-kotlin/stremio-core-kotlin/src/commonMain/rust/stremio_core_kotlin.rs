@@ -269,7 +269,9 @@ pub unsafe extern "C" fn Java_com_stremio_core_Core_snapshotNative(env: JNIEnv, 
         "addonDetails": model.addon_details,
         "player": model.player,
     });
-    for field in ["streams", "metaStreams"] {
+    // Only fetched stream resources own HTTP stream-response sidecars. Embedded
+    // metadata streams can share the same request identity but have distinct payloads.
+    for field in ["streams"] {
         if let Some(resources) = state["metaDetails"][field].as_array_mut() {
             for resource in resources {
                 if resource["content"]["type"] == "Ready" || resource["content"]["content"]["type"] == "EmptyContent" {

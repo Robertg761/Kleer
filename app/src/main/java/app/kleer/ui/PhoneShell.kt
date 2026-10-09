@@ -17,6 +17,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import app.kleer.addons.*
 import app.kleer.browse.*
 import app.kleer.core.CoreFacade
+import app.kleer.core.CoreCommand
+import kotlinx.coroutines.launch
 import app.kleer.playback.*
 import app.kleer.player.PlayerScreen
 
@@ -29,6 +31,8 @@ import app.kleer.player.PlayerScreen
     val state by model.state.collectAsState()
     val context = LocalContext.current
     val player = remember(core) { PlaybackRuntime.controller(context, core) }
+    val playbackState by player.state.collectAsState()
+    val scope = rememberCoroutineScope()
     val addonController = remember(core) { AddonController(core) }
     var section by rememberSaveable { mutableStateOf("Home") }
     var pane by rememberSaveable { mutableStateOf("root") }
@@ -38,7 +42,6 @@ import app.kleer.player.PlayerScreen
     LaunchedEffect(Unit) { if (pane in listOf("details", "streams", "player") && state.metaId == null) pane = "root" }
     LaunchedEffect(state.discovering) { if (state.discovering) section = "Search" }
     LaunchedEffect(state.addons) { if (section == "Home") model.openHome() }
-    LaunchedEffect(pane, section) { if (pane == "root") firstFocus.requestFocus() }
     fun back() {
         when (pane) {
             "player" -> { stopPlaybackForSourcePicker(player, model); pane = "streams" }
@@ -51,6 +54,8 @@ import app.kleer.player.PlayerScreen
     fun streams(type: String, id: String) { model.openStreams(type, id); pane = "streams" }
     val destinations = listOf("Home", "Search", "Library", "Addons", "Settings")
     val navigation: @Composable () -> Unit = {
+        // Phone navigation is composed lazily; request focus only with its attached controls.
+        LaunchedEffect(pane, section) { firstFocus.requestFocus() }
         destinations.forEach { name ->
             CinemaAction(if (section == name) "• $name" else name, if (section == name) Modifier.focusRequester(firstFocus) else Modifier) {
                 if (name == "Addons") pane = "addons"
@@ -58,33 +63,39 @@ import app.kleer.player.PlayerScreen
             }
         }
     }
-    Box(Modifier.fillMaxSize().background(CinemaBackground).safeDrawingPadding()) {
-        when (pane) {
-            "addons" -> AddonScreen(core, addonController, television, incomingLink, onLinkConsumed) { pane = "root" }
-            "details" -> holder.SaveableStateProvider("details:${state.metaId}") { DetailScreen(state, model, ::back, ::streams) }
-            "streams" -> holder.SaveableStateProvider("streams:${state.videoId}") { StreamPickerScreen(state, model, ::back) { selection -> player.play(selection); pane = "player" } }
-            "player" -> PlayerScreen(player, onChooseSource = {
-                model.resumeAt(player.state.value.takeUnless { it.phase == PlaybackPhase.IDLE }?.positionMs)
-                pane = "streams"
-            }, television = television)
-            else -> {
-                val content: @Composable () -> Unit = {
-                    holder.SaveableStateProvider(section) {
-                        when (section) {
-                            "Home" -> HomeScreen(state, model, ::open) { pane = "addons" }
-                            "Search" -> SearchScreen(state, model, ::open)
-                            "Library" -> LibraryScreen(state, model, ::open)
-                            else -> SettingsScreen { pane = "addons" }
+    Column(Modifier.fillMaxSize().background(CinemaBackground).safeDrawingPadding()) {
+        PersistenceWarnings(state.errors, playbackState,
+            retryProfile = { scope.launch { core.dispatch(CoreCommand.RetryProfilePersistence) } },
+            retryLibrary = { scope.launch { core.dispatch(CoreCommand.RetryLibraryPersistence) } },
+            retryProgress = player::retryProgress)
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            when (pane) {
+                "addons" -> AddonScreen(core, addonController, television, incomingLink, onLinkConsumed) { pane = "root" }
+                "details" -> holder.SaveableStateProvider("details:${state.metaId}") { DetailScreen(state, model, ::back, ::streams) }
+                "streams" -> holder.SaveableStateProvider("streams:${state.videoId}") { StreamPickerScreen(state, model, ::back) { selection -> player.play(selection); pane = "player" } }
+                "player" -> PlayerScreen(player, onChooseSource = {
+                    model.resumeAt(player.state.value.takeUnless { it.phase == PlaybackPhase.IDLE }?.positionMs)
+                    pane = "streams"
+                }, television = television)
+                else -> {
+                    val content: @Composable () -> Unit = {
+                        holder.SaveableStateProvider(section) {
+                            when (section) {
+                                "Home" -> HomeScreen(state, model, ::open) { pane = "addons" }
+                                "Search" -> SearchScreen(state, model, ::open)
+                                "Library" -> LibraryScreen(state, model, ::open)
+                                else -> SettingsScreen { pane = "addons" }
+                            }
                         }
                     }
-                }
-                if (television) Row(Modifier.fillMaxSize().padding(24.dp), horizontalArrangement = Arrangement.spacedBy(22.dp)) {
-                    Column(Modifier.width(172.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) { CinemaText("KLEER", heading = true); navigation() }
-                    Box(Modifier.weight(1f).fillMaxHeight()) { content() }
-                } else Column(Modifier.fillMaxSize()) {
-                    Row(Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) { CinemaText("KLEER", heading = true) }
-                    LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) { item { Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { navigation() } } }
-                    Box(Modifier.weight(1f)) { content() }
+                    if (television) Row(Modifier.fillMaxSize().padding(24.dp), horizontalArrangement = Arrangement.spacedBy(22.dp)) {
+                        Column(Modifier.width(172.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) { CinemaText("KLEER", heading = true); navigation() }
+                        Box(Modifier.weight(1f).fillMaxHeight()) { content() }
+                    } else Column(Modifier.fillMaxSize()) {
+                        Row(Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) { CinemaText("KLEER", heading = true) }
+                        LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) { item { Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { navigation() } } }
+                        Box(Modifier.weight(1f)) { content() }
+                    }
                 }
             }
         }

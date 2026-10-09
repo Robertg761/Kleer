@@ -68,21 +68,21 @@ import kotlinx.serialization.json.*
         if (state.streams.isEmpty()) item { CinemaText(if (state.loading) "Finding sources…" else "No sources returned. Install a compatible stream addon or try again.", muted = true); CinemaAction("Retry sources") { model.retryStreams() } }
         state.streams.forEach { group ->
             val addon = state.addons.firstOrNull { it.key == group.addonKey }?.name ?: "Metadata provider"
-            item(key = "provider:${group.addonKey}") {
+            item(key = "provider:${group.key}") {
                 CinemaText(addon, heading = true)
                 if (group.loading) CinemaText("Finding sources…", muted = true)
                 group.error?.let { CinemaText(it.message, muted = true); CinemaAction("Refresh sources") { model.retryStreams() } }
                 if (!group.loading && group.error == null && group.streams.isEmpty()) CinemaText("No sources for this episode.", muted = true)
             }
-            itemsIndexed(group.streams, key = { index, _ -> "${group.addonKey}:$index" }) { index, stream ->
+            itemsIndexed(group.streams, key = { index, _ -> "${group.key}:$index" }) { index, stream ->
                 val display = describeStream(stream)
                 var focused by remember { mutableStateOf(false) }
-                val noticeFocus = if (display.playable) Modifier else restorationFocus("${group.addonKey}:$index", focus) { focus = it }.onFocusChanged { focused = it.isFocused }.focusable()
+                val noticeFocus = if (display.playable) Modifier else restorationFocus("${group.key}:$index", focus) { focus = it }.onFocusChanged { focused = it.isFocused }.focusable()
                 Column(noticeFocus.border(if (focused) 3.dp else 0.dp, if (focused) CinemaMint else Color.Transparent, RoundedCornerShape(10.dp)).padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     CinemaText(display.title)
                     if (display.description.isNotBlank()) CinemaText(display.description, muted = true)
                     CinemaText(display.kind, muted = true)
-                    if (display.playable) CinemaAction("Select ${display.title}", restorationFocus("${group.addonKey}:$index", focus) { focus = it }) {
+                    if (display.playable) CinemaAction("Select ${display.title}", restorationFocus("${group.key}:$index", focus) { focus = it }) {
                         model.selectStream(stream)?.let(onSelect)
                     }
                 }

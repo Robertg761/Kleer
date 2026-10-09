@@ -64,12 +64,14 @@ internal object CoreProjection {
         val detailResources = md.arr("metaItems").mapNotNull { it as? JsonObject }
         detailResources.forEach { error(it.obj("content"), CoreOperation.DETAILS, opaqueKey(it.obj("request").toString())) }
         val detail = detailResources.firstNotNullOfOrNull { (ready(it) as? JsonObject)?.let(::media) }
-        val streams = (md.arr("streams") + md.arr("metaStreams")).mapNotNull { it as? JsonObject }.map { resource ->
-            val request = resource.obj("request"); val path = request.obj("path"); val key = opaqueKey(request.str("base").orEmpty())
-            val content = resource.obj("content")
-            val values = if (content.str("type") == "Ready" || content.obj("content").str("type") == "EmptyContent") (resource["rawStreams"] as? JsonArray ?: ready(resource) as? JsonArray) else null
-            StreamGroup(key, path.str("id").orEmpty(), path.str("type").orEmpty(), values?.mapNotNull { it as? JsonObject }?.map { StreamDescriptor(key, it) } ?: emptyList(),
-                content.str("type") == "Loading", error(content, CoreOperation.STREAMS, opaqueKey(request.toString())))
+        val streams = listOf("streams" to StreamOrigin.FETCHED, "metaStreams" to StreamOrigin.EMBEDDED).flatMap { (field, origin) ->
+            md.arr(field).mapNotNull { it as? JsonObject }.map { resource ->
+                val request = resource.obj("request"); val path = request.obj("path"); val key = opaqueKey(request.str("base").orEmpty())
+                val content = resource.obj("content")
+                val values = if (content.str("type") == "Ready" || content.obj("content").str("type") == "EmptyContent") (resource["rawStreams"] as? JsonArray ?: ready(resource) as? JsonArray) else null
+                StreamGroup(key, path.str("id").orEmpty(), path.str("type").orEmpty(), values?.mapNotNull { it as? JsonObject }?.map { StreamDescriptor(key, it) } ?: emptyList(),
+                    content.str("type") == "Loading", error(content, CoreOperation.STREAMS, opaqueKey(request.toString())), origin)
+            }
         }
         val library = root.obj("library").obj("items").values.mapNotNull { it as? JsonObject }.map { item ->
             val state = item.obj("state")
@@ -77,6 +79,7 @@ internal object CoreProjection {
                 !item.bool("removed"), state.long("flaggedWatched") > 0 || state.long("timesWatched") > 0,
                 state.str("video_id"), state.long("timeOffset"), state.long("duration"))
         }
+        error(root.obj("player").obj("metaItem").obj("content"), CoreOperation.PLAYBACK, "player-metadata")
         val subtitles = root.obj("player").arr("subtitles").mapNotNull { it as? JsonObject }.flatMap { resource ->
             val addonKey = opaqueKey(resource.obj("request").str("base").orEmpty())
             error(resource.obj("content"), CoreOperation.PLAYBACK, opaqueKey(resource.obj("request").toString()))

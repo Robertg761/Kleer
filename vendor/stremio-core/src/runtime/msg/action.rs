@@ -46,6 +46,8 @@ pub enum ActionCtx {
     UpdateSettings(ProfileSettings),
     /// Kleer: retry storage of the authoritative library without changing its items.
     RetryLibraryPersistence,
+    /// Kleer: retry storage of the authoritative profile without replaying addon actions.
+    RetryProfilePersistence,
     AddToLibrary(MetaItemPreview),
     RemoveFromLibrary(String),
     RewindLibraryItem(String),

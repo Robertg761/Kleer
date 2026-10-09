@@ -59,6 +59,7 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
     private var engine: PlaybackEngine? = null
     private var generation = 0L
     private var resolving: Job? = null
+    private var startup: Deferred<CoreCommandResult>? = null
     private var ticker: Job? = null
     private var subtitleJob: Job? = null
     private var retryJob: Job? = null
@@ -82,8 +83,20 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
             }
         }
         scope.launch { for (command in commands) {
-        val result = try { dispatch(command.value) }
-        catch (cancelled: CancellationException) { throw cancelled }
+        val result = try {
+            if (command.value is CoreCommand.StartPlayback) {
+                if (command.token != generation) CoreCommandResult.Failure(CoreError(CoreOperation.PLAYBACK, "command", CoreErrorCategory.CANCELLED))
+                else supervisorScope {
+                    val pending = async { dispatch(command.value) }
+                    startup = pending
+                    try { pending.await() } finally { if (startup === pending) startup = null }
+                }
+            } else dispatch(command.value)
+        }
+        catch (cancelled: CancellationException) {
+            currentCoroutineContext().ensureActive()
+            CoreCommandResult.Failure(CoreError(CoreOperation.PLAYBACK, "command", CoreErrorCategory.CANCELLED))
+        }
         catch (_: CoreStorageException) { CoreCommandResult.Failure(CoreError(CoreOperation.STORAGE, "command", CoreErrorCategory.STORAGE)) }
         catch (_: Exception) { CoreCommandResult.Failure(CoreError(CoreOperation.PLAYBACK, "command", CoreErrorCategory.UNAVAILABLE)) }
         if (command.token == generation) {
@@ -223,6 +236,7 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         retryJob?.cancel(); retryJob = null
         pendingProgress = null
         synchronousFailure = null
+        startup?.cancel(); startup = null
         resolving?.cancel(); resolving = null
         ticker?.cancel(); ticker = null
         subtitleJob?.cancel(); subtitleJob = null

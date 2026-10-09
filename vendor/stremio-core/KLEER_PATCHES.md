@@ -16,3 +16,7 @@ Changes:
 The bridge clears `protected` on local descriptors during initialization to allow bundled Cinemeta removal. Enable/disable stores disabled descriptors encrypted and performs real upstream uninstall/install; active profile ordering uses the new atomic action. Source-less/unknown stream preservation stays in the bridge and does not widen the core Stream enum or alter parsing.
 
 The workspace's active reproducible dependency lock is `../stremio-core-kotlin/Cargo.lock`. The original core Cargo.lock remains provenance only.
+
+## Final foundation persistence recovery (2026-10-09)
+
+- `ActionCtx::RetryProfilePersistence` calls the existing `push_profile_to_storage` with the unchanged authoritative profile. It does not reinstall, reorder or reconstruct addons. Existing `ProfilePushedToStorage` success/error events own the sticky native profile-health acknowledgement, matching the existing library retry semantics.

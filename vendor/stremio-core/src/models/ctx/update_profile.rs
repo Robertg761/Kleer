@@ -21,6 +21,9 @@ pub fn update_profile<E: Env + 'static>(
     msg: &Msg,
 ) -> Effects {
     match msg {
+        Msg::Action(Action::Ctx(ActionCtx::RetryProfilePersistence)) => {
+            Effects::one(push_profile_to_storage::<E>(profile)).unchanged()
+        }
         Msg::Internal(Internal::Logout(_)) => {
             let next_profile = Profile::default();
             if *profile != next_profile {

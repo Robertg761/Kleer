@@ -41,4 +41,27 @@ class CoreFacadeTest {
         } finally { fail = false; core.close() }
     }
 
+    @Test fun addonPreferenceWriteFailureSurvivesUnrelatedCommandsUntilStorageAcknowledgesRecovery() = kotlinx.coroutines.runBlocking {
+        var fail = true
+        val storage = object : com.stremio.core.Storage {
+            override fun get(key: String): com.stremio.core.Storage.Result<String?> = com.stremio.core.Storage.Result.Ok(null)
+            override fun set(key: String, value: String?): com.stremio.core.Storage.Result<Unit> =
+                if (fail) com.stremio.core.Storage.Result.Err("private-error") else com.stremio.core.Storage.Result.Ok(Unit)
+        }
+        val core = CoreFacade(object : CoreDriver {
+            override fun snapshot() = "{}"
+            override fun dispatch(field: String, action: JsonObject) {}
+            override fun close() {}
+        }, storage = storage)
+        try {
+            core.dispatch(CoreCommand.ReorderAddons(emptyList()))
+            assertTrue(core.state.value.errors.any { it.operation == CoreOperation.STORAGE })
+            core.dispatch(CoreCommand.StopPlayback)
+            assertTrue("Storage failure must survive unrelated successful commands", core.state.value.errors.any { it.operation == CoreOperation.STORAGE })
+            fail = false
+            core.dispatch(CoreCommand.RetryProfilePersistence)
+            assertTrue(core.state.value.errors.none { it.operation == CoreOperation.STORAGE })
+        } finally { core.close() }
+    }
+
 }
