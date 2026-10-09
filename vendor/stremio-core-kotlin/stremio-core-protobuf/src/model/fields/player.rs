@@ -23,6 +23,7 @@ use crate::{
 impl FromProtobuf<Selected> for models::player::Selected {
     fn from_protobuf(&self) -> Selected {
         Selected {
+            local_meta: None,
             stream: self.stream.from_protobuf(),
             stream_request: self.stream_request.from_protobuf(),
             meta_request: self.meta_request.from_protobuf(),

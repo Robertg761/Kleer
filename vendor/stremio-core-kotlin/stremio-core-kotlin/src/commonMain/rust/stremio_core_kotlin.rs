@@ -329,11 +329,82 @@ pub unsafe extern "C" fn Java_com_stremio_core_Core_dispatchJsonNative(
             "MetaDetails" => AndroidModelField::MetaDetails, "Player" => AndroidModelField::Player,
             "AddonDetails" => AndroidModelField::AddonDetails, _ => return Err(()),
         };
-        let action = serde_json::from_str(&action).map_err(|_| ())?;
+        let parsed: serde_json::Value = serde_json::from_str(&action).map_err(|_| ())?;
+        // Inspect the raw video list before MetaItem's legacy unique/sorted adapter can erase duplicates.
+        if let Some(local) = parsed.pointer("/args/args/localMeta").filter(|value| !value.is_null()) {
+            let videos = local.get("videos").and_then(serde_json::Value::as_array).ok_or(())?;
+            if videos.len() != 1 || local.to_string().len() > 16 * 1024 { return Err(()); }
+        }
+        let action: stremio_core::runtime::msg::Action = serde_json::from_value(parsed).map_err(|_| ())?;
+        if let stremio_core::runtime::msg::Action::Load(stremio_core::runtime::msg::ActionLoad::Player(selected)) = &action {
+            if !selected.validate_local_metadata() { return Err(()); }
+        }
         let runtime = RUNTIME.read().map_err(|_| ())?;
         let Some(Loadable::Ready(runtime)) = runtime.as_ref() else { return Err(()); };
         runtime.dispatch(RuntimeAction { field: Some(field), action });
         Ok(())
     })();
     if result.is_err() { let _ = env.throw_new("java/lang/IllegalArgumentException", "Invalid core command"); }
+}
+
+#[cfg(test)]
+mod local_import_tests {
+use stremio_core::{models::{ctx::Ctx, player::{Player, Selected}}, runtime::{UpdateWithCtx, msg::{Action, ActionLoad, ActionPlayer, Internal, Msg}}, types::{addon::ResourceResponse, profile::Profile, library::LibraryBucket, streams::StreamsBucket, server_urls::ServerUrlsBucket, notifications::NotificationsBucket, search_history::SearchHistoryBucket, events::DismissedEventsBucket}};
+use crate::env::AndroidEnv;
+use serde_json::json;
+
+
+fn selected() -> Selected {
+    let hash = "0123456789abcdef0123456789abcdef01234567";
+    let id = "kleer-import:b900c3a3b7a928e9bfc48add926d19b837e978b3ada9c0c94770d09668cb4427";
+    let request = |resource| json!({"base":"kleer-import://local/", "path":{"resource":resource,"type":"other","id":id,"extra":[]}});
+    serde_json::from_value(json!({"stream":{"infoHash":hash,"fileIdx":0}, "streamRequest":request("stream"), "metaRequest":request("meta"), "localMeta":{"id":id,"type":"other","name":"Imported video","videos":[{"id":id,"title":"Imported video"}]}})).unwrap()
+}
+
+#[test]
+fn inline_metadata_uses_native_temporary_history_and_rejects_stale_meta_results() {
+    let ctx = Ctx::new(Profile::default(), LibraryBucket::new(None, vec![]), StreamsBucket::new(None), ServerUrlsBucket::new::<AndroidEnv>(None), NotificationsBucket::new::<AndroidEnv>(None, vec![]), SearchHistoryBucket::new(None), DismissedEventsBucket::new(None)); let mut player = Player::default(); let selected = selected();
+    <Player as UpdateWithCtx<AndroidEnv>>::update(&mut player, &Msg::Action(Action::Load(ActionLoad::Player(Box::new(selected.clone())))), &ctx);
+    let item = player.library_item.as_ref().expect("inline native history ready");
+    assert!(item.removed && item.temp); assert_eq!(item.id, selected.local_meta.as_ref().unwrap().preview.id);
+    <Player as UpdateWithCtx<AndroidEnv>>::update(&mut player, &Msg::Action(Action::Player(ActionPlayer::TimeChanged {time:90_000,duration:180_000,device:"test".into()})), &ctx);
+    assert_eq!(player.library_item.as_ref().unwrap().state.time_offset, 90_000);
+    let before = player.meta_item.clone();
+    let resource = before.as_ref().unwrap();
+    let mut injected = selected.local_meta.clone().unwrap(); injected.preview.name = "stale".into();
+    <Player as UpdateWithCtx<AndroidEnv>>::update(&mut player, &Msg::Internal(Internal::ResourceRequestResult(resource.request.clone(), resource.generation, Box::new(Ok(ResourceResponse::Meta {meta:injected})))), &ctx);
+    assert_eq!(player.meta_item, before);
+}
+
+#[test]
+fn local_metadata_requires_exact_bound_torrent_file_requests_and_video() {
+    let valid = selected(); assert!(valid.validate_local_metadata());
+    let mut invalid = valid.clone(); invalid.meta_request.as_mut().unwrap().path.id = "different".into(); assert!(!invalid.validate_local_metadata());
+    let mut invalid = valid.clone(); invalid.local_meta.as_mut().unwrap().videos[0].id = "other".into(); assert!(!invalid.validate_local_metadata());
+    let mut invalid = valid.clone(); invalid.stream_request.as_mut().unwrap().base = "https://example.invalid/manifest.json".parse().unwrap(); assert!(!invalid.validate_local_metadata());
+    let mut invalid = valid.clone(); invalid.local_meta = None; assert!(!invalid.validate_local_metadata());
+    let ordinary: Selected = serde_json::from_value(json!({"stream":{"url":"https://example.invalid/video.mp4"}})).unwrap();
+    assert!(ordinary.local_meta.is_none()); assert!(ordinary.validate_local_metadata());
+}
+
+#[test]
+fn returning_to_addon_metadata_uses_fresh_generation_and_ignores_prior_response() {
+    let ctx = Ctx::new(Profile::default(), LibraryBucket::new(None, vec![]), StreamsBucket::new(None), ServerUrlsBucket::new::<AndroidEnv>(None), NotificationsBucket::new::<AndroidEnv>(None, vec![]), SearchHistoryBucket::new(None), DismissedEventsBucket::new(None));
+    let mut player = Player::default();
+    let mut remote = selected(); remote.local_meta = None;
+    for request in [&mut remote.meta_request, &mut remote.stream_request] {
+        let request = request.as_mut().unwrap(); request.base = "https://fixture.invalid/manifest.json".parse().unwrap();
+        request.path.id = "remote:video".into(); request.path.r#type = "movie".into();
+    }
+    let load = |selection| Msg::Action(Action::Load(ActionLoad::Player(Box::new(selection))));
+    <Player as UpdateWithCtx<AndroidEnv>>::update(&mut player, &load(remote.clone()), &ctx);
+    let old = player.meta_item.clone().unwrap();
+    <Player as UpdateWithCtx<AndroidEnv>>::update(&mut player, &load(selected()), &ctx);
+    <Player as UpdateWithCtx<AndroidEnv>>::update(&mut player, &load(remote), &ctx);
+    let new = player.meta_item.clone().unwrap(); assert!(new.generation > old.generation);
+    let response: stremio_core::types::resource::MetaItem = serde_json::from_value(json!({"id":"remote:video","type":"movie","name":"stale"})).unwrap();
+    <Player as UpdateWithCtx<AndroidEnv>>::update(&mut player, &Msg::Internal(Internal::ResourceRequestResult(old.request, old.generation, Box::new(Ok(ResourceResponse::Meta {meta:response})))), &ctx);
+    assert_eq!(player.meta_item.as_ref(), Some(&new));
+}
+
 }

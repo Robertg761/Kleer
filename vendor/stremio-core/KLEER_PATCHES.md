@@ -20,3 +20,9 @@ The workspace's active reproducible dependency lock is `../stremio-core-kotlin/C
 ## Final foundation persistence recovery (2026-10-09)
 
 - `ActionCtx::RetryProfilePersistence` calls the existing `push_profile_to_storage` with the unchanged authoritative profile. It does not reinstall, reorder or reconstruct addons. Existing `ProfilePushedToStorage` success/error events own the sticky native profile-health acknowledgement, matching the existing library retry semantics.
+
+## Native import metadata/history (2026-10-09)
+
+- Player Selected has an optional, default-absent `localMeta`. It is accepted only for one app-local `other` video whose exact metadata/stream requests use `kleer-import://local/`, and whose ID binds SHA-256 to the selected torrent BTIH and explicit file index. Invalid bindings do not mutate Player. Ordinary addon selections retain their existing metadata path.
+- A valid local load creates a real ready ResourceLoadable with a fresh process-local generation without scheduling metadata HTTP. It runs the normal library item/stream state/load logic, preserving temporary removed history membership. Local loads never call AddToLibrary. Metadata completion messages cannot overwrite inline metadata. Returning to addon metadata uses ordinary fresh request generations.
+- Type `other` sync and Continue Watching policy is unchanged. Core history/progress and the existing native library storage/retry acknowledgements remain authoritative; the Kotlin facade separately owns encrypted bounded reopen provenance.

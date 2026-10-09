@@ -6,7 +6,11 @@ import kotlinx.serialization.json.JsonObject
 class StreamDescriptor(val addonKey: String, val payload: JsonObject) {
     override fun toString() = "StreamDescriptor([private])"
 }
-class SelectedStream(val type: String, val videoId: String, val stream: StreamDescriptor, val resumeMs: Long, val metaId: String? = null) {
+class SelectedStream internal constructor(val type: String, val videoId: String, val stream: StreamDescriptor,
+    val resumeMs: Long, val metaId: String?, val importedMedia: ImportedMedia?) {
+    constructor(type: String, videoId: String, stream: StreamDescriptor, resumeMs: Long, metaId: String? = null)
+        : this(type, videoId, stream, resumeMs, metaId, null)
+    fun withResume(positionMs: Long) = SelectedStream(type, videoId, stream, positionMs.coerceAtLeast(0), metaId, importedMedia)
     override fun toString() = "SelectedStream([private])"
 }
 

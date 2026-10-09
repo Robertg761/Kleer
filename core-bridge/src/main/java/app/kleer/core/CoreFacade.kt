@@ -26,6 +26,8 @@ class CoreFacade internal constructor(private val driver: CoreDriver,
     @Volatile private var closed = false
     private var commandError: CoreError? = null
     private var managementPersistenceError: CoreError? = null
+    private var importPersistenceError: CoreError? = null
+    private val imports = storage?.let(::ImportedMediaRegistry)
     private var lastSource: String? = null
     private var lastError: CoreError? = null
     private var managementRevision = 0L
@@ -64,14 +66,14 @@ class CoreFacade internal constructor(private val driver: CoreDriver,
         val addons = projected.addons.map { if (it.key in activeKeys) it else it.copy(enabled = false) }
             .sortedBy { addonOrder.indexOf(it.key).let { index -> if (index < 0) Int.MAX_VALUE else index } }
         mutableState.value = CoreSnapshot(addons, projected.catalogRows, projected.searchRows, projected.details,
-            projected.streams, projected.library, projected.errors + listOfNotNull(commandError, managementPersistenceError), projected.loading, projected.searchQuery, projected.selectedMetaId, projected.selectedVideoId, projected.selectedCatalog, projected.subtitles, projected.subtitlesLoading, projected.subtitlesVideoId)
+            projected.streams, projected.library, projected.errors + listOfNotNull(commandError, managementPersistenceError, importPersistenceError), projected.loading, projected.searchQuery, projected.selectedMetaId, projected.selectedVideoId, projected.selectedCatalog, projected.subtitles, projected.subtitlesLoading, projected.subtitlesVideoId)
     }
     private fun fail(operation: CoreOperation, category: CoreErrorCategory) {
         diagnostics.record(operation, category)
         commandError = CoreError(operation, "command", category)
         val old = mutableState.value
         mutableState.value = CoreSnapshot(old.addons, old.catalogRows, old.searchRows, old.details, old.streams, old.library,
-            old.errors.filter { it.requestKey != "command" && it.requestKey != "addon-preferences" } + listOfNotNull(commandError, managementPersistenceError), old.loading, old.searchQuery, old.selectedMetaId, old.selectedVideoId, old.selectedCatalog, old.subtitles, old.subtitlesLoading, old.subtitlesVideoId)
+            old.errors.filter { it.requestKey != "command" && it.requestKey != "addon-preferences" && it.requestKey != "import-registry" } + listOfNotNull(commandError, managementPersistenceError, importPersistenceError), old.loading, old.searchQuery, old.selectedMetaId, old.selectedVideoId, old.selectedCatalog, old.subtitles, old.subtitlesLoading, old.subtitlesVideoId)
     }
     suspend fun dispatch(command: CoreCommand) { dispatchWithResult(command) }
     /** Captures synchronous rejection under the command mutex; native async errors remain in state. */
@@ -153,13 +155,28 @@ class CoreFacade internal constructor(private val driver: CoreDriver,
                     }
                     is CoreCommand.StartPlayback -> {
                         val s = command.selection
-                        ensureDetails(s.type, command.metaId)
-                        val meta = raw.obj("metaDetails").arr("metaItems").mapNotNull { it as? JsonObject }
-                            .firstOrNull { it.obj("content").str("type") == "Ready" }?.obj("request") ?: throw IllegalArgumentException()
-                        load("Player", "Player", obj("stream" to JsonObject(s.stream.payload.filterKeys { it != "title" || "description" !in s.stream.payload }),
-                            "streamRequest" to request(transport(s.stream.addonKey), "stream", s.type, s.videoId),
-                            "metaRequest" to meta, "subtitlesPath" to path("subtitles", s.type, s.videoId)))
-                        awaitPlayer(s, command.metaId, meta)
+                        val imported = s.importedMedia
+                        if (imported == null) {
+                            // Addon payload fields never opt into trusted inline metadata.
+                            require(!s.videoId.startsWith("kleer-import:") && !command.metaId.startsWith("kleer-import:"))
+                            ensureDetails(s.type, command.metaId)
+                            val meta = raw.obj("metaDetails").arr("metaItems").mapNotNull { it as? JsonObject }
+                                .firstOrNull { it.obj("content").str("type") == "Ready" }?.obj("request") ?: throw IllegalArgumentException()
+                            val streamRequest = request(transport(s.stream.addonKey), "stream", s.type, s.videoId)
+                            load("Player", "Player", obj("stream" to JsonObject(s.stream.payload.filterKeys { it != "title" || "description" !in s.stream.payload }),
+                                "streamRequest" to streamRequest, "metaRequest" to meta, "subtitlesPath" to path("subtitles", s.type, s.videoId)))
+                            awaitPlayer(s, command.metaId, meta, streamRequest)
+                        } else {
+                            val trusted = requireNotNull(imports).requireCurrent(imported)
+                            require(s.type == "other" && s.videoId == trusted.id && s.metaId == trusted.id && command.metaId == trusted.id)
+                            require(s.stream.addonKey == IMPORT_ADDON_KEY && s.stream.payload == trusted.descriptor().payload)
+                            val meta = request(IMPORT_BASE, "meta", "other", trusted.id)
+                            val streamRequest = request(IMPORT_BASE, "stream", "other", trusted.id)
+                            val localMeta = trusted.metadata()
+                            load("Player", "Player", obj("stream" to trusted.descriptor().payload, "streamRequest" to streamRequest,
+                                "metaRequest" to meta, "subtitlesPath" to null, "localMeta" to localMeta))
+                            awaitPlayer(s, trusted.id, meta, streamRequest, localMeta)
+                        }
                     }
                     is CoreCommand.SetVideoParameters -> send("Player", "Player", "VideoParamsChanged", obj("videoParams" to obj(
                         "hash" to command.videoHash, "size" to command.videoSize, "filename" to command.filename)))
@@ -188,6 +205,42 @@ class CoreFacade internal constructor(private val driver: CoreDriver,
             catch (_: CoreStorageException) { fail(CoreOperation.STORAGE, CoreErrorCategory.STORAGE) }
             catch (_: Exception) { fail(operation(command), CoreErrorCategory.UNAVAILABLE) }
             commandError?.let(CoreCommandResult::Failure) ?: CoreCommandResult.Success
+        }
+    }
+    /** Called only after explicit user import and native file resolution. No decoder starts here. */
+    suspend fun registerImportedTorrent(infoHash: String, fileIndex: Int, name: String, source: ImportedSource): ImportedMediaResult = withContext(Dispatchers.IO) {
+        commands.withLock {
+            check(!closed)
+            try {
+                val media = (imports ?: throw CoreStorageException()).register(infoHash, fileIndex, name, source)
+                importPersistenceError = null
+                lastSource = null; refresh()
+                ImportedMediaResult.Success(media)
+            } catch (_: CoreStorageException) {
+                val error = CoreError(CoreOperation.STORAGE, "import-registry", CoreErrorCategory.STORAGE)
+                importPersistenceError = error
+                diagnostics.record(error.operation, error.category)
+                lastSource = null; refresh()
+                ImportedMediaResult.Failure(error)
+            } catch (_: IllegalArgumentException) {
+                ImportedMediaResult.Failure(CoreError(CoreOperation.PLAYBACK, "import", CoreErrorCategory.INVALID_INPUT))
+            }
+        }
+    }
+    /** Registry provenance survives cache deletion; progress always comes from the native library. */
+    suspend fun importedMedia(): List<ImportedMedia> = withContext(Dispatchers.IO) {
+        commands.withLock { check(!closed); imports?.entries().orEmpty() }
+    }
+    suspend fun selectImported(media: ImportedMedia): SelectedStream = withContext(Dispatchers.IO) {
+        commands.withLock {
+            check(!closed)
+            val trusted = requireNotNull(imports).requireCurrent(media)
+            refresh()
+            val item = raw.obj("ctx").obj("library").obj("items")[trusted.id] as? JsonObject
+                ?: raw.obj("library").obj("items")[trusted.id] as? JsonObject
+            val state = item?.obj("state")
+            val resume = if (item?.str("type") == "other" && state?.str("video_id") == trusted.id) state.long("timeOffset") else 0L
+            SelectedStream("other", trusted.id, trusted.descriptor(), resume.coerceAtLeast(0), trusted.id, trusted)
         }
     }
     suspend fun previewAddon(manifestUrl: String): AddonPreview? = withContext(Dispatchers.IO) {
@@ -246,14 +299,15 @@ class CoreFacade internal constructor(private val driver: CoreDriver,
         check(withTimeoutOrNull(35_000) { while (true) { refresh(); if (state.value.details?.let { it.id == id && it.type == type } == true) return@withTimeoutOrNull true; delay(40) }; false } == true)
     }
     /** Player performs its own metadata request; MetaDetails readiness is not history readiness. */
-    private suspend fun awaitPlayer(selection: SelectedStream, metaId: String, metaRequest: JsonObject) {
-        val expectedStream = request(transport(selection.stream.addonKey), "stream", selection.type, selection.videoId)
+    private suspend fun awaitPlayer(selection: SelectedStream, metaId: String, metaRequest: JsonObject, expectedStream: JsonObject, localMeta: JsonObject? = null) {
         val outcome = withTimeoutOrNull(35_000) {
             while (true) {
                 refresh()
                 val player = raw.obj("player")
                 val selected = player.obj("selected")
-                if (selected.obj("metaRequest") != metaRequest || selected.obj("streamRequest") != expectedStream)
+                if (selected.obj("metaRequest") != metaRequest || selected.obj("streamRequest") != expectedStream ||
+                    (localMeta != null && selected.obj("localMeta").str("id") != localMeta.str("id")) ||
+                    (localMeta == null && selected["localMeta"] != null && selected["localMeta"] != JsonNull))
                     return@withTimeoutOrNull CoreErrorCategory.CANCELLED
                 state.value.errors.firstOrNull { it.requestKey == "player-metadata" }?.let { return@withTimeoutOrNull it.category }
                 val item = player.obj("libraryItem")

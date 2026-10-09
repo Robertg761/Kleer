@@ -294,6 +294,7 @@ fn test_pull_notifications_and_play_in_player() {
         runtime.dispatch(RuntimeAction {
             field: None,
             action: Action::Load(ActionLoad::Player(Box::new(PlayerSelected {
+            local_meta: None,
                 stream: Stream {
                     source: StreamSource::Url {
                         url: Url::parse("https://example.com/stream.mp4").unwrap(),

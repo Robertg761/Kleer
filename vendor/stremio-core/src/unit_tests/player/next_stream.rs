@@ -140,6 +140,7 @@ fn next_stream() {
         runtime.dispatch(RuntimeAction {
             field: None,
             action: Action::Load(ActionLoad::Player(Box::new(Selected {
+            local_meta: None,
                 stream: stream.clone(),
                 stream_request: Some(stream_request),
                 meta_request: Some(meta_request),

@@ -33,3 +33,8 @@ The foundation exposes initialization, snapshots and actions. Shutdown cancels u
 ## Android linker input tracking (2026-10-09)
 
 - The bridge's tiny `build.rs` declares the workspace Android compiler wrapper and environment script as Cargo inputs. Wrapper-only linker corrections now invalidate the bridge artifact and relink JNI; unchanged inputs retain Cargo's cache. The wrapper supplies both maximum and common 16 KiB page sizes so 64-bit GNU_RELRO ends are aligned as required by current Android guidance.
+
+## Native import metadata/history (2026-10-09)
+
+- JSON Player loads validate the maintained core's strict local metadata/source/request identity before runtime dispatch. A bounded raw single-video list check precedes legacy metadata deserialization, so duplicate video normalization cannot conceal ambiguous input. Rejection uses the existing sanitized IllegalArgumentException boundary.
+- Existing protobuf Player selection conversion supplies `local_meta: None`; no protobuf schema or legacy client behavior changes. App imports use the existing JSON JNI path. Player/library snapshots remain native state, not synthesized Kotlin progress.

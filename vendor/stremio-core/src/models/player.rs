@@ -88,6 +88,39 @@ pub struct Selected {
     /// A request to fetch the selected [`MetaItem`].
     pub meta_request: Option<ResourceRequest>,
     pub subtitles_path: Option<ResourcePath>,
+    /// Trusted app-local metadata; absent for ordinary addon playback.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_meta: Option<MetaItem>,
+}
+
+impl Selected {
+    /// Validate before effects or history mutation. The bridge separately authenticates provenance.
+    pub fn validate_local_metadata(&self) -> bool {
+        const BASE: &str = "kleer-import://local/";
+        let reserved = |request: &ResourceRequest| request.base.scheme() == "kleer-import" || request.path.id.starts_with("kleer-import:");
+        let Some(meta) = &self.local_meta else {
+            return !self.meta_request.as_ref().map(reserved).unwrap_or(false)
+                && !self.stream_request.as_ref().map(reserved).unwrap_or(false);
+        };
+        let (Some(meta_request), Some(stream_request)) = (&self.meta_request, &self.stream_request) else { return false; };
+        let (info_hash, file_idx) = match &self.stream.source {
+            StreamSource::Torrent { info_hash, file_idx: Some(index), .. } => (info_hash, index),
+            _ => return false,
+        };
+        use sha2::{Digest, Sha256};
+        let id = format!("kleer-import:{}", hex::encode(Sha256::digest(format!("{}:{}", hex::encode(info_hash), file_idx).as_bytes())));
+        let bound = |request: &ResourceRequest, resource: &str| request.base.as_str() == BASE && request.path.resource == resource
+            && request.path.r#type == "other" && request.path.id == id && request.path.extra.is_empty();
+        if !bound(meta_request, "meta") || !bound(stream_request, "stream") || self.subtitles_path.is_some()
+            || meta.preview.id != id || meta.preview.r#type != "other" || meta.preview.name.is_empty()
+            || meta.preview.name.chars().count() > 512 || meta.preview.name.chars().any(char::is_control) { return false; }
+        // The first import model has precisely one selected video and no remote metadata fields.
+        let expected: Result<MetaItem, _> = serde_json::from_value(serde_json::json!({
+            "id": id, "type": "other", "name": meta.preview.name,
+            "videos": [{"id": id, "title": meta.preview.name}]
+        }));
+        expected.as_ref().map(|expected| expected == meta).unwrap_or(false)
+    }
 }
 
 #[derive(Clone, Derivative, Serialize, Debug)]
@@ -137,6 +170,7 @@ impl<E: Env + 'static> UpdateWithCtx<E> for Player {
     fn update(&mut self, msg: &Msg, ctx: &Ctx) -> Effects {
         match msg {
             Msg::Action(Action::Load(ActionLoad::Player(selected))) => {
+                if !selected.validate_local_metadata() { return Effects::none().unchanged(); }
                 let item_state_update_effects = if self
                     .selected
                     .as_ref()
@@ -152,7 +186,12 @@ impl<E: Env + 'static> UpdateWithCtx<E> for Player {
                     Effects::none().unchanged()
                 };
                 let selected_effects = eq_update(&mut self.selected, Some(*selected.to_owned()));
-                let meta_item_effects = match &selected.meta_request {
+                let meta_item_effects = if let (Some(meta), Some(request)) = (&selected.local_meta, &selected.meta_request) {
+                    eq_update(&mut self.meta_item, Some(ResourceLoadable {
+                        generation: crate::models::common::next_request_generation(),
+                        request: request.clone(), content: Some(Loadable::Ready(meta.clone())),
+                    }))
+                } else { match &selected.meta_request {
                     Some(meta_request) => match &mut self.meta_item {
                         Some(meta_item) => resource_update::<E, _>(
                             meta_item,
@@ -177,7 +216,7 @@ impl<E: Env + 'static> UpdateWithCtx<E> for Player {
                         }
                     },
                     _ => eq_update(&mut self.meta_item, None),
-                };
+                } };
                 let stream_state_effects = eq_update(&mut self.stream_state, None);
                 let video_params_effects = eq_update(&mut self.video_params, None);
 
@@ -714,6 +753,9 @@ impl<E: Env + 'static> UpdateWithCtx<E> for Player {
             Msg::Internal(Internal::ResourceRequestResult(request, generation, result))
                 if self.selected.is_some() =>
             {
+                if request.path.resource == META_RESOURCE_NAME && self.selected.as_ref().and_then(|selected| selected.local_meta.as_ref()).is_some() {
+                    return Effects::none().unchanged();
+                }
                 let meta_item_effects = match &mut self.meta_item {
                     Some(meta_item) if request.path.resource == META_RESOURCE_NAME => {
                         resource_update::<E, _>(
