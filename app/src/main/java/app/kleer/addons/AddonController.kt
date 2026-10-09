@@ -43,11 +43,12 @@ class AddonController internal constructor(private val fetch: suspend (InstallRe
     fun cancelPreview() { generation++; mutableState.value = AddonInstallState() }
     suspend fun install(preview: AddonPreview) {
         check(mutableState.value.preview === preview && !mutableState.value.loading) { "Preview is no longer active." }
+        val mine = ++generation
         mutableState.value = AddonInstallState(loading = true)
         try {
             preview.install()
-            mutableState.value = AddonInstallState(message = "Installation request sent.")
-        } catch (cancelled: CancellationException) { cancelPreview(); throw cancelled }
-        catch (_: Exception) { mutableState.value = AddonInstallState(message = "Could not install this addon. Try again.") }
+            if (mine == generation) mutableState.value = AddonInstallState(message = "Installation request sent.")
+        } catch (cancelled: CancellationException) { if (mine == generation) cancelPreview(); throw cancelled }
+        catch (_: Exception) { if (mine == generation) mutableState.value = AddonInstallState(message = "Could not install this addon. Try again.") }
     }
 }

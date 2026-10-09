@@ -2,6 +2,7 @@ package app.kleer.addons
 
 import android.content.Intent
 import android.net.Uri
+import android.text.SpannableString
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -95,15 +96,18 @@ class AddonInstallTest {
         val manifest = "$base/comet/config-one/manifest.json"
         val share = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, manifest)
         assertEquals(manifest, AddonIntentInput.read(share))
+        val styledShare = Intent(Intent.ACTION_SEND).setType("text/plain")
+            .putExtra(Intent.EXTRA_TEXT, SpannableString(manifest) as CharSequence)
+        assertEquals(manifest, AddonIntentInput.read(styledShare))
         val launch = Intent(context, MainActivity::class.java).setAction(Intent.ACTION_VIEW).setData(Uri.parse(manifest))
         ActivityScenario.launch<MainActivity>(launch).use { scenario ->
             scenario.onActivity { activity ->
                 assertNull(activity.intent.data)
                 activity.startActivity(Intent(activity, MainActivity::class.java).setAction(Intent.ACTION_SEND)
-                    .setType("text/plain").putExtra(Intent.EXTRA_TEXT, manifest).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP))
+                    .setType("text/plain").putExtra(Intent.EXTRA_TEXT, SpannableString(manifest) as CharSequence).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP))
             }
             InstrumentationRegistry.getInstrumentation().waitForIdleSync()
-            scenario.onActivity { assertNull(it.intent.getStringExtra(Intent.EXTRA_TEXT)) }
+            scenario.onActivity { assertNull(it.intent.getCharSequenceExtra(Intent.EXTRA_TEXT)) }
         }
         assertThrows(IllegalArgumentException::class.java) {
             InstallLinkParser().parse(requireNotNull(AddonIntentInput.read(Intent(Intent.ACTION_VIEW, Uri.parse("stremio:///detail/movie/tt1254207")))))
