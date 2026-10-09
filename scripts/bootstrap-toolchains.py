@@ -28,6 +28,23 @@ def extract_zip(archive, destination):
                 (destination / entry.filename).chmod(mode & 0o777)
 
 
+def install_sdk_aapt(base):
+    """Wrap UTP's absolute SDK aapt path, retaining the checksum-verified binary."""
+    build_tools = base / 'android-sdk/build-tools/35.0.0'
+    # Read the pinned archive on every replay rather than trusting an old install.
+    # Keep the binary adjacent to lib64 so its upstream $ORIGIN RUNPATH works.
+    with zipfile.ZipFile(base / 'downloads/build-tools.zip') as archive:
+        entry = archive.getinfo('android-15/aapt')
+        with tempfile.TemporaryDirectory(dir=build_tools) as tmp:
+            original = pathlib.Path(tmp) / 'aapt.x86_64'
+            original.write_bytes(archive.read(entry))
+            original.chmod((entry.external_attr >> 16) & 0o777)
+            os.replace(original, build_tools / 'aapt.x86_64')
+            wrapper = pathlib.Path(tmp) / 'aapt'
+            wrapper.symlink_to(os.path.relpath(ROOT / 'scripts/android-x86-tool.sh', build_tools))
+            os.replace(wrapper, build_tools / 'aapt')
+
+
 def main():
     if platform.machine() != 'aarch64' or platform.system() != 'Linux':
         raise SystemExit('This bootstrap is pinned to Linux aarch64. See docs/building.md.')
@@ -108,6 +125,7 @@ def main():
         link = bin_dir / name
         link.unlink(missing_ok=True)
         link.symlink_to(os.path.relpath(target, bin_dir))
+    install_sdk_aapt(BASE)
     platform_tools = BASE / 'android-sdk/platform-tools'
     platform_tools.mkdir(parents=True, exist_ok=True)
     adb = platform_tools / 'adb'
