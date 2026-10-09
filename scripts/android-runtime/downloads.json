@@ -1,0 +1,58 @@
+{
+  "qemu-common": {
+    "url": "http://mirror.archlinuxarm.org/aarch64/extra/qemu-common-11.1.1-4-aarch64.pkg.tar.xz",
+    "sha256": "903d9606ecfe621c57337e2ab62784f1ae779810366efe2450458f367d36b3c8"
+  },
+  "qemu-img": {
+    "url": "http://mirror.archlinuxarm.org/aarch64/extra/qemu-img-11.1.1-4-aarch64.pkg.tar.xz",
+    "sha256": "794afd5c3f75921a902831e4f3a1a7e607a9eb1293608b4d9cf611295d4c66ea"
+  },
+  "qemu-system-aarch64": {
+    "url": "http://mirror.archlinuxarm.org/aarch64/extra/qemu-system-aarch64-11.1.1-4-aarch64.pkg.tar.xz",
+    "sha256": "b8ae9f36b34b349d452d4455a1d471762e5c8a7369866522c123a049d5cc14d1"
+  },
+  "dtc": {
+    "url": "http://mirror.archlinuxarm.org/aarch64/extra/dtc-1:1.8.1-1-aarch64.pkg.tar.xz",
+    "sha256": "c60faaee0f149ef74fc9feb9aba5cc564d971e021c5bff523568ae0fb257a319"
+  },
+  "libslirp": {
+    "url": "http://mirror.archlinuxarm.org/aarch64/extra/libslirp-4.9.5-1-aarch64.pkg.tar.xz",
+    "sha256": "ca402058ef0080a83dd386fe550ef4659f3caad96c8017531df3535e578a4e94"
+  },
+  "ndctl": {
+    "url": "http://mirror.archlinuxarm.org/aarch64/extra/ndctl-85-1-aarch64.pkg.tar.xz",
+    "sha256": "5090e80deb3566e2530d6115b036215216b2e0fd7c1a2205161203d59a34aae9"
+  },
+  "rdma-core": {
+    "url": "http://mirror.archlinuxarm.org/aarch64/extra/rdma-core-65.0-1-aarch64.pkg.tar.xz",
+    "sha256": "5031f9cbf8e98963c2b1b3e1a221e02e4f6962160cf8042afbe962577b236295"
+  },
+  "vde2": {
+    "url": "http://mirror.archlinuxarm.org/aarch64/extra/vde2-2.3.3-10-aarch64.pkg.tar.xz",
+    "sha256": "3448c3a49d23407ac32f3dbd7fed4fefce406a4acc4cc150af3faaccc51cf77c"
+  },
+  "xdp-tools": {
+    "url": "http://mirror.archlinuxarm.org/aarch64/extra/xdp-tools-1.6.3-2-aarch64.pkg.tar.xz",
+    "sha256": "ce31bbd4afb929f59b5724888f388c52b99ff82b85236aa85f93e5f333e070b7"
+  },
+  "libaio": {
+    "url": "http://mirror.archlinuxarm.org/aarch64/core/libaio-0.3.113-5-aarch64.pkg.tar.xz",
+    "sha256": "18af1ae9233952a6a505f09cc632b09b2eff5898ebff7e1e931829146169de47"
+  },
+  "libxdp": {
+    "url": "http://mirror.archlinuxarm.org/aarch64/extra/libxdp-1.6.3-2-aarch64.pkg.tar.xz",
+    "sha256": "536cca5cad699995dcc464d842e923acb8b18dff0aa665e1a17fc11e322ea45c"
+  },
+  "ubuntu": {
+    "url": "https://cloud-images.ubuntu.com/noble/20260926/noble-server-cloudimg-arm64.img",
+    "sha256": "1d6bffe64b848468ac97f821d369a4846d983de1800ccf6b5ec8853e85cefc55"
+  },
+  "firmware": {
+    "url": "https://deb.debian.org/debian/pool/main/e/edk2/qemu-efi-aarch64_2022.11-6+deb12u2_all.deb",
+    "sha256": "9a55c7b94fdf13a28928359a77d42e5364aa3ae2e558bd1fd5361955bf479d81"
+  },
+  "pycdlib": {
+    "url": "https://files.pythonhosted.org/packages/0c/dd/95557c0e3bad0e8ba10c0f17d9deffb139b106eda528a744e544799cbbfb/pycdlib-1.14.0-py2.py3-none-any.whl",
+    "sha256": "a905827335f0066af3fd416c5cf9b1f29dffaf4d0914b714555213d1809f38d4"
+  }
+}
