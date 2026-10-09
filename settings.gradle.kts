@@ -4,4 +4,4 @@ dependencyResolutionManagement {
     repositories { google(); mavenCentral() }
 }
 rootProject.name = "Kleer"
-include(":app", ":core-bridge")
+include(":app", ":core-bridge", ":playback")

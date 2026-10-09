@@ -1,0 +1,73 @@
+package app.kleer.playback
+
+import android.content.Context
+import android.content.Intent
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.MediaSession
+import androidx.media3.session.MediaSessionService
+import app.kleer.core.CoreFacade
+import kotlinx.coroutines.*
+
+/** Application-owned controller survives Activity rotation; the service owns the system media session. */
+@androidx.annotation.OptIn(UnstableApi::class)
+object PlaybackRuntime {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var owner: PlaybackController? = null
+    private var engineGeneration = 0L
+    internal var service: PlaybackService? = null
+    internal var player: ExoPlayer? = null
+    fun controller(context: Context, core: CoreFacade): PlaybackController {
+        owner?.let { return it }
+        val application = context.applicationContext
+        return PlaybackController(scope, {
+            val token = ++engineGeneration
+            Media3Engine(application) { next ->
+                // A release from a replaced engine cannot detach the new player/session.
+                if (token == engineGeneration) {
+                    player = next
+                    service?.replaceSession(next)
+                    if (next != null) application.startService(Intent(application, PlaybackService::class.java))
+                }
+            }
+        }, core::dispatch, CoreSubtitleResolver(core), onStopped = {
+            ++engineGeneration
+            player = null
+            // Clear registry before framework destruction; old onDestroy cannot stop a new playback.
+            val previous = service
+            service = null
+            previous?.replaceSession(null)
+            application.stopService(Intent(application, PlaybackService::class.java))
+        }).also { owner = it }
+    }
+    internal fun serviceDestroyed(previous: PlaybackService) {
+        if (service === previous) { service = null; owner?.stop() }
+    }
+    internal fun stop() { owner?.stop() }
+}
+
+@androidx.annotation.OptIn(UnstableApi::class)
+class PlaybackService : MediaSessionService() {
+    private var session: MediaSession? = null
+    override fun onCreate() {
+        super.onCreate()
+        val active = PlaybackRuntime.player
+        if (active == null) { stopSelf(); return }
+        PlaybackRuntime.service = this
+        replaceSession(active)
+    }
+    internal fun replaceSession(player: ExoPlayer?) {
+        session?.let { removeSession(it); it.release() }; session = null
+        if (player != null) session = MediaSession.Builder(this, player).build().also(::addSession)
+    }
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
+    override fun onDestroy() {
+        replaceSession(null)
+        PlaybackRuntime.serviceDestroyed(this)
+        super.onDestroy()
+    }
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        PlaybackRuntime.stop()
+        stopSelf()
+    }
+}
