@@ -46,7 +46,7 @@ def export(apk, destination, aapt2):
         native = output("python3", ROOT / "scripts/inspect-apk.py", target)
         badging = output(aapt2, "dump", "badging", target)
         manifest = output(aapt2, "dump", "xmltree", target, "--file", "AndroidManifest.xml")
-        for required in ("package: name='app.kleer'", "sdkVersion:'28'", "targetSdkVersion:'35'",
+        for required in ("package: name='app.kleer'", "minSdkVersion:'28'", "targetSdkVersion:'35'",
                          "launchable-activity:", "leanback-launchable-activity:"):
             if required not in badging:
                 raise ValueError(f"APK manifest evidence missing: {required}")

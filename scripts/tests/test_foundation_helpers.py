@@ -205,6 +205,59 @@ class FoundationRunnerTests(unittest.TestCase):
 
 
 class FoundationExportTests(unittest.TestCase):
+    # Relevant lines captured from the pinned aapt2 dump badging of app-debug.apk.
+    BADGING = """package: name='app.kleer' versionCode='1' versionName='0.1.0-dev' platformBuildVersionName='15' platformBuildVersionCode='35' compileSdkVersion='35' compileSdkVersionCodename='15'
+minSdkVersion:'28'
+targetSdkVersion:'35'
+launchable-activity: name='app.kleer.MainActivity'  label='' icon=''
+leanback-launchable-activity: name='app.kleer.MainActivity'  label='' icon='' banner=''
+"""
+
+    def export_fixture(self, badging, apk, dist):
+        with zipfile.ZipFile(apk, "w") as archive:
+            for bundled, source in exporter.NOTICES.items():
+                archive.writestr(f"assets/third_party/{bundled}", (ROOT / source).read_bytes())
+
+        def output(*arguments):
+            if arguments[0] == "python3":
+                return "Native inspection passed\n"
+            if arguments[:3] == ("aapt2", "dump", "badging"):
+                return badging
+            if arguments[:3] == ("aapt2", "dump", "xmltree"):
+                return "AndroidManifest.xml inspection\n"
+            if arguments == ("git", "rev-parse", "HEAD"):
+                return "fixture-commit\n"
+            if arguments == ("git", "status", "--porcelain"):
+                return ""
+            raise AssertionError(f"Unexpected export command: {arguments}")
+
+        with patch.object(exporter, "output", side_effect=output), contextlib.redirect_stdout(io.StringIO()):
+            exporter.export(apk, dist, "aapt2")
+
+    def test_pinned_aapt2_minimum_api_output_exports_evidence(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            apk, dist = root / "source.apk", root / "dist"
+            self.export_fixture(self.BADGING, apk, dist)
+            self.assertEqual((dist / "kleer-foundation-debug.apk").read_bytes(), apk.read_bytes())
+            self.assertIn(self.BADGING, (dist / "foundation-manifest.txt").read_text())
+            record = json.loads((dist / "foundation-build.json").read_text())
+            self.assertEqual(record["sha256"], hashlib.sha256(apk.read_bytes()).hexdigest())
+
+    def test_wrong_or_missing_minimum_api_preserves_distribution(self):
+        for replacement in ("minSdkVersion:'27'", "minSdkVersion:'29'", "sdkVersion:'28'", ""):
+            with self.subTest(minimum_api=replacement), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                apk, dist = root / "source.apk", root / "dist"
+                dist.mkdir()
+                delivered = dist / "kleer-foundation-debug.apk"
+                delivered.write_bytes(b"previous APK")
+                badging = self.BADGING.replace("minSdkVersion:'28'", replacement)
+                with self.assertRaisesRegex(ValueError, "manifest evidence missing"):
+                    self.export_fixture(badging, apk, dist)
+                self.assertEqual(delivered.read_bytes(), b"previous APK")
+                self.assertEqual(list(dist.iterdir()), [delivered])
+
     def test_missing_and_changed_primary_notices_are_rejected(self):
         with tempfile.TemporaryDirectory() as temporary:
             apk = Path(temporary) / "fixture.apk"
