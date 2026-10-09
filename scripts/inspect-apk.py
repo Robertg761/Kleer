@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Verify packaged JNI ABIs and ELF/ZIP 16 KiB alignment without executing code.
+"""Verify mandatory JNI ABI inventory and Android ELF/ZIP page alignment.
 
-64-bit RELRO follows https://developer.android.com/guide/practices/page-sizes#check-relro
+64-bit RELRO validation follows Android's current dedicated RELRO guidance:
+https://developer.android.com/guide/practices/page-sizes#check-relro
 """
 import argparse
 import struct
@@ -12,10 +13,13 @@ import zipfile
 def inspect(path, expected):
     with zipfile.ZipFile(path) as apk, open(path, 'rb') as raw:
         libs = [entry for entry in apk.infolist() if entry.filename.startswith('lib/') and entry.filename.endswith('.so')]
-        present = {entry.filename.split('/')[1] for entry in libs if entry.filename.endswith('/libstremio_core_kotlin.so')}
-        missing = set(expected) - present
+        names = [entry.filename for entry in libs]
+        if len(names) != len(set(names)):
+            raise ValueError('Duplicate native APK entries')
+        required = {'libstremio_core_kotlin.so', 'libtorrent4j.so', 'libkleer_piececopy.so'}
+        missing = {f'lib/{abi}/{name}' for abi in expected for name in required} - set(names)
         if missing:
-            raise ValueError('Missing native ABIs: ' + ', '.join(sorted(missing)))
+            raise ValueError('Missing native libraries/ABIs: ' + ', '.join(sorted(missing)))
         for entry in libs:
             data = apk.read(entry)
             if data[:4] != b'\x7fELF' or data[5] != 1:
@@ -28,6 +32,8 @@ def inspect(path, expected):
             bits = data[4]
             if bits != (1 if abi == 'armeabi-v7a' else 2):
                 raise ValueError(f'{entry.filename}: ELF class does not match ABI {abi}')
+            # Android 16 KiB pages apply to 64-bit ABIs; ARMv7 remains 4 KiB.
+            page_size = 4096 if abi == 'armeabi-v7a' else 16384
             if bits == 2:
                 phoff = struct.unpack_from('<Q', data, 32)[0]
                 entsize, count = struct.unpack_from('<HH', data, 54)
@@ -51,11 +57,11 @@ def inspect(path, expected):
                 if kind == 1:
                     loads += 1
                     align = struct.unpack_from(align_format, data, offset + align_offset)[0]
-                    if align < 16384:
-                        raise ValueError(f'{entry.filename}: ELF LOAD alignment {align} < 16384')
-                    if (virtual_address - file_offset) % 16384:
+                    if align < page_size:
+                        raise ValueError(f'{entry.filename}: ELF LOAD alignment {align} < {page_size}')
+                    if (virtual_address - file_offset) % page_size:
                         raise ValueError(f'{entry.filename}: ELF LOAD offset/address incongruence')
-                elif kind == 0x6474e552 and bits == 2 and (virtual_address + mem_size) % 16384:
+                elif kind == 0x6474e552 and bits == 2 and (virtual_address + mem_size) % page_size:
                     raise ValueError(f'{entry.filename}: ELF RELRO end {virtual_address + mem_size:#x} is not 16 KiB aligned')
             if not loads:
                 raise ValueError(f'{entry.filename}: no ELF LOAD segments')
@@ -66,8 +72,8 @@ def inspect(path, expected):
             data_offset = entry.header_offset + 30 + filename_len + extra_len
             if data_offset % 16384:
                 raise ValueError(f'{entry.filename}: ZIP data offset {data_offset} is not 16 KiB aligned')
-            print(f'{entry.filename}: ELF LOAD/APK ZIP aligned to 16 KiB; 64-bit RELRO ends checked')
-        print('Native APK inspection passed: ' + ', '.join(sorted(present)))
+            print(f'{entry.filename}: ELF LOAD >= {page_size} bytes; APK ZIP 16 KiB aligned; 64-bit RELRO ends checked')
+        print('Native APK inspection passed: ' + ', '.join(sorted(expected)))
 
 
 if __name__ == '__main__':

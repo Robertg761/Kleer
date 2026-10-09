@@ -3,11 +3,73 @@ android {
     namespace = "app.kleer.playback"
     compileSdk = 35
     buildToolsVersion = "35.0.0"
-    defaultConfig { minSdk = 28; testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner" }
+    ndkVersion = "27.2.12479018"
+    defaultConfig {
+        minSdk = 28
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        consumerProguardFiles("consumer-rules.pro")
+    }
+    sourceSets["main"].jniLibs.srcDir(layout.buildDirectory.dir("generated/torrentJniLibs"))
+    sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("generated/torrentNoticeAssets"))
+    sourceSets["androidTest"].assets.srcDir(layout.buildDirectory.dir("generated/torrentTestAssets"))
+    packaging { jniLibs { keepDebugSymbols += setOf("**/libtorrent4j.so", "**/libkleer_piececopy.so") } }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
 }
+val torrentVersion = "2.1.0-39"
+val torrentModules = listOf("libtorrent4j", "libtorrent4j-android-arm", "libtorrent4j-android-arm64", "libtorrent4j-android-x86_64")
+val pinnedTorrentArtifacts by configurations.creating {
+    isCanBeResolved = true
+    isCanBeConsumed = false
+    isTransitive = false
+}
+configurations.configureEach {
+    resolutionStrategy.eachDependency {
+        if (requested.group == "org.libtorrent4j") {
+            check(requested.name in torrentModules && requested.version == torrentVersion) {
+                "Only pinned libtorrent4j $torrentVersion artifacts are supported"
+            }
+        }
+    }
+}
+val verifyTorrentDependencies by tasks.registering(Exec::class) {
+    workingDir(rootProject.projectDir)
+    inputs.files(pinnedTorrentArtifacts)
+    inputs.file(rootProject.file("vendor/libtorrent4j/2.1.0-39.json"))
+    inputs.file(rootProject.file("scripts/verify-torrent-dependencies.py"))
+    doFirst {
+        commandLine(listOf("python3", "scripts/verify-torrent-dependencies.py", "vendor/libtorrent4j/2.1.0-39.json") +
+            pinnedTorrentArtifacts.files.sortedBy { it.name }.map { it.absolutePath })
+    }
+}
+val bundleTorrentNotices by tasks.registering(Sync::class) {
+    from(rootProject.file("vendor/licenses/torrent"))
+    into(layout.buildDirectory.dir("generated/torrentNoticeAssets/third_party/torrent"))
+}
+val bundleTorrentFixtures by tasks.registering(Sync::class) {
+    from(rootProject.file("fixtures/media/test-pattern.mp4"))
+    from(rootProject.file("fixtures/torrents/test-pattern.torrent"))
+    into(layout.buildDirectory.dir("generated/torrentTestAssets/torrent-fixtures"))
+}
+val buildTorrentJni by tasks.registering(Exec::class) {
+    workingDir(rootProject.projectDir)
+    commandLine("bash", "scripts/build-torrent-jni.sh")
+    inputs.files("src/main/cpp/piece_copy.c", rootProject.file("scripts/build-torrent-jni.sh"),
+        rootProject.file("scripts/android-env.sh"), rootProject.file("scripts/android-clang.sh"))
+    outputs.dir(layout.buildDirectory.dir("generated/torrentJniLibs"))
+    // This tiny build also verifies the active workspace toolchain on every build.
+    outputs.upToDateWhen { false }
+}
+tasks.named("preBuild").configure {
+    dependsOn(verifyTorrentDependencies, buildTorrentJni, bundleTorrentNotices, bundleTorrentFixtures)
+}
 dependencies {
+    torrentModules.forEach { module ->
+        add(pinnedTorrentArtifacts.name, "org.libtorrent4j:$module:$torrentVersion")
+        add(if (module == "libtorrent4j") "implementation" else "runtimeOnly", "org.libtorrent4j:$module:$torrentVersion") {
+            version { strictly(torrentVersion) }
+        }
+    }
     api(project(":core-bridge"))
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     api("androidx.media3:media3-exoplayer:1.5.1")

@@ -1,0 +1,266 @@
+Source notice excerpts (verbatim comment blocks); source archive and revision below.
+https://github.com/paullouisageneau/libdatachannel/tree/a4d3211da33bc1114ae50d2dd12f4186b67aaba4
+
+Files: src/av1rtppacketizer.cpp, src/h264rtpdepacketizer.cpp, src/mediahandler.cpp, include/rtc/av1rtppacketizer.hpp
+/**
+ * Copyright (c) 2023 Paul-Louis Ageneau
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
+
+Files: src/candidate.cpp, src/configuration.cpp, src/impl/certificate.cpp, src/impl/certificate.hpp, src/impl/datachannel.hpp, src/impl/dtlstransport.cpp, src/impl/dtlstransport.hpp, src/impl/queue.hpp, src/impl/sctptransport.cpp, include/rtc/candidate.hpp, include/rtc/common.hpp, include/rtc/configuration.hpp, include/rtc/datachannel.hpp, include/rtc/peerconnection.hpp, include/rtc/reliability.hpp, include/rtc/rtc.hpp
+/**
+ * Copyright (c) 2019 Paul-Louis Ageneau
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
+
+Files: src/capi.cpp, src/channel.cpp, src/datachannel.cpp, src/impl/channel.cpp, src/impl/channel.hpp, src/impl/datachannel.cpp, src/impl/internals.hpp, src/impl/peerconnection.hpp, src/impl/sctptransport.hpp, include/rtc/channel.hpp, include/rtc/rtc.h, include/rtc/utils.hpp
+/**
+ * Copyright (c) 2019-2021 Paul-Louis Ageneau
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
+
+Files: src/dependencydescriptor.cpp, include/rtc/dependencydescriptor.hpp
+/**
+ * Copyright (c) 2024 Shigemasa Watanabe (Wandbox)
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
+
+Files: src/description.cpp, include/rtc/description.hpp
+/**
+ * Copyright (c) 2019-2020 Paul-Louis Ageneau
+ * Copyright (c) 2020 Staz Modrzynski
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
+
+Files: src/global.cpp, src/impl/pollinterrupter.cpp, src/impl/pollinterrupter.hpp, src/impl/track.hpp, src/impl/websocket.cpp, src/impl/websocket.hpp, src/impl/websocketserver.cpp, src/impl/websocketserver.hpp, src/impl/wshandshake.cpp, src/impl/wshandshake.hpp, src/impl/wstransport.cpp, src/impl/wstransport.hpp, src/track.cpp, src/websocket.cpp, include/rtc/global.hpp, include/rtc/websocket.hpp
+/**
+ * Copyright (c) 2020-2021 Paul-Louis Ageneau
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
+
+Files: src/h264rtppacketizer.cpp, src/nalunit.cpp, src/rtcpnackresponder.cpp, src/rtcpsrreporter.cpp, src/rtppacketizationconfig.cpp, src/rtppacketizer.cpp, include/rtc/nalunit.hpp, include/rtc/rtcpnackresponder.hpp, include/rtc/rtcpsrreporter.hpp, include/rtc/rtppacketizationconfig.hpp, include/rtc/rtppacketizer.hpp
+/**
+ * Copyright (c) 2020 Filip Klembara (in2core)
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
+
+Files: src/h265nalunit.cpp, src/h265rtppacketizer.cpp, include/rtc/h265nalunit.hpp, include/rtc/h265rtppacketizer.hpp
+/**
+ * Copyright (c) 2023 Zita Liao (Dolby)
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
+
+Files: src/h265rtpdepacketizer.cpp
+/**
+ * Copyright (c) 2023-2024 Paul-Louis Ageneau
+ * Copyright (c) 2024 Robert Edmonds
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
+
+Files: src/iceudpmuxlistener.cpp, src/impl/iceudpmuxlistener.cpp, src/impl/iceudpmuxlistener.hpp, include/rtc/iceudpmuxlistener.hpp
+/**
+ * Copyright (c) 2025 Alex Potsides
+ * Copyright (c) 2025 Paul-Louis Ageneau
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
+
+Files: src/impl/dtlssrtptransport.cpp, src/impl/dtlssrtptransport.hpp, src/impl/processor.cpp, src/impl/processor.hpp, src/impl/socket.hpp, src/impl/tcptransport.cpp, src/impl/tcptransport.hpp, src/impl/threadpool.cpp, src/impl/threadpool.hpp, src/impl/tlstransport.cpp, src/impl/tlstransport.hpp, src/impl/track.cpp, src/impl/verifiedtlstransport.cpp, src/impl/verifiedtlstransport.hpp, include/rtc/track.hpp
+/**
+ * Copyright (c) 2020 Paul-Louis Ageneau
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
+
+Files: src/impl/http.cpp, src/impl/http.hpp
+/**
+ * Copyright (c) 2020-2023 Paul-Louis Ageneau
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
+
+Files: src/impl/httpproxytransport.cpp, src/impl/httpproxytransport.hpp
+/**
+ * Copyright (c) 2020-2021 Paul-Louis Ageneau
+ * Copyright (c) 2023 Eric Gressman
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
+
+Files: src/impl/icetransport.cpp, src/impl/icetransport.hpp, src/impl/tls.cpp, src/impl/tls.hpp, src/message.cpp, include/rtc/frameinfo.hpp, include/rtc/message.hpp
+/**
+ * Copyright (c) 2019-2020 Paul-Louis Ageneau
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
+
+Files: src/impl/init.cpp, src/impl/init.hpp, src/impl/utils.cpp, src/impl/utils.hpp
+/**
+ * Copyright (c) 2020-2022 Paul-Louis Ageneau
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
+
+Files: src/impl/logcounter.cpp, src/impl/logcounter.hpp
+/**
+ * Copyright (c) 2021 Staz Modrzynski
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
+
+Files: src/impl/peerconnection.cpp, src/peerconnection.cpp
+/**
+ * Copyright (c) 2019 Paul-Louis Ageneau
+ * Copyright (c) 2020 Filip Klembara (in2core)
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
+
+Files: src/impl/pollservice.cpp, src/impl/pollservice.hpp
+/**
+ * Copyright (c) 2022 Paul-Louis Ageneau
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
+
+Files: src/impl/sha.cpp, src/impl/sha.hpp, src/impl/tcpserver.cpp, src/impl/tcpserver.hpp, src/websocketserver.cpp, include/rtc/websocketserver.hpp
+/**
+ * Copyright (c) 2021 Paul-Louis Ageneau
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
+
+Files: src/impl/transport.cpp, src/impl/transport.hpp
+/**
+ * Copyright (c) 2019-2022 Paul-Louis Ageneau
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
+
+Files: src/pacinghandler.cpp, include/rtc/pacinghandler.hpp
+/**
+ * Copyright (c) 2024 Sean DuBois <sean@siobud.com>
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
+
+Files: src/plihandler.cpp, include/rtc/plihandler.hpp
+/**
+ * Copyright (c) 2023 Arda Cinar
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
+
+Files: src/rembhandler.cpp, include/rtc/rembhandler.hpp
+/**
+ * Copyright (c) 2024 Vladimir Voronin
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
+
+Files: src/rtcpreceivingsession.cpp, include/rtc/h264rtpdepacketizer.hpp, include/rtc/mediahandler.hpp, include/rtc/rtcpreceivingsession.hpp
+/**
+ * Copyright (c) 2020 Staz Modrzynski
+ * Copyright (c) 2020 Paul-Louis Ageneau
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
+
+Files: src/rtp.cpp, include/rtc/rtp.hpp
+/**
+ * Copyright (c) 2020 Staz Modrzynski
+ * Copyright (c) 2020 Paul-Louis Ageneau
+ * Copyright (c) 2020 Filip Klembara (in2core)
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
+
+Files: src/rtpdepacketizer.cpp, include/rtc/rtpdepacketizer.hpp
+/**
+ * Copyright (c) 2024 Paul-Louis Ageneau
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
+
+Files: include/rtc/h264rtppacketizer.hpp
+/**
+ * Copyright (c) 2020 Filip Klembara (in2core)
+ * Copyright (c) 2023 Paul-Louis Ageneau
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
+
+Files: include/rtc/h265rtpdepacketizer.hpp
+/**
+ * Copyright (c) 2020 Staz Modrzynski
+ * Copyright (c) 2020-2024 Paul-Louis Ageneau
+ * Copyright (c) 2024 Robert Edmonds
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
+

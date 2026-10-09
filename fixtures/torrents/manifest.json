@@ -1,0 +1,14 @@
+{
+  "source": "../media/test-pattern.mp4",
+  "sourceSha256": "1fa22e342e472f7fe712bcb4a5486685b77c473ce7a9f36ecce138644700c6f4",
+  "torrentSha256": "22543e4b8b3d0f50006a92bbd50e3a1cd3c5b4699e448d465d871caf048469fe",
+  "infoHashV1": "767c0804213630773f6cc45066cacccc9b52cf07",
+  "bytes": 1092791,
+  "pieceLength": 16384,
+  "pieces": 67,
+  "finalPieceBytes": 11447,
+  "private": true,
+  "trackers": [],
+  "webSeeds": [],
+  "dhtNodes": []
+}

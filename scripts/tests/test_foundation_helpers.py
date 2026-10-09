@@ -278,6 +278,20 @@ leanback-launchable-activity: name='app.kleer.MainActivity'  label='' icon='' ba
                     archive.writestr(f"assets/third_party/{bundled}", (ROOT / source).read_bytes())
             exporter.inspect_notices(apk)
 
+    def test_missing_or_changed_torrent_notices_are_rejected(self):
+        for missing in (True, False):
+            with self.subTest(missing=missing), tempfile.TemporaryDirectory() as temporary:
+                apk = Path(temporary) / "fixture.apk"
+                notice = "torrent/libdatachannel-source-notices.txt"
+                with zipfile.ZipFile(apk, "w") as archive:
+                    for bundled, source in exporter.NOTICES.items():
+                        if bundled != notice:
+                            archive.writestr(f"assets/third_party/{bundled}", (ROOT / source).read_bytes())
+                    if not missing:
+                        archive.writestr(f"assets/third_party/{notice}", b"altered covered-source notice")
+                with self.assertRaisesRegex(ValueError, "bundled notice"):
+                    exporter.inspect_notices(apk)
+
     def test_failed_manifest_inspection_does_not_replace_distribution(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

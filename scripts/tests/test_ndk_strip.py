@@ -126,16 +126,51 @@ class NdkStripTests(unittest.TestCase):
                 with self.subTest(replay=replay):
                     bootstrap_module().install_ndk_strip(base)
                     strip = base / NDK_BIN / 'llvm-strip'
+                    objcopy = strip.parent / 'llvm-objcopy'
                     originals = strip.parent / '.kleer-original'
                     self.assertEqual(strip.resolve(), pathlib.Path('/usr/bin/llvm-strip').resolve())
+                    self.assertEqual(objcopy.resolve(), pathlib.Path('/usr/bin/llvm-objcopy').resolve())
                     self.assertEqual(os.readlink(originals / 'llvm-strip'), link)
                     self.assertEqual((originals / 'llvm-objcopy').read_bytes(), original)
                     self.assertEqual((originals / 'llvm-objcopy').stat().st_mode & 0o777, mode & 0o777)
                     subprocess.run([str(strip), '--version'], check=True, capture_output=True)
+                    subprocess.run([str(objcopy), '--version'], check=True, capture_output=True)
                     self.assertEqual(external.read_bytes(), b'keep')
                     if replay == 0:
                         (originals / 'llvm-objcopy').unlink()
                         (originals / 'llvm-objcopy').symlink_to(external)
+                        objcopy.unlink()
+                        objcopy.symlink_to(external)
+
+    def test_absolute_ndk_objcopy_extracts_debug_symbols_without_mutating_android_elf(self):
+        if not (TOOLS / NDK_BIN / 'llvm-objcopy').exists():
+            self.skipTest('Workspace NDK not provisioned; no implicit downloads')
+        with tempfile.TemporaryDirectory() as tmp:
+            for compiler, machine in (('aarch64-linux-android28-clang', 'AArch64'),
+                                      ('armv7a-linux-androideabi28-clang', 'ARM'),
+                                      ('x86_64-linux-android28-clang', 'Advanced Micro Devices X86-64')):
+                with self.subTest(compiler=compiler):
+                    library = pathlib.Path(tmp) / (compiler + '.so')
+                    symbols = library.with_suffix('.dbg')
+                    subprocess.run([str(TOOLS / 'bin' / compiler), '-g', '-shared', '-fPIC',
+                                    str(ROOT / 'scripts/tests/android-toolchain-probe.c'),
+                                    '-llog', '-o', str(library)], check=True, capture_output=True)
+                    original = library.read_bytes()
+                    try:
+                        result = subprocess.run([str(TOOLS / NDK_BIN / 'llvm-objcopy'), '--only-keep-debug',
+                                                 str(library), str(symbols)], text=True, capture_output=True)
+                    except OSError as error:
+                        self.fail(f'Absolute NDK objcopy invocation failed: {error}')
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertEqual(library.read_bytes(), original)
+                    metadata = subprocess.check_output(['llvm-readelf', '-h', '-S', '--symbols', '--wide',
+                                                        str(symbols)], text=True)
+                    self.assertEqual(next(line.split(':', 1)[1].strip() for line in metadata.splitlines()
+                                          if line.strip().startswith('Machine:')), machine)
+                    self.assertIn('.debug_info', metadata)
+                    self.assertIn('kleer_allocate', metadata)
+                    self.assertIn('kleer_divide', metadata)
+                    self.assertTrue(any('.text' in line and 'NOBITS' in line for line in metadata.splitlines()))
 
     def test_absolute_ndk_strip_removes_debug_info_and_preserves_android_elf(self):
         if not (TOOLS / NDK_BIN / 'llvm-strip').exists():

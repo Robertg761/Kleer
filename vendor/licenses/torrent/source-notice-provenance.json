@@ -1,0 +1,45 @@
+[
+  {
+    "component": "libdatachannel",
+    "revision": "a4d3211da33bc1114ae50d2dd12f4186b67aaba4",
+    "archiveUrl": "https://codeload.github.com/paullouisageneau/libdatachannel/tar.gz/a4d3211da33bc1114ae50d2dd12f4186b67aaba4",
+    "archiveSha256": "27e581ed387752227a043fd78748bd970d386726354b6f93d16da1b1a32c13df",
+    "noticeBlocks": 28,
+    "sourceDirectories": [
+      "src",
+      "include"
+    ]
+  },
+  {
+    "component": "libjuice",
+    "revision": "5948a4162d37bc213d6051b67ee2876ccc5a99a6",
+    "archiveUrl": "https://codeload.github.com/paullouisageneau/libjuice/tar.gz/5948a4162d37bc213d6051b67ee2876ccc5a99a6",
+    "archiveSha256": "5703c044e0b28f16c791a35025281ae04e89e1d8f874e5eddb85641024e7e4ed",
+    "noticeBlocks": 5,
+    "sourceDirectories": [
+      "src",
+      "include"
+    ]
+  },
+  {
+    "component": "usrsctp",
+    "revision": "fec583d54493f879d2ae44a743423bf8a04371ab",
+    "archiveUrl": "https://codeload.github.com/sctplab/usrsctp/tar.gz/fec583d54493f879d2ae44a743423bf8a04371ab",
+    "archiveSha256": "e5c114afe73c9a0ec419fab5f5b3f63f3ce57b09b90d06ea85e63dca8aed3e7c",
+    "noticeBlocks": 27,
+    "sourceDirectories": [
+      "usrsctplib"
+    ]
+  },
+  {
+    "component": "libtorrent",
+    "revision": "24a3adf35d3e689bde700371337aad61b160bafa",
+    "archiveUrl": "https://codeload.github.com/arvidn/libtorrent/tar.gz/24a3adf35d3e689bde700371337aad61b160bafa",
+    "archiveSha256": "688eaec28c18aa426f1410c108c0bbe872d1eae61f3234e9eaaa26993e76bfaf",
+    "noticeBlocks": 409,
+    "sourceDirectories": [
+      "src",
+      "include"
+    ]
+  }
+]

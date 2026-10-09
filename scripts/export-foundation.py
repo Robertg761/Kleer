@@ -19,6 +19,14 @@ NOTICES = {
     "STREMIO_PROTOBUF_LICENSE.md": "vendor/stremio-core-kotlin/stremio-core-protobuf/LICENSE.md",
     "APACHE-2.0.txt": "vendor/licenses/APACHE-2.0.txt",
 }
+# The complete pinned torrent notice inventory is packaged by the playback module.
+# Keep export validation tied to its explicit manifest, not to a permissive glob.
+for line in (ROOT / "vendor/licenses/torrent/SHA256SUMS").read_text().splitlines():
+    _, filename = line.split(maxsplit=1)
+    if Path(filename).name != filename:
+        raise ValueError("Invalid torrent notice inventory path")
+    NOTICES[f"torrent/{filename}"] = f"vendor/licenses/torrent/{filename}"
+NOTICES["torrent/SHA256SUMS"] = "vendor/licenses/torrent/SHA256SUMS"
 
 
 def inspect_notices(apk):
@@ -44,6 +52,8 @@ def export(apk, destination, aapt2):
         target = staged / "kleer-foundation-debug.apk"
         shutil.copyfile(apk, target)
         native = output("python3", ROOT / "scripts/inspect-apk.py", target)
+        native += output("python3", ROOT / "scripts/verify-torrent-dependencies.py",
+                         ROOT / "vendor/libtorrent4j/2.1.0-39.json", "--apk", target)
         badging = output(aapt2, "dump", "badging", target)
         manifest = output(aapt2, "dump", "xmltree", target, "--file", "AndroidManifest.xml")
         for required in ("package: name='app.kleer'", "minSdkVersion:'28'", "targetSdkVersion:'35'",
@@ -64,7 +74,7 @@ def export(apk, destination, aapt2):
                            "stremio-core": "9a827fdd6f319ba3c22a96436c5f61292cb24ff1"},
             "abis": ["arm64-v8a", "armeabi-v7a", "x86_64"],
             "bundledNotices": list(NOTICES),
-            "inspection": "Manifest phone/TV launchers, API 28/35, ELF machines and ELF/APK 16 KiB alignment passed",
+            "inspection": "Manifest phone/TV launchers, API 28/35, required core/torrent/copier ABIs, 64-bit ELF LOAD/RELRO 16 KiB, ARMv7 LOAD 4 KiB and all-ABI APK ZIP 16 KiB alignment passed",
             "runtime": "Not established by assembly; see separate device report with matching APK SHA-256",
         }
         (staged / "foundation-build.json").write_text(json.dumps(record, indent=2) + "\n")

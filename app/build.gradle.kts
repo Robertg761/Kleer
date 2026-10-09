@@ -21,7 +21,11 @@ android {
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
     buildTypes { release { isMinifyEnabled = true; proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro") } }
-    packaging { jniLibs { useLegacyPackaging = false; keepDebugSymbols += "**/libstremio_core_kotlin.so" } }
+    packaging { jniLibs {
+        useLegacyPackaging = false
+        // Preserve the verified upstream torrent artifacts and owned JNI helper.
+        keepDebugSymbols += setOf("**/libstremio_core_kotlin.so", "**/libtorrent4j.so", "**/libkleer_piececopy.so")
+    } }
     sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("generated/noticeAssets"))
 }
 val bundleThirdPartyNotices by tasks.registering(Sync::class) {

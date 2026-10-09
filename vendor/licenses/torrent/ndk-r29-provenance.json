@@ -1,0 +1,30 @@
+[
+  {
+    "url": "https://dl.google.com/android/repository/android-ndk-r29-linux.zip",
+    "entry": "android-ndk-r29/NOTICE",
+    "file": "ndk-r29-NOTICE",
+    "sha256": "faf0dc52cf6ce9ab09a04b0c074a378dd2565ee1ed9bc1179d83793bcdba012e",
+    "size": 516438
+  },
+  {
+    "url": "https://dl.google.com/android/repository/android-ndk-r29-linux.zip",
+    "entry": "android-ndk-r29/NOTICE.toolchain",
+    "file": "ndk-r29-NOTICE.toolchain",
+    "sha256": "789714a9076571c580cf531bdcebec776a4d889c12c3c1108adafc6e4338710a",
+    "size": 799639
+  },
+  {
+    "url": "https://dl.google.com/android/repository/android-ndk-r29-linux.zip",
+    "entry": "android-ndk-r29/source.properties",
+    "file": "ndk-r29-source.properties",
+    "sha256": "716f3518a923198cfab037abb32dc3f1b1f7e9a9dcdcda6b66be5906215d2658",
+    "size": 107
+  },
+  {
+    "url": "https://dl.google.com/android/repository/android-ndk-r29-linux.zip",
+    "entry": "android-ndk-r29/toolchains/llvm/prebuilt/linux-x86_64/NOTICE",
+    "file": "ndk-r29-NOTICE-llvm",
+    "sha256": "f96f763beb66a7ba7a667647fc64c0226ace875e590c831fdd9579ec1c1d91e1",
+    "size": 130424
+  }
+]

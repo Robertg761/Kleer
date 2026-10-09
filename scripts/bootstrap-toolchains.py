@@ -76,7 +76,7 @@ def extract_zip(archive, destination):
 
 
 def install_ndk_strip(base):
-    """Preserve Google's original tools and use native LLVM for cross-ELF stripping."""
+    """Preserve Google's tools and use native LLVM for Android ELF debug metadata."""
     relative_bin = pathlib.Path('android-sdk/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin')
     strip = zip_destination(base, (relative_bin / 'llvm-strip').as_posix())
     originals = strip.parent / '.kleer-original'
@@ -84,10 +84,11 @@ def install_ndk_strip(base):
         for name in ('llvm-objcopy', 'llvm-strip'):
             entry = archive.getinfo('android-ndk-r27c/toolchains/llvm/prebuilt/linux-x86_64/bin/' + name)
             extract_zip_entry(archive, entry, originals, name)
-    with tempfile.TemporaryDirectory(dir=strip.parent) as tmp:
-        pending = pathlib.Path(tmp) / 'llvm-strip'
-        pending.symlink_to('/usr/bin/llvm-strip')
-        os.replace(pending, strip)
+    for name in ('llvm-objcopy', 'llvm-strip'):
+        with tempfile.TemporaryDirectory(dir=strip.parent) as tmp:
+            pending = pathlib.Path(tmp) / name
+            pending.symlink_to('/usr/bin/' + name)
+            os.replace(pending, strip.parent / name)
 
 
 def install_sdk_aapt(base):
@@ -110,7 +111,7 @@ def install_sdk_aapt(base):
 def main():
     if platform.machine() != 'aarch64' or platform.system() != 'Linux':
         raise SystemExit('This bootstrap is pinned to Linux aarch64. See docs/building.md.')
-    for command in ('curl', 'ar', 'tar', 'clang', 'llvm-ar', 'llvm-readelf', 'llvm-strip'):
+    for command in ('curl', 'ar', 'tar', 'clang', 'llvm-ar', 'llvm-readelf', 'llvm-strip', 'llvm-objcopy'):
         if not shutil.which(command):
             raise SystemExit(f'Missing host prerequisite: {command}')
     manifest = json.loads((ROOT / 'scripts/toolchain-downloads.json').read_text())

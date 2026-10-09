@@ -1,0 +1,33 @@
+{
+  "version": "2.1.0-39",
+  "artifacts": {
+    "libtorrent4j-2.1.0-39.jar": {
+      "coordinate": "org.libtorrent4j:libtorrent4j:2.1.0-39",
+      "url": "https://repo.maven.apache.org/maven2/org/libtorrent4j/libtorrent4j/2.1.0-39/libtorrent4j-2.1.0-39.jar",
+      "sha256": "f3cc58c318c7bcb680c9e20fd69695dd149602f33ccd953f932790dc771a4e35",
+      "entry": null,
+      "nativeSha256": null
+    },
+    "libtorrent4j-android-arm-2.1.0-39.jar": {
+      "coordinate": "org.libtorrent4j:libtorrent4j-android-arm:2.1.0-39",
+      "url": "https://repo.maven.apache.org/maven2/org/libtorrent4j/libtorrent4j-android-arm/2.1.0-39/libtorrent4j-android-arm-2.1.0-39.jar",
+      "sha256": "914157778f514661aabe4d3e72451c1d3004401ce6659407ab7ce94a3f273fbc",
+      "entry": "lib/armeabi-v7a/libtorrent4j.so",
+      "nativeSha256": "f8fbe9f7ba3703092d05bbd8ea39b75227cbd3b84c43aeefa5798464e018863c"
+    },
+    "libtorrent4j-android-arm64-2.1.0-39.jar": {
+      "coordinate": "org.libtorrent4j:libtorrent4j-android-arm64:2.1.0-39",
+      "url": "https://repo.maven.apache.org/maven2/org/libtorrent4j/libtorrent4j-android-arm64/2.1.0-39/libtorrent4j-android-arm64-2.1.0-39.jar",
+      "sha256": "59aa4c32c0dc62c95e24c2e3fdf805624625a1f8214e2442fae492e381ecbbdc",
+      "entry": "lib/arm64-v8a/libtorrent4j.so",
+      "nativeSha256": "6428158f8e012f048f85eb790317e55cf8557ba4018d53e543e86dd9c25cef2f"
+    },
+    "libtorrent4j-android-x86_64-2.1.0-39.jar": {
+      "coordinate": "org.libtorrent4j:libtorrent4j-android-x86_64:2.1.0-39",
+      "url": "https://repo.maven.apache.org/maven2/org/libtorrent4j/libtorrent4j-android-x86_64/2.1.0-39/libtorrent4j-android-x86_64-2.1.0-39.jar",
+      "sha256": "07ed97a0cbffbd8573a838e42549aa139b04d00ae2769eeef1a6a5402aba0cf3",
+      "entry": "lib/x86_64/libtorrent4j.so",
+      "nativeSha256": "5c48c09033912792451ebe8d0c495b9655ce44c921bed8c78b2e08a7c1d6a399"
+    }
+  }
+}

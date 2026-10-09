@@ -26,3 +26,17 @@ Archive provenance (SHA-256):
 - Core: `https://codeload.github.com/Stremio/stremio-core/tar.gz/9a827fdd6f319ba3c22a96436c5f61292cb24ff1` → `d54651ae9322be6c07b05735daa32bf1db24b0baf9e13f2346bcf97eade37232`. The exact archive source is retained at `vendor/stremio-core`, with the minimal maintained patch described in its `KLEER_PATCHES.md`.
 
 Maintained bridge changes are documented in `vendor/stremio-core-kotlin/KLEER_PATCHES.md`. Optional core analytics are disabled.
+## Native torrent playback
+
+The exact Java, ARMv7, ARM64 and x86_64 libtorrent4j artifacts are pinned to
+**2.1.0-39**. `vendor/libtorrent4j/2.1.0-39.json` records their Maven coordinates,
+SHA-256s and embedded library SHA-256s; the build verifies the complete set.
+The JNI wrapper is MIT, while the static native dependency also contains
+libtorrent (BSD and bundled notices), Boost 1.90.0 (BSL-1.0), OpenSSL 3.5.5
+(Apache-2.0), libdatachannel and libjuice (MPL-2.0), usrsctp (BSD), plog (MIT),
+and NDK static runtime code. Complete primary licenses, source notices, pinned
+MPL covered-source links, build provenance and notice hashes are retained in
+`vendor/licenses/torrent/README.md` and adjacent files and bundled under
+`assets/third_party/torrent/`. This is separate from the existing Rust release
+inventory status above. The controlled torrent/media fixture is original CC0
+material and contains no public trackers.

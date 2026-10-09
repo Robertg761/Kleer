@@ -1,6 +1,6 @@
 # Building Kleer
 
-The build uses workspace-local Java, Rust, Android SDK/NDK, QEMU, and caches. It needs no Docker access, root, host package installation, or changes to global Java/Rust configuration. The current bootstrap supports this project's **Arch Linux ARM aarch64** host. It requires the host's native Clang/LLVM tools (verified with 22.1.8), Python 3.12+, curl, ar, tar, and the system libraries used by the extracted Arch ARM packages.
+The build uses workspace-local Java, Rust, Android SDK/NDK, QEMU, and caches. It needs no Docker access, root, host package installation, or changes to global Java/Rust configuration. The current bootstrap supports this project's **Arch Linux ARM aarch64** host. It requires the host's native Clang/LLVM tools, including `llvm-strip` and `llvm-objcopy` (verified with 22.1.8), Python 3.12+, curl, ar, tar, and the system libraries used by the extracted Arch ARM packages.
 
 ```sh
 scripts/android-build.sh bootstrap
@@ -42,6 +42,8 @@ Google's Linux aapt2 and zipalign are x86_64 executables. The wrappers run these
 The SDK archives were checked against Google's published SHA-1 repository metadata before recording their SHA-256 digests. Temurin and Rustup SHA-256 values came from their release metadata. Arch package digests came from the installed Pacman repository database; those mirror downloads use HTTP but are verified against the pinned SHA-256 before extraction. Debian package digests came from Debian's HTTPS package index. Mutable mirrors may eventually remove a pinned artifact; bootstrap fails explicitly instead of silently substituting a version.
 
 Sources: [Android SDK repository metadata](https://dl.google.com/android/repository/repository2-1.xml), [Temurin release](https://github.com/adoptium/temurin17-binaries/releases/tag/jdk-17.0.16%2B8), [Rustup 1.28.2](https://static.rust-lang.org/rustup/archive/1.28.2/aarch64-unknown-linux-gnu/rustup-init.sha256), [NDK other build systems](https://developer.android.com/ndk/guides/other_build_systems), [Android page sizes](https://developer.android.com/guide/practices/page-sizes).
+
+Gradle invokes the NDK's absolute `llvm-strip` and `llvm-objcopy` paths for native libraries and release symbol metadata. Bootstrap replaces those two paths with links to the host's native `/usr/bin` LLVM tools, which support all three Android ELF architectures. It preserves Google's original binary and strip symlink under the adjacent `.kleer-original/` directory, restoring them from the verified NDK archive on every bootstrap replay without writing through installed symlinks.
 
 ## Commands and evidence boundaries
 

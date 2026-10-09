@@ -1,0 +1,53 @@
+Source notice excerpts (verbatim comment blocks); source archive and revision below.
+https://github.com/paullouisageneau/libjuice/tree/5948a4162d37bc213d6051b67ee2876ccc5a99a6
+
+Files: src/addr.c, src/addr.h, src/agent.c, src/agent.h, src/base64.h, src/crc32.c, src/crc32.h, src/hash.c, src/hash.h, src/hmac.c, src/hmac.h, src/ice.c, src/ice.h, src/juice.c, src/log.c, src/log.h, src/random.c, src/random.h, src/server.c, src/server.h, src/socket.h, src/stun.c, src/stun.h, src/tcp.c, src/tcp.h, src/thread.h, src/timestamp.c, src/timestamp.h, src/turn.c, src/turn.h, src/udp.c, src/udp.h
+/**
+ * Copyright (c) 2020 Paul-Louis Ageneau
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
+
+Files: src/base64.c, src/const_time.c, src/const_time.h
+/**
+ * Copyright (c) 2021 Paul-Louis Ageneau
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
+
+Files: src/conn.c, src/conn.h, src/conn_mux.c, src/conn_mux.h, src/conn_poll.c, src/conn_poll.h, src/conn_thread.c, src/conn_thread.h
+/**
+ * Copyright (c) 2022 Paul-Louis Ageneau
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
+
+Files: src/picohash.h
+/*
+ * The code is placed under public domain by Kazuho Oku <kazuhooku@gmail.com>.
+ *
+ * The MD5 implementation is based on a public domain implementation written by
+ * Solar Designer <solar@openwall.com> in 2001, which is used by Dovecot.
+ *
+ * The SHA1 implementation is based on a public domain implementation written
+ * by Wei Dai and other contributors for libcrypt, used also in liboauth.
+ *
+ * The SHA224/SHA256 implementation is based on a public domain implementation
+ * by Sam Hocevar <sam@hocevar.net> for LibTomCrypt.
+ */
+
+Files: include/juice/juice.h
+/**
+ * Copyright (c) 2020-2022 Paul-Louis Ageneau
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
+

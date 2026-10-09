@@ -29,7 +29,7 @@ class ApkInspectionTests(unittest.TestCase):
                 z.writestr('AndroidManifest.xml', 'fixture')
             result = subprocess.run(['python3', str(ROOT/'scripts/inspect-apk.py'), str(apk)], text=True, capture_output=True)
             self.assertNotEqual(result.returncode, 0)
-            self.assertIn('Missing native ABIs', result.stderr)
+            self.assertIn('Missing native libraries/ABIs', result.stderr)
 
     def test_rejects_four_kib_elf_despite_correct_zip_alignment(self):
         self._check_alignment(4096, success=False)
@@ -79,11 +79,15 @@ class ApkInspectionTests(unittest.TestCase):
             struct.pack_into('<Q' if is64 else '<I', elf, offset + (40 if is64 else 20), relro_end - 0x4000)
         with tempfile.TemporaryDirectory() as tmp:
             apk = pathlib.Path(tmp)/'fixture.apk'
-            info = zipfile.ZipInfo(f'lib/{abi}/libstremio_core_kotlin.so')
-            padding = 16384 - 30 - len(info.filename)
-            info.extra = struct.pack('<HH', 0xFFFF, padding - 4) + bytes(padding - 4)
             with zipfile.ZipFile(apk, 'w') as z:
-                z.writestr(info, elf)
+                for name in ('libstremio_core_kotlin.so', 'libtorrent4j.so', 'libkleer_piececopy.so'):
+                    info = zipfile.ZipInfo(f'lib/{abi}/{name}')
+                    base = z.fp.tell() + 30 + len(info.filename.encode())
+                    padding = (-base) % 16384
+                    if padding < 4:
+                        padding += 16384
+                    info.extra = struct.pack('<HH', 0xFFFF, padding - 4) + bytes(padding - 4)
+                    z.writestr(info, elf)
             result = subprocess.run(['python3', str(ROOT/'scripts/inspect-apk.py'), str(apk), '--abis', abi], text=True, capture_output=True)
             if success:
                 self.assertEqual(result.returncode, 0, result.stderr)

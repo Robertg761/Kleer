@@ -1,0 +1,5268 @@
+Source notice excerpts (verbatim comment blocks).
+https://github.com/arvidn/libtorrent/tree/24a3adf35d3e689bde700371337aad61b160bafa
+
+Files: src/add_torrent_params.cpp
+/*
+
+Copyright (c) 2016, 2018-2020, Arvid Norberg
+Copyright (c) 2017, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/alert.cpp
+/*
+
+Copyright (c) 2015, Thomas
+Copyright (c) 2003, Daniel Wallin
+Copyright (c) 2004, Magnus Jonsson
+Copyright (c) 2009-2022, Arvid Norberg
+Copyright (c) 2014-2018, Steven Siloti
+Copyright (c) 2015-2018, 2020-2021, Alden Torres
+Copyright (c) 2015, Thomas Yuan
+Copyright (c) 2016, Pavel Pimenov
+Copyright (c) 2017, Andrei Kurushin
+Copyright (c) 2017, Antoine Dahan
+Copyright (c) 2019, Amir Abrams
+Copyright (c) 2020, Fonic
+Copyright (c) 2020, Paul-Louis Ageneau
+Copyright (c) 2020, Viktor Elofsson
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/alert_manager.cpp
+/*
+
+Copyright (c) 2003-2013, Daniel Wallin
+Copyright (c) 2013-2020, Arvid Norberg
+Copyright (c) 2015, Steven Siloti
+Copyright (c) 2016, 2020, 2022, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/announce_entry.cpp
+/*
+
+Copyright (c) 2015-2022, Arvid Norberg
+Copyright (c) 2017, 2020, Alden Torres
+Copyright (c) 2017-2018, Steven Siloti
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/assert.cpp
+/*
+
+Copyright (c) 2007-2020, Arvid Norberg
+Copyright (c) 2008, Andrew Resch
+Copyright (c) 2016-2017, Alden Torres
+Copyright (c) 2017, Steven Siloti
+Copyright (c) 2020, Tiger Wang
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/bandwidth_limit.cpp
+/*
+
+Copyright (c) 2009-2011, 2016-2017, 2019-2020, 2022, Arvid Norberg
+Copyright (c) 2009, Georg Rudoy
+Copyright (c) 2017, Andrei Kurushin
+Copyright (c) 2018, 2020, 2022, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/bandwidth_manager.cpp
+/*
+
+Copyright (c) 2009, 2011, 2013-2014, 2016-2017, 2019-2020, Arvid Norberg
+Copyright (c) 2015-2016, 2018, 2020, 2022, Alden Torres
+Copyright (c) 2016, Andrei Kurushin
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/bandwidth_queue_entry.cpp
+/*
+
+Copyright (c) 2009, 2012, 2016-2017, 2020, 2022, Arvid Norberg
+Copyright (c) 2009, Georg Rudoy
+Copyright (c) 2018, 2020, 2022, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/bdecode.cpp
+/*
+
+Copyright (c) 2015-2020, 2022, Arvid Norberg
+Copyright (c) 2016-2017, 2019-2020, Alden Torres
+Copyright (c) 2016-2017, Andrei Kurushin
+Copyright (c) 2016-2017, Steven Siloti
+Copyright (c) 2017, Pavel Pimenov
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/bitfield.cpp
+/*
+
+Copyright (c) 2016-2018, Alden Torres
+Copyright (c) 2016-2022, Arvid Norberg
+Copyright (c) 2017, Falcosc
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/bloom_filter.cpp
+/*
+
+Copyright (c) 2010-2011, 2016-2017, 2020-2021, Arvid Norberg
+Copyright (c) 2017, 2020, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/bt_peer_connection.cpp
+/*
+
+Copyright (c) 2006-2022, Arvid Norberg
+Copyright (c) 2007, Un Shyam
+Copyright (c) 2015, Mikhail Titov
+Copyright (c) 2016-2021, Alden Torres
+Copyright (c) 2016-2017, Andrei Kurushin
+Copyright (c) 2016-2018, Pavel Pimenov
+Copyright (c) 2016-2020, Steven Siloti
+Copyright (c) 2017, Antoine Dahan
+Copyright (c) 2018, Greg Hazel
+Copyright (c) 2020, Paul-Louis Ageneau
+Copyright (c) 2020, Rosen Penev
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/chained_buffer.cpp
+/*
+
+Copyright (c) 2011, 2014, 2016-2021, Arvid Norberg
+Copyright (c) 2016-2018, 2022, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/choker.cpp
+/*
+
+Copyright (c) 2019, Amir Abrams
+Copyright (c) 2014-2020, Arvid Norberg
+Copyright (c) 2016, 2018, 2020-2021, Alden Torres
+Copyright (c) 2016, Steven Siloti
+Copyright (c) 2019, Monson Shao
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/close_reason.cpp
+/*
+
+Copyright (c) 2015-2017, 2019-2021, Arvid Norberg
+Copyright (c) 2016, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/copy_file.cpp, src/disk_completed_queue.cpp, src/load_torrent.cpp, src/tracker_list.cpp, src/truncate.cpp, include/libtorrent/aux_/bencoder.hpp, include/libtorrent/aux_/debug_disk_thread.hpp, include/libtorrent/aux_/disk_completed_queue.hpp, include/libtorrent/aux_/disk_job.hpp, include/libtorrent/aux_/file_pool.hpp, include/libtorrent/aux_/storage_array.hpp, include/libtorrent/aux_/tracker_list.hpp, include/libtorrent/load_torrent.hpp, include/libtorrent/truncate.hpp
+/*
+
+Copyright (c) 2022, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/cpuid.cpp
+/*
+
+Copyright (c) 2015-2017, 2019-2020, 2022, Arvid Norberg
+Copyright (c) 2016-2018, Alden Torres
+Copyright (c) 2016, Andrei Kurushin
+Copyright (c) 2018, Alexandre Janniaux
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/crc32c.cpp
+/*
+
+Copyright (c) 2014-2020, Arvid Norberg
+Copyright (c) 2016, 2020, Alden Torres
+Copyright (c) 2018, Pavel Pimenov
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/create_torrent.cpp
+/*
+
+Copyright (c) 2008-2022, Arvid Norberg
+Copyright (c) 2016-2017, 2019-2020, Alden Torres
+Copyright (c) 2016, Pavel Pimenov
+Copyright (c) 2017, Steven Siloti
+Copyright (c) 2018, Mike Tzou
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/directory.cpp
+/*
+
+Copyright (c) 2020, Arvid Norberg
+Copyright (c) 2022, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/disabled_disk_io.cpp
+/*
+
+Copyright (c) 2016, 2019-2021, Arvid Norberg
+Copyright (c) 2017-2018, Steven Siloti
+Copyright (c) 2021, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/disk_buffer_holder.cpp
+/*
+
+Copyright (c) 2008, 2014, 2016-2021, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/disk_buffer_pool.cpp
+/*
+
+Copyright (c) 2011, 2013-2022, Arvid Norberg
+Copyright (c) 2016, 2018, 2020, Alden Torres
+Copyright (c) 2016, Steven Siloti
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/disk_io_thread_pool.cpp
+/*
+
+Copyright (c) 2016-2018, 2020, 2022, Alden Torres
+Copyright (c) 2016, 2018, Steven Siloti
+Copyright (c) 2017-2020, 2022, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/disk_job.cpp
+/*
+
+Copyright (c) 2017-2018, Steven Siloti
+Copyright (c) 2010, 2014, 2016-2022, Arvid Norberg
+Copyright (c) 2020, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/disk_job_fence.cpp
+/*
+
+Copyright (c) 2003, Daniel Wallin
+Copyright (c) 2017, 2020, Alden Torres
+Copyright (c) 2016-2020, 2022, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/disk_job_pool.cpp
+/*
+
+Copyright (c) 2014, 2016-2017, 2020-2022, Arvid Norberg
+Copyright (c) 2020, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/drive_info.cpp, include/libtorrent/aux_/drive_info.hpp, include/libtorrent/aux_/netlink_utils.hpp, include/libtorrent/file_layout.hpp
+/*
+
+Copyright (c) 2022, Arvid Norberg
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+
+    * Redistributions of source code must retain the above copyright
+      notice, this list of conditions and the following disclaimer.
+    * Redistributions in binary form must reproduce the above copyright
+      notice, this list of conditions and the following disclaimer in
+      the documentation and/or other materials provided with the distribution.
+    * Neither the name of the author nor the names of its
+      contributors may be used to endorse or promote products derived
+      from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE
+LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+POSSIBILITY OF SUCH DAMAGE.
+
+*/
+
+Files: src/ed25519/hasher512.cpp
+/*
+
+Copyright (c) 2003-2016, Arvid Norberg, Alden Torres
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+
+    * Redistributions of source code must retain the above copyright
+      notice, this list of conditions and the following disclaimer.
+    * Redistributions in binary form must reproduce the above copyright
+      notice, this list of conditions and the following disclaimer in
+      the documentation and/or other materials provided with the distribution.
+    * Neither the name of the author nor the names of its
+      contributors may be used to endorse or promote products derived
+      from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE
+LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+POSSIBILITY OF SUCH DAMAGE.
+
+*/
+
+Files: src/entry.cpp
+/*
+
+Copyright (c) 2003-2005, 2007-2008, 2010, 2015-2021, Arvid Norberg
+Copyright (c) 2016, Steven Siloti
+Copyright (c) 2017, 2020, Alden Torres
+Copyright (c) 2017, Andrei Kurushin
+Copyright (c) 2019, Amir Abrams
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/enum_net.cpp
+/*
+
+Copyright (c) 2007-2012, 2014-2021, Arvid Norberg
+Copyright (c) 2015-2018, 2020-2021, Alden Torres
+Copyright (c) 2015-2018, 2020, Steven Siloti
+Copyright (c) 2016-2017, Andrei Kurushin
+Copyright (c) 2018, Alexandre Janniaux
+Copyright (c) 2020, Pave Pimenov
+Copyright (c) 2020, Tiger Wang
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/error_code.cpp
+/*
+
+Copyright (c) 2008-2014, 2016-2022, Arvid Norberg
+Copyright (c) 2017, Pavel Pimenov
+Copyright (c) 2017, 2019, Steven Siloti
+Copyright (c) 2019-2020, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/escape_string.cpp
+/*
+
+Copyright (c) 2004, 2006-2007, 2009-2011, 2013, 2015-2022, Arvid Norberg
+Copyright (c) 2015, Mikhail Titov
+Copyright (c) 2016-2017, 2020-2021, Alden Torres
+Copyright (c) 2016-2017, Andrei Kurushin
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/ffs.cpp
+/*
+
+Copyright (c) 2016, Alden Torres
+Copyright (c) 2017-2021, Arvid Norberg
+Copyright (c) 2018, Pavel Pimenov
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/file.cpp
+/*
+
+Copyright (c) 2018, d-komarov
+Copyright (c) 2004-2005, 2007-2022, Arvid Norberg
+Copyright (c) 2016, 2020-2021, Alden Torres
+Copyright (c) 2016-2017, Andrei Kurushin
+Copyright (c) 2016-2017, Steven Siloti
+Copyright (c) 2020, Tiger Wang
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/file_pool_impl.cpp
+/*
+
+Copyright (c) 2016, 2019-2021, Arvid Norberg
+Copyright (c) 2019, Steven Siloti
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/file_progress.cpp
+/*
+
+Copyright (c) 2015-2017, 2020-2021, Arvid Norberg
+Copyright (c) 2016-2017, 2019, 2021, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/file_storage.cpp
+/*
+
+Copyright (c) 2008-2022, Arvid Norberg
+Copyright (c) 2009, Georg Rudoy
+Copyright (c) 2016-2018, 2020, Alden Torres
+Copyright (c) 2017-2019, Steven Siloti
+Copyright (c) 2021, Mark Scott
+Copyright (c) 2022, Konstantin Morozov
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/fingerprint.cpp
+/*
+
+Copyright (c) 2016-2022, Arvid Norberg
+Copyright (c) 2016, Steven Siloti
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/generate_peer_id.cpp
+/*
+
+Copyright (c) 2018, 2020-2021, Arvid Norberg
+Copyright (c) 2020, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/gzip.cpp
+/*
+
+Copyright (c) 2008, 2010, 2014-2018, 2020-2021, Arvid Norberg
+Copyright (c) 2017, 2019, 2021, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/hash_picker.cpp
+/*
+
+Copyright (c) 2017, BitTorrent Inc.
+Copyright (c) 2019-2021, Arvid Norberg
+Copyright (c) 2019-2020, Steven Siloti
+Copyright (c) 2020-2021, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/hasher.cpp
+/*
+
+Copyright (c) 2013-2014, 2016-2022, Arvid Norberg
+Copyright (c) 2016, 2018, 2021, Alden Torres
+Copyright (c) 2017, 2019, Andrei Kurushin
+Copyright (c) 2017, Steven Siloti
+Copyright (c) 2020, Paul-Louis Ageneau
+Copyright (c) 2021, Mike Tzou
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/hex.cpp
+/*
+
+Copyright (c) 2015-2021, Arvid Norberg
+Copyright (c) 2016, Alden Torres
+Copyright (c) 2016, Pavel Pimenov
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/http_connection.cpp
+/*
+
+Copyright (c) 2007-2022, Arvid Norberg
+Copyright (c) 2015, Mikhail Titov
+Copyright (c) 2016-2018, 2020-2021, Alden Torres
+Copyright (c) 2016, Andrei Kurushin
+Copyright (c) 2017, Jan Berkel
+Copyright (c) 2017, Steven Siloti
+Copyright (c) 2019, patch3proxyheaders915360
+Copyright (c) 2020, Paul-Louis Ageneau
+Copyright (c) 2022, AlexeyKhrolenko
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/http_parser.cpp
+/*
+
+Copyright (c) 2008-2021, Arvid Norberg
+Copyright (c) 2016-2018, 2020-2021, Alden Torres
+Copyright (c) 2017, Pavel Pimenov
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/http_tracker_connection.cpp
+/*
+
+Copyright (c) 2004-2022, Arvid Norberg
+Copyright (c) 2004, Magnus Jonsson
+Copyright (c) 2015, Mikhail Titov
+Copyright (c) 2016-2018, 2020-2021, Alden Torres
+Copyright (c) 2016, Andrei Kurushin
+Copyright (c) 2016-2018, Steven Siloti
+Copyright (c) 2017, Pavel Pimenov
+Copyright (c) 2020, Paul-Louis Ageneau
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/i2p_pex.cpp
+/*
+
+Copyright (c) 2025, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/i2p_stream.cpp
+/*
+
+Copyright (c) 2015, Mikhail Titov
+Copyright (c) 2017, Andrei Kurushin
+Copyright (c) 2009, 2011, 2013-2021, Arvid Norberg
+Copyright (c) 2016, 2019, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/identify_client.cpp
+/*
+
+Copyright (c) 2003-2010, 2013-2022, Arvid Norberg
+Copyright (c) 2004, spyhole
+Copyright (c) 2016, Pavel Pimenov
+Copyright (c) 2017, 2020, Alden Torres
+Copyright (c) 2017, Andrei Kurushin
+Copyright (c) 2017, Col-blimp
+Copyright (c) 2019, gubatron
+Copyright (c) 2020, Paul-Louis Ageneau
+Copyright (c) 2021, SeaHOH
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/instantiate_connection.cpp
+/*
+
+Copyright (c) 2007, 2010-2011, 2014-2021, Arvid Norberg
+Copyright (c) 2018, 2021, Alden Torres
+Copyright (c) 2020, Paul-Louis Ageneau
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/ip_filter.cpp
+/*
+
+Copyright (c) 2005-2007, 2016-2017, 2019-2020, Arvid Norberg
+Copyright (c) 2017-2018, 2020, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/ip_helpers.cpp, include/libtorrent/aux_/disable_deprecation_warnings_push.hpp, include/libtorrent/aux_/keepalive.hpp
+/*
+
+Copyright (c) 2020, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/ip_notifier.cpp
+/*
+
+Copyright (c) 2016-2017, 2021, Alden Torres
+Copyright (c) 2016, 2020, Steven Siloti
+Copyright (c) 2017-2022, Arvid Norberg
+Copyright (c) 2017, Tim Niederhausen
+Copyright (c) 2020, Tiger Wang
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/ip_voter.cpp
+/*
+
+Copyright (c) 2013-2018, 2020-2022, Arvid Norberg
+Copyright (c) 2016, 2018, 2020-2021, Alden Torres
+Copyright (c) 2016, Steven Siloti
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/kademlia/dht_settings.cpp
+/*
+
+Copyright (c) 2017, 2019-2021, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/kademlia/dht_state.cpp
+/*
+
+Copyright (c) 2016, 2021, Alden Torres
+Copyright (c) 2017-2022, Arvid Norberg
+Copyright (c) 2017, Steven Siloti
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/kademlia/dht_storage.cpp
+/*
+
+Copyright (c) 2015-2018, 2020-2021, Alden Torres
+Copyright (c) 2015-2021, Arvid Norberg
+Copyright (c) 2015, Thomas Yuan
+Copyright (c) 2016, Steven Siloti
+Copyright (c) 2017, Andrei Kurushin
+Copyright (c) 2018, Amir Abrams
+Copyright (c) 2020, Rosen Penev
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/kademlia/dht_tracker.cpp
+/*
+
+Copyright (c) 2006-2012, 2014-2021, Arvid Norberg
+Copyright (c) 2014-2015, 2017, Steven Siloti
+Copyright (c) 2015-2018, 2020-2021, Alden Torres
+Copyright (c) 2015, Thomas Yuan
+Copyright (c) 2016, 2019, Andrei Kurushin
+Copyright (c) 2017, Pavel Pimenov
+Copyright (c) 2020, Fonic
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/kademlia/dos_blocker.cpp
+/*
+
+Copyright (c) 2010, 2014-2018, 2020-2021, Arvid Norberg
+Copyright (c) 2016-2017, 2021, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/kademlia/ed25519.cpp
+/*
+
+Copyright (c) 2016, 2021, Alden Torres
+Copyright (c) 2017, 2019-2021, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/kademlia/find_data.cpp
+/*
+
+Copyright (c) 2006, Daniel Wallin
+Copyright (c) 2006, 2008-2010, 2013-2017, 2019-2021, Arvid Norberg
+Copyright (c) 2015, Thomas Yuan
+Copyright (c) 2016-2017, 2020-2021, Alden Torres
+Copyright (c) 2017, Pavel Pimenov
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/kademlia/get_item.cpp
+/*
+
+Copyright (c) 2013, Steven Siloti
+Copyright (c) 2015, Thomas
+Copyright (c) 2013-2021, Arvid Norberg
+Copyright (c) 2015, Thomas Yuan
+Copyright (c) 2016-2017, Alden Torres
+Copyright (c) 2017, Pavel Pimenov
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/kademlia/get_peers.cpp
+/*
+
+Copyright (c) 2006, Daniel Wallin
+Copyright (c) 2013-2022, Arvid Norberg
+Copyright (c) 2015, Steven Siloti
+Copyright (c) 2015, Thomas Yuan
+Copyright (c) 2016-2017, 2021, Alden Torres
+Copyright (c) 2016-2017, Pavel Pimenov
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/kademlia/item.cpp
+/*
+
+Copyright (c) 2013-2021, Arvid Norberg
+Copyright (c) 2015-2016, Steven Siloti
+Copyright (c) 2016-2017, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/kademlia/msg.cpp
+/*
+
+Copyright (c) 2015-2016, Steven Siloti
+Copyright (c) 2016, Alden Torres
+Copyright (c) 2016, 2018-2020, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/kademlia/node.cpp
+/*
+
+Copyright (c) 2006-2021, Arvid Norberg
+Copyright (c) 2014-2018, Steven Siloti
+Copyright (c) 2015-2019, 2021, Alden Torres
+Copyright (c) 2015, Thomas Yuan
+Copyright (c) 2016-2017, Pavel Pimenov
+Copyright (c) 2019, Amir Abrams
+Copyright (c) 2020, Fonic
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/kademlia/node_entry.cpp
+/*
+
+Copyright (c) 2015-2017, 2019-2022, Arvid Norberg
+Copyright (c) 2015, Steven Siloti
+Copyright (c) 2016-2017, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/kademlia/node_id.cpp
+/*
+
+Copyright (c) 2006-2008, 2010-2016, 2018, 2020-2022, Arvid Norberg
+Copyright (c) 2016, 2018, 2020-2021, Alden Torres
+Copyright (c) 2016, Steven Siloti
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/kademlia/put_data.cpp
+/*
+
+Copyright (c) 2006, Daniel Wallin
+Copyright (c) 2015, Steven Siloti
+Copyright (c) 2015, Thomas Yuan
+Copyright (c) 2016-2018, 2020, Alden Torres
+Copyright (c) 2016-2020, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/kademlia/refresh.cpp
+/*
+
+Copyright (c) 2006, Daniel Wallin
+Copyright (c) 2006, 2008-2010, 2013-2017, 2019-2021, Arvid Norberg
+Copyright (c) 2015, Thomas Yuan
+Copyright (c) 2016, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/kademlia/routing_table.cpp
+/*
+
+Copyright (c) 2006-2022, Arvid Norberg
+Copyright (c) 2015-2016, 2018, Steven Siloti
+Copyright (c) 2015, Thomas Yuan
+Copyright (c) 2016-2018, 2020-2021, Alden Torres
+Copyright (c) 2016, Andrei Kurushin
+Copyright (c) 2016, Angel Leon
+Copyright (c) 2016, Pavel Pimenov
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/kademlia/rpc_manager.cpp
+/*
+
+Copyright (c) 2006-2017, 2019-2022, Arvid Norberg
+Copyright (c) 2015, 2017, Steven Siloti
+Copyright (c) 2015, Thomas Yuan
+Copyright (c) 2016-2018, 2020-2021, Alden Torres
+Copyright (c) 2016-2017, Andrei Kurushin
+Copyright (c) 2017, Pavel Pimenov
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/kademlia/sample_infohashes.cpp
+/*
+
+Copyright (c) 2017, 2021, Alden Torres
+Copyright (c) 2017, 2019-2021, Arvid Norberg
+Copyright (c) 2020, Fonic
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/kademlia/traversal_algorithm.cpp
+/*
+
+Copyright (c) 2006, Daniel Wallin
+Copyright (c) 2006-2017, 2019-2022, Arvid Norberg
+Copyright (c) 2015-2016, Steven Siloti
+Copyright (c) 2016-2018, 2021, Alden Torres
+Copyright (c) 2016-2017, Pavel Pimenov
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/listen_socket_handle.cpp
+/*
+
+Copyright (c) 2017, Steven Siloti
+Copyright (c) 2020, 2022, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/lsd.cpp
+/*
+
+Copyright (c) 2007-2012, 2014-2022, Arvid Norberg
+Copyright (c) 2016-2017, 2020-2021, Alden Torres
+Copyright (c) 2016, Pavel Pimenov
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/magnet_uri.cpp
+/*
+
+Copyright (c) 2007-2010, 2012-2022, Arvid Norberg
+Copyright (c) 2016-2017, 2020-2021, Alden Torres
+Copyright (c) 2018, Steven Siloti
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/merkle.cpp
+/*
+
+Copyright (c) 2015, 2017, 2019-2021, Arvid Norberg
+Copyright (c) 2015, Mike Tzou
+Copyright (c) 2017, Steven Siloti
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/merkle_tree.cpp
+/*
+
+Copyright (c) 2020, Alden Torres
+Copyright (c) 2020-2022, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/mmap.cpp
+/*
+
+Copyright (c) 2016, 2019-2022, Arvid Norberg
+Copyright (c) 2019, Steven Siloti
+Copyright (c) 2020, Tiger Wang
+Copyright (c) 2021, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/mmap_disk_io.cpp
+/*
+
+Copyright (c) 2007-2012, 2014-2022, Arvid Norberg
+Copyright (c) 2016-2018, 2020-2021, Alden Torres
+Copyright (c) 2016-2019, Steven Siloti
+Copyright (c) 2018, Xiyue Deng
+Copyright (c) 2018, gubatron
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/mmap_storage.cpp
+/*
+
+Copyright (c) 2003-2009, 2011, 2013-2022, Arvid Norberg
+Copyright (c) 2003, Daniel Wallin
+Copyright (c) 2016, Vladimir Golovnev
+Copyright (c) 2017, 2020-2021, Alden Torres
+Copyright (c) 2017, 2019, Steven Siloti
+Copyright (c) 2018, d-komarov
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/natpmp.cpp
+/*
+
+Copyright (c) 2007-2010, 2012, 2015-2022, Arvid Norberg
+Copyright (c) 2016-2017, 2019-2021, Alden Torres
+Copyright (c) 2017, Pavel Pimenov
+Copyright (c) 2018, Steven Siloti
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/packet_buffer.cpp
+/*
+
+Copyright (c) 2010-2012, 2014, 2016-2017, 2019-2020, Arvid Norberg
+Copyright (c) 2017, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/parse_url.cpp
+/*
+
+Copyright (c) 2008-2009, 2013-2016, 2020-2021, Arvid Norberg
+Copyright (c) 2016, 2018, 2020-2021, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/part_file.cpp
+/*
+
+Copyright (c) 2014-2022, Arvid Norberg
+Copyright (c) 2016-2018, 2020-2021, Alden Torres
+Copyright (c) 2016-2017, Steven Siloti
+Copyright (c) 2018, d-komarov
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/path.cpp
+/*
+
+Copyright (c) 2017-2020, Alden Torres
+Copyright (c) 2017-2022, Arvid Norberg
+Copyright (c) 2017, Steven Siloti
+Copyright (c) 2020, Kacper Michajłow
+Copyright (c) 2020, Tiger Wang
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/pe_crypto.cpp
+/*
+
+Copyright (c) 2007, Un Shyam
+Copyright (c) 2011, 2014-2016, 2018-2022, Arvid Norberg
+Copyright (c) 2016-2018, 2021, Alden Torres
+Copyright (c) 2016, Andrei Kurushin
+Copyright (c) 2016, 2018, Steven Siloti
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/peer_class.cpp
+/*
+
+Copyright (c) 2014, 2017, 2020-2021, Arvid Norberg
+Copyright (c) 2021, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/peer_class_set.cpp
+/*
+
+Copyright (c) 2010, 2013-2014, 2016-2017, 2020-2021, Arvid Norberg
+Copyright (c) 2016, 2021, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/peer_connection.cpp
+/*
+
+Copyright (c) 2016, tnextday
+Copyright (c) 2003-2022, Arvid Norberg
+Copyright (c) 2004, Magnus Jonsson
+Copyright (c) 2015, Mikhail Titov
+Copyright (c) 2016-2018, 2020-2021, Alden Torres
+Copyright (c) 2016, Andrei Kurushin
+Copyright (c) 2016-2018, Steven Siloti
+Copyright (c) 2018, Pavel Pimenov
+Copyright (c) 2020, Paul-Louis Ageneau
+Copyright (c) 2020, Viktor Elofsson
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/peer_connection_handle.cpp
+/*
+
+Copyright (c) 2015-2022, Arvid Norberg
+Copyright (c) 2015, 2017-2018, Steven Siloti
+Copyright (c) 2016-2017, 2020-2021, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/peer_info.cpp, include/libtorrent/aux_/string_ptr.hpp
+/*
+
+Copyright (c) 2017, 2020-2021, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/peer_list.cpp
+/*
+
+Copyright (c) 2003-2022, Arvid Norberg
+Copyright (c) 2004, Magnus Jonsson
+Copyright (c) 2009, Daniel Wallin
+Copyright (c) 2016-2018, 2020-2021, Alden Torres
+Copyright (c) 2016, Andrei Kurushin
+Copyright (c) 2018, Steven Siloti
+Copyright (c) 2020-2021, Paul-Louis Ageneau
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/performance_counters.cpp
+/*
+
+Copyright (c) 2010, 2013-2020, Arvid Norberg
+Copyright (c) 2016-2017, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/piece_picker.cpp
+/*
+
+Copyright (c) 2003-2022, Arvid Norberg
+Copyright (c) 2004, Magnus Jonsson
+Copyright (c) 2016-2018, 2020-2021, Alden Torres
+Copyright (c) 2016, Andrei Kurushin
+Copyright (c) 2016, 2019, Steven Siloti
+Copyright (c) 2018, Pavel Pimenov
+Copyright (c) 2021, Denis Kuzmenok
+Copyright (c) 2021, Mark Scott
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/platform_util.cpp
+/*
+
+Copyright (c) 2020, zywo
+Copyright (c) 2020, zywo
+Copyright (c) 2010, 2014-2016, 2018, 2020-2022, Arvid Norberg
+Copyright (c) 2021, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/posix_disk_io.cpp
+/*
+
+Copyright (c) 2016, 2019-2022, Arvid Norberg
+Copyright (c) 2017-2018, Steven Siloti
+Copyright (c) 2020, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/posix_part_file.cpp
+/*
+
+Copyright (c) 2016-2017, Steven Siloti
+Copyright (c) 2016-2018, Alden Torres
+Copyright (c) 2018, d-komarov
+Copyright (c) 2020-2021, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/posix_storage.cpp
+/*
+
+Copyright (c) 2016, 2019-2022, Arvid Norberg
+Copyright (c) 2020, Rosen Penev
+Copyright (c) 2020, pavel-pimenov
+Copyright (c) 2021, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/proxy_base.cpp
+/*
+
+Copyright (c) 2010, 2014, 2016, 2019-2021, Arvid Norberg
+Copyright (c) 2021, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/proxy_settings.cpp
+/*
+
+Copyright (c) 2015, 2017-2018, 2020-2021, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/puff.cpp
+/*
+ * puff.c
+ * Copyright (C) 2002-2013 Mark Adler
+ * For conditions of distribution and use, see copyright notice in puff.h
+ * version 2.3, 21 Jan 2013
+ *
+ * puff.c is a simple inflate written to be an unambiguous way to specify the
+ * deflate format.  It is not written for speed but rather simplicity.  As a
+ * side benefit, this code might actually be useful when small code is more
+ * important than speed, such as bootstrap applications.  For typical deflate
+ * data, zlib's inflate() is about four times as fast as puff().  zlib's
+ * inflate compiles to around 20K on my machine, whereas puff.c compiles to
+ * around 4K on my machine (a PowerPC using GNU cc).  If the faster decode()
+ * function here is used, then puff() is only twice as slow as zlib's
+ * inflate().
+ *
+ * All dynamically allocated memory comes from the stack.  The stack required
+ * is less than 2K bytes.  This code is compatible with 16-bit int's and
+ * assumes that long's are at least 32 bits.  puff.c uses the short data type,
+ * assumed to be 16 bits, for arrays in order to conserve memory.  The code
+ * works whether integers are stored big endian or little endian.
+ *
+ * In the comments below are "Format notes" that describe the inflate process
+ * and document some of the less obvious aspects of the format.  This source
+ * code is meant to supplement RFC 1951, which formally describes the deflate
+ * format:
+ *
+ *    http://www.zlib.org/rfc-deflate.html
+ */
+
+Files: src/random.cpp
+/*
+
+Copyright (c) 2011-2012, 2014-2015, 2017-2021, Arvid Norberg
+Copyright (c) 2016, 2019, 2021, Alden Torres
+Copyright (c) 2017, 2019, Andrei Kurushin
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/read_resume_data.cpp
+/*
+
+Copyright (c) 2015-2021, Arvid Norberg
+Copyright (c) 2016-2018, 2020-2021, Alden Torres
+Copyright (c) 2017, Pavel Pimenov
+Copyright (c) 2017, Steven Siloti
+Copyright (c) 2020, 2022, Vladimir Golovnev (glassez)
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/receive_buffer.cpp
+/*
+
+Copyright (c) 2014-2016, 2018-2020, Arvid Norberg
+Copyright (c) 2016-2017, Alden Torres
+Copyright (c) 2017, Andrei Kurushin
+Copyright (c) 2018, Steven Siloti
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/request_blocks.cpp
+/*
+
+Copyright (c) 2014-2021, Arvid Norberg
+Copyright (c) 2016, 2019-2021, Alden Torres
+Copyright (c) 2020, Paul-Louis Ageneau
+Copyright (c) 2021, Denis Kuzmenok
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/resolve_duplicate_filenames.cpp, include/libtorrent/aux_/resolve_duplicate_filenames.hpp
+/*
+
+Copyright (c) 2003-2011, 2013-2022, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/resolve_links.cpp
+/*
+
+Copyright (c) 2015-2016, 2018-2022, Arvid Norberg
+Copyright (c) 2016-2017, 2021, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/resolver.cpp
+/*
+
+Copyright (c) 2014-2017, 2019-2021, Arvid Norberg
+Copyright (c) 2016-2018, 2020-2021, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/rtc_signaling.cpp, include/libtorrent/aux_/websocket_stream.hpp
+/*
+
+Copyright (c) 2020-2021, Alden Torres
+Copyright (c) 2020-2021, Arvid Norberg
+Copyright (c) 2020-2021, Paul-Louis Ageneau
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/rtc_stream.cpp
+/*
+
+Copyright (c) 2019 Paul-Louis Ageneau
+Copyright (c) 2020-2021, Arvid Norberg
+Copyright (c) 2020, Paul-Louis Ageneau
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/session.cpp
+/*
+
+Copyright (c) 2003, Magnus Jonsson
+Copyright (c) 2003, 2006, 2008-2022, Arvid Norberg
+Copyright (c) 2016, 2021, Alden Torres
+Copyright (c) 2017, 2020, Steven Siloti
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/session_call.cpp
+/*
+
+Copyright (c) 2014-2019, Steven Siloti
+Copyright (c) 2014, 2016, 2019-2021, Arvid Norberg
+Copyright (c) 2016, 2022, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/session_handle.cpp
+/*
+
+Copyright (c) 2014-2018, Steven Siloti
+Copyright (c) 2015-2017, 2020-2021, Alden Torres
+Copyright (c) 2015-2022, Arvid Norberg
+Copyright (c) 2025, Vladimir Golovnev (glassez)
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/session_impl.cpp
+/*
+
+Copyright (c) 2003, Magnus Jonsson
+Copyright (c) 2015, Thomas
+Copyright (c) 2015, Thomas
+Copyright (c) 2006-2022, Arvid Norberg
+Copyright (c) 2009, Andrew Resch
+Copyright (c) 2014-2020, Steven Siloti
+Copyright (c) 2015-2021, Alden Torres
+Copyright (c) 2015, Mikhail Titov
+Copyright (c) 2015, Thomas Yuan
+Copyright (c) 2016-2017, Andrei Kurushin
+Copyright (c) 2016, Falcosc
+Copyright (c) 2016-2017, Pavel Pimenov
+Copyright (c) 2017, sledgehammer_999
+Copyright (c) 2018, Xiyue Deng
+Copyright (c) 2020, Fonic
+Copyright (c) 2020, Paul-Louis Ageneau
+Copyright (c) 2020, Rosen Penev
+Copyright (c) 2022, Vladimir Golovnev (glassez)
+Copyright (c) 2022, thrnz
+Copyright (c) 2023, Joris Carrier
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/session_params.cpp
+/*
+
+Copyright (c) 2017, Steven Siloti
+Copyright (c) 2019-2021, Arvid Norberg
+Copyright (c) 2020, Alden Torres
+Copyright (c) 2021, AllSeeingEyeTolledEweSew
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/session_settings.cpp
+/*
+
+Copyright (c) 2007, 2015, 2017, 2019-2021, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/session_stats.cpp
+/*
+
+Copyright (c) 2014-2021, Arvid Norberg
+Copyright (c) 2016-2017, Alden Torres
+Copyright (c) 2019, Steven Siloti
+Copyright (c) 2020, FranciscoPombal
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/settings_pack.cpp
+/*
+
+Copyright (c) 2014-2022, Arvid Norberg
+Copyright (c) 2015, Thomas Yuan
+Copyright (c) 2016-2018, 2020, Alden Torres
+Copyright (c) 2017, Andrei Kurushin
+Copyright (c) 2017, Steven Siloti
+Copyright (c) 2020, Paul-Louis Ageneau
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/sha1.cpp
+/*
+SHA-1 C++ conversion
+
+original version:
+
+SHA-1 in C
+By Steve Reid <sreid@sea-to-sky.net>
+100% Public Domain
+
+changelog at the end of the file.
+*/
+
+Files: src/sha1.cpp
+/************************************************************
+
+-----------------
+Modified 7/98
+By James H. Brown <jbrown@burgoyne.com>
+Still 100% Public Domain
+
+Corrected a problem which generated improper hash values on 16 bit machines
+Routine SHA1Update changed from
+	void SHA1Update(SHA1_CTX* context, unsigned char* data, unsigned int
+len)
+to
+	void SHA1Update(SHA1_CTX* context, unsigned char* data, unsigned
+long len)
+
+The 'len' parameter was declared an int which works fine on 32 bit machines.
+However, on 16 bit machines an int is too small for the shifts being done
+against
+it.  This caused the hash function to generate incorrect values if len was
+greater than 8191 (8K - 1) due to the 'len << 3' on line 3 of SHA1Update().
+
+Since the file IO in main() reads 16K at a time, any file 8K or larger would
+be guaranteed to generate the wrong hash (e.g. Test Vector #3, a million
+"a"s).
+
+I also changed the declaration of variables i & j in SHA1Update to
+unsigned long from unsigned int for the same reason.
+
+These changes should make no difference to any 32 bit implementations since
+an
+int and a long are the same size in those environments.
+
+--
+I also corrected a few compiler warnings generated by Borland C.
+1. Added #include <process.h> for exit() prototype
+2. Removed unused variable 'j' in SHA1Final
+3. Changed exit(0) to return(0) at end of main.
+
+ALL changes I made can be located by searching for comments containing 'JHB'
+-----------------
+Modified 8/98
+By Steve Reid <sreid@sea-to-sky.net>
+Still 100% public domain
+
+1- Removed #include <process.h> and used return() instead of exit()
+2- Fixed overwriting of finalcount in SHA1Final() (discovered by Chris Hall)
+3- Changed email address from steve@edmweb.com to sreid@sea-to-sky.net
+
+-----------------
+Modified 4/01
+By Saul Kravitz <Saul.Kravitz@celera.com>
+Still 100% PD
+Modified to run on Compaq Alpha hardware.
+
+-----------------
+Converted to C++ 6/04
+By Arvid Norberg <arvidn@sourceforge.net>
+1- made the input buffer const, and made the
+   previous SHA1HANDSOFF implicit
+2- uses C99 types with size guarantees
+   from boost
+3- if none of BOOST_BIG_ENDIAN or BOOST_LITTLE_ENDIAN
+   are defined, endianness is determined
+   at runtime. templates are used to duplicate
+   the transform function for each endianness
+4- using anonymous namespace to avoid external
+   linkage on internal functions
+5- using standard C++ includes
+6- made API compatible with openssl
+
+still 100% PD
+*/
+
+Files: src/sha1_hash.cpp
+/*
+
+Copyright (c) 2016, Pavel Pimenov
+Copyright (c) 2016-2017, Alden Torres
+Copyright (c) 2016-2020, 2022, Arvid Norberg
+Copyright (c) 2017, Steven Siloti
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/smart_ban.cpp
+/*
+
+Copyright (c) 2007-2012, 2014-2022, Arvid Norberg
+Copyright (c) 2015, Steven Siloti
+Copyright (c) 2016, 2018, 2020-2021, Alden Torres
+Copyright (c) 2017, Andrei Kurushin
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/socket_io.cpp
+/*
+
+Copyright (c) 2009-2010, 2013-2014, 2017, 2019-2021, Arvid Norberg
+Copyright (c) 2016, 2020-2021, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/socket_type.cpp
+/*
+
+Copyright (c) 2009, 2012-2015, 2017-2022, Arvid Norberg
+Copyright (c) 2016, 2020-2021, Alden Torres
+Copyright (c) 2016, 2020, Steven Siloti
+Copyright (c) 2020, Paul-Louis Ageneau
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/socks5_stream.cpp
+/*
+
+Copyright (c) 2016, Andrei Kurushin
+Copyright (c) 2007, 2009, 2014, 2016-2021, Arvid Norberg
+Copyright (c) 2019, 2021, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/ssl.cpp
+/*
+
+Copyright (c) 2018, Alexandre Janniaux
+Copyright (c) 2020-2021, Arvid Norberg
+Copyright (c) 2020, Paul-Louis Ageneau
+Copyright (c) 2021, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/stack_allocator.cpp
+/*
+
+Copyright (c) 2017-2021, Arvid Norberg
+Copyright (c) 2020, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/stat.cpp
+/*
+
+Copyright (c) 2003, 2008-2010, 2020-2021, Arvid Norberg
+Copyright (c) 2016, 2020, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/stat_cache.cpp
+/*
+
+Copyright (c) 2010, 2013-2022, Arvid Norberg
+Copyright (c) 2016-2017, 2020, Alden Torres
+Copyright (c) 2016, Andrei Kurushin
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/storage_utils.cpp
+/*
+
+Copyright (c) 2023, Vladimir Golovnev
+Copyright (c) 2016-2022, Arvid Norberg
+Copyright (c) 2017-2018, 2020, Alden Torres
+Copyright (c) 2017-2018, Steven Siloti
+Copyright (c) 2018, Pavel Pimenov
+Copyright (c) 2019, Mike Tzou
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/string_util.cpp
+/*
+
+Copyright (c) 2012, 2014-2021, Arvid Norberg
+Copyright (c) 2016-2018, 2020-2021, Alden Torres
+Copyright (c) 2017, Andrei Kurushin
+Copyright (c) 2017, Pavel Pimenov
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/time.cpp
+/*
+
+Copyright (c) 2009, 2015, 2017-2018, 2020-2021, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/timestamp_history.cpp
+/*
+
+Copyright (c) 2010, 2014, 2016, 2018-2021, Arvid Norberg
+Copyright (c) 2016-2017, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/torrent.cpp
+/*
+
+Copyright (c) 2016-2018, Pavel Pimenov
+Copyright (c) 2016-2018, Pavel Pimenov
+Copyright (c) 2003-2022, Arvid Norberg
+Copyright (c) 2003, Daniel Wallin
+Copyright (c) 2004, Magnus Jonsson
+Copyright (c) 2008, Andrew Resch
+Copyright (c) 2015, Mikhail Titov
+Copyright (c) 2015-2020, Steven Siloti
+Copyright (c) 2016-2021, Alden Torres
+Copyright (c) 2016-2017, Andrei Kurushin
+Copyright (c) 2016, Jonathan McDougall
+Copyright (c) 2016-2018, 2022, Pave Pimenov
+Copyright (c) 2017, 2020, AllSeeingEyeTolledEweSew
+Copyright (c) 2017, Falcosc
+Copyright (c) 2017, ximply
+Copyright (c) 2018, Fernando Rodriguez
+Copyright (c) 2018, airium
+Copyright (c) 2018, d-komarov
+Copyright (c) 2020, Paul-Louis Ageneau
+Copyright (c) 2020, Rosen Penev
+Copyright (c) 2020, Viktor Elofsson
+Copyright (c) 2021, AdvenT
+Copyright (c) 2021, Joris CARRIER
+Copyright (c) 2021, Mark Scott
+Copyright (c) 2021, thrnz
+Copyright (c) 2024, Elyas EL IDRISSI
+Copyright (c) 2025, Vladimir Golovnev (glassez)
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/torrent_handle.cpp
+/*
+
+Copyright (c) 2003-2022, Arvid Norberg
+Copyright (c) 2004, Magnus Jonsson
+Copyright (c) 2016-2017, 2019-2020, Alden Torres
+Copyright (c) 2017, 2020, AllSeeingEyeTolledEweSew
+Copyright (c) 2017, Falcosc
+Copyright (c) 2018, Steven Siloti
+Copyright (c) 2019, Andrei Kurushin
+Copyright (c) 2019, ghbplayer
+Copyright (c) 2025, Vladimir Golovnev (glassez)
+Copyright (c) 2021, Mark Scott
+Copyright (c) 2025, Vladimir Golovnev (glassez)
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/torrent_info.cpp
+/*
+
+Copyright (c) 2003-2022, Arvid Norberg
+Copyright (c) 2016-2018, 2020-2021, Alden Torres
+Copyright (c) 2016, 2019, Andrei Kurushin
+Copyright (c) 2016-2017, Pavel Pimenov
+Copyright (c) 2016-2019, Steven Siloti
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/torrent_peer.cpp
+/*
+
+Copyright (c) 2014-2017, 2019-2021, Arvid Norberg
+Copyright (c) 2016-2017, 2020-2021, Alden Torres
+Copyright (c) 2018, Steven Siloti
+Copyright (c) 2020, Paul-Louis Ageneau
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/torrent_peer_allocator.cpp
+/*
+
+Copyright (c) 2014-2017, 2020-2021, Arvid Norberg
+Copyright (c) 2016, 2020, Alden Torres
+Copyright (c) 2020, Paul-Louis Ageneau
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/torrent_status.cpp
+/*
+
+Copyright (c) 2016-2017, Alden Torres
+Copyright (c) 2016-2017, 2019-2022, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/tracker_manager.cpp
+/*
+
+Copyright (c) 2004-2010, 2012-2021, Arvid Norberg
+Copyright (c) 2016-2017, 2020-2021, Alden Torres
+Copyright (c) 2017, Steven Siloti
+Copyright (c) 2020, Paul-Louis Ageneau
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/udp_socket.cpp
+/*
+
+Copyright (c) 2007-2022, Arvid Norberg
+Copyright (c) 2015, Thomas Yuan
+Copyright (c) 2016-2018, 2020-2021, Alden Torres
+Copyright (c) 2016, Andrei Kurushin
+Copyright (c) 2016, Steven Siloti
+Copyright (c) 2022, Andrei Borzenkov
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/udp_tracker_connection.cpp
+/*
+
+Copyright (c) 2015, Mikhail Titov
+Copyright (c) 2004-2022, Arvid Norberg
+Copyright (c) 2016-2018, 2020-2021, Alden Torres
+Copyright (c) 2016, Pavel Pimenov
+Copyright (c) 2017, Steven Siloti
+Copyright (c) 2020, Paul-Louis Ageneau
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/upnp.cpp
+/*
+
+Copyright (c) 2019, Amir Abrams
+Copyright (c) 2007-2022, Arvid Norberg
+Copyright (c) 2009, Andrew Resch
+Copyright (c) 2015, Mike Tzou
+Copyright (c) 2016-2021, Alden Torres
+Copyright (c) 2016-2017, Andrei Kurushin
+Copyright (c) 2016-2017, Pavel Pimenov
+Copyright (c) 2016, Steven Siloti
+Copyright (c) 2020, Paul-Louis Ageneau
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/ut_metadata.cpp
+/*
+
+Copyright (c) 2009, Andrew Resch
+Copyright (c) 2007-2022, Arvid Norberg
+Copyright (c) 2015, Steven Siloti
+Copyright (c) 2016-2018, 2020-2021, Alden Torres
+Copyright (c) 2017, Andrei Kurushin
+Copyright (c) 2017, Pavel Pimenov
+Copyright (c) 2022, Joris CARRIER
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/ut_pex.cpp
+/*
+
+Copyright (c) 2006, MassaRoddel
+Copyright (c) 2006-2022, Arvid Norberg
+Copyright (c) 2015, 2018, Steven Siloti
+Copyright (c) 2016-2017, 2020-2021, Alden Torres
+Copyright (c) 2016-2017, Andrei Kurushin
+Copyright (c) 2017, Pavel Pimenov
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/utf8.cpp
+/*
+
+Copyright (c) 2017, Andrei Kurushin
+Copyright (c) 2012, 2015-2017, 2019-2022, Arvid Norberg
+Copyright (c) 2020, Paul-Louis Ageneau
+Copyright (c) 2021, Alden Torres
+Copyright (c) 2021, AllSeeingEyeTolledEweSew
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/utp_socket_manager.cpp
+/*
+
+Copyright (c) 2010, 2012-2022, Arvid Norberg
+Copyright (c) 2016-2021, Alden Torres
+Copyright (c) 2017, Andrei Kurushin
+Copyright (c) 2017, Steven Siloti
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/utp_stream.cpp
+/*
+
+Copyright (c) 2016, Pavel Pimenov
+Copyright (c) 2010-2022, Arvid Norberg
+Copyright (c) 2015-2018, 2021, Alden Torres
+Copyright (c) 2016, milesdong
+Copyright (c) 2017, Andrei Kurushin
+Copyright (c) 2017, Steven Siloti
+Copyright (c) 2018, V.G. Bulavintsev
+Copyright (c) 2020, Paul-Louis Ageneau
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/version.cpp
+/*
+
+Copyright (c) 2015, 2020, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/web_connection_base.cpp
+/*
+
+Copyright (c) 2010, 2013-2017, 2019-2021, Arvid Norberg
+Copyright (c) 2016, Andrei Kurushin
+Copyright (c) 2017, Steven Siloti
+Copyright (c) 2019-2021, Alden Torres
+Copyright (c) 2020, Paul-Louis Ageneau
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/web_peer_connection.cpp
+/*
+
+Copyright (c) 2021, Dmtry Soloviev
+Copyright (c) 2006-2022, Arvid Norberg
+Copyright (c) 2016-2017, 2020-2021, Alden Torres
+Copyright (c) 2016-2017, Andrei Kurushin
+Copyright (c) 2016, Falcosc
+Copyright (c) 2016, Steven Siloti
+Copyright (c) 2017, Pavel Pimenov
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/web_seed_entry.cpp, include/libtorrent/web_seed_entry.hpp
+/*
+
+Copyright (c) 2023, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/websocket_stream.cpp
+/*
+
+Copyright (c) 2020-2021, Arvid Norberg
+Copyright (c) 2020-2021, Paul-Louis Ageneau
+Copyright (c) 2021, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/websocket_tracker_connection.cpp
+/*
+
+Copyright (c) 2019 Paul-Louis Ageneau
+Copyright (c) 2020-2021, Alden Torres
+Copyright (c) 2020-2021, Arvid Norberg
+Copyright (c) 2020-2021, Paul-Louis Ageneau
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/write_resume_data.cpp
+/*
+
+Copyright (c) 2017-2018, 2020-2021, Alden Torres
+Copyright (c) 2017-2022, Arvid Norberg
+Copyright (c) 2017, Steven Siloti
+Copyright (c) 2021, Vladimir Golovnev (glassez)
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: src/xml_parse.cpp
+/*
+
+Copyright (c) 2014-2021, Arvid Norberg
+Copyright (c) 2016-2017, 2020, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/add_torrent_params.hpp
+/*
+
+Copyright (c) 2009-2020, Arvid Norberg
+Copyright (c) 2016-2017, Alden Torres
+Copyright (c) 2017-2018, Steven Siloti
+Copyright (c) 2019, ghbplayer
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/address.hpp
+/*
+
+Copyright (c) 2006, 2009, 2015, 2017-2020, Arvid Norberg
+Copyright (c) 2016, 2018, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/alert.hpp
+/*
+
+Copyright (c) 2003, Daniel Wallin
+Copyright (c) 2004-2005, 2008-2009, 2013-2020, 2022, Arvid Norberg
+Copyright (c) 2004, Magnus Jonsson
+Copyright (c) 2016, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/alert_types.hpp
+/*
+
+Copyright (c) 2017, toinetoine
+Copyright (c) 2015, Thomas
+Copyright (c) 2004-2022, Arvid Norberg
+Copyright (c) 2008, Andrew Resch
+Copyright (c) 2014-2018, Steven Siloti
+Copyright (c) 2015-2018, 2020-2021, Alden Torres
+Copyright (c) 2015, Thomas Yuan
+Copyright (c) 2017, Antoine Dahan
+Copyright (c) 2018, d-komarov
+Copyright (c) 2019, ghbplayer
+Copyright (c) 2020, AllSeeingEyeTolledEweSew
+Copyright (c) 2020, Fonic
+Copyright (c) 2020, Viktor Elofsson
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/announce_entry.hpp
+/*
+
+Copyright (c) 2015-2020, Arvid Norberg
+Copyright (c) 2016, 2018, 2020, Alden Torres
+Copyright (c) 2017-2018, Steven Siloti
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/assert.hpp
+/*
+
+Copyright (c) 2007-2008, 2010-2011, 2013-2020, 2022, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/alert_manager.hpp
+/*
+
+Copyright (c) 2003-2013, Daniel Wallin
+Copyright (c) 2013, 2015-2020, Arvid Norberg
+Copyright (c) 2016, 2018, 2020, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/alloca.hpp
+/*
+
+Copyright (c) 2009-2010, 2012, 2017-2020, Arvid Norberg
+Copyright (c) 2017, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/allocating_handler.hpp
+/*
+
+Copyright (c) 2015-2017, 2019-2022, Arvid Norberg
+Copyright (c) 2016, 2021, Alden Torres
+Copyright (c) 2019, Steven Siloti
+Copyright (c) 2020, Paul-Louis Ageneau
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/announce_entry.hpp
+/*
+
+Copyright (c) 2017-2018, Steven Siloti
+Copyright (c) 2020, Alden Torres
+Copyright (c) 2020, 2022, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/apply_pad_files.hpp
+/*
+
+Copyright (c) 2021, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/array.hpp
+/*
+
+Copyright (c) 2017, Alden Torres
+Copyright (c) 2018, 2020, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/bandwidth_limit.hpp
+/*
+
+Copyright (c) 2007, 2009-2010, 2012, 2014, 2016-2017, 2019-2020, Arvid Norberg
+Copyright (c) 2017, Andrei Kurushin
+Copyright (c) 2020, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/bandwidth_manager.hpp
+/*
+
+Copyright (c) 2007, 2009, 2011-2016, 2020, Arvid Norberg
+Copyright (c) 2016, 2018, 2020, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/bandwidth_queue_entry.hpp
+/*
+
+Copyright (c) 2007, 2009, 2012, 2014-2015, 2020, Arvid Norberg
+Copyright (c) 2016, 2018, 2020, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/bandwidth_socket.hpp
+/*
+
+Copyright (c) 2009, 2015, 2017-2018, 2020-2021, Arvid Norberg
+Copyright (c) 2016, 2020, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/bind_to_device.hpp
+/*
+
+Copyright (c) 2016, 2020, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/bloom_filter.hpp
+/*
+
+Copyright (c) 2010-2011, 2015-2017, 2019-2021, Arvid Norberg
+Copyright (c) 2016, 2020, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/bt_peer_connection.hpp
+/*
+
+Copyright (c) 2007, Un Shyam
+Copyright (c) 2006-2020, 2022, Arvid Norberg
+Copyright (c) 2016-2017, 2020-2021, Alden Torres
+Copyright (c) 2016, Pavel Pimenov
+Copyright (c) 2018, Greg Hazel
+Copyright (c) 2018-2019, Steven Siloti
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/buffer.hpp
+/*
+
+Copyright (c) 2005, 2007, 2009, 2013-2021, Arvid Norberg
+Copyright (c) 2016-2018, Alden Torres
+Copyright (c) 2017, Tim Niederhausen
+Copyright (c) 2019, Fabrice Fontaine
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/byteswap.hpp
+/*
+
+Copyright (c) 2010, 2014-2017, 2020, Arvid Norberg
+Copyright (c) 2015, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/chained_buffer.hpp
+/*
+
+Copyright (c) 2007, 2011, 2013-2021, Arvid Norberg
+Copyright (c) 2016, 2021, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/choker.hpp
+/*
+
+Copyright (c) 2014, 2018-2021, Arvid Norberg
+Copyright (c) 2016, 2020-2021, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/container_wrapper.hpp
+/*
+
+Copyright (c) 2017, Steven Siloti
+Copyright (c) 2018-2020, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/copy_ptr.hpp
+/*
+
+Copyright (c) 2010, 2016-2021, Arvid Norberg
+Copyright (c) 2017, Matthew Fioravante
+Copyright (c) 2021, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/cpuid.hpp
+/*
+
+Copyright (c) 2010, 2014-2017, 2020, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/crc32c.hpp
+/*
+
+Copyright (c) 2010, 2014, 2016-2020, Arvid Norberg
+Copyright (c) 2020, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/deadline_timer.hpp
+/*
+
+Copyright (c) 2009, 2015, 2017-2018, 2020-2021, Arvid Norberg
+Copyright (c) 2016, 2021, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/debug.hpp
+/*
+
+Copyright (c) 2003, 2010, 2012-2017, 2019-2021, Arvid Norberg
+Copyright (c) 2016, Andrei Kurushin
+Copyright (c) 2017, 2021, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/deferred_handler.hpp, include/libtorrent/aux_/range.hpp, include/libtorrent/aux_/throw.hpp
+/*
+
+Copyright (c) 2017, 2019-2020, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/deprecated.hpp, include/libtorrent/client_data.hpp
+/*
+
+Copyright (c) 2019-2020, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/deque.hpp
+/*
+
+Copyright (c) 2017-2018, 2020, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/dev_random.hpp, include/libtorrent/session_types.hpp
+/*
+
+Copyright (c) 2017, Alden Torres
+Copyright (c) 2017-2020, 2022, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/directory.hpp
+/*
+
+Copyright (c) 2016-2017, Steven Siloti
+Copyright (c) 2020, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/disable_warnings_pop.hpp
+/*
+
+Copyright (c) 2015, 2020-2021, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/disable_warnings_push.hpp
+/*
+
+Copyright (c) 2015-2017, 2019-2020, Arvid Norberg
+Copyright (c) 2016-2017, 2019, Alden Torres
+Copyright (c) 2020, Paul-Louis Ageneau
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/disk_buffer_pool.hpp
+/*
+
+Copyright (c) 2011, 2014-2017, 2019-2020, 2022, Arvid Norberg
+Copyright (c) 2016, 2020, Alden Torres
+Copyright (c) 2016, Steven Siloti
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/disk_io_thread_pool.hpp
+/*
+
+Copyright (c) 2016, 2018, 2021, Alden Torres
+Copyright (c) 2016, Steven Siloti
+Copyright (c) 2017-2020, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/disk_job_fence.hpp
+/*
+
+Copyright (c) 2016-2020, 2022, Arvid Norberg
+Copyright (c) 2020-2021, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/disk_job_pool.hpp
+/*
+
+Copyright (c) 2010, 2013-2017, 2020-2022, Arvid Norberg
+Copyright (c) 2020, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/enum_net.hpp
+/*
+
+Copyright (c) 2007-2008, 2010, 2014-2021, Arvid Norberg
+Copyright (c) 2016-2018, 2020-2021, Alden Torres
+Copyright (c) 2017, Steven Siloti
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/escape_string.hpp
+/*
+
+Copyright (c) 2004-2005, 2007, 2009, 2012-2018, 2020, Arvid Norberg
+Copyright (c) 2015, Mikhail Titov
+Copyright (c) 2016, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/export.hpp
+/*
+
+Copyright (c) 2019, Steven Siloti
+Copyright (c) 2014-2015, 2017-2022, Arvid Norberg
+Copyright (c) 2019, Alden Torres
+Copyright (c) 2021, Matthew Guidry
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/ffs.hpp
+/*
+
+Copyright (c) 2016, Alden Torres
+Copyright (c) 2017-2020, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/file.hpp
+/*
+
+Copyright (c) 2004, 2008-2010, 2014-2018, 2020-2021, Arvid Norberg
+Copyright (c) 2016, Steven Siloti
+Copyright (c) 2021, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/file_descriptor.hpp, include/libtorrent/aux_/win_file_handle.hpp
+/*
+Copyright (c) 2022, Arvid Norberg
+All rights reserved.
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+    * Redistributions of source code must retain the above copyright
+      notice, this list of conditions and the following disclaimer.
+    * Redistributions in binary form must reproduce the above copyright
+      notice, this list of conditions and the following disclaimer in
+      the documentation and/or other materials provided with the distribution.
+    * Neither the name of the author nor the names of its
+      contributors may be used to endorse or promote products derived
+      from this software without specific prior written permission.
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE
+LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+POSSIBILITY OF SUCH DAMAGE.
+*/
+
+Files: include/libtorrent/aux_/file_pointer.hpp, include/libtorrent/aux_/merkle_tree.hpp, include/libtorrent/aux_/pool.hpp
+/*
+
+Copyright (c) 2020-2021, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/file_pool_impl.hpp, include/libtorrent/aux_/file_view_pool.hpp
+/*
+
+Copyright (c) 2006, 2009, 2013-2021, Arvid Norberg
+Copyright (c) 2016, Alden Torres
+Copyright (c) 2019, Steven Siloti
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/file_progress.hpp
+/*
+
+Copyright (c) 2015-2021, Arvid Norberg
+Copyright (c) 2019, 2021, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/generate_peer_id.hpp
+/*
+
+Copyright (c) 2018, 2020, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/has_block.hpp
+/*
+
+Copyright (c) 2016-2017, 2020-2021, Arvid Norberg
+Copyright (c) 2018, 2021, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/hash_picker.hpp
+/*
+
+Copyright (c) 2017, BitTorrent Inc.
+Copyright (c) 2019-2022, Arvid Norberg
+Copyright (c) 2019, Steven Siloti
+Copyright (c) 2020, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/hasher512.hpp
+/*
+
+Copyright (c) 2016, Alden Torres
+Copyright (c) 2016-2017, 2019, Andrei Kurushin
+Copyright (c) 2017-2021, Arvid Norberg
+Copyright (c) 2021, Mike Tzou
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/heterogeneous_queue.hpp
+/*
+
+Copyright (c) 2015-2017, 2019-2020, Arvid Norberg
+Copyright (c) 2018, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/http_connection.hpp
+/*
+
+Copyright (c) 2017, Steven Siloti
+Copyright (c) 2007-2022, Arvid Norberg
+Copyright (c) 2015, Mikhail Titov
+Copyright (c) 2016-2017, 2020-2021, Alden Torres
+Copyright (c) 2020, Paul-Louis Ageneau
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/http_parser.hpp
+/*
+
+Copyright (c) 2008-2017, 2019-2021, Arvid Norberg
+Copyright (c) 2016, 2020, Alden Torres
+Copyright (c) 2017, Pavel Pimenov
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/http_stream.hpp
+/*
+
+Copyright (c) 2017, Pavel Pimenov
+Copyright (c) 2007, 2010, 2015, 2019-2021, Arvid Norberg
+Copyright (c) 2020-2021, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/http_tracker_connection.hpp
+/*
+
+Copyright (c) 2004, 2006-2009, 2012, 2014-2017, 2019-2021, Arvid Norberg
+Copyright (c) 2016, 2020-2021, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/instantiate_connection.hpp
+/*
+
+Copyright (c) 2007, 2010, 2012, 2015, 2017, 2019-2020, Arvid Norberg
+Copyright (c) 2018, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/io.hpp
+/*
+
+Copyright (c) 2016, Alden Torres
+Copyright (c) 2016-2018, 2020, 2022, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/io_bytes.hpp
+/*
+
+Copyright (c) 2004, 2007, 2009, 2011, 2016-2017, 2019-2021, Arvid Norberg
+Copyright (c) 2016-2017, 2020, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/ip_helpers.hpp
+/*
+
+Copyright (c) 2015-2017, Steven Siloti
+Copyright (c) 2016-2018, Alden Torres
+Copyright (c) 2020, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/ip_notifier.hpp
+/*
+
+Copyright (c) 2016, Steven Siloti
+Copyright (c) 2017, Alden Torres
+Copyright (c) 2017, 2019-2020, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/ip_voter.hpp
+/*
+
+Copyright (c) 2013-2015, 2017, 2019-2020, Arvid Norberg
+Copyright (c) 2016, 2020, Alden Torres
+Copyright (c) 2016, Steven Siloti
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/link.hpp
+/*
+
+Copyright (c) 2010, 2013-2018, 2020-2021, Arvid Norberg
+Copyright (c) 2017, 2021, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/listen_socket_handle.hpp
+/*
+
+Copyright (c) 2017, Steven Siloti
+Copyright (c) 2018, Alden Torres
+Copyright (c) 2020, 2022, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/lsd.hpp
+/*
+
+Copyright (c) 2016, 2021, Alden Torres
+Copyright (c) 2019-2021, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/merkle.hpp
+/*
+
+Copyright (c) 2015, 2017, 2019-2021, Arvid Norberg
+Copyright (c) 2017, Steven Siloti
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/mmap.hpp
+/*
+
+Copyright (c) 2016, 2018-2022, Arvid Norberg
+Copyright (c) 2019, Steven Siloti
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/mmap_disk_job.hpp
+/*
+
+Copyright (c) 2014-2022, Arvid Norberg
+Copyright (c) 2016, 2020-2021, Alden Torres
+Copyright (c) 2017, Steven Siloti
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/mmap_storage.hpp
+/*
+
+Copyright (c) 2003, 2009, 2011, 2013-2022, Arvid Norberg
+Copyright (c) 2003, Daniel Wallin
+Copyright (c) 2016, 2018, 2020-2021, Alden Torres
+Copyright (c) 2018-2019, Steven Siloti
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/netlink.hpp
+/*
+
+Copyright (c) 2018, Eugene Shalygin
+Copyright (c) 2016-2017, 2021, Alden Torres
+Copyright (c) 2016, Steven Siloti
+Copyright (c) 2017, 2020-2021, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/noexcept_movable.hpp
+/*
+
+Copyright (c) 2017-2022, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/numeric_cast.hpp
+/*
+
+Copyright (c) 2018, Steven Siloti
+Copyright (c) 2017, 2020, Alden Torres
+Copyright (c) 2020, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/open_mode.hpp, include/libtorrent/aux_/scope_end.hpp, include/libtorrent/string_view.hpp
+/*
+
+Copyright (c) 2016-2017, 2019-2020, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/packet_buffer.hpp
+/*
+
+Copyright (c) 2010-2018, Arvid Norberg, Daniel Wallin.
+Copyright (c) 2010-2012, 2014-2020, Arvid Norberg
+Copyright (c) 2017, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/packet_pool.hpp
+/*
+
+Copyright (c) 2017-2018, 2021, Alden Torres
+Copyright (c) 2017, Andrei Kurushin
+Copyright (c) 2017, 2019-2021, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/parse_url.hpp
+/*
+
+Copyright (c) 2008-2009, 2014, 2016, 2020-2021, Arvid Norberg
+Copyright (c) 2021, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/part_file.hpp
+/*
+
+Copyright (c) 2014-2021, Arvid Norberg
+Copyright (c) 2017, Steven Siloti
+Copyright (c) 2018, d-komarov
+Copyright (c) 2021, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/path.hpp
+/*
+
+Copyright (c) 2017-2020, 2022, Arvid Norberg
+Copyright (c) 2017, Steven Siloti
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/pe_crypto.hpp
+/*
+
+Copyright (c) 2007, Un Shyam
+Copyright (c) 2007-2009, 2011-2012, 2014-2021, Arvid Norberg
+Copyright (c) 2016-2017, 2021, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/peer.hpp
+/*
+
+Copyright (c) 2003-2004, 2006, 2012, 2014-2016, 2020-2021, Arvid Norberg
+Copyright (c) 2021, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/peer_class_set.hpp
+/*
+
+Copyright (c) 2010, 2013-2015, 2020-2021, Arvid Norberg
+Copyright (c) 2016-2017, 2021, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/peer_connection.hpp
+/*
+
+Copyright (c) 2016, Falcosc
+Copyright (c) 2003-2022, Arvid Norberg
+Copyright (c) 2004, Magnus Jonsson
+Copyright (c) 2016-2018, 2020-2021, Alden Torres
+Copyright (c) 2017, Pavel Pimenov
+Copyright (c) 2017-2018, Steven Siloti
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/peer_list.hpp
+/*
+
+Copyright (c) 2016, Steven Siloti
+Copyright (c) 2003-2005, 2007-2009, 2011-2012, 2014-2021, Arvid Norberg
+Copyright (c) 2004, Magnus Jonsson
+Copyright (c) 2009, Daniel Wallin
+Copyright (c) 2015, Mikhail Titov
+Copyright (c) 2016-2017, 2020-2021, Alden Torres
+Copyright (c) 2020, Paul-Louis Ageneau
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/piece_block_progress.hpp
+/*
+
+Copyright (c) 2004, Magnus Jonsson
+Copyright (c) 2005, 2014, 2016-2017, 2019-2021, Arvid Norberg
+Copyright (c) 2016-2017, 2021, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/piece_picker.hpp
+/*
+
+Copyright (c) 2003-2021, Arvid Norberg
+Copyright (c) 2004, Magnus Jonsson
+Copyright (c) 2016-2017, 2020-2021, Alden Torres
+Copyright (c) 2017, Pavel Pimenov
+Copyright (c) 2019, Steven Siloti
+Copyright (c) 2021, Denis Kuzmenok
+Copyright (c) 2021, Mark Scott
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/polymorphic_socket.hpp
+/*
+
+Copyright (c) 2019-2021, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/portmap.hpp
+/*
+
+Copyright (c) 2016, Alden Torres
+Copyright (c) 2017-2020, Arvid Norberg
+Copyright (c) 2017, Pavel Pimenov
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/posix_part_file.hpp
+/*
+
+Copyright (c) 2017, Steven Siloti
+Copyright (c) 2018, d-komarov
+Copyright (c) 2020-2021, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/posix_storage.hpp
+/*
+
+Copyright (c) 2016, 2019-2020, 2022, Arvid Norberg
+Copyright (c) 2018, Steven Siloti
+Copyright (c) 2020, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/proxy_base.hpp
+/*
+
+Copyright (c) 2007-2011, 2013-2015, 2017-2021, Arvid Norberg
+Copyright (c) 2016, 2019-2021, Alden Torres
+Copyright (c) 2017, Jan Berkel
+Copyright (c) 2020, Paul-Louis Ageneau
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/proxy_settings.hpp
+/*
+
+Copyright (c) 2015-2020, Arvid Norberg
+Copyright (c) 2016, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/puff.hpp
+/* puff.h
+  Copyright (C) 2002, 2003 Mark Adler, all rights reserved
+  version 1.7, 3 Mar 2002
+
+  This software is provided 'as-is', without any express or implied
+  warranty.  In no event will the author be held liable for any damages
+  arising from the use of this software.
+
+  Permission is granted to anyone to use this software for any purpose,
+  including commercial applications, and to alter it and redistribute it
+  freely, subject to the following restrictions:
+
+  1. The origin of this software must not be misrepresented; you must not
+     claim that you wrote the original software. If you use this software
+     in a product, an acknowledgment in the product documentation would be
+     appreciated but is not required.
+  2. Altered source versions must be plainly marked as such, and must not be
+     misrepresented as being the original software.
+  3. This notice may not be removed or altered from any source distribution.
+
+  Mark Adler    madler@alumni.caltech.edu
+ */
+
+Files: include/libtorrent/aux_/random.hpp
+/*
+
+Copyright (c) 2011-2013, 2016-2021, Arvid Norberg
+Copyright (c) 2016, 2021, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/readwrite.hpp, include/libtorrent/aux_/storage_utils.hpp
+/*
+
+Copyright (c) 2017-2020, 2022, Arvid Norberg
+Copyright (c) 2018, 2020, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/receive_buffer.hpp
+/*
+
+Copyright (c) 2014-2021, Arvid Norberg
+Copyright (c) 2016, 2021, Alden Torres
+Copyright (c) 2018, Steven Siloti
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/request_blocks.hpp
+/*
+
+Copyright (c) 2010, 2014-2015, 2017, 2020-2021, Arvid Norberg
+Copyright (c) 2021, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/resolve_links.hpp
+/*
+
+Copyright (c) 2015-2020, 2022, Arvid Norberg
+Copyright (c) 2016, 2021, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/resolver.hpp
+/*
+
+Copyright (c) 2010, 2014-2017, 2019-2020, Arvid Norberg
+Copyright (c) 2017, 2020, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/resolver_interface.hpp
+/*
+
+Copyright (c) 2010, 2014-2021, Arvid Norberg
+Copyright (c) 2017, 2020, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/route.h
+/*
+ * Copyright (c) 2000-2008 Apple Inc. All rights reserved.
+ *
+ * @APPLE_OSREFERENCE_LICENSE_HEADER_START@
+ * 
+ * This file contains Original Code and/or Modifications of Original Code
+ * as defined in and that are subject to the Apple Public Source License
+ * Version 2.0 (the 'License'). You may not use this file except in
+ * compliance with the License. The rights granted to you under the License
+ * may not be used to create, or enable the creation or redistribution of,
+ * unlawful or unlicensed copies of an Apple operating system, or to
+ * circumvent, violate, or enable the circumvention or violation of, any
+ * terms of an Apple operating system software license agreement.
+ * 
+ * Please obtain a copy of the License at
+ * http://www.opensource.apple.com/apsl/ and read it before using this file.
+ * 
+ * The Original Code and all software distributed under the License are
+ * distributed on an 'AS IS' basis, WITHOUT WARRANTY OF ANY KIND, EITHER
+ * EXPRESS OR IMPLIED, AND APPLE HEREBY DISCLAIMS ALL SUCH WARRANTIES,
+ * INCLUDING WITHOUT LIMITATION, ANY WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE, QUIET ENJOYMENT OR NON-INFRINGEMENT.
+ * Please see the License for the specific language governing rights and
+ * limitations under the License.
+ * 
+ * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
+ */
+
+Files: include/libtorrent/aux_/route.h
+/*
+ * Copyright (c) 1980, 1986, 1993
+ *	The Regents of the University of California.  All rights reserved.
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions
+ * are met:
+ * 1. Redistributions of source code must retain the above copyright
+ *    notice, this list of conditions and the following disclaimer.
+ * 2. Redistributions in binary form must reproduce the above copyright
+ *    notice, this list of conditions and the following disclaimer in the
+ *    documentation and/or other materials provided with the distribution.
+ * 3. All advertising materials mentioning features or use of this software
+ *    must display the following acknowledgement:
+ *	This product includes software developed by the University of
+ *	California, Berkeley and its contributors.
+ * 4. Neither the name of the University nor the names of its contributors
+ *    may be used to endorse or promote products derived from this software
+ *    without specific prior written permission.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE REGENTS AND CONTRIBUTORS ``AS IS'' AND
+ * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED.  IN NO EVENT SHALL THE REGENTS OR CONTRIBUTORS BE LIABLE
+ * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+ * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
+ * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+ * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+ * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
+ * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
+ * SUCH DAMAGE.
+ *
+ *	@(#)route.h	8.3 (Berkeley) 4/19/94
+ * $FreeBSD: src/sys/net/route.h,v 1.36.2.1 2000/08/16 06:14:23 jayanth Exp $
+ */
+
+Files: include/libtorrent/aux_/rtc_signaling.hpp
+/*
+
+Copyright (c) 2020-2021, Alden Torres
+Copyright (c) 2020-2021, Arvid Norberg
+Copyright (c) 2020, Paul-Louis Ageneau
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/rtc_stream.hpp
+/*
+
+Copyright (c) 2020, Alden Torres
+Copyright (c) 2020-2021, Arvid Norberg
+Copyright (c) 2020, Paul-Louis Ageneau
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/session_call.hpp
+/*
+
+Copyright (c) 2014, Arvid Norberg, Steven Siloti
+Copyright (c) 2014-2016, 2020, Arvid Norberg
+Copyright (c) 2022, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/session_impl.hpp
+/*
+
+Copyright (c) 2006-2022, Arvid Norberg
+Copyright (c) 2014-2019, Steven Siloti
+Copyright (c) 2015-2022, Alden Torres
+Copyright (c) 2015, Thomas
+Copyright (c) 2016-2017, Pavel Pimenov
+Copyright (c) 2020, Paul-Louis Ageneau
+Copyright (c) 2023, Joris Carrier
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/session_interface.hpp
+/*
+
+Copyright (c) 2014-2022, Arvid Norberg
+Copyright (c) 2016-2017, 2019-2021, Alden Torres
+Copyright (c) 2017-2018, Steven Siloti
+Copyright (c) 2020, Paul-Louis Ageneau
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/session_settings.hpp
+/*
+
+Copyright (c) 2014, 2016-2017, 2019-2020, Arvid Norberg
+Copyright (c) 2016, Steven Siloti
+Copyright (c) 2022, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/session_udp_sockets.hpp
+/*
+
+Copyright (c) 2017, 2019-2020, 2022, Arvid Norberg
+Copyright (c) 2017, Steven Siloti
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/set_socket_buffer.hpp
+/*
+
+Copyright (c) 2018, Arvid Norberg, Magnus Jonsson
+Copyright (c) 2018, 2020, Arvid Norberg
+Copyright (c) 2022, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/set_traffic_class.hpp
+/*
+
+Copyright (c) 2022, Alden Torres
+Copyright (c) 2022, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/sha1.hpp
+/*
+SHA-1 C++ conversion
+
+original version:
+
+SHA-1 in C
+By Steve Reid <sreid@sea-to-sky.net>
+100% Public Domain
+
+changelog at the end of sha1.cpp
+*/
+
+Files: include/libtorrent/aux_/sliding_average.hpp
+/*
+
+Copyright (c) 2010, 2014, 2016, 2018-2021, Arvid Norberg
+Copyright (c) 2019, Amir Abrams
+Copyright (c) 2021, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/socket_io.hpp
+/*
+
+Copyright (c) 2016, Steven Siloti
+Copyright (c) 2021, Alden Torres
+Copyright (c) 2021, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/socket_type.hpp
+/*
+
+Copyright (c) 2007, 2009-2010, 2012-2013, 2019-2021, Arvid Norberg
+Copyright (c) 2016, 2021, Alden Torres
+Copyright (c) 2020, Paul-Louis Ageneau
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/ssl.hpp
+/*
+
+Copyright (c) 2020, Paul-Louis Ageneau
+Copyright (c) 2018, Alexandre Janniaux
+Copyright (c) 2020-2022, Arvid Norberg
+Copyright (c) 2020, Steven Siloti
+Copyright (c) 2021, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/ssl_stream.hpp
+/*
+
+Copyright (c) 2008, 2010-2021, Arvid Norberg
+Copyright (c) 2018, 2021, Alden Torres
+Copyright (c) 2018, Alexandre Janniaux
+Copyright (c) 2020, Paul-Louis Ageneau
+Copyright (c) 2021, YenForYang
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/stack_allocator.hpp
+/*
+
+Copyright (c) 2012, 2015-2021, Arvid Norberg
+Copyright (c) 2016-2017, 2020, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/stat.hpp
+/*
+
+Copyright (c) 2003-2005, 2007-2012, 2014-2017, 2019-2021, Arvid Norberg
+Copyright (c) 2004, Magnus Jonsson
+Copyright (c) 2016, 2020, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/stat_cache.hpp
+/*
+
+Copyright (c) 2010, 2013-2018, 2020-2021, Arvid Norberg
+Copyright (c) 2020, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/storage_free_list.hpp
+/*
+
+Copyright (c) 2021-2022, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/store_buffer.hpp
+/*
+
+Copyright (c) 2016, 2020, 2022, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/string_util.hpp
+/*
+
+Copyright (c) 2012, 2014-2021, Arvid Norberg
+Copyright (c) 2016, 2020, Alden Torres
+Copyright (c) 2016, Steven Siloti
+Copyright (c) 2017, Pavel Pimenov
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/strview_less.hpp
+/*
+
+Copyright (c) 2016, 2019-2020, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/suggest_piece.hpp
+/*
+
+Copyright (c) 2016-2017, 2021, Alden Torres
+Copyright (c) 2016, 2018, 2020, 2022, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/tailqueue.hpp
+/*
+
+Copyright (c) 2010, 2013-2017, 2019-2020, 2022, Arvid Norberg
+Copyright (c) 2017, 2021, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/time.hpp
+/*
+
+Copyright (c) 2015, 2017, 2020, Arvid Norberg
+Copyright (c) 2016, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/timestamp_history.hpp
+/*
+
+Copyright (c) 2010-2012, 2014-2020, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/torrent.hpp
+/*
+
+Copyright (c) 2003-2022, Arvid Norberg
+Copyright (c) 2003, Daniel Wallin
+Copyright (c) 2004, Magnus Jonsson
+Copyright (c) 2016-2021, Alden Torres
+Copyright (c) 2017, AllSeeingEyeTolledEweSew
+Copyright (c) 2017, Falcosc
+Copyright (c) 2017, Pavel Pimenov
+Copyright (c) 2018-2019, Steven Siloti
+Copyright (c) 2018, d-komarov
+Copyright (c) 2019, ghbplayer
+Copyright (c) 2020, Paul-Louis Ageneau
+Copyright (c) 2020, Viktor Elofsson
+Copyright (c) 2021, AdvenT
+Copyright (c) 2025, Vladimir Golovnev (glassez)
+Copyright (c) 2021, Mark Scott
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/torrent_impl.hpp
+/*
+
+Copyright (c) 2017, 2020, Arvid Norberg
+Copyright (c) 2020, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/torrent_list.hpp
+/*
+
+Copyright (c) 2018, Steven Siloti
+Copyright (c) 2019-2022, Arvid Norberg
+Copyright (c) 2019, Pavel Pimenov
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/torrent_peer.hpp
+/*
+
+Copyright (c) 2014-2017, 2019-2022, Arvid Norberg
+Copyright (c) 2016-2017, 2020, Alden Torres
+Copyright (c) 2018, Steven Siloti
+Copyright (c) 2020, Paul-Louis Ageneau
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/torrent_peer_allocator.hpp
+/*
+
+Copyright (c) 2010, 2013-2017, 2020-2021, Arvid Norberg
+Copyright (c) 2020, Alden Torres
+Copyright (c) 2020, Paul-Louis Ageneau
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/tracker_manager.hpp
+/*
+
+Copyright (c) 2015, Mikhail Titov
+Copyright (c) 2004-2022, Arvid Norberg
+Copyright (c) 2016, 2020-2021, Alden Torres
+Copyright (c) 2016-2017, Steven Siloti
+Copyright (c) 2020, Paul-Louis Ageneau
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/udp_socket.hpp
+/*
+
+Copyright (c) 2007-2013, 2015-2022, Arvid Norberg
+Copyright (c) 2016, 2020-2021, Alden Torres
+Copyright (c) 2016, Steven Siloti
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/udp_tracker_connection.hpp
+/*
+
+Copyright (c) 2004-2008, 2010, 2012, 2014-2017, 2019-2021, Arvid Norberg
+Copyright (c) 2016, 2020-2021, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/union_endpoint.hpp
+/*
+
+Copyright (c) 2010, 2013, 2015-2021, Arvid Norberg
+Copyright (c) 2015, Steven Siloti
+Copyright (c) 2021, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/unique_ptr.hpp
+/*
+
+Copyright (c) 2017, Alden Torres
+Copyright (c) 2018-2020, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/utf8.hpp
+/*
+
+Copyright (c) 2005, 2008-2009, 2013, 2016-2021, Arvid Norberg
+Copyright (c) 2020, Paul-Louis Ageneau
+Copyright (c) 2021, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/utp_socket_manager.hpp
+/*
+
+Copyright (c) 2010, 2012-2022, Arvid Norberg
+Copyright (c) 2016-2018, 2021, Alden Torres
+Copyright (c) 2016-2017, Steven Siloti
+Copyright (c) 2017, Andrei Kurushin
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/utp_stream.hpp
+/*
+
+Copyright (c) 2010-2021, Arvid Norberg
+Copyright (c) 2015-2018, 2020-2021, Alden Torres
+Copyright (c) 2017, Steven Siloti
+Copyright (c) 2020, Paul-Louis Ageneau
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/vector.hpp
+/*
+
+Copyright (c) 2016, 2018, 2020, Arvid Norberg
+Copyright (c) 2017, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/vector_utils.hpp
+/*
+
+Copyright (c) 2010, 2013-2014, 2016, 2018, 2020-2021, Arvid Norberg
+Copyright (c) 2020, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/web_connection_base.hpp
+/*
+
+Copyright (c) 2010, 2012, 2014-2021, Arvid Norberg
+Copyright (c) 2016, 2020-2021, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/web_peer_connection.hpp
+/*
+
+Copyright (c) 2006-2007, 2009-2021, Arvid Norberg
+Copyright (c) 2016-2017, 2020-2021, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/websocket_tracker_connection.hpp
+/*
+
+Copyright (c) 2019 Paul-Louis Ageneau
+Copyright (c) 2020-2021, Arvid Norberg
+Copyright (c) 2020, Paul-Louis Ageneau
+Copyright (c) 2021, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/win_cng.hpp
+/*
+
+Copyright (c) 2019, Andrei Kurushin
+Copyright (c) 2020, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/win_crypto_provider.hpp
+/*
+
+Copyright (c) 2017, Alden Torres
+Copyright (c) 2017, 2019, Andrei Kurushin
+Copyright (c) 2017-2020, 2022, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/win_util.hpp
+/*
+
+Copyright (c) 2016, Andrei Kurushin
+Copyright (c) 2017, 2019-2020, Arvid Norberg
+Copyright (c) 2020, Tiger Wang
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/windows.hpp
+/*
+
+Copyright (c) 2018, Arvid Norberg, Steven Siloti
+Copyright (c) 2018, 2020, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/aux_/xml_parse.hpp
+/*
+
+Copyright (c) 2007, 2011-2017, 2020-2021, Arvid Norberg
+Copyright (c) 2020, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/bdecode.hpp
+/*
+
+Copyright (c) 2015-2016, Alden Torres
+Copyright (c) 2015-2020, 2022, Arvid Norberg
+Copyright (c) 2017, Pavel Pimenov
+Copyright (c) 2017, Steven Siloti
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/bencode.hpp
+/*
+
+Copyright (c) 2003-2005, 2007-2009, 2012-2021, Arvid Norberg
+Copyright (c) 2016, 2020, Alden Torres
+Copyright (c) 2019, Amir Abrams
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/bitfield.hpp
+/*
+
+Copyright (c) 2008-2009, 2012-2021, Arvid Norberg
+Copyright (c) 2016-2018, Alden Torres
+Copyright (c) 2017, Falcosc
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/close_reason.hpp
+/*
+
+Copyright (c) 2015, 2017, 2020-2021, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/config.hpp
+/*
+
+Copyright (c) 2005, 2008-2022, Arvid Norberg
+Copyright (c) 2009, Daniel Wallin
+Copyright (c) 2015, John Sebastian Peterson
+Copyright (c) 2016-2017, 2019, 2021, Alden Torres
+Copyright (c) 2016, 2019, Andrei Kurushin
+Copyright (c) 2016, terry zhao
+Copyright (c) 2017, Steven Siloti
+Copyright (c) 2018, Pavel Pimenov
+Copyright (c) 2020, Paul-Louis Ageneau
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/create_torrent.hpp
+/*
+
+Copyright (c) 2008-2022, Arvid Norberg
+Copyright (c) 2016-2017, 2019, Alden Torres
+Copyright (c) 2016, Markus
+Copyright (c) 2017, Steven Siloti
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/disabled_disk_io.hpp
+/*
+
+Copyright (c) 2016, 2019-2021, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/disk_buffer_holder.hpp
+/*
+
+Copyright (c) 2008-2009, 2013-2021, Arvid Norberg
+Copyright (c) 2018, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/disk_interface.hpp
+/*
+
+Copyright (c) 2014-2022, Arvid Norberg
+Copyright (c) 2017-2018, Steven Siloti
+Copyright (c) 2018, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/disk_observer.hpp
+/*
+
+Copyright (c) 2010, 2013-2015, 2017, 2020-2021, Arvid Norberg
+Copyright (c) 2020, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/download_priority.hpp
+/*
+
+Copyright (c) 2017-2021, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/entry.hpp
+/*
+
+Copyright (c) 2003-2009, 2013-2020, Arvid Norberg
+Copyright (c) 2016-2017, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/error.hpp
+/*
+
+Copyright (c) 2009, 2017, 2019-2021, Arvid Norberg
+Copyright (c) 2016, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/error_code.hpp
+/*
+
+Copyright (c) 2008-2011, 2013-2021, Arvid Norberg
+Copyright (c) 2016-2017, 2019, Steven Siloti
+Copyright (c) 2018, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/extensions/i2p_pex.hpp
+/*
+
+Copyright (c) 2025, 2019-2021, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/extensions/smart_ban.hpp
+/*
+
+Copyright (c) 2007, 2013, 2017, 2019-2021, Arvid Norberg
+Copyright (c) 2015, Steven Siloti
+Copyright (c) 2016, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/extensions/ut_metadata.hpp
+/*
+
+Copyright (c) 2007, 2013, 2016-2017, 2019-2021, Arvid Norberg
+Copyright (c) 2015, Steven Siloti
+Copyright (c) 2016, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/extensions/ut_pex.hpp
+/*
+
+Copyright (c) 2006, MassaRoddel
+Copyright (c) 2006, 2013, 2015-2017, 2019-2021, Arvid Norberg
+Copyright (c) 2015, Steven Siloti
+Copyright (c) 2016, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/extensions.hpp
+/*
+
+Copyright (c) 2006-2007, 2011, 2013-2020, Arvid Norberg
+Copyright (c) 2014-2019, Steven Siloti
+Copyright (c) 2016, 2022, Alden Torres
+Copyright (c) 2018, Greg Hazel
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/file_storage.hpp
+/*
+
+Copyright (c) 2008-2010, 2012-2021, Arvid Norberg
+Copyright (c) 2016, 2020, Alden Torres
+Copyright (c) 2017, 2019, Steven Siloti
+Copyright (c) 2021, Mark Scott
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/fingerprint.hpp
+/*
+
+Copyright (c) 2003, 2006, 2009, 2013, 2016-2021, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/flags.hpp, include/libtorrent/torrent_flags.hpp
+/*
+
+Copyright (c) 2017-2020, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/fwd.hpp
+/*
+
+Copyright (c) 2017-2022, Arvid Norberg
+Copyright (c) 2017-2018, Steven Siloti
+Copyright (c) 2020, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/gzip.hpp
+/*
+
+Copyright (c) 2008-2009, 2014-2021, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/hasher.hpp
+/*
+
+Copyright (c) 2003-2004, 2007, 2009, 2013-2022, Arvid Norberg
+Copyright (c) 2004, Magnus Jonsson
+Copyright (c) 2016, 2021, Alden Torres
+Copyright (c) 2017, 2019, Andrei Kurushin
+Copyright (c) 2017, Steven Siloti
+Copyright (c) 2021, Mike Tzou
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/hex.hpp
+/*
+
+Copyright (c) 2004, 2009, 2013, 2015-2020, Arvid Norberg
+Copyright (c) 2020, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/i2p_stream.hpp
+/*
+
+Copyright (c) 2009, 2013-2021, Arvid Norberg
+Copyright (c) 2016-2017, 2020-2021, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/identify_client.hpp
+/*
+
+Copyright (c) 2003, 2006, 2013-2021, Arvid Norberg
+Copyright (c) 2020, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/index_range.hpp, include/libtorrent/kademlia/announce_flags.hpp
+/*
+
+Copyright (c) 2018-2021, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/info_hash.hpp
+/*
+
+Copyright (c) 2018, BitTorrent Inc.
+Copyright (c) 2018, Steven Siloti
+Copyright (c) 2019-2022, Arvid Norberg
+Copyright (c) 2020, Mike Tzou
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/io_context.hpp
+/*
+
+Copyright (c) 2006-2007, 2009, 2015, 2017, 2019-2021, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/io_service.hpp
+/*
+
+Copyright (c) 2006-2007, 2009, 2015, 2017, 2019-2021, Arvid Norberg
+Copyright (c) 2016, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/ip_filter.hpp
+/*
+
+Copyright (c) 2017, Andrei Kurushin
+Copyright (c) 2005-2007, 2009-2010, 2013, 2015-2017, 2019-2020, Arvid Norberg
+Copyright (c) 2016-2018, 2020, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/kademlia/dht_observer.hpp
+/*
+
+Copyright (c) 2012, 2014-2017, 2019-2022, Arvid Norberg
+Copyright (c) 2014, 2017-2018, Steven Siloti
+Copyright (c) 2016, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/kademlia/dht_settings.hpp
+/*
+
+Copyright (c) 2017, 2019-2020, Arvid Norberg
+Copyright (c) 2020, Mike Tzou
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/kademlia/dht_state.hpp
+/*
+
+Copyright (c) 2016, Alden Torres
+Copyright (c) 2017, 2019-2020, 2022, Arvid Norberg
+Copyright (c) 2017, Steven Siloti
+Copyright (c) 2020, Mike Tzou
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/kademlia/dht_storage.hpp
+/*
+
+Copyright (c) 2015-2017, Alden Torres
+Copyright (c) 2015-2020, Arvid Norberg
+Copyright (c) 2016, Steven Siloti
+Copyright (c) 2019, Mike Tzou
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/kademlia/dht_tracker.hpp
+/*
+
+Copyright (c) 2006-2008, 2010, 2014-2022, Arvid Norberg
+Copyright (c) 2014-2015, 2017, Steven Siloti
+Copyright (c) 2015-2017, 2020-2021, Alden Torres
+Copyright (c) 2015, Thomas Yuan
+Copyright (c) 2020, Fonic
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/kademlia/direct_request.hpp
+/*
+
+Copyright (c) 2014-2015, Steven Siloti
+Copyright (c) 2015-2016, 2018, Alden Torres
+Copyright (c) 2015, Thomas Yuan
+Copyright (c) 2016-2017, 2019-2022, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/kademlia/dos_blocker.hpp
+/*
+
+Copyright (c) 2010, 2013-2017, 2019-2020, Arvid Norberg
+Copyright (c) 2016, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/kademlia/ed25519.hpp
+/*
+
+Copyright (c) 2016, Alden Torres
+Copyright (c) 2019-2021, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/kademlia/find_data.hpp
+/*
+
+Copyright (c) 2006, Daniel Wallin
+Copyright (c) 2006-2010, 2013-2021, Arvid Norberg
+Copyright (c) 2016, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/kademlia/get_item.hpp
+/*
+
+Copyright (c) 2013, Steven Siloti
+Copyright (c) 2013-2021, Arvid Norberg
+Copyright (c) 2015, Thomas Yuan
+Copyright (c) 2016, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/kademlia/get_peers.hpp
+/*
+
+Copyright (c) 2006, Daniel Wallin
+Copyright (c) 2013, 2017-2022, Arvid Norberg
+Copyright (c) 2016, 2018, Alden Torres
+Copyright (c) 2016, Pavel Pimenov
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/kademlia/io.hpp
+/*
+
+Copyright (c) 2016, Steven Siloti
+Copyright (c) 2019-2021, Arvid Norberg
+Copyright (c) 2021, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/kademlia/item.hpp
+/*
+
+Copyright (c) 2013-2019, Steven Siloti
+Copyright (c) 2013-2016, 2018-2021, Arvid Norberg
+Copyright (c) 2016, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/kademlia/msg.hpp
+/*
+
+Copyright (c) 2007, 2009, 2015, 2019-2021, Arvid Norberg
+Copyright (c) 2015, Steven Siloti
+Copyright (c) 2016, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/kademlia/node.hpp
+/*
+
+Copyright (c) 2006-2022, Arvid Norberg
+Copyright (c) 2014-2017, Steven Siloti
+Copyright (c) 2015-2017, Alden Torres
+Copyright (c) 2015, Thomas Yuan
+Copyright (c) 2020, Fonic
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/kademlia/node_entry.hpp
+/*
+
+Copyright (c) 2006, 2008-2009, 2013-2016, 2019-2021, Arvid Norberg
+Copyright (c) 2015, Steven Siloti
+Copyright (c) 2016, 2021, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/kademlia/node_id.hpp
+/*
+
+Copyright (c) 2006, 2008, 2013, 2015-2016, 2019-2021, Arvid Norberg
+Copyright (c) 2016, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/kademlia/observer.hpp
+/*
+
+Copyright (c) 2007-2010, 2013-2021, Arvid Norberg
+Copyright (c) 2014, Steven Siloti
+Copyright (c) 2015, Thomas Yuan
+Copyright (c) 2016, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/kademlia/put_data.hpp
+/*
+
+Copyright (c) 2015, Thomas Yuan
+Copyright (c) 2016, 2018, Alden Torres
+Copyright (c) 2016-2020, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/kademlia/refresh.hpp
+/*
+
+Copyright (c) 2006, Daniel Wallin
+Copyright (c) 2006, 2008, 2010, 2013-2014, 2017-2021, Arvid Norberg
+Copyright (c) 2016, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/kademlia/routing_table.hpp
+/*
+
+Copyright (c) 2006-2007, 2009-2022, Arvid Norberg
+Copyright (c) 2015-2016, Steven Siloti
+Copyright (c) 2015, Thomas Yuan
+Copyright (c) 2016-2017, Alden Torres
+Copyright (c) 2016, Andrei Kurushin
+Copyright (c) 2016, Pavel Pimenov
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/kademlia/rpc_manager.hpp
+/*
+
+Copyright (c) 2006-2017, 2019-2020, 2022, Arvid Norberg
+Copyright (c) 2015, Thomas Yuan
+Copyright (c) 2016, Alden Torres
+Copyright (c) 2016-2017, Steven Siloti
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/kademlia/sample_infohashes.hpp
+/*
+
+Copyright (c) 2017, Alden Torres
+Copyright (c) 2017, 2019-2020, 2022, Arvid Norberg
+Copyright (c) 2020, Fonic
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/kademlia/traversal_algorithm.hpp
+/*
+
+Copyright (c) 2006, Daniel Wallin
+Copyright (c) 2006, 2008-2010, 2013-2021, Arvid Norberg
+Copyright (c) 2015, Steven Siloti
+Copyright (c) 2016, Alden Torres
+Copyright (c) 2016-2017, Pavel Pimenov
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/kademlia/types.hpp
+/*
+
+Copyright (c) 2016, Alden Torres
+Copyright (c) 2016-2017, 2019-2020, 2022, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/magnet_uri.hpp
+/*
+
+Copyright (c) 2007-2009, 2012-2013, 2016-2020, 2022, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/mmap_disk_io.hpp
+/*
+
+Copyright (c) 2007-2018, Steven Siloti
+Copyright (c) 2007, 2013-2016, 2019-2020, Arvid Norberg
+Copyright (c) 2016, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/natpmp.hpp
+/*
+
+Copyright (c) 2007-2010, 2015-2022, Arvid Norberg
+Copyright (c) 2016-2017, 2021, Alden Torres
+Copyright (c) 2017, Pavel Pimenov
+Copyright (c) 2018, Steven Siloti
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/operations.hpp
+/*
+
+Copyright (c) 2015, 2017-2021, Arvid Norberg
+Copyright (c) 2016, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/peer_class.hpp
+/*
+
+Copyright (c) 2014-2018, 2020-2021, Arvid Norberg
+Copyright (c) 2016, 2020, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/peer_class_type_filter.hpp
+/*
+
+Copyright (c) 2014, 2016-2017, 2019-2021, Arvid Norberg
+Copyright (c) 2017, Alden Torres
+Copyright (c) 2020, Paul-Louis Ageneau
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/peer_connection_handle.hpp
+/*
+
+Copyright (c) 2015, 2017, Steven Siloti
+Copyright (c) 2016-2018, 2020-2021, Alden Torres
+Copyright (c) 2016-2021, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/peer_connection_interface.hpp
+/*
+
+Copyright (c) 2014-2021, Arvid Norberg
+Copyright (c) 2016, 2020-2021, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/peer_id.hpp
+/*
+
+Copyright (c) 2003, 2009, 2013, 2016-2017, 2020-2021, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/peer_info.hpp
+/*
+
+Copyright (c) 2003-2011, 2013-2021, Arvid Norberg
+Copyright (c) 2004, Magnus Jonsson
+Copyright (c) 2016, 2021, Alden Torres
+Copyright (c) 2019, Amir Abrams
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/peer_request.hpp
+/*
+
+Copyright (c) 2004, 2009, 2013-2014, 2016-2017, 2019-2020, Arvid Norberg
+Copyright (c) 2004, Magnus Jonsson
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/performance_counters.hpp
+/*
+
+Copyright (c) 2014-2020, Arvid Norberg
+Copyright (c) 2016-2017, Alden Torres
+Copyright (c) 2019, Steven Siloti
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/pex_flags.hpp
+/*
+
+Copyright (c) 2017-2020, Arvid Norberg
+Copyright (c) 2018, Steven Siloti
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/piece_block.hpp
+/*
+
+Copyright (c) 2016-2017, 2020, 2022, Arvid Norberg
+Copyright (c) 2016, Pavel Pimenov
+Copyright (c) 2020, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/portmap.hpp
+/*
+
+Copyright (c) 2017-2021, Arvid Norberg
+Copyright (c) 2018, Steven Siloti
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/posix_disk_io.hpp
+/*
+
+Copyright (c) 2016-2017, 2019-2021, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/random.hpp
+/*
+
+Copyright (c) 2011-2013, 2016-2021, Arvid Norberg
+Copyright (c) 2016, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/read_resume_data.hpp
+/*
+
+Copyright (c) 2015-2018, 2020, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/session.hpp
+/*
+
+Copyright (c) 2003-2004, 2006-2007, 2009-2010, 2013-2020, Arvid Norberg
+Copyright (c) 2015, Steven Siloti
+Copyright (c) 2016, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/session_handle.hpp
+/*
+
+Copyright (c) 2014-2018, Steven Siloti
+Copyright (c) 2015-2018, 2020, Alden Torres
+Copyright (c) 2015-2022, Arvid Norberg
+Copyright (c) 2020, AllSeeingEyeTolledEweSew
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/session_params.hpp
+/*
+
+Copyright (c) 2015, Steven Siloti
+Copyright (c) 2016-2018, Alden Torres
+Copyright (c) 2019-2020, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/session_settings.hpp
+/*
+
+Copyright (c) 2006-2007, 2010, 2013-2020, Arvid Norberg
+Copyright (c) 2016, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/session_stats.hpp
+/*
+
+Copyright (c) 2015, 2017-2020, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/session_status.hpp
+/*
+
+Copyright (c) 2006, 2008-2011, 2013-2020, 2022, Arvid Norberg
+Copyright (c) 2016, Alden Torres
+Copyright (c) 2017, Falco
+Copyright (c) 2017, Falcosc
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/settings_pack.hpp
+/*
+
+Copyright (c) 2014-2022, Arvid Norberg
+Copyright (c) 2016-2018, Alden Torres
+Copyright (c) 2017, Andrei Kurushin
+Copyright (c) 2017, Steven Siloti
+Copyright (c) 2018, TheOriginalWinCat
+Copyright (c) 2019, Amir Abrams
+Copyright (c) 2020, Paul-Louis Ageneau
+Copyright (c) 2022, Kevin Bracey
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/sha1_hash.hpp
+/*
+
+Copyright (c) 2013-2021, Arvid Norberg
+Copyright (c) 2016, Alden Torres
+Copyright (c) 2017, Steven Siloti
+Copyright (c) 2020, Mike Tzou
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/socket.hpp
+/*
+
+Copyright (c) 2003-2004, 2006-2010, 2012, 2014-2022, Arvid Norberg
+Copyright (c) 2017, Alden Torres
+Copyright (c) 2018, Alexandre Janniaux
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/socket_type.hpp
+/*
+
+Copyright (c) 2019-2020, Arvid Norberg
+Copyright (c) 2020, Alden Torres
+Copyright (c) 2020, Paul-Louis Ageneau
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/socks5_stream.hpp
+/*
+
+Copyright (c) 2007, 2009-2010, 2014-2021, Arvid Norberg
+Copyright (c) 2020-2021, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/span.hpp
+/*
+
+Copyright (c) 2016-2017, Alden Torres
+Copyright (c) 2016-2020, 2022, Arvid Norberg
+Copyright (c) 2017, Steven Siloti
+Copyright (c) 2019, Michael Cronenworth
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/storage_defs.hpp
+/*
+
+Copyright (c) 2023, Vladimir Golovnev
+Copyright (c) 2006-2007, 2009, 2013-2014, 2016-2022, Arvid Norberg
+Copyright (c) 2016, 2021, Alden Torres
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/time.hpp
+/*
+
+Copyright (c) 2007, 2009, 2014-2017, 2019-2020, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/torrent_handle.hpp
+/*
+
+Copyright (c) 2019, Amir Abrams
+Copyright (c) 2003-2022, Arvid Norberg
+Copyright (c) 2004, Magnus Jonsson
+Copyright (c) 2015, 2018, Steven Siloti
+Copyright (c) 2016-2017, 2020, Alden Torres
+Copyright (c) 2017, 2020, AllSeeingEyeTolledEweSew
+Copyright (c) 2017, Falcosc
+Copyright (c) 2019, Andrei Kurushin
+Copyright (c) 2019, ghbplayer
+Copyright (c) 2025, Vladimir Golovnev (glassez)
+Copyright (c) 2021, Mark Scott
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/torrent_info.hpp
+/*
+
+Copyright (c) 2017, Pavel Pimenov
+Copyright (c) 2003-2011, 2013-2022, Arvid Norberg
+Copyright (c) 2004, Magnus Jonsson
+Copyright (c) 2016-2018, 2020-2021, Alden Torres
+Copyright (c) 2016, Markus
+Copyright (c) 2017, 2019, Andrei Kurushin
+Copyright (c) 2017-2019, Steven Siloti
+Copyright (c) 2019, Amir Abrams
+Copyright (c) 2020, Mike Tzou
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/torrent_status.hpp
+/*
+
+Copyright (c) 2015-2020, Arvid Norberg
+Copyright (c) 2016, Alden Torres
+Copyright (c) 2017, AllSeeingEyeTolledEweSew
+Copyright (c) 2018, Steven Siloti
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/tracker_event.hpp
+/*
+
+Copyright (c) 2021, Alden Torres
+Copyright (c) 2021, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/units.hpp
+/*
+
+Copyright (c) 2016-2017, Alden Torres
+Copyright (c) 2016-2022, Arvid Norberg
+Copyright (c) 2019, Steven Siloti
+Copyright (c) 2020, Silver Zachara
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/upnp.hpp
+/*
+
+Copyright (c) 2007-2010, 2013-2022, Arvid Norberg
+Copyright (c) 2016-2017, 2020-2021, Alden Torres
+Copyright (c) 2016, Andrei Kurushin
+Copyright (c) 2016, Pavel Pimenov
+Copyright (c) 2020, Paul-Louis Ageneau
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/version.hpp
+/*
+
+Copyright (c) 2004, 2006, 2010, 2015, 2017-2020, 2022, Arvid Norberg
+Copyright (c) 2016, Jan Berkel
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
+Files: include/libtorrent/write_resume_data.hpp
+/*
+
+Copyright (c) 2017-2018, 2020-2022, Arvid Norberg
+All rights reserved.
+
+You may use, distribute and modify this code under the terms of the BSD license,
+see LICENSE file.
+*/
+
