@@ -1,0 +1,11 @@
+package com.stremio.core
+
+/** Minimal JNI surface; symbols and Storage result signatures match the pinned bridge. */
+internal object Core {
+    init { System.loadLibrary("stremio_core_kotlin") }
+    external fun initializeNative(storage: Storage): ByteArray?
+    external fun snapshotNative(): String
+    external fun closeNative()
+    // The foundation exposes polling; runtime-event subscriptions follow in the facade.
+    @JvmStatic private fun onRuntimeEvent(@Suppress("UNUSED_PARAMETER") eventProtobuf: ByteArray) = Unit
+}

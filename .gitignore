@@ -1,0 +1,15 @@
+.gradle/
+.kotlin/
+**/build/
+**/target/
+.toolchains/
+local.properties
+*.iml
+.idea/
+.DS_Store
+*.apk
+*.aab
+*.jks
+*.keystore
+__pycache__/
+.superpowers/evidence/

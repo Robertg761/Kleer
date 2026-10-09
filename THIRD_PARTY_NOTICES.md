@@ -1,0 +1,20 @@
+# Third-party notices
+
+Kleer includes the Stremio Rust core and its maintained JNI bridge. Source reuse does not imply endorsement or permission to use hosted accounts/services.
+
+| Component | Source/version | License |
+|---|---|---|
+| Stremio Kotlin/JNI bridge | https://github.com/Stremio/stremio-core-kotlin commit `2a8083f1026603e7c49f104473340d110902a72c` | MIT, Copyright © 2019 SmartCode OOD; full text at `vendor/stremio-core-kotlin/stremio-core-kotlin/LICENSE.md` |
+| Stremio core | https://github.com/Stremio/stremio-core commit `9a827fdd6f319ba3c22a96436c5f61292cb24ff1` | MIT, upstream `LICENSE.md` retained at `vendor/stremio-core-kotlin/CORE_LICENSE.md` |
+| Gradle wrapper | Gradle 8.9 (wrapper bootstrap from pinned bridge) | Apache-2.0, https://github.com/gradle/gradle/blob/v8.9.0/LICENSE |
+| AndroidX, Compose, Compose for TV | Exact versions in `gradle/libs.versions.toml` | Apache-2.0; https://android.googlesource.com/platform/frameworks/support/ |
+| Kotlin | 2.0.21 | Apache-2.0; https://github.com/JetBrains/kotlin |
+
+The Rust transitive dependency inventory and versions are in `vendor/stremio-core-kotlin/Cargo.lock`; `Cargo.lock.upstream` is the byte-for-byte baseline. Preserve crate license notices when redistributing release artifacts. A full release dependency notice bundle is still required before distribution beyond development.
+
+Archive provenance (SHA-256):
+
+- Bridge: `https://codeload.github.com/Stremio/stremio-core-kotlin/tar.gz/2a8083f1026603e7c49f104473340d110902a72c` → `5f51233e7ced86d66aa9ddcee13b15124de90109a10fd4e12c107dc44c30d564`.
+- Core: `https://codeload.github.com/Stremio/stremio-core/tar.gz/9a827fdd6f319ba3c22a96436c5f61292cb24ff1` → `d54651ae9322be6c07b05735daa32bf1db24b0baf9e13f2346bcf97eade37232`. Cargo fetches this exact revision; the core archive is not checked in.
+
+Maintained bridge changes are documented in `vendor/stremio-core-kotlin/KLEER_PATCHES.md`. Optional core analytics are disabled.
