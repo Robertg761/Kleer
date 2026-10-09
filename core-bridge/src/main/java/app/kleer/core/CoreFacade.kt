@@ -1,0 +1,299 @@
+package app.kleer.core
+
+import android.content.Context
+import com.stremio.core.Storage
+import java.io.Closeable
+import java.net.URI
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.*
+
+internal interface CoreDriver : Closeable {
+    fun snapshot(): String
+    fun dispatch(field: String, action: JsonObject)
+}
+
+/** Own once from Application; Activities collect state but do not close this owner on rotation. */
+class CoreFacade internal constructor(private val driver: CoreDriver,
+    private val diagnostics: SafeDiagnostics = SafeDiagnostics(), private val storage: Storage? = null) : Closeable {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val commands = Mutex()
+    private val mutableState = MutableStateFlow(CoreSnapshot())
+    val state: StateFlow<CoreSnapshot> = mutableState.asStateFlow()
+    @Volatile private var raw = JsonObject(emptyMap())
+    @Volatile private var closed = false
+    private var commandError: CoreError? = null
+    private var lastSource: String? = null
+    private var lastError: CoreError? = null
+    private var managementRevision = 0L
+    private var projectedManagementRevision = -1L
+    private val disabled = mutableListOf<JsonObject>()
+    private var addonOrder = mutableListOf<String>()
+    init {
+        val storedPreferences = storage?.get("kleer_addons")
+        if (storedPreferences is Storage.Result.Err) throw CoreStorageException()
+        val preferences = try { (storedPreferences as? Storage.Result.Ok)?.value?.let { Json.parseToJsonElement(it).jsonObject } } catch (_: Exception) { throw CoreStorageException() }
+        disabled.addAll(preferences?.arr("disabled")?.mapNotNull { it as? JsonObject } ?: emptyList())
+        addonOrder.addAll(preferences?.arr("order")?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull } ?: emptyList())
+        refresh()
+        // Complete a interrupted disable before any user catalog/stream command.
+        disabled.forEach { descriptor -> send("Ctx", "Ctx", "UninstallAddon", descriptor) }
+        refresh()
+        if (addonOrder.isNotEmpty()) { applyOrder(); refresh() }
+        scope.launch {
+            while (isActive) {
+                delay(100)
+                try { commands.withLock { refresh() } } catch (_: Exception) { fail(CoreOperation.RUNTIME, CoreErrorCategory.UNAVAILABLE) }
+            }
+        }
+    }
+    private fun refresh() {
+        if (closed) return
+        val source = driver.snapshot()
+        if (source == lastSource && lastError == commandError && projectedManagementRevision == managementRevision) return
+        raw = Json.parseToJsonElement(source).jsonObject
+        lastSource = source; lastError = commandError; projectedManagementRevision = managementRevision
+        val active = raw.obj("ctx").obj("profile").arr("addons")
+        val activeKeys = active.mapNotNull { it as? JsonObject }.map { opaqueKey(it.str("transportUrl").orEmpty()) }.toSet()
+        val merged = active + disabled.filter { opaqueKey(it.str("transportUrl").orEmpty()) !in activeKeys }
+        val projectionRoot = JsonObject(raw + ("ctx" to JsonObject(raw.obj("ctx") + ("profile" to JsonObject(raw.obj("ctx").obj("profile") + ("addons" to JsonArray(merged)))))))
+        val projected = CoreProjection.project(projectionRoot)
+        val addons = projected.addons.map { if (it.key in activeKeys) it else it.copy(enabled = false) }
+            .sortedBy { addonOrder.indexOf(it.key).let { index -> if (index < 0) Int.MAX_VALUE else index } }
+        mutableState.value = CoreSnapshot(addons, projected.catalogRows, projected.searchRows, projected.details,
+            projected.streams, projected.library, projected.errors + listOfNotNull(commandError), projected.loading, projected.searchQuery, projected.selectedMetaId, projected.selectedVideoId, projected.selectedCatalog, projected.subtitles, projected.subtitlesLoading, projected.subtitlesVideoId)
+    }
+    private fun fail(operation: CoreOperation, category: CoreErrorCategory) {
+        diagnostics.record(operation, category)
+        commandError = CoreError(operation, "command", category)
+        val old = mutableState.value
+        mutableState.value = CoreSnapshot(old.addons, old.catalogRows, old.searchRows, old.details, old.streams, old.library,
+            old.errors.filter { it.requestKey != "command" } + commandError!!, old.loading, old.searchQuery, old.selectedMetaId, old.selectedVideoId, old.selectedCatalog, old.subtitles, old.subtitlesLoading, old.subtitlesVideoId)
+    }
+    suspend fun dispatch(command: CoreCommand) = withContext(Dispatchers.IO) {
+        commands.withLock {
+            check(!closed) { "Core is closed" }
+            commandError = null
+            try {
+                when (command) {
+                    is CoreCommand.InstallAddon -> preview(command.manifestUrl)?.let { installDescriptor(it.descriptor) }
+                    is CoreCommand.InstallPreview -> installDescriptor(command.preview.descriptor)
+                    is CoreCommand.RemoveAddon -> {
+                        val addon = descriptor(command.addonKey)
+                        send("Ctx", "Ctx", "UninstallAddon", addon)
+                        disabled.removeAll { key(it) == command.addonKey }; addonOrder.remove(command.addonKey); saveManagement()
+                    }
+                    is CoreCommand.SetAddonEnabled -> {
+                        val addon = descriptor(command.addonKey)
+                        if (command.enabled) {
+                            send("Ctx", "Ctx", "InstallAddon", addon)
+                            disabled.removeAll { key(it) == command.addonKey }; saveManagement(); refresh(); applyOrder()
+                        } else {
+                            if (disabled.none { key(it) == command.addonKey }) disabled.add(addon)
+                            if (addonOrder.isEmpty()) addonOrder.addAll(state.value.addons.map { it.key })
+                            saveManagement(); send("Ctx", "Ctx", "UninstallAddon", addon)
+                        }
+                    }
+                    is CoreCommand.ReorderAddons -> {
+                        require(command.addonKeys.size == state.value.addons.size && command.addonKeys.toSet() == state.value.addons.map { it.key }.toSet())
+                        addonOrder = command.addonKeys.toMutableList(); saveManagement(); applyOrder()
+                    }
+                    is CoreCommand.LoadCatalog -> {
+                        if (command.forceReload) driver.dispatch(if (command.addonKey == null) "Board" else "Discover", obj("action" to "Unload"))
+                        if (command.nextPage) send("Discover", "CatalogWithFilters", "LoadNextPage")
+                        else if (command.addonKey == null) {
+                            driver.dispatch("Discover", obj("action" to "Unload"))
+                            load("Board", "CatalogsWithExtra", obj("type" to command.type, "extra" to extras(command.extras)))
+                        }
+                        else load("Discover", "CatalogWithFilters", obj("request" to request(transport(command.addonKey), "catalog", requireNotNull(command.type), requireNotNull(command.catalogId), command.extras)))
+                    }
+                    is CoreCommand.Search -> {
+                        if (command.forceReload) driver.dispatch("Search", obj("action" to "Unload"))
+                        load("Search", "CatalogsWithExtra", obj("type" to command.type, "extra" to extras(mapOf("search" to command.query))))
+                    }
+                    is CoreCommand.LoadDetails -> {
+                        if (command.forceReload) driver.dispatch("MetaDetails", obj("action" to "Unload"))
+                        details(command.type, command.id, null)
+                    }
+                    is CoreCommand.LoadStreams -> {
+                        if (command.forceReload) driver.dispatch("MetaDetails", obj("action" to "Unload"))
+                        details(command.type, command.metaId, command.videoId)
+                    }
+                    is CoreCommand.SetLibraryMembership -> {
+                        if (command.inLibrary) send("Ctx", "Ctx", "AddToLibrary", findMedia(command.type, command.id))
+                        else send("Ctx", "Ctx", "RemoveFromLibrary", JsonPrimitive(command.id))
+                    }
+                    is CoreCommand.SetWatched -> {
+                        if (command.videoId == null && state.value.library.any { it.id == command.id })
+                            send("Ctx", "Ctx", "LibraryItemMarkAsWatched", obj("id" to command.id, "is_watched" to command.watched))
+                        else {
+                            ensureDetails(command.type, command.id)
+                            if (command.videoId == null) send("MetaDetails", "MetaDetails", "MarkAsWatched", JsonPrimitive(command.watched))
+                            else {
+                                val video = findMedia(command.type, command.id).arr("videos").firstOrNull { (it as? JsonObject)?.str("id") == command.videoId }
+                                    ?: throw IllegalArgumentException()
+                                send("MetaDetails", "MetaDetails", "MarkVideoAsWatched", JsonArray(listOf(video, JsonPrimitive(command.watched))))
+                            }
+                        }
+                    }
+                    is CoreCommand.StartPlayback -> {
+                        val s = command.selection
+                        ensureDetails(s.type, command.metaId)
+                        val meta = raw.obj("metaDetails").arr("metaItems").mapNotNull { it as? JsonObject }
+                            .firstOrNull { it.obj("content").str("type") == "Ready" }?.obj("request") ?: throw IllegalArgumentException()
+                        load("Player", "Player", obj("stream" to JsonObject(s.stream.payload.filterKeys { it != "title" || "description" !in s.stream.payload }),
+                            "streamRequest" to request(transport(s.stream.addonKey), "stream", s.type, s.videoId),
+                            "metaRequest" to meta, "subtitlesPath" to path("subtitles", s.type, s.videoId)))
+                    }
+                    is CoreCommand.SetVideoParameters -> send("Player", "Player", "VideoParamsChanged", obj("videoParams" to obj(
+                        "hash" to command.videoHash, "size" to command.videoSize, "filename" to command.filename)))
+                    is CoreCommand.ReportPlayback -> {
+                        require(command.positionMs >= 0 && command.durationMs >= 0)
+                        send("Player", "Player", if (command.seek) "Seek" else "TimeChanged",
+                            obj("time" to command.positionMs, "duration" to command.durationMs, "device" to "Kleer"))
+                        // Core flushes current progress on PausedChanged, including final short sessions.
+                        send("Player", "Player", "PausedChanged", obj("paused" to command.paused))
+                        if (command.ended) send("Player", "Player", "Ended")
+                    }
+                    CoreCommand.StopPlayback -> driver.dispatch("Player", obj("action" to "Unload"))
+                }
+                refresh()
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: UnsupportedOperationException) { fail(operation(command), CoreErrorCategory.UNSUPPORTED) }
+            catch (_: IllegalArgumentException) { fail(operation(command), CoreErrorCategory.INVALID_INPUT) }
+            catch (_: CoreStorageException) { fail(CoreOperation.STORAGE, CoreErrorCategory.STORAGE) }
+            catch (_: Exception) { fail(operation(command), CoreErrorCategory.UNAVAILABLE) }
+        }
+    }
+    suspend fun previewAddon(manifestUrl: String): AddonPreview? = withContext(Dispatchers.IO) {
+        commands.withLock {
+            check(!closed) { "Core is closed" }
+            try { preview(manifestUrl) }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { fail(CoreOperation.INSTALL, CoreErrorCategory.INVALID_INPUT); null }
+        }
+    }
+    suspend fun configurationUrl(addonKey: String): String? = withContext(Dispatchers.IO) {
+        commands.withLock { configureUrl(descriptor(addonKey)) }
+    }
+    suspend fun configurationUrl(preview: AddonPreview): String? = configureUrl(preview.descriptor)
+    private fun configureUrl(addon: JsonObject): String? {
+        if (!addon.obj("manifest").obj("behaviorHints").bool("configurable")) return null
+        val value = addon.str("transportUrl") ?: return null
+        val end = value.indexOf('?').let { if (it < 0) value.length else it }
+        val marker = end - "/manifest.json".length
+        if (marker < 0 || value.substring(marker, end) != "/manifest.json") return null
+        return value.substring(0, marker) + "/configure" + value.substring(end)
+    }
+    private suspend fun preview(input: String): AddonPreview? {
+        val normalized = if (input.startsWith("stremio://", true)) "https://" + input.substringAfter("://") else input
+        val uri = URI(normalized)
+        require(uri.scheme in listOf("http", "https") && !uri.host.isNullOrBlank() && uri.rawPath.endsWith("/manifest.json") && uri.rawFragment == null)
+        load("AddonDetails", "AddonDetails", obj("transportUrl" to normalized))
+        val loaded = withTimeoutOrNull(35_000) {
+            while (true) {
+                refresh()
+                val remote = raw.obj("addonDetails").obj("remoteAddon")
+                val status = remote.obj("content")
+                when (status.str("type")) {
+                    "Ready" -> return@withTimeoutOrNull status.obj("content")
+                    "Err" -> return@withTimeoutOrNull null
+                }
+                delay(40)
+            }
+            @Suppress("UNREACHABLE_CODE") null
+        }
+        if (loaded == null) { fail(CoreOperation.INSTALL, CoreErrorCategory.NETWORK); return null }
+        val manifest = loaded.obj("manifest")
+        val projected = CoreProjection.project(obj("ctx" to obj("profile" to obj("addons" to JsonArray(listOf(loaded)))))).addons.single()
+        return AddonPreview(projected.manifestId, projected.name, SafeDiagnostics.displayText(manifest.str("description").orEmpty()),
+            projected.catalogs, projected.supportsConfiguration, manifest.obj("behaviorHints").bool("configurationRequired"), projected.types,
+            manifest.arr("resources").mapNotNull { (it as? JsonPrimitive)?.contentOrNull ?: (it as? JsonObject)?.str("name") }, loaded)
+    }
+    private fun details(type: String, id: String, videoId: String?) = load("MetaDetails", "MetaDetails", obj(
+        "metaPath" to path("meta", type, id), "streamPath" to videoId?.let { path("stream", type, it) }, "guessStream" to false))
+    private suspend fun ensureDetails(type: String, id: String) {
+        if (state.value.details?.let { it.type == type && it.id == id } == true) return
+        details(type, id, null)
+        check(withTimeoutOrNull(35_000) { while (true) { refresh(); if (state.value.details?.let { it.id == id && it.type == type } == true) return@withTimeoutOrNull true; delay(40) }; false } == true)
+    }
+    private fun key(descriptor: JsonObject) = opaqueKey(descriptor.str("transportUrl").orEmpty())
+    private fun installDescriptor(descriptor: JsonObject) {
+        require(!descriptor.obj("manifest").obj("behaviorHints").bool("configurationRequired"))
+        val local = JsonObject(descriptor + ("flags" to JsonObject(descriptor.obj("flags") + ("protected" to JsonPrimitive(false)))))
+        send("Ctx", "Ctx", "InstallAddon", local)
+        disabled.removeAll { key(it) == key(local) }; saveManagement()
+    }
+    private fun saveManagement() {
+        managementRevision++
+        val value = obj("disabled" to JsonArray(disabled.toList()), "order" to JsonArray(addonOrder.map(::JsonPrimitive)))
+        if (storage?.set("kleer_addons", value.toString()) is Storage.Result.Err) throw CoreStorageException()
+    }
+    private fun applyOrder() {
+        val active = raw.obj("ctx").obj("profile").arr("addons").mapNotNull { it as? JsonObject }
+        val ordered = active.sortedBy { addonOrder.indexOf(key(it)).let { index -> if (index < 0) Int.MAX_VALUE else index } }
+        send("Ctx", "Ctx", "ReorderAddons", JsonArray(ordered.map { requireNotNull(it["transportUrl"]) }))
+    }
+    private fun descriptor(key: String): JsonObject = (raw.obj("ctx").obj("profile").arr("addons").mapNotNull { it as? JsonObject } + disabled)
+        .firstOrNull { opaqueKey(it.str("transportUrl").orEmpty()) == key } ?: throw IllegalArgumentException()
+    private fun transport(key: String) = requireNotNull(descriptor(key).str("transportUrl"))
+    private fun findMedia(type: String, id: String): JsonObject = sequenceOf(state.value.details).plus(state.value.catalogRows.asSequence().flatMap { it.items.asSequence() })
+        .plus(state.value.searchRows.asSequence().flatMap { it.items.asSequence() }).filterNotNull().firstOrNull { it.type == type && it.id == id }?.payload ?: throw IllegalArgumentException()
+    private fun load(field: String, model: String, args: JsonObject) {
+        driver.dispatch(field, obj("action" to "Load", "args" to obj("model" to model, "args" to args)))
+        if (model == "CatalogsWithExtra") {
+            // Upstream Load plans eligible catalogs; LoadRange starts those requests.
+            val planned = Json.parseToJsonElement(driver.snapshot()).jsonObject.obj(field.lowercase()).arr("catalogs").size
+            if (planned > 0) send(field, "CatalogsWithExtra", "LoadRange", obj("start" to 0, "end" to planned - 1))
+        }
+    }
+    private fun send(field: String, action: String, sub: String, args: JsonElement? = null) = driver.dispatch(field, obj("action" to action, "args" to obj("action" to sub, "args" to args)))
+    override fun close() {
+        if (!closed) {
+            closed = true; scope.cancel()
+            try { driver.dispatch("Player", obj("action" to "Unload")) } finally { driver.close() }
+        }
+    }
+    companion object {
+        suspend fun open(context: Context): CoreFacade = withContext(Dispatchers.IO) {
+            val storage = CoreStorage(context.applicationContext)
+            val host = NativeCoreHost.start(storage)
+            try { CoreFacade(object : CoreDriver {
+                override fun snapshot() = host.snapshot()
+                override fun dispatch(field: String, action: JsonObject) = host.dispatch(field, action.toString())
+                override fun close() = host.close()
+            }, storage = storage).also { facade ->
+                facade.scope.launch {
+                    facade.commands.withLock {
+                        // Refresh only an installed bundled Cinemeta; never reinstall a removed/disabled one.
+                        val bundled = facade.raw.obj("ctx").obj("profile").arr("addons").mapNotNull { it as? JsonObject }
+                            .firstOrNull { it.obj("manifest").str("id") == "com.linvo.cinemeta" }
+                        bundled?.str("transportUrl")?.let { url ->
+                            try { withTimeoutOrNull(2500) { facade.preview(url) }?.let { facade.installDescriptor(it.descriptor); facade.refresh() } }
+                            catch (cancelled: CancellationException) { throw cancelled }
+                            catch (_: Exception) { facade.fail(CoreOperation.INSTALL, CoreErrorCategory.NETWORK) }
+                        }
+                    }
+                }
+            } } catch (_: Exception) { host.close(); throw IllegalStateException("Core initialization failed") }
+        }
+    }
+}
+internal fun obj(vararg pairs: Pair<String, Any?>): JsonObject = JsonObject(pairs.associate { (key, value) -> key to when (value) {
+    null -> JsonNull; is JsonElement -> value; is Boolean -> JsonPrimitive(value); is Number -> JsonPrimitive(value); else -> JsonPrimitive(value.toString())
+} })
+internal fun extras(values: Map<String, String>) = JsonArray(values.map { JsonArray(listOf(JsonPrimitive(it.key), JsonPrimitive(it.value))) })
+internal fun path(resource: String, type: String, id: String, extra: Map<String, String> = emptyMap()) = obj("resource" to resource, "type" to type, "id" to id, "extra" to extras(extra))
+internal fun request(base: String, resource: String, type: String, id: String, extra: Map<String, String> = emptyMap()) = obj("base" to base, "path" to path(resource, type, id, extra))
+private fun operation(command: CoreCommand) = when (command) {
+    is CoreCommand.InstallAddon, is CoreCommand.InstallPreview -> CoreOperation.INSTALL
+    is CoreCommand.RemoveAddon, is CoreCommand.SetAddonEnabled, is CoreCommand.ReorderAddons -> CoreOperation.ADDONS
+    is CoreCommand.LoadCatalog -> CoreOperation.CATALOG
+    is CoreCommand.Search -> CoreOperation.SEARCH
+    is CoreCommand.LoadDetails -> CoreOperation.DETAILS
+    is CoreCommand.LoadStreams -> CoreOperation.STREAMS
+    is CoreCommand.SetLibraryMembership, is CoreCommand.SetWatched -> CoreOperation.LIBRARY
+    else -> CoreOperation.PLAYBACK
+}

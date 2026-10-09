@@ -13,3 +13,12 @@ Baseline: `2a8083f1026603e7c49f104473340d110902a72c`. Original MIT license is re
 The original multiplatform Gradle project remains as provenance. Kleer's modern Gradle project compiles a small JNI-compatible Kotlin surface with the original `Storage` result ABI and the Rust source directly; it does not execute the archived Gradle/protobuf plugin stack. Runtime event bytes and action protobuf exports remain available for the next facade milestone.
 
 Lifecycle caveat for the next action milestone: shutdown cancels unfinished effects. Persisted write completion/flush semantics must be tested when asynchronous state-changing actions are exposed. This foundation only exposes initialization and snapshots.
+
+## Task 2 private facade (2026-10-09)
+
+- Added validated JSON action dispatch into the same upstream `RuntimeAction` model; no Kotlin protocol/library engine. Snapshot adds addon preview, remembered streams and matching raw stream sidecars.
+- Kotlin facade uses AndroidKeyStore AES-GCM storage under noBackupFilesDir. The legacy File host overload is retained only for supplemental foundation tests. No HTTP disk cache is installed. Network/JSON failures and diagnostics are redacted.
+- Close first cancels/joins workers, then synchronously writes authoritative profile/library/streams while storage remains connected. This prevents short-session progress loss and stale asynchronous writes racing shutdown. Storage failure is surfaced after resources are released.
+- Raw stream JSON is observed from the same HTTP response only for registered addon stream requests. Registration and projection share upstream's URL builder. Store bound: 32 requests, 2 MiB response JSON, 512 rows each; per-request tickets reject stale completions, failures clear prior content, close clears all secrets. Source-less notices, duplicate provider choices and future stream fields retain original order. The typed upstream result remains routing/loading/error authority.
+- Generated protobuf code now uses Cargo OUT_DIR and runtime CARGO_MANIFEST_DIR so independent checkouts cannot write generated source into each other through reused build-script artifacts.
+- `vendor/stremio-core` is the exact existing pinned revision plus the minimal maintained patch documented there. Cargo patch paths replace only three git source identities (core/derive/watched-bitfield); no versions or registry checksums change.

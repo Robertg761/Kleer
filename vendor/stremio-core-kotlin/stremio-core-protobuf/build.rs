@@ -3,9 +3,8 @@ use std::{fs::DirBuilder, path::PathBuf};
 use glob::glob;
 use prost_build::Config;
 
-pub const CARGO_MANIFEST_DIR: &str = env!("CARGO_MANIFEST_DIR");
 fn main() {
-    let proto_dir = PathBuf::from(CARGO_MANIFEST_DIR).join("proto");
+    let proto_dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("manifest directory")).join("proto");
 
     let proto_paths = glob(format!("{}/**/*.proto", proto_dir.display()).as_str())
         .unwrap()
@@ -25,9 +24,7 @@ fn main() {
     let file_descriptors =
         protox::compile(proto_paths, [proto_dir]).expect("Expected file descriptors");
 
-    let protobuf_gen_dir = PathBuf::from(CARGO_MANIFEST_DIR)
-        .join("src")
-        .join("protobuf");
+    let protobuf_gen_dir = PathBuf::from(std::env::var("OUT_DIR").expect("build output directory"));
     // create protobuf folder if it doesn't exist
     DirBuilder::new()
         .recursive(true)

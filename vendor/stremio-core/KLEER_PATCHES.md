@@ -1,0 +1,14 @@
+# Pinned core source and local patch
+
+Baseline commit: `9a827fdd6f319ba3c22a96436c5f61292cb24ff1` of https://github.com/Stremio/stremio-core.
+Archive: https://codeload.github.com/Stremio/stremio-core/tar.gz/9a827fdd6f319ba3c22a96436c5f61292cb24ff1
+SHA-256: `d54651ae9322be6c07b05735daa32bf1db24b0baf9e13f2346bcf97eade37232` (verified before copy). Upstream MIT LICENSE.md retained. This is the already pinned core, not an upgrade.
+
+Changes:
+
+1. `ActionCtx::ReorderAddons(Vec<Url>)` accepts only a complete unique permutation of installed transport URLs. It changes only `profile.addons`, raises normal `Internal::ProfileChanged`, and uses existing encrypted profile persistence effects. It preserves stream selections and library/history. Invalid, partial, duplicate or locked-profile requests leave state unchanged. Kleer's public facade is local-only; the added action does not make a remote account synchronization promise.
+2. `AddonHTTPTransport::resource_url` extracts the existing upstream URL construction into a public helper used by both normal requests and bridge raw-response matching. No alternate protocol request builder/client is introduced. The shared builder replaces only the terminal `/manifest.json` path component, preserving encoded configuration prefixes and the query even when they contain literal `/manifest.json`. A focused regression test first reproduced the upstream global-replacement corruption, then verified the fix.
+
+The bridge clears `protected` on local descriptors during initialization to allow bundled Cinemeta removal. Enable/disable stores disabled descriptors encrypted and performs real upstream uninstall/install; active profile ordering uses the new atomic action. Source-less/unknown stream preservation stays in the bridge and does not widen the core Stream enum or alter parsing.
+
+The workspace's active reproducible dependency lock is `../stremio-core-kotlin/Cargo.lock`. The original core Cargo.lock remains provenance only.

@@ -21,7 +21,8 @@ doctor() {
   if command -v adb >/dev/null; then adb devices; else echo 'Instrumentation unavailable: adb/device not provisioned (APK compilation is supported).'; fi
 }
 gradle() {
-  "$KLEER_ROOT/gradlew" -p "$KLEER_ROOT" --no-daemon \
+  mkdir -p "$KLEER_TOOLCHAINS"
+  flock "${KLEER_GRADLE_LOCK:-$KLEER_TOOLCHAINS/gradle-build.lock}" "$KLEER_ROOT/gradlew" -p "$KLEER_ROOT" --no-daemon \
     "-Pandroid.aapt2FromMavenOverride=$KLEER_TOOLCHAINS/bin/aapt2" "$@"
 }
 case "${1:-assemble}" in

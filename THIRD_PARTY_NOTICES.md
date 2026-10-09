@@ -15,6 +15,6 @@ The Rust transitive dependency inventory and versions are in `vendor/stremio-cor
 Archive provenance (SHA-256):
 
 - Bridge: `https://codeload.github.com/Stremio/stremio-core-kotlin/tar.gz/2a8083f1026603e7c49f104473340d110902a72c` → `5f51233e7ced86d66aa9ddcee13b15124de90109a10fd4e12c107dc44c30d564`.
-- Core: `https://codeload.github.com/Stremio/stremio-core/tar.gz/9a827fdd6f319ba3c22a96436c5f61292cb24ff1` → `d54651ae9322be6c07b05735daa32bf1db24b0baf9e13f2346bcf97eade37232`. Cargo fetches this exact revision; the core archive is not checked in.
+- Core: `https://codeload.github.com/Stremio/stremio-core/tar.gz/9a827fdd6f319ba3c22a96436c5f61292cb24ff1` → `d54651ae9322be6c07b05735daa32bf1db24b0baf9e13f2346bcf97eade37232`. The exact archive source is retained at `vendor/stremio-core`, with the minimal maintained patch described in its `KLEER_PATCHES.md`.
 
 Maintained bridge changes are documented in `vendor/stremio-core-kotlin/KLEER_PATCHES.md`. Optional core analytics are disabled.

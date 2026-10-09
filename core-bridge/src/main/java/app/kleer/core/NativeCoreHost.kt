@@ -16,11 +16,14 @@ class NativeCoreHost private constructor() : Closeable {
         Core.snapshotNative()
     }
 
+    fun dispatch(field: String, action: String) = synchronized(lock) {
+        check(!closed) { "Core host is closed" }
+        Core.dispatchJsonNative(field, action)
+    }
+
     override fun close() = synchronized(lock) {
         if (!closed) {
-            Core.closeNative()
-            closed = true
-            active = null
+            try { Core.closeNative() } finally { closed = true; active = null }
         }
     }
 
@@ -28,13 +31,15 @@ class NativeCoreHost private constructor() : Closeable {
         private val lock = Any()
         private var active: NativeCoreHost? = null
 
-        fun start(storageDir: File): NativeCoreHost = synchronized(lock) {
+        /** Legacy host-test entry point. Android callers use CoreFacade.open and Keystore storage. */
+        internal fun start(storageDir: File): NativeCoreHost = start(FileStorage(storageDir))
+
+        fun start(storage: Storage): NativeCoreHost = synchronized(lock) {
             check(active == null) { "A core host is already running" }
-            require(storageDir.isDirectory || storageDir.mkdirs()) { "Cannot create core storage" }
             val host = NativeCoreHost()
             try {
                 // Upstream returns a protobuf EnvError on failure. Avoid exposing stored secrets.
-                check(Core.initializeNative(FileStorage(storageDir)) == null) { "Native core initialization failed" }
+                check(Core.initializeNative(storage) == null) { "Native core initialization failed" }
                 active = host
                 host
             } catch (error: Throwable) {
@@ -49,6 +54,7 @@ class NativeCoreHost private constructor() : Closeable {
 /** Atomic app-private storage callback required by upstream JNI. Backup is disabled in the app. */
 private class FileStorage(private val directory: File) : Storage {
     private fun file(key: String): File {
+        require(directory.isDirectory || directory.mkdirs())
         require(key.matches(Regex("[A-Za-z0-9_-]+"))) { "Invalid core storage key" }
         return File(directory, key)
     }

@@ -22,6 +22,7 @@ pub mod env {
     mod event;
     pub use event::*;
 
+    pub mod raw_streams;
     mod fetch;
     pub use fetch::*;
 

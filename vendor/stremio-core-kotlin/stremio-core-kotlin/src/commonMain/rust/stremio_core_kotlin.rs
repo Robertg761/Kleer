@@ -5,7 +5,7 @@ use std::{io::Cursor, os::raw::c_void, sync::RwLock};
 
 use futures::{future, StreamExt};
 use jni::{
-    objects::{JClass, JObject},
+    objects::{JClass, JObject, JString},
     sys::{jbyteArray, jint, jobject, JNI_VERSION_1_6},
     JNIEnv, JavaVM,
 };
@@ -20,7 +20,7 @@ use stremio_core::{
         STREAMING_SERVER_URLS_STORAGE_KEY, STREAMS_STORAGE_KEY,
     },
     models::common::Loadable,
-    runtime::{Env, EnvError, Runtime},
+    runtime::{Env, EnvError, Runtime, RuntimeAction},
     types::{
         events::DismissedEventsBucket, library::LibraryBucket, notifications::NotificationsBucket,
         profile::Profile, resource::Stream, search_history::SearchHistoryBucket,
@@ -34,7 +34,7 @@ use crate::{
     bridge::ToJNIByteArray,
     env::{android_log_write, AndroidEnv, KotlinClassName, PANIC_LOG_TAG},
     jni_ext::ExceptionDescribeExt,
-    model::AndroidModel,
+    model::{AndroidModel, AndroidModelField},
     protobuf::stremio::core::runtime::{self, Field},
 };
 
@@ -89,7 +89,9 @@ pub unsafe extern "C" fn Java_com_stremio_core_Core_initializeNative(
                     search_history,
                     dismissed_events,
                 )) => {
-                    let profile = profile.unwrap_or_default();
+                    let mut profile = profile.unwrap_or_default();
+                    // Kleer is a local client: even bundled Cinemeta remains removable.
+                    for addon in &mut profile.addons { addon.flags.protected = false; }
                     let mut library = LibraryBucket::new(profile.uid(), vec![]);
                     if let Some(recent_bucket) = recent_bucket {
                         library.merge_bucket(recent_bucket);
@@ -270,15 +272,30 @@ pub unsafe extern "C" fn Java_com_stremio_core_Core_snapshotNative(env: JNIEnv, 
         return JObject::null().into_inner();
     };
     let model = runtime.model().expect("model read failed");
-    let state = serde_json::json!({
+    let mut state = serde_json::json!({
         "ctx": model.ctx,
         "library": model.ctx.library,
+        "rememberedStreams": model.ctx.streams,
         "board": model.board,
         "discover": model.discover,
         "search": model.search,
         "metaDetails": model.meta_details,
+        "addonDetails": model.addon_details,
         "player": model.player,
     });
+    for field in ["streams", "metaStreams"] {
+        if let Some(resources) = state["metaDetails"][field].as_array_mut() {
+            for resource in resources {
+                if resource["content"]["type"] == "Ready" || resource["content"]["content"]["type"] == "EmptyContent" {
+                    if let Ok(request) = serde_json::from_value::<stremio_core::types::addon::ResourceRequest>(resource["request"].clone()) {
+                        if let Some(rows) = crate::env::raw_streams::rows(&request.base, &request.path) {
+                            resource["rawStreams"] = serde_json::Value::Array(rows);
+                        }
+                    }
+                }
+            }
+        }
+    }
     match env.new_string(state.to_string()) {
         Ok(value) => value.into_inner(),
         Err(_) => JObject::null().into_inner(),
@@ -288,6 +305,47 @@ pub unsafe extern "C" fn Java_com_stremio_core_Core_snapshotNative(env: JNIEnv, 
 /// Must be called from the owning JVM thread, outside the Tokio executors.
 #[no_mangle]
 pub unsafe extern "C" fn Java_com_stremio_core_Core_closeNative(_env: JNIEnv, _class: JClass) {
-    AndroidEnv::stop_executors();
+    // Stop all effects first, then persist one authoritative snapshot synchronously.
+    // This avoids cancellation losing the last short playback session and stale writes racing it.
+    AndroidEnv::stop_workers();
+    let mut failed = false;
+    {
+        let runtime = RUNTIME.read().expect("runtime read failed");
+        if let Some(Loadable::Ready(runtime)) = runtime.as_ref() {
+            let model = runtime.model().expect("model read failed");
+            let flush = async {
+                AndroidEnv::set_storage(PROFILE_STORAGE_KEY, Some(&model.ctx.profile)).await?;
+                AndroidEnv::set_storage(LIBRARY_STORAGE_KEY, Some(&model.ctx.library)).await?;
+                AndroidEnv::set_storage::<LibraryBucket>(LIBRARY_RECENT_STORAGE_KEY, None).await?;
+                AndroidEnv::set_storage(STREAMS_STORAGE_KEY, Some(&model.ctx.streams)).await
+            };
+            failed = futures::executor::block_on(flush).is_err();
+        }
+    }
+    AndroidEnv::clear_session();
     *RUNTIME.write().expect("runtime write failed") = None;
+    if failed { let _ = _env.throw_new("java/lang/IllegalStateException", "Private core storage flush failed"); }
+}
+
+/// Thin JSON adapter: all action handling remains in the pinned upstream model.
+#[no_mangle]
+pub unsafe extern "C" fn Java_com_stremio_core_Core_dispatchJsonNative(
+    env: JNIEnv, _class: JClass, field: JString, action: JString,
+) {
+    let result = (|| -> Result<(), ()> {
+        let field: String = env.get_string(field).map_err(|_| ())?.into();
+        let action: String = env.get_string(action).map_err(|_| ())?.into();
+        let field = match field.as_str() {
+            "Ctx" => AndroidModelField::Ctx, "Board" => AndroidModelField::Board,
+            "Discover" => AndroidModelField::Discover, "Search" => AndroidModelField::Search,
+            "MetaDetails" => AndroidModelField::MetaDetails, "Player" => AndroidModelField::Player,
+            "AddonDetails" => AndroidModelField::AddonDetails, _ => return Err(()),
+        };
+        let action = serde_json::from_str(&action).map_err(|_| ())?;
+        let runtime = RUNTIME.read().map_err(|_| ())?;
+        let Some(Loadable::Ready(runtime)) = runtime.as_ref() else { return Err(()); };
+        runtime.dispatch(RuntimeAction { field: Some(field), action });
+        Ok(())
+    })();
+    if result.is_err() { let _ = env.throw_new("java/lang/IllegalArgumentException", "Invalid core command"); }
 }

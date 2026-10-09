@@ -58,3 +58,8 @@ tracing-subscriber = { version = "0.3" }
 lto = true
 opt-level = 3
 debug = 2
+
+[patch."https://github.com/Stremio/stremio-core"]
+stremio-core = { path = "../stremio-core" }
+stremio-derive = { path = "../stremio-core/stremio-derive" }
+stremio-watched-bitfield = { path = "../stremio-core/stremio-watched-bitfield" }

@@ -27,6 +27,10 @@ val buildNative by tasks.registering(Exec::class) {
 }
 tasks.named("preBuild").configure { dependsOn(buildNative) }
 dependencies {
+    api("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.9.0")
+    api("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
+    testImplementation(kotlin("test"))
+    androidTestImplementation(kotlin("test"))
     testImplementation(libs.junit)
     testImplementation("org.json:json:20240303")
     androidTestImplementation(libs.androidx.test.core)

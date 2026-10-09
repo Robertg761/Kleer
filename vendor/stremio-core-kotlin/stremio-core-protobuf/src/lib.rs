@@ -27,4 +27,4 @@ pub mod model {
 #[allow(clippy::all)]
 /// The generated module before any export's take place in the API's top level
 /// Made public because of the compatibility with stremio-core-android
-pub mod protobuf;
+pub mod protobuf { include!(concat!(env!("OUT_DIR"), "/mod.rs")); }

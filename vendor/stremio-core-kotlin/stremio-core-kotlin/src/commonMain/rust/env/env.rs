@@ -69,6 +69,7 @@ impl AndroidLogPriority {
         i32::from(*self as u8)
     }
 }
+#[cfg(not(test))]
 #[cfg_attr(target_os = "android", link(name = "log"))]
 extern "C" {
     pub(crate) fn __android_log_write(
@@ -77,6 +78,9 @@ extern "C" {
         text: *const c_char,
     ) -> c_int;
 }
+
+#[cfg(test)]
+unsafe fn __android_log_write(_: c_int, _: *const c_char, _: *const c_char) -> c_int { 1 }
 
 /// # Returns
 /// `Ok(())` - if message was written to the log
@@ -117,11 +121,18 @@ impl AndroidEnv {
         }
     }
     pub fn stop_executors() {
+        Self::stop_workers();
+        Self::clear_session();
+    }
+    pub fn stop_workers() {
+        super::raw_streams::clear();
         let concurrent = CONCURRENT_RUNTIME.write().expect("executor write failed").take();
         let sequential = SEQUENTIAL_RUNTIME.write().expect("executor write failed").take();
         // Drop outside the slot locks. Tokio joins its threads and cancels tasks.
         drop(concurrent);
         drop(sequential);
+    }
+    pub fn clear_session() {
         *STORAGE.write().expect("storage write failed") = None;
         KOTLIN_CLASSES.write().expect("classes write failed").clear();
         *INSTALLATION_ID.write().expect("installation write failed") = None;
@@ -161,6 +172,12 @@ impl AndroidEnv {
 }
 
 impl Env for AndroidEnv {
+    fn addon_transport(url: &url::Url) -> Box<dyn stremio_core::addon_transport::AddonTransport> {
+        if matches!(url.scheme(), "http" | "https") {
+            Box::new(super::raw_streams::RecordingTransport::new(url.clone()))
+        } else { Box::new(stremio_core::addon_transport::UnsupportedTransport::new(url.clone())) }
+    }
+
     fn fetch<IN: Serialize + Send + 'static, OUT: for<'de> Deserialize<'de> + Send + 'static>(
         request: Request<IN>,
     ) -> TryEnvFuture<OUT> {
