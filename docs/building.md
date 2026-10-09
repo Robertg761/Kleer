@@ -1,0 +1,76 @@
+# Building Kleer
+
+The build uses workspace-local Java, Rust, Android SDK/NDK, QEMU, and caches. It needs no Docker access, root, host package installation, or changes to global Java/Rust configuration. The current bootstrap supports this project's **Arch Linux ARM aarch64** host. It requires the host's native Clang/LLVM tools (verified with 22.1.8), Python 3.12+, curl, ar, tar, and the system libraries used by the extracted Arch ARM packages.
+
+```sh
+scripts/android-build.sh bootstrap
+scripts/android-build.sh doctor
+scripts/android-build.sh assemble
+```
+
+`bootstrap` verifies every downloaded archive against `scripts/toolchain-downloads.json`, installs below `.toolchains/`, and runs the doctor. That directory is ignored by Git. Rustup installs pinned Rust plus all three Android standard libraries without changing the shell profile. The first build needs network access for locked Cargo dependencies and Gradle/Maven artifacts. Do not remove `.toolchains/` during a build.
+
+## Versions and host compatibility
+
+| Component | Version / execution |
+| --- | --- |
+| Java | Eclipse Temurin 17.0.16+8, native Linux ARM64 |
+| Gradle | 8.9, wrapper distribution checksum pinned |
+| Android Gradle Plugin | 8.7.3 |
+| Kotlin / Compose compiler plugin | 2.0.21 |
+| Compose BOM | 2024.12.01 |
+| Android platform / build tools | API 35 revision 2 / 35.0.0 |
+| Android minimum API | 28 |
+| NDK | r27c, 27.2.12479018 |
+| Rust | 1.85.1, native Linux ARM64 |
+| C compiler / archiver | Host Clang and llvm-ar 22.1.8 |
+| Android linker | Native LLD bundled with Rust 1.85.1 |
+| x86 tool execution | QEMU user 11.1.1, native Linux ARM64 |
+| x86 userspace libraries | Debian 12 glibc 2.36 / GCC runtime 12 / zlib 1.2.13 |
+| Device bridge | Arch ARM android-tools 37.0.0 native adb |
+
+Google's Linux aapt2 and zipalign are x86_64 executables. The wrappers run these via workspace QEMU and an extracted x86 glibc loader. Java, Gradle, Cargo, and Rust run natively. Android C/Rust linking uses native Clang with the NDK's Android sysroot, compiler runtime resources and native LLD; it does not attempt to execute the NDK's x86 Clang. Every native link requests a 16 KiB maximum page size. The doctor actually compiles and links a shared Android C library for all three ABIs, executes Java/Rust/aapt2, and fails if a prerequisite is absent or incompatible.
+
+The SDK archives were checked against Google's published SHA-1 repository metadata before recording their SHA-256 digests. Temurin and Rustup SHA-256 values came from their release metadata. Arch package digests came from the installed Pacman repository database; those mirror downloads use HTTP but are verified against the pinned SHA-256 before extraction. Debian package digests came from Debian's HTTPS package index. Mutable mirrors may eventually remove a pinned artifact; bootstrap fails explicitly instead of silently substituting a version.
+
+Sources: [Android SDK repository metadata](https://dl.google.com/android/repository/repository2-1.xml), [Temurin release](https://github.com/adoptium/temurin17-binaries/releases/tag/jdk-17.0.16%2B8), [Rustup 1.28.2](https://static.rust-lang.org/rustup/archive/1.28.2/aarch64-unknown-linux-gnu/rustup-init.sha256), [NDK other build systems](https://developer.android.com/ndk/guides/other_build_systems), [Android page sizes](https://developer.android.com/guide/practices/page-sizes).
+
+## Commands and evidence boundaries
+
+| Command | What it checks |
+| --- | --- |
+| `doctor` | Tool execution and real cross compilation/linking; lists attached adb devices |
+| `native` | `cargo build --locked` for arm64-v8a, armeabi-v7a, and x86_64; copies JNI libraries into the bridge build directory |
+| `assemble` | Doctor and debug APK assembly |
+| `test-core` | Real native core/JNI lifecycle on the Linux host through bridge JUnit tests |
+| `test` | Gradle JVM unit tests |
+| `inspect APK` | All three packaged core ABIs, ELF machine values, ELF LOAD alignment and uncompressed APK native library ZIP alignment |
+| `verify-build` | Helper tests, host JNI tests, Gradle unit tests, debug APK assembly and inspection |
+| `verify-core` | Locked native builds, debug assembly, connected Android native smoke test and APK inspection; fails without an attached Android device |
+| `verify-foundation` | `verify-build` followed by strict `verify-core`; never skips missing Android instrumentation |
+| `gradle ARGS...` | Gradle wrapper with workspace environment and aapt2 override |
+
+The debug APK is generated at `app/build/outputs/apk/debug/app-debug.apk`. Inspect it using:
+
+```sh
+scripts/android-build.sh inspect app/build/outputs/apk/debug/app-debug.apk
+```
+
+Use `KLEER_ABIS=arm64-v8a scripts/android-build.sh native` for a targeted native development build. Full verification expects all three ABIs. To use the environment interactively, `source scripts/android-env.sh`; direct `./gradlew` additionally needs `-Pandroid.aapt2FromMavenOverride="$KLEER_TOOLCHAINS/bin/aapt2"`. Gradle and Cargo caches, Android user state, and toolchain packages stay under `.toolchains/`.
+
+The host JNI check links the real Rust core and JNI exports and exercises the Kotlin facade. A test-only `LD_PRELOAD` library supplies Android's absent logging function on glibc. That stub does not implement core behavior, is not an Android runtime, and is never copied into the APK. Passing this check does **not** establish Android JNI loading or device lifecycle correctness.
+
+## Android device / emulator prerequisite
+
+The workspace-native adb executes, but `adb devices -l` reported no attached devices during toolchain setup. `/dev/kvm` is accessible and returns API version 12, but the host is ARM64 and Google's SDK repository offers a Linux **x86_64** emulator. ARM KVM cannot accelerate that emulator. Native Linux ARM emulator support would require a separate compatible emulator build and system image; it has not been provisioned here. No network device scanning was performed.
+
+To run Android instrumentation, attach and authorize an Android API 28+ device, or provide a working compatible Android emulator visible to workspace adb, then run `scripts/android-build.sh verify-core`. Until that command succeeds, Android runtime validation remains incomplete even when an APK assembles and host JNI tests pass. On another workstation, standard Android SDK tools and an emulator can satisfy this requirement, but the included bootstrap is specifically for this ARM Linux environment.
+
+## Helper checks
+
+```sh
+python3 -m unittest discover -s scripts/tests
+bash -n scripts/*.sh
+```
+
+Helper tests cover missing prerequisites without implicit downloads, invalid ABI rejection, missing APK ABIs, wrong ELF architecture, and 4/16 KiB alignment. Actual build/test outcomes are recorded in the task reports; having these commands in a script is not evidence that their runtime checks passed.

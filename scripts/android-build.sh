@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+set -euo pipefail
+source "$(dirname "$0")/android-env.sh"
+doctor() {
+  local failed=0
+  printf 'Host: %s; Java/Rust/Clang: native; Android aapt2/zipalign: x86_64 via userspace QEMU\n' "$(uname -m)"
+  for spec in 'Java:jdk/bin/java' 'Rust:cargo/bin/rustc' 'QEMU:host/usr/bin/qemu-x86_64' 'aapt2:bin/aapt2' 'Android platform:android-sdk/platforms/android-35/android.jar' 'NDK:android-sdk/ndk/27.2.12479018/source.properties'; do
+    name="${spec%%:*}"; path="$KLEER_TOOLCHAINS/${spec#*:}"
+    if [[ ! -f "$path" ]]; then echo "Missing $name: $path" >&2; failed=1; fi
+  done
+  (( failed == 0 )) || return 1
+  "$JAVA_HOME/bin/java" -version || return 1
+  cargo --version || return 1
+  rustc --version || return 1
+  "$KLEER_TOOLCHAINS/bin/aapt2" version || return 1
+  mkdir -p "$KLEER_TOOLCHAINS/probes"
+  for compiler in aarch64-linux-android28-clang armv7a-linux-androideabi28-clang x86_64-linux-android28-clang; do
+    printf '#include <stdlib.h>\nvoid *kleer_probe(void) { return malloc(32); }\n' | "$KLEER_TOOLCHAINS/bin/$compiler" -x c - -shared -fPIC -o "$KLEER_TOOLCHAINS/probes/$compiler.so" || return 1
+    echo "Android compile/link passed: $compiler"
+  done
+  if command -v adb >/dev/null; then adb devices; else echo 'Instrumentation unavailable: adb/device not provisioned (APK compilation is supported).'; fi
+}
+gradle() {
+  "$KLEER_ROOT/gradlew" -p "$KLEER_ROOT" --no-daemon \
+    "-Pandroid.aapt2FromMavenOverride=$KLEER_TOOLCHAINS/bin/aapt2" "$@"
+}
+case "${1:-assemble}" in
+  doctor) doctor ;;
+  bootstrap) exec python3 "$KLEER_ROOT/scripts/bootstrap-toolchains.py" ;;
+  native) exec "$KLEER_ROOT/scripts/build-native.sh" ;;
+  assemble) doctor; gradle :app:assembleDebug ;;
+  test) doctor; gradle testDebugUnitTest ;;
+  test-core) exec "$KLEER_ROOT/scripts/test-native-host.sh" ;;
+  verify-build)
+    doctor
+    python3 -m unittest discover -s "$KLEER_ROOT/scripts/tests"
+    gradle testDebugUnitTest :app:assembleDebug
+    "$KLEER_ROOT/scripts/test-native-host.sh"
+    python3 "$KLEER_ROOT/scripts/inspect-apk.py" "$KLEER_ROOT/app/build/outputs/apk/debug/app-debug.apk"
+    echo "Build checks passed. Android runtime remains unverified; run verify-foundation with an attached device."
+    ;;
+  verify-foundation)
+    "$KLEER_ROOT/scripts/android-build.sh" verify-build
+    exec "$KLEER_ROOT/scripts/android-build.sh" verify-core
+    ;;
+  verify-core)
+    doctor
+    "$KLEER_ROOT/scripts/build-native.sh"
+    gradle :app:assembleDebug :core-bridge:connectedDebugAndroidTest
+    python3 "$KLEER_ROOT/scripts/inspect-apk.py" "$KLEER_ROOT/app/build/outputs/apk/debug/app-debug.apk"
+    ;;
+  inspect) shift; exec python3 "$KLEER_ROOT/scripts/inspect-apk.py" "$@" ;;
+  gradle) shift; gradle "$@" ;;
+  *) echo 'Usage: scripts/android-build.sh {bootstrap|doctor|native|assemble|test|test-core|verify-build|verify-foundation|verify-core|inspect APK|gradle ARGS...}' >&2; exit 2 ;;
+esac
