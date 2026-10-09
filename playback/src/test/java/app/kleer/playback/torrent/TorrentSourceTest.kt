@@ -1,7 +1,6 @@
 package app.kleer.playback.torrent
 import app.kleer.core.StreamDescriptor
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
 class TorrentSourceTest {
@@ -40,5 +39,23 @@ class TorrentSourceTest {
  @Test fun directUrlCompositeIsNotReinterpretedAsTorrent() {
   val stream=StreamDescriptor("secret",Json.parseToJsonElement("""{"url":"https://media.invalid/file.mp4","infoHash":"other"}""").jsonObject)
   assertThrows(TorrentSessionException::class.java) { TorrentSource.fromDescriptor(stream) }
+ }
+ @Test fun invalidOptionalUrlsPreserveOpaqueTorrentFallback() {
+  for (url in listOf("", "relative/movie.mp4", "https://", "http://[invalid")) {
+   val payload = buildJsonObject {
+    put("url",url); put("infoHash","0123456789012345678901234567890123456789"); put("fileIdx",2)
+    putJsonArray("sources") { add("tracker:https://private.invalid/a?key=secret") }
+   }
+   val source = TorrentSource.fromDescriptor(StreamDescriptor("addon",payload)) as TorrentSource.InfoHash
+   assertEquals("0123456789012345678901234567890123456789",source.infoHash)
+   assertEquals(2,source.fileIndex)
+   assertEquals(listOf("tracker:https://private.invalid/a?key=secret"),source.sources)
+  }
+ }
+ @Test fun unsupportedAbsoluteUrlStillPrecedesTorrentFallback() {
+  for (url in listOf("ftp://example.test/movie.mp4", "custom:opaque", " ftp://example.test/movie.mp4 ", "\u0001custom:opaque\u001f", "f\ttp://example.test/movie.mp4", "h\tttp://example.test/movie.mp4")) {
+   val payload = buildJsonObject { put("url",url); put("infoHash","0123456789012345678901234567890123456789") }
+   assertThrows(TorrentSessionException::class.java) { TorrentSource.fromDescriptor(StreamDescriptor("addon",payload)) }
+  }
  }
 }

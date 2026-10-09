@@ -86,4 +86,14 @@ dependencies {
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.test.junit)
     androidTestImplementation(libs.junit)
+    androidTestImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
 }
+
+// Controlled native torrent journey: test-only sources and original media input.
+android.sourceSets["androidTest"].java.srcDir(rootProject.file("test-support/torrent-journey/src"))
+android.sourceSets["androidTest"].assets.srcDir(layout.buildDirectory.dir("generated/torrentJourneyAssets"))
+val bundleTorrentJourneyAsset by tasks.registering(Sync::class) {
+    from(rootProject.file("fixtures/media/test-pattern.mp4"))
+    into(layout.buildDirectory.dir("generated/torrentJourneyAssets/torrent-journey"))
+}
+tasks.matching { it.name == "preDebugAndroidTestBuild" }.configureEach { dependsOn(bundleTorrentJourneyAsset) }

@@ -1,6 +1,7 @@
 package app.kleer.playback
 
 import app.kleer.core.*
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
@@ -13,14 +14,20 @@ class PlaybackControllerTest {
     private class Engine(private val failPrepare: Boolean = false) : PlaybackEngine {
         var listener: (EngineEvent) -> Unit = {}
         var initial = -1L
+        var initialPlaying = true
         var released = false
+        var failControl: String? = null
         val addedSubtitles = mutableListOf<ExternalSubtitle>()
         override var positionMs = 0L
         override var durationMs = 125_000L
-        override fun prepare(request: PlaybackRequest, listener: (EngineEvent) -> Unit) { this.listener = listener; initial = request.resumeMs; positionMs = initial; if (failPrepare) throw IllegalArgumentException("private-url") }
-        override fun play() {}
-        override fun pause() {}
-        override fun seekTo(positionMs: Long) { this.positionMs = positionMs }
+        override var progressReady = true
+        override fun prepare(request: PlaybackRequest, listener: (EngineEvent) -> Unit) { this.listener = listener; initial = request.resumeMs; initialPlaying = request.playWhenReady; positionMs = initial; if (failPrepare) throw IllegalArgumentException("private-url") }
+        override fun play() { if (failControl == "play") listener(EngineEvent.Failed(PlaybackFailure.TORRENT_STORAGE)) }
+        override fun pause() { if (failControl == "pause") listener(EngineEvent.Failed(PlaybackFailure.TORRENT_STORAGE)) }
+        override fun seekTo(positionMs: Long) {
+            if (failControl == "seek") listener(EngineEvent.Failed(PlaybackFailure.TORRENT_STORAGE))
+            else this.positionMs = positionMs
+        }
         override fun selectAudio(trackId: String) {}
         override fun selectSubtitle(trackId: String?) {}
         override fun addSubtitles(tracks: List<ExternalSubtitle>) { addedSubtitles.addAll(tracks) }
@@ -52,14 +59,294 @@ class PlaybackControllerTest {
     @Test fun unsupportedSourcesNeverInstantiateEngine() = runTest {
         var count = 0
         val controller = PlaybackController(backgroundScope, { count++; Engine() }, { CoreCommandResult.Success })
-        controller.play(selection(90_000, payload = """{"infoHash":"synthetic"}""")); runCurrent()
-        assertEquals(PlaybackFailure.UNSUPPORTED_TORRENT, controller.state.value.failure)
-        assertEquals(90_000L, controller.state.value.positionMs)
         controller.play(selection(payload = """{"nzbUrl":"https://private.test/token"}""")); runCurrent()
         assertEquals(PlaybackFailure.UNSUPPORTED_NZB, controller.state.value.failure)
         controller.play(selection(payload = """{"nzbUrls":["https://private.test/file.nzb"],"servers":[]}""")); runCurrent()
         assertEquals(PlaybackFailure.UNSUPPORTED_NZB, controller.state.value.failure)
         assertEquals(0, count)
+    }
+    @Test fun torrentAndMagnetUseAcknowledgedCoreStartupBeforeEngineCreation() = runTest {
+        for (payload in listOf("""{"infoHash":"0123456789012345678901234567890123456789","fileIdx":2}""",
+            """{"url":"magnet:?xt=urn:btih:0123456789012345678901234567890123456789"}""")) {
+            val ready = kotlinx.coroutines.CompletableDeferred<CoreCommandResult>()
+            val engines = mutableListOf<Engine>()
+            val commands = mutableListOf<CoreCommand>()
+            val controller = PlaybackController(backgroundScope, { Engine().also(engines::add) }, {
+                commands += it
+                if (it is CoreCommand.StartPlayback) ready.await() else CoreCommandResult.Success
+            })
+            controller.play(selection(90_000, payload)); runCurrent()
+            assertEquals(PlaybackPhase.RESOLVING, controller.state.value.phase)
+            assertTrue(engines.isEmpty())
+            ready.complete(CoreCommandResult.Success); runCurrent()
+            assertEquals(90_000L, engines.single().initial)
+            assertTrue(commands.any { it is CoreCommand.SetVideoParameters })
+            controller.stop(); runCurrent()
+        }
+    }
+    @Test fun replacingDirectWithTorrentAndBackRetainsResumeAndRejectsOldEvents() = runTest {
+        val engines = mutableListOf<Engine>()
+        val commands = mutableListOf<CoreCommand>()
+        val controller = PlaybackController(backgroundScope, { Engine().also(engines::add) }, { commands += it; CoreCommandResult.Success })
+        controller.play(selection(90_000)); runCurrent()
+        controller.play(selection(90_000, """{"infoHash":"0123456789012345678901234567890123456789"}""")); runCurrent()
+        assertEquals(2, engines.size)
+        assertTrue(engines.first().released)
+        assertEquals(90_000L, engines.last().initial)
+        engines.first().listener(EngineEvent.Failed(PlaybackFailure.SOURCE))
+        assertNull(controller.state.value.failure)
+        controller.play(selection(90_000)); runCurrent()
+        assertTrue(engines[1].released)
+        engines[1].listener(EngineEvent.Stopped)
+        assertEquals(PlaybackPhase.RESOLVING, controller.state.value.phase)
+        assertEquals(90_000L, engines.last().initial)
+        assertEquals(3, commands.filterIsInstance<CoreCommand.StartPlayback>().size)
+        controller.stop()
+    }
+    @Test fun unresolvedEngineCannotOverwriteResumeWithPlaceholderProgress() = runTest {
+        val engine = Engine(); val commands = mutableListOf<CoreCommand>()
+        val controller = PlaybackController(backgroundScope, { engine }, { commands += it; CoreCommandResult.Success })
+        controller.play(selection(90_000)); runCurrent()
+        engine.progressReady = false; engine.positionMs = 0; engine.durationMs = 0
+        engine.listener(EngineEvent.Buffering)
+        advanceTimeBy(5_001); runCurrent()
+        assertEquals(90_000L, controller.state.value.positionMs)
+        assertTrue(commands.filterIsInstance<CoreCommand.ReportPlayback>().isEmpty())
+        controller.stop(); runCurrent()
+        assertTrue(commands.filterIsInstance<CoreCommand.ReportPlayback>().isEmpty())
+        assertTrue(engine.released)
+    }
+    @Test fun terminalEngineFailureReleasesResourcesAndCannotBeRevivedByLateEvents() = runTest {
+        val engine = Engine(); val commands = mutableListOf<CoreCommand>()
+        var stops = 0
+        val controller = PlaybackController(backgroundScope, { engine }, { commands += it; CoreCommandResult.Success }, onStopped = { stops++ })
+        controller.play(selection(90_000)); runCurrent()
+        engine.listener(EngineEvent.Failed(PlaybackFailure.NETWORK)); runCurrent()
+        assertTrue(engine.released)
+        assertEquals(1, stops)
+        assertEquals(90_000L, controller.state.value.positionMs)
+        assertTrue(commands.last() is CoreCommand.StopPlayback)
+        engine.listener(EngineEvent.Playing)
+        engine.listener(EngineEvent.Buffering)
+        assertEquals(PlaybackPhase.FAILED, controller.state.value.phase)
+        assertEquals(PlaybackFailure.NETWORK, controller.state.value.failure)
+    }
+    @Test fun pauseAndSeekDuringCoreStartupAreAppliedToTheFirstEngineRequest() = runTest {
+        val ready = kotlinx.coroutines.CompletableDeferred<CoreCommandResult>()
+        val engine = Engine()
+        val controller = PlaybackController(backgroundScope, { engine }, {
+            if (it is CoreCommand.StartPlayback) ready.await() else CoreCommandResult.Success
+        })
+        controller.play(selection(90_000)); runCurrent()
+        controller.pause(); controller.seekTo(120_000)
+        ready.complete(CoreCommandResult.Success); runCurrent()
+        assertEquals(120_000L, engine.initial)
+        assertFalse(engine.initialPlaying)
+        assertEquals(PlaybackPhase.PAUSED, controller.state.value.phase)
+        controller.stop()
+    }
+    @Test fun sourceStatusDoesNotOverridePauseAndSourcePickerCapturesLatestPosition() = runTest {
+        val engine = Engine()
+        val controller = PlaybackController(backgroundScope, { engine }, { CoreCommandResult.Success })
+        controller.play(selection(90_000)); runCurrent()
+        controller.pause()
+        engine.listener(EngineEvent.Buffering)
+        engine.listener(EngineEvent.SourceStatus(TorrentPlaybackStatus.STALLED))
+        assertEquals(PlaybackPhase.PAUSED, controller.state.value.phase)
+        assertEquals(TorrentPlaybackStatus.STALLED, controller.state.value.sourceStatus)
+        engine.positionMs = 120_000
+        assertEquals(120_000L, controller.stopForSourcePicker())
+        assertTrue(engine.released)
+        engine.listener(EngineEvent.SourceStatus(TorrentPlaybackStatus.READY))
+        assertEquals(PlaybackPhase.IDLE, controller.state.value.phase)
+        assertNull(controller.state.value.sourceStatus)
+    }
+    @Test fun requestedPlayIntentIsVisibleDuringStartupAndClearsOnEnd() = runTest {
+        val engine = Engine()
+        val controller = PlaybackController(backgroundScope, { engine }, { CoreCommandResult.Success })
+        controller.play(selection(90_000)); runCurrent()
+        assertEquals(PlaybackPhase.RESOLVING, controller.state.value.phase)
+        assertTrue(controller.state.value.playWhenReady)
+        controller.pause()
+        assertFalse(controller.state.value.playWhenReady)
+        controller.resume()
+        assertTrue(controller.state.value.playWhenReady)
+        engine.listener(EngineEvent.Ended)
+        assertTrue(engine.released)
+        assertEquals(PlaybackPhase.ENDED, controller.state.value.phase)
+        assertFalse(controller.state.value.playWhenReady)
+    }
+    @Test fun systemPlayAndPauseIntentRemainDistinctFromDecoderReadiness() = runTest {
+        val engine = Engine()
+        val controller = PlaybackController(backgroundScope, { engine }, { CoreCommandResult.Success })
+        controller.play(selection(90_000)); runCurrent()
+        engine.progressReady = false
+        engine.listener(EngineEvent.PlayIntent(false))
+        engine.listener(EngineEvent.Buffering)
+        assertEquals(PlaybackPhase.PAUSED, controller.state.value.phase)
+        assertFalse(controller.state.value.playWhenReady)
+        engine.listener(EngineEvent.PlayIntent(true))
+        engine.listener(EngineEvent.Buffering)
+        assertEquals(PlaybackPhase.BUFFERING, controller.state.value.phase)
+        assertTrue(controller.state.value.playWhenReady)
+        // An autoplaying player can briefly be ready without isPlaying, or lose audio focus.
+        engine.listener(EngineEvent.Paused)
+        assertTrue(controller.state.value.playWhenReady)
+        engine.listener(EngineEvent.PlayIntent(false))
+        engine.listener(EngineEvent.Buffering)
+        assertEquals(PlaybackPhase.PAUSED, controller.state.value.phase)
+        controller.stop()
+    }
+    @Test fun synchronousPlayFailureRetainsTerminalStateAndProgress() = synchronousControlFailure("play")
+    @Test fun synchronousPauseFailureRetainsTerminalStateAndProgress() = synchronousControlFailure("pause")
+    @Test fun synchronousSeekFailureRetainsTerminalStateAndProgress() = synchronousControlFailure("seek")
+    private fun synchronousControlFailure(control: String) = runTest {
+        val engine = Engine()
+        val commands = mutableListOf<CoreCommand>()
+        var stops = 0
+        val controller = PlaybackController(backgroundScope, { engine }, { commands += it; CoreCommandResult.Success },
+            onStopped = { stops++ })
+        controller.play(selection(90_000)); runCurrent()
+        engine.failControl = control
+        when (control) {
+            "play" -> controller.resume()
+            "pause" -> controller.pause()
+            "seek" -> controller.seekTo(120_000)
+        }
+        runCurrent()
+        assertEquals(PlaybackPhase.FAILED, controller.state.value.phase)
+        assertEquals(PlaybackFailure.TORRENT_STORAGE, controller.state.value.failure)
+        assertEquals(90_000L, controller.state.value.positionMs)
+        assertFalse(controller.state.value.playWhenReady)
+        assertTrue(engine.released)
+        assertEquals(1, stops)
+        assertEquals(90_000L, commands.filterIsInstance<CoreCommand.ReportPlayback>().single().positionMs)
+        assertTrue(commands.last() is CoreCommand.StopPlayback)
+    }
+    @Test fun stopAcknowledgmentWaitsForFinalProgressAndStop() = runTest {
+        val engine = Engine()
+        val progress = kotlinx.coroutines.CompletableDeferred<CoreCommandResult>()
+        val stop = kotlinx.coroutines.CompletableDeferred<CoreCommandResult>()
+        var stopping = false
+        val controller = PlaybackController(backgroundScope, { engine }, { command ->
+            when {
+                command is CoreCommand.ReportPlayback -> progress.await()
+                command == CoreCommand.StopPlayback && stopping -> stop.await()
+                else -> CoreCommandResult.Success
+            }
+        })
+        controller.play(selection(90_000)); runCurrent()
+        stopping = true; controller.stop()
+        val acknowledged = kotlinx.coroutines.CompletableDeferred<CoreCommandResult>()
+        backgroundScope.launch { acknowledged.complete(controller.awaitStopped()) }
+        runCurrent(); assertFalse(acknowledged.isCompleted)
+        progress.complete(CoreCommandResult.Success); runCurrent()
+        assertFalse(acknowledged.isCompleted)
+        stop.complete(CoreCommandResult.Success); runCurrent()
+        assertEquals(CoreCommandResult.Success, acknowledged.await())
+    }
+    @Test fun finalProgressFailureSurvivesRepeatedStopAcknowledgment() = runTest {
+        val engine = Engine()
+        val failure = CoreCommandResult.Failure(CoreError(CoreOperation.PLAYBACK, "report", CoreErrorCategory.UNAVAILABLE))
+        val controller = PlaybackController(backgroundScope, { engine }, {
+            if (it is CoreCommand.ReportPlayback) failure else CoreCommandResult.Success
+        })
+        controller.play(selection(90_000)); runCurrent()
+        engine.listener(EngineEvent.Ended); controller.stop(); runCurrent()
+        assertEquals(failure, controller.awaitStopped())
+    }
+    @Test fun stopRejectionIsReturnedToResumeReader() = runTest {
+        val engine = Engine()
+        val failure = CoreCommandResult.Failure(CoreError(CoreOperation.PLAYBACK, "stop", CoreErrorCategory.UNAVAILABLE))
+        var stopping = false
+        val controller = PlaybackController(backgroundScope, { engine }, {
+            if (it == CoreCommand.StopPlayback && stopping) failure else CoreCommandResult.Success
+        })
+        controller.play(selection(90_000)); runCurrent()
+        stopping = true; controller.stop(); runCurrent()
+        assertEquals(failure, controller.awaitStopped())
+    }
+    @Test fun failedFinalProgressCanBeRetriedBeforeImportReopens() = runTest {
+        val engine = Engine()
+        val failure = CoreCommandResult.Failure(CoreError(CoreOperation.PLAYBACK, "report", CoreErrorCategory.UNAVAILABLE))
+        var reject = true
+        val controller = PlaybackController(backgroundScope, { engine }, {
+            if (it is CoreCommand.ReportPlayback && reject) failure else CoreCommandResult.Success
+        })
+        controller.play(selection(90_000)); runCurrent()
+        controller.stop(); runCurrent()
+        assertEquals(failure, controller.awaitStopped())
+        reject = false; controller.retryProgress(); runCurrent()
+        assertEquals(CoreCommandResult.Success, controller.awaitStopped())
+    }
+    @Test fun importReopenWaitsForRetryReportAndItsOwnStop() = runTest {
+        val engine = Engine()
+        val failure = CoreCommandResult.Failure(CoreError(CoreOperation.PLAYBACK, "report", CoreErrorCategory.UNAVAILABLE))
+        val retriedReport = kotlinx.coroutines.CompletableDeferred<CoreCommandResult>()
+        val retriedStop = kotlinx.coroutines.CompletableDeferred<CoreCommandResult>()
+        var retrying = false
+        val controller = PlaybackController(backgroundScope, { engine }, {
+            when {
+                it is CoreCommand.ReportPlayback -> if (retrying) retriedReport.await() else failure
+                it == CoreCommand.StopPlayback && retrying -> retriedStop.await()
+                else -> CoreCommandResult.Success
+            }
+        })
+        controller.play(selection(90_000)); runCurrent()
+        controller.stop(); runCurrent()
+        retrying = true; controller.retryProgress(); runCurrent()
+        val acknowledged = kotlinx.coroutines.CompletableDeferred<CoreCommandResult>()
+        backgroundScope.launch { acknowledged.complete(controller.awaitStopped()) }
+        runCurrent(); assertFalse(acknowledged.isCompleted)
+        retriedReport.complete(CoreCommandResult.Success); runCurrent()
+        assertFalse("The prior Stop cannot acknowledge this retry", acknowledged.isCompleted)
+        retriedStop.complete(CoreCommandResult.Success); runCurrent()
+        assertEquals(CoreCommandResult.Success, acknowledged.await())
+    }
+    @Test fun importReopenObservesRetryStartupFailure() = runTest {
+        val engine = Engine()
+        val initialFailure = CoreCommandResult.Failure(CoreError(CoreOperation.PLAYBACK, "report", CoreErrorCategory.UNAVAILABLE))
+        val startFailure = CoreCommandResult.Failure(CoreError(CoreOperation.PLAYBACK, "start", CoreErrorCategory.INVALID_INPUT))
+        var retrying = false
+        val controller = PlaybackController(backgroundScope, { engine }, {
+            when {
+                it is CoreCommand.ReportPlayback -> initialFailure
+                it is CoreCommand.StartPlayback && retrying -> startFailure
+                else -> CoreCommandResult.Success
+            }
+        })
+        controller.play(selection(90_000)); runCurrent()
+        controller.stop(); runCurrent()
+        retrying = true; controller.retryProgress(); runCurrent()
+        assertEquals(startFailure, controller.awaitStopped())
+    }
+    @Test fun stoppingBeforeRetryStartsSettlesItsCapturedAcknowledgment() = runTest {
+        val engine = Engine()
+        val failure = CoreCommandResult.Failure(CoreError(CoreOperation.PLAYBACK, "report", CoreErrorCategory.UNAVAILABLE))
+        val controller = PlaybackController(backgroundScope, { engine }, {
+            if (it is CoreCommand.ReportPlayback) failure else CoreCommandResult.Success
+        })
+        controller.play(selection(90_000)); runCurrent()
+        controller.stop(); runCurrent()
+        controller.retryProgress()
+        val acknowledged = kotlinx.coroutines.CompletableDeferred<CoreCommandResult>()
+        backgroundScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            acknowledged.complete(controller.awaitStopped())
+        }
+        controller.stop(); runCurrent()
+        assertTrue("Cancelling a queued retry must settle its published acknowledgment", acknowledged.isCompleted)
+        assertEquals(CoreErrorCategory.CANCELLED, (acknowledged.await() as CoreCommandResult.Failure).error.category)
+    }
+    @Test fun torrentCoreFailureNeverCreatesDecoderAndPreservesResume() = runTest {
+        var created = 0
+        val controller = PlaybackController(backgroundScope, { created++; Engine() }, {
+            if (it is CoreCommand.StartPlayback) CoreCommandResult.Failure(CoreError(CoreOperation.STORAGE, "command", CoreErrorCategory.STORAGE))
+            else CoreCommandResult.Success
+        })
+        controller.play(selection(90_000, """{"infoHash":"0123456789012345678901234567890123456789"}""")); runCurrent()
+        assertEquals(0, created)
+        assertEquals(PlaybackFailure.CORE_STARTUP, controller.state.value.failure)
+        assertEquals(90_000L, controller.state.value.positionMs)
     }
     @Test fun subtitleMetadataAndErrorsNeverExposeSecrets() = runTest {
         val engine = Engine(); val commands = mutableListOf<CoreCommand>()

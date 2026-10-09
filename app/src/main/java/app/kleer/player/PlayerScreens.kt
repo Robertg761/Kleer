@@ -31,28 +31,33 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                 modifier = Modifier.fillMaxWidth().weight(1f))
         }
         Column(Modifier.fillMaxWidth().heightIn(max = 300.dp).verticalScroll(rememberScrollState()).padding(16.dp)) {
-            PlayerText(state.failure?.message ?: when (state.phase) {
-                PlaybackPhase.RESOLVING -> "Resolving source…"
-                PlaybackPhase.BUFFERING -> "Buffering…"
-                PlaybackPhase.ENDED -> "Playback ended"
+            PlayerText(state.failure?.message ?: when {
+                state.phase == PlaybackPhase.PAUSED -> "Paused · ${state.positionMs / 1000}s"
+                state.phase == PlaybackPhase.ENDED -> "Playback ended"
+                state.sourceStatus == TorrentPlaybackStatus.FINDING_PEERS -> "Finding torrent peers…"
+                state.sourceStatus == TorrentPlaybackStatus.STALLED -> "Waiting for torrent peers…"
+                state.phase == PlaybackPhase.RESOLVING -> "Resolving source…"
+                state.phase == PlaybackPhase.BUFFERING -> "Buffering…"
                 else -> "${state.positionMs / 1000}s / ${state.durationMs / 1000}s"
             })
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PlayerAction("Choose another source", { controller.pause(); onChooseSource() }, Modifier.focusRequester(focus))
-                if (state.phase != PlaybackPhase.FAILED) {
-                    PlayerAction(if (state.phase == PlaybackPhase.PLAYING) "Pause" else "Play", {
-                        if (state.phase == PlaybackPhase.PLAYING) controller.pause() else controller.resume()
+                PlayerAction(if (state.phase == PlaybackPhase.RESOLVING || state.phase == PlaybackPhase.BUFFERING) "Cancel" else "Choose another source",
+                    onChooseSource, Modifier.focusRequester(focus))
+                if (state.phase !in setOf(PlaybackPhase.IDLE, PlaybackPhase.FAILED, PlaybackPhase.ENDED)) {
+                    PlayerAction(if (state.playWhenReady) "Pause" else "Play", {
+                        if (state.playWhenReady) controller.pause() else controller.resume()
                     })
                     PlayerAction("−10s", { controller.seekTo((state.positionMs - 10_000).coerceAtLeast(0)) })
                     PlayerAction("+10s", { controller.seekTo(state.positionMs + 10_000) })
                 }
-                PlayerAction("Stop", { controller.stop(); onChooseSource() })
+                PlayerAction("Stop", onChooseSource)
             }
-            if (state.audio.isNotEmpty()) {
+            val canSelectTracks = state.phase !in setOf(PlaybackPhase.IDLE, PlaybackPhase.FAILED, PlaybackPhase.ENDED)
+            if (canSelectTracks && state.audio.isNotEmpty()) {
                 PlayerText("Audio")
                 state.audio.forEach { track -> PlayerAction((if (track.selected) "✓ " else "") + track.label, { controller.selectAudio(track.id) }) }
             }
-            if (state.subtitles.isNotEmpty()) {
+            if (canSelectTracks && state.subtitles.isNotEmpty()) {
                 PlayerText("Subtitles")
                 PlayerAction("Off", { controller.selectSubtitle(null) })
                 state.subtitles.forEach { track -> PlayerAction((if (track.selected) "✓ " else "") + track.label, { controller.selectSubtitle(track.id) }) }

@@ -6,7 +6,6 @@ import kotlinx.coroutines.flow.*
 
 enum class PlaybackPhase { IDLE, RESOLVING, BUFFERING, PLAYING, PAUSED, ENDED, FAILED }
 enum class PlaybackFailure(val message: String) {
-    UNSUPPORTED_TORRENT("Torrent playback is not supported in this build."),
     UNSUPPORTED_NZB("Usenet playback is not supported in this build."),
     UNSUPPORTED_SOURCE("This source is not supported in this build."),
     MISSING_IDENTITY("Return to the title and choose this episode again."),
@@ -14,12 +13,18 @@ enum class PlaybackFailure(val message: String) {
     NETWORK("The source could not be reached. Try another source."),
     CODEC("This device cannot decode this source. Choose another source."),
     CORE_STARTUP("Playback history could not start. Retry this source."),
-    SOURCE("This source could not be played. Choose another source.")
+    SOURCE("This source could not be played. Choose another source."),
+    TORRENT_STORAGE("There is not enough storage for this torrent. Free some space and retry."),
+    TORRENT_FILE("The selected torrent file is unavailable. Choose another source."),
+    TORRENT_NATIVE("This torrent could not be read. Retry or choose another source."),
+    TORRENT_RELEASE("The previous torrent could not be stopped safely. Restart Kleer before retrying.")
 }
+enum class TorrentPlaybackStatus { FINDING_PEERS, BUFFERING, READY, STALLED, PAUSED }
 data class PlaybackTrack(val id: String, val label: String, val selected: Boolean = false)
 data class PlaybackState(val phase: PlaybackPhase = PlaybackPhase.IDLE, val positionMs: Long = 0,
     val durationMs: Long = 0, val audio: List<PlaybackTrack> = emptyList(), val subtitles: List<PlaybackTrack> = emptyList(),
-    val failure: PlaybackFailure? = null, val progressFailure: CoreErrorCategory? = null, val canRetryProgress: Boolean = false)
+    val failure: PlaybackFailure? = null, val progressFailure: CoreErrorCategory? = null, val canRetryProgress: Boolean = false,
+    val sourceStatus: TorrentPlaybackStatus? = null, val playWhenReady: Boolean = false)
 sealed interface EngineEvent {
     data object Buffering : EngineEvent
     data object Playing : EngineEvent
@@ -28,17 +33,21 @@ sealed interface EngineEvent {
     data object Stopped : EngineEvent
     class Tracks(val audio: List<PlaybackTrack>, val subtitles: List<PlaybackTrack>) : EngineEvent
     class Failed(val failure: PlaybackFailure) : EngineEvent
+    class SourceStatus(val status: TorrentPlaybackStatus) : EngineEvent
+    class PlayIntent(val playWhenReady: Boolean) : EngineEvent
 }
 class ExternalSubtitle(val id: String, val language: String, val url: String) {
     override fun toString() = "ExternalSubtitle([private])"
 }
-class PlaybackRequest(val selection: SelectedStream, val subtitles: List<ExternalSubtitle>) {
-    val resumeMs get() = selection.resumeMs
+class PlaybackRequest(val selection: SelectedStream, val subtitles: List<ExternalSubtitle>,
+    val resumeMs: Long = selection.resumeMs, val playWhenReady: Boolean = true) {
     override fun toString() = "PlaybackRequest([private])"
 }
 interface PlaybackEngine {
     val positionMs: Long
     val durationMs: Long
+    /** False while source preparation has no real media timeline; do not persist placeholder progress. */
+    val progressReady: Boolean get() = true
     fun prepare(request: PlaybackRequest, listener: (EngineEvent) -> Unit)
     fun play()
     fun pause()
@@ -64,7 +73,10 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
     private var subtitleJob: Job? = null
     private var retryJob: Job? = null
     private var activeSelection: SelectedStream? = null
+    private var desiredPlaying = true
     private var lastProgress: CoreCommand.ReportPlayback? = null
+    private var finalReportAcknowledgment: Deferred<CoreCommandResult>? = null
+    private var shutdownAcknowledgment: Deferred<CoreCommandResult>? = null
     private class PendingProgress(val selection: SelectedStream, val report: CoreCommand.ReportPlayback, val token: Long)
     private var pendingProgress: PendingProgress? = null
     private var synchronousFailure: CoreErrorCategory? = null
@@ -125,20 +137,20 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
             .also { commands.trySend(it) }.done
     fun play(selection: SelectedStream) {
         clear(endService = false)
+        finalReportAcknowledgment = null
         val token = generation
         val payload = selection.stream.payload
-        val url = payload.text("url").orEmpty()
-        val direct = url.startsWith("https://", true) || url.startsWith("http://", true)
+        val kind = classifyStream(selection.stream)
         val failure = when {
-            !direct && (payload.text("infoHash") != null || url.startsWith("magnet:", true)) -> PlaybackFailure.UNSUPPORTED_TORRENT
-            !direct && (payload.text("nzbUrl") != null || payload["nzbUrls"] is kotlinx.serialization.json.JsonArray || payload.text("nzb") != null) -> PlaybackFailure.UNSUPPORTED_NZB
-            !direct -> PlaybackFailure.UNSUPPORTED_SOURCE
+            kind == PlaybackSourceKind.USENET -> PlaybackFailure.UNSUPPORTED_NZB
+            kind != PlaybackSourceKind.DIRECT && kind != PlaybackSourceKind.TORRENT -> PlaybackFailure.UNSUPPORTED_SOURCE
             selection.metaId == null && selection.type != "movie" -> PlaybackFailure.MISSING_IDENTITY
             else -> null
         }
         if (failure != null) { mutableState.value = withProgressStatus(PlaybackState(PlaybackPhase.FAILED, selection.resumeMs, failure = failure)); onStopped(); return }
         activeSelection = selection
-        mutableState.value = withProgressStatus(PlaybackState(PlaybackPhase.RESOLVING, selection.resumeMs))
+        desiredPlaying = true
+        mutableState.value = withProgressStatus(PlaybackState(PlaybackPhase.RESOLVING, selection.resumeMs, playWhenReady = true))
         resolving = scope.launch {
             val started = send(CoreCommand.StartPlayback(selection, selection.metaId ?: selection.videoId), token).await()
             if (generation != token) return@launch
@@ -150,7 +162,7 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
             try {
                 val created = factory()
                 engine = created
-                created.prepare(PlaybackRequest(selection, streamSubtitles(selection.stream))) { event ->
+                created.prepare(PlaybackRequest(selection, streamSubtitles(selection.stream), mutableState.value.positionMs, desiredPlaying)) { event ->
                     if (generation == token && engine === created) onEvent(event)
                 }
                 if (generation != token || engine !== created) return@launch
@@ -163,74 +175,152 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
                 ticker = scope.launch {
                     while (isActive) { delay(5_000); report(); updatePosition() }
                 }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (_: Exception) {
-                clear(endService = true)
-                mutableState.value = withProgressStatus(PlaybackState(PlaybackPhase.FAILED, selection.resumeMs, failure = PlaybackFailure.SOURCE))
+                if (generation == token) clear(endService = true,
+                    retained = mutableState.value.copy(phase = PlaybackPhase.FAILED, failure = PlaybackFailure.SOURCE, playWhenReady = false))
             }
         }
     }
     private fun failStartup(selection: SelectedStream, token: Long) {
         if (generation != token) return
-        clear(endService = true)
-        mutableState.value = withProgressStatus(PlaybackState(PlaybackPhase.FAILED, selection.resumeMs, failure = PlaybackFailure.CORE_STARTUP))
+        clear(endService = true,
+            retained = mutableState.value.copy(phase = PlaybackPhase.FAILED, failure = PlaybackFailure.CORE_STARTUP, playWhenReady = false))
     }
     private fun onEvent(event: EngineEvent) {
         if (event == EngineEvent.Stopped) { stop(); return }
+        if (event is EngineEvent.Failed || event == EngineEvent.Ended) {
+            updatePosition()
+            clear(endService = true, retained = mutableState.value.copy(
+                phase = if (event is EngineEvent.Failed) PlaybackPhase.FAILED else PlaybackPhase.ENDED,
+                failure = (event as? EngineEvent.Failed)?.failure, playWhenReady = false), ended = event == EngineEvent.Ended)
+            return
+        }
+        if (event is EngineEvent.PlayIntent) desiredPlaying = event.playWhenReady
+        if (event == EngineEvent.Playing) desiredPlaying = true
         mutableState.value = when (event) {
-            EngineEvent.Buffering -> mutableState.value.copy(phase = PlaybackPhase.BUFFERING)
-            EngineEvent.Playing -> mutableState.value.copy(phase = PlaybackPhase.PLAYING)
+            EngineEvent.Buffering -> mutableState.value.copy(phase = if (desiredPlaying) PlaybackPhase.BUFFERING else PlaybackPhase.PAUSED)
+            EngineEvent.Playing -> mutableState.value.copy(phase = PlaybackPhase.PLAYING, playWhenReady = true)
             EngineEvent.Paused -> mutableState.value.copy(phase = PlaybackPhase.PAUSED)
             EngineEvent.Ended -> mutableState.value.copy(phase = PlaybackPhase.ENDED)
             EngineEvent.Stopped -> mutableState.value
             is EngineEvent.Failed -> mutableState.value.copy(phase = PlaybackPhase.FAILED, failure = event.failure)
             is EngineEvent.Tracks -> mutableState.value.copy(audio = event.audio, subtitles = event.subtitles)
+            is EngineEvent.SourceStatus -> mutableState.value.copy(sourceStatus = event.status)
+            is EngineEvent.PlayIntent -> mutableState.value.copy(playWhenReady = event.playWhenReady,
+                phase = when {
+                    !event.playWhenReady -> PlaybackPhase.PAUSED
+                    mutableState.value.phase == PlaybackPhase.PAUSED -> PlaybackPhase.BUFFERING
+                    else -> mutableState.value.phase
+                })
         }
         updatePosition()
-        if (event == EngineEvent.Paused || event == EngineEvent.Ended || event is EngineEvent.Failed) report(ended = event == EngineEvent.Ended)
+        if (event == EngineEvent.Paused || event is EngineEvent.PlayIntent && !event.playWhenReady) report()
     }
-    private fun updatePosition() { engine?.let { mutableState.value = mutableState.value.copy(positionMs = it.positionMs.coerceAtLeast(0), durationMs = it.durationMs.coerceAtLeast(0)) } }
-    private fun report(seek: Boolean = false, ended: Boolean = false, paused: Boolean = mutableState.value.phase != PlaybackPhase.PLAYING, token: Long = generation) { engine?.let {
+    private fun updatePosition() { engine?.takeIf { it.progressReady }?.let { mutableState.value = mutableState.value.copy(positionMs = it.positionMs.coerceAtLeast(0), durationMs = it.durationMs.coerceAtLeast(0)) } }
+    private fun report(seek: Boolean = false, ended: Boolean = false, paused: Boolean = mutableState.value.phase != PlaybackPhase.PLAYING, token: Long = generation): Deferred<CoreCommandResult>? = engine?.takeIf { it.progressReady }?.let {
         val report = CoreCommand.ReportPlayback(it.positionMs.coerceAtLeast(0), it.durationMs.coerceAtLeast(0), paused, seek, ended)
         lastProgress = report
         send(report, token)
-    } }
+    }
     fun retryProgress() {
         val retry = pendingProgress
         val token = generation
         val retryNative = nativeLibraryFailure
         if ((!retryNative && retry == null) || (retry != null && retry.token != token) || retryJob?.isActive == true) return
-        retryJob = scope.launch {
-            if (retry != null) {
-                // A synchronous rejection may require restoring the stopped core player and its exact report.
-                val stopped = engine == null
-                if (stopped) {
-                    val restored = send(CoreCommand.StartPlayback(retry.selection, retry.selection.metaId ?: retry.selection.videoId), token).await()
+        val stopped = engine == null
+        // Publish one operation before its first suspension. An import must never combine this
+        // retry's Report with an earlier Stop, or miss a rejected retry Start.
+        val acknowledged = if (retry != null && stopped) CompletableDeferred<CoreCommandResult>() else null
+        if (acknowledged != null) shutdownAcknowledgment = acknowledged
+        val work = scope.launch(start = CoroutineStart.LAZY) {
+            try {
+                if (retry != null) {
+                    // A synchronous rejection may require restoring the stopped core player and its exact report.
+                    if (stopped) {
+                        val restored = send(CoreCommand.StartPlayback(retry.selection, retry.selection.metaId ?: retry.selection.videoId), token).await()
+                        if (generation != token) return@launch
+                        if (restored is CoreCommandResult.Failure) {
+                            progressFailed(restored.error.category, retry)
+                            acknowledged?.complete(restored)
+                            return@launch
+                        }
+                    }
+                    val report = send(retry.report, token)
+                    if (stopped) finalReportAcknowledgment = report
+                    val reported = report.await()
                     if (generation != token) return@launch
-                    if (restored is CoreCommandResult.Failure) { progressFailed(restored.error.category, retry); return@launch }
+                    if (stopped) {
+                        val stoppedResult = send(CoreCommand.StopPlayback, token).await()
+                        if (generation != token) return@launch
+                        acknowledged?.complete(if (reported is CoreCommandResult.Failure) reported else stoppedResult)
+                    }
                 }
-                send(retry.report, token).await()
-                if (generation != token) return@launch
-                if (stopped) send(CoreCommand.StopPlayback, token).await()
-                if (generation != token) return@launch
+                // Native memory may already contain the identical report. Persist its authoritative snapshot,
+                // without replaying an old session or changing time/identity/membership to force a write.
+                if (retryNative || nativeLibraryFailure) send(CoreCommand.RetryLibraryPersistence, token).await()
+                // Synchronous Success is not a storage acknowledgement. Only matching native recovery clears it.
+            } finally {
+                acknowledged?.complete(CoreCommandResult.Failure(CoreError(CoreOperation.PLAYBACK, "shutdown", CoreErrorCategory.CANCELLED)))
             }
-            // Native memory may already contain the identical report. Persist its authoritative snapshot,
-            // without replaying an old session or changing time/identity/membership to force a write.
-            if (retryNative || nativeLibraryFailure) send(CoreCommand.RetryLibraryPersistence, token).await()
-            // Synchronous Success is not a storage acknowledgement. Only the matching native recovery clears it.
         }
+        retryJob = work
+        // Cancellation can prevent a dispatched coroutine from entering its try/finally at all.
+        work.invokeOnCompletion {
+            acknowledged?.complete(CoreCommandResult.Failure(CoreError(CoreOperation.PLAYBACK, "shutdown", CoreErrorCategory.CANCELLED)))
+        }
+        work.start()
     }
-    fun resume() { engine?.play() }
+    fun resume() {
+        if (mutableState.value.phase in setOf(PlaybackPhase.IDLE, PlaybackPhase.FAILED, PlaybackPhase.ENDED)) return
+        val token = generation
+        val current = engine
+        desiredPlaying = true
+        mutableState.value = mutableState.value.copy(playWhenReady = true)
+        current?.play()
+        if (generation != token || engine !== current) return
+        if (current?.progressReady != true) mutableState.value = mutableState.value.copy(phase = PlaybackPhase.RESOLVING)
+    }
     fun pause() {
-        if (mutableState.value.phase == PlaybackPhase.FAILED || engine == null) return
-        engine?.pause(); mutableState.value = mutableState.value.copy(phase = PlaybackPhase.PAUSED); report(); updatePosition()
+        if (mutableState.value.phase in setOf(PlaybackPhase.IDLE, PlaybackPhase.FAILED, PlaybackPhase.ENDED)) return
+        val token = generation
+        val current = engine
+        desiredPlaying = false
+        mutableState.value = mutableState.value.copy(playWhenReady = false)
+        current?.pause()
+        if (generation != token || engine !== current) return
+        mutableState.value = mutableState.value.copy(phase = PlaybackPhase.PAUSED); report(); updatePosition()
     }
-    fun seekTo(positionMs: Long) { engine?.seekTo(positionMs.coerceAtLeast(0)); report(seek = true); updatePosition() }
+    fun seekTo(positionMs: Long) {
+        if (mutableState.value.phase in setOf(PlaybackPhase.IDLE, PlaybackPhase.FAILED, PlaybackPhase.ENDED)) return
+        val token = generation
+        val current = engine
+        val target = positionMs.coerceAtLeast(0)
+        current?.seekTo(target)
+        if (generation != token || engine !== current) return
+        mutableState.value = mutableState.value.copy(positionMs = target)
+        report(seek = true); updatePosition()
+    }
+    /** Capture the current position before stop clears the player and invalidates its callbacks. */
+    fun stopForSourcePicker(): Long {
+        updatePosition()
+        val position = mutableState.value.positionMs
+        stop()
+        return position
+    }
     fun selectAudio(trackId: String) { engine?.selectAudio(trackId) }
     fun selectSubtitle(trackId: String?) { engine?.selectSubtitle(trackId) }
     fun attachVideo(view: androidx.media3.ui.PlayerView) { (engine as? Media3Engine)?.attachVideo(view) }
     fun detachVideo(view: androidx.media3.ui.PlayerView) { (engine as? Media3Engine)?.detachVideo(view); view.player = null }
     fun stop() = clear(endService = true)
-    private fun clear(endService: Boolean) {
+    /** Await final progress and Stop before reading authoritative resume for a reopened import. */
+    suspend fun awaitStopped(): CoreCommandResult {
+        // Capture this shutdown; a later playback cannot redirect an already waiting import.
+        val acknowledged = shutdownAcknowledgment
+        return acknowledged?.await() ?: CoreCommandResult.Success
+    }
+    private fun clear(endService: Boolean, retained: PlaybackState? = null, ended: Boolean = false) {
         val priorToken = generation
         generation++
         retryJob?.cancel(); retryJob = null
@@ -241,10 +331,18 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         ticker?.cancel(); ticker = null
         subtitleJob?.cancel(); subtitleJob = null
         val outcomeToken = if (endService) generation else priorToken
-        mutableState.value = withProgressStatus(PlaybackState())
-        report(paused = true, token = outcomeToken)
+        mutableState.value = withProgressStatus(retained ?: PlaybackState())
+        report(paused = true, ended = ended, token = outcomeToken)?.let { finalReportAcknowledgment = it }
         engine?.release(); engine = null
-        send(CoreCommand.StopPlayback, outcomeToken)
+        val report = finalReportAcknowledgment
+        val stop = send(CoreCommand.StopPlayback, outcomeToken)
+        val acknowledged = scope.async(start = CoroutineStart.LAZY) {
+            val reported = report?.await()
+            val stopped = stop.await()
+            if (reported is CoreCommandResult.Failure) reported else stopped
+        }
+        shutdownAcknowledgment = acknowledged
+        acknowledged.start()
         if (!endService) { activeSelection = null; lastProgress = null }
         if (endService) onStopped()
     }

@@ -1,0 +1,14 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Neither target nor test requests this permission. Reads require an exact URI grant;
+         otherwise Android elides grants for an already publicly readable provider. -->
+    <permission android:name="app.kleer.test.permission.READ_IMPORT_FIXTURE"
+        android:protectionLevel="signature" />
+    <application>
+        <!-- Instrumentation APK only: serves exclusively bounded generated fixture bytes.
+             The provider checks the disposable target UID and grants each random URI temporarily. -->
+        <provider android:name="app.kleer.imports.ImportFixtureProvider"
+            android:authorities="app.kleer.import-fixture.test"
+            android:exported="true" android:grantUriPermissions="true"
+            android:readPermission="app.kleer.test.permission.READ_IMPORT_FIXTURE" />
+    </application>
+</manifest>

@@ -2,7 +2,7 @@
 
 Kleer is an early native Android media app built around a maintained Stremio Rust core, Kotlin/Compose and Media3. This foundation implements addon installation and management, separate catalog browsing, source selection, direct HTTP playback and local library/progress storage. Full foundation device execution remains **unverified**; scoped Android core/Keystore checks have passed. See [the validation record](docs/validation/foundation.md) for exact results and outstanding device journeys.
 
-**This is not full Stremio parity or the completed Comet install-and-watch milestone.** Direct torrent playback is not implemented; torrent, Usenet and unsupported source rows remain explicit unsupported choices. Accounts/sync, other engines, casting, profiles, downloads and the remaining [parity checklist](docs/stremio-parity.md) are required future work.
+**This is not full Stremio parity or the completed Comet install-and-watch milestone.** The development source now includes native torrent playback and magnet/file imports, with complete playback acceptance still pending; see the [torrent validation record](docs/validation/torrents.md). Usenet remains unsupported. Accounts/sync, other engines, casting, profiles, downloads and the remaining [parity checklist](docs/stremio-parity.md) are required future work.
 
 ## Build and install
 
@@ -24,7 +24,7 @@ adb -s YOUR_DEVICE_SERIAL install dist/kleer-foundation-debug.apk
 adb -s YOUR_DEVICE_SERIAL shell am start -n app.kleer/.MainActivity
 ```
 
-Open Addons, paste your complete configured manifest URL or `stremio://` installation link, preview it and select Install. A stream provider such as Comet does not provide a catalog: keep Cinemeta or install a compatible catalog separately, then browse a title and select a direct source. A working live Comet/debrid service, its authorization and hardware decoding have not been demonstrated by synthetic fixture tests. Keep configured links private; they may contain credentials. Routine app diagnostics redact transport URLs.
+Open Addons, paste your complete configured manifest URL or `stremio://` installation link, preview it and select Install. A stream provider such as Comet does not provide a catalog: keep Cinemeta or install a compatible catalog separately, then browse a title and select a direct or torrent source. Settings → Your files → Open torrent accepts magnets and torrent documents. A working live Comet/debrid service, its authorization and hardware decoding have not been demonstrated by synthetic fixture tests. Keep configured links private; they may contain credentials. Routine app diagnostics redact transport URLs.
 
 ## Verify
 

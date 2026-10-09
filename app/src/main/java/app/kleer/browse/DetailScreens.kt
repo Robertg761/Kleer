@@ -12,6 +12,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import app.kleer.core.*
+import app.kleer.playback.PlaybackSourceKind
+import app.kleer.playback.classifyStream
 import app.kleer.ui.*
 import kotlinx.serialization.json.*
 
@@ -96,15 +98,15 @@ fun describeStream(stream: StreamDescriptor): StreamDisplay {
     fun field(key: String) = (stream.payload[key] as? JsonPrimitive)?.contentOrNull.orEmpty()
     val name = field("name").ifBlank { "Source" }
     val description = field("description").ifBlank { field("title") }
-    val url = field("url")
     val status = Regex("(?:^|.*[\\s:_-])status(?: video)?$", RegexOption.IGNORE_CASE).matches(name.trim())
-    val kind = when {
-        field("infoHash").isNotEmpty() -> "Torrent · playback unavailable in this build"
-        field("nzbUrl").isNotEmpty() || field("nzb").isNotEmpty() -> "Usenet · playback unavailable in this build"
-        status -> "Addon status video · not the requested title"
-        url.startsWith("https://", true) || url.startsWith("http://", true) -> "Direct video"
-        url.isNotEmpty() || field("externalUrl").isNotEmpty() || field("ytId").isNotEmpty() -> "Unsupported source type"
-        else -> "Addon notice"
+    val source = classifyStream(stream)
+    val kind = if (status) "Addon status video · not the requested title" else when (source) {
+        PlaybackSourceKind.TORRENT -> "Torrent"
+        PlaybackSourceKind.DIRECT -> "Direct video"
+        PlaybackSourceKind.USENET -> "Usenet · playback unavailable in this build"
+        PlaybackSourceKind.EXTERNAL -> "Unsupported source type"
+        PlaybackSourceKind.NOTICE -> "Addon notice"
     }
-    return StreamDisplay(name, description, kind, kind == "Direct video")
+    return StreamDisplay(name, description, kind,
+        !status && source in setOf(PlaybackSourceKind.DIRECT, PlaybackSourceKind.TORRENT))
 }

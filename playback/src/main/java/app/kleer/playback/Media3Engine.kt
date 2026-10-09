@@ -4,80 +4,190 @@ import android.content.Context
 import android.net.Uri
 import androidx.media3.common.*
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
+import app.kleer.core.ImportedSource
+import app.kleer.playback.torrent.*
+import java.util.UUID
+import java.io.File
+import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
+import okhttp3.OkHttpClient
 
+/** Public controls and callbacks run on the application main dispatcher. */
 @androidx.annotation.OptIn(UnstableApi::class)
-class Media3Engine(context: Context, private val onPlayer: (ExoPlayer?) -> Unit = {}) : PlaybackEngine {
+class Media3Engine internal constructor(
+    context: Context,
+    private val onPlayer: (ExoPlayer?) -> Unit,
+    private val openTorrent: suspend (File, TorrentSource) -> TorrentSession,
+) : PlaybackEngine {
+    constructor(context: Context, onPlayer: (ExoPlayer?) -> Unit = {}) : this(context, onPlayer,
+        { root, source -> TorrentSessionCoordinator.shared.open(root, source) })
     private val context = context.applicationContext
+    private val scope = applicationScope
     private var player: ExoPlayer? = null
     private var output: PlayerView? = null
     private var external = emptyList<ExternalSubtitle>()
     private var events: ((EngineEvent) -> Unit)? = null
     private var pendingSubtitle: String? = null
-    override val positionMs get() = player?.currentPosition ?: 0L
-    override val durationMs get() = (player?.duration ?: 0L).coerceAtLeast(0)
+    private var generation = 0L
+    private var timelineReady = false
+    private var session: TorrentSession? = null
+    private val sourceStates = PlaybackSourceObserver(scope)
+    private val preparation = PlaybackPreparation<TorrentSession, TorrentSelection>(scope, { it.cancel() }, { it.close() })
+    override val progressReady get() = timelineReady && player != null
+    override val positionMs get() = if (progressReady) player!!.currentPosition.coerceAtLeast(0) else preparation.positionMs
+    override val durationMs get() = if (progressReady) player!!.duration.takeIf { it != C.TIME_UNSET }?.coerceAtLeast(0) ?: 0L else 0L
+
     override fun prepare(request: PlaybackRequest, listener: (EngineEvent) -> Unit) {
-        release()
-        // Media3's default error logger may print nested transport URLs. Only typed errors leave this boundary.
+        clearResources(detachOutput = false)
+        val token = generation
+        // Media3's default logger may print nested transport URLs. Only typed errors leave this boundary.
         androidx.media3.common.util.Log.setLogLevel(androidx.media3.common.util.Log.LOG_LEVEL_OFF)
         external = request.subtitles.distinctBy { it.url }
         events = listener
+        preparation.reset(request.resumeMs, request.playWhenReady)
         val payload = request.selection.stream.payload
-        val url = requireNotNull(payload.text("url"))
-        val headers = payload.objectValue("behaviorHints").objectValue("proxyHeaders").objectValue("request")
-            .mapNotNull { (key, value) -> (value as? JsonPrimitive)?.contentOrNull?.let { key to it } }.toMap()
-        val data = OkHttpDataSource.Factory(secureClient(url, headers)).setUserAgent("Kleer/0.1")
+        try {
+            if (request.selection.importedMedia != null || classifyStream(request.selection.stream) == PlaybackSourceKind.TORRENT) {
+                val imported = request.selection.importedMedia
+                val source = when (val origin = imported?.source) {
+                    is ImportedSource.Magnet -> TorrentSource.magnet(origin.uri, imported.fileIndex)
+                    is ImportedSource.Torrent -> TorrentSource.localTorrent(origin.bytes(), imported.fileIndex)
+                    null -> TorrentSource.fromDescriptor(request.selection.stream)
+                }
+                listener(EngineEvent.SourceStatus(TorrentPlaybackStatus.FINDING_PEERS))
+                if (generation != token) return
+                preparation.start(request.resumeMs,
+                    acquire = { openTorrent(context.cacheDir, source) },
+                    opened = { captured ->
+                        if (generation != token) throw CancellationException()
+                        session = captured
+                        if (!preparation.playWhenReady) captured.pause()
+                        sourceStates.observe(captured.state) { state ->
+                            if (generation == token && session === captured) onSourceState(state, token)
+                        }
+                    },
+                    resolve = { captured -> captured.awaitReady() },
+                    ready = { captured, selection ->
+                        if (generation != token || session !== captured) throw CancellationException()
+                        if (imported != null && (selection.canonicalInfoHash != imported.infoHash || selection.file.index != imported.fileIndex)) {
+                            throw TorrentSessionException(TorrentSessionFailure.INVALID_FILE)
+                        }
+                        val privateUri = Uri.parse("kleer-torrent://playback/${UUID.randomUUID()}")
+                        val http = OkHttpDataSource.Factory(subtitleClient).setUserAgent("Kleer/0.1")
+                        val data = PrivateTorrentDataSource.Factory(privateUri, TorrentDataSource.Factory(selection.layout, selection.file, captured), http)
+                        createPlayer(token, privateUri, data, null)
+                    },
+                    failure = { error -> fail(token, torrentFailure(error) ?: PlaybackFailure.TORRENT_NATIVE) },
+                    initialPlayWhenReady = request.playWhenReady,
+                )
+            } else if (classifyStream(request.selection.stream) == PlaybackSourceKind.DIRECT) {
+                val url = requireNotNull(payload.text("url"))
+                val headers = payload.objectValue("behaviorHints").objectValue("proxyHeaders").objectValue("request")
+                    .mapNotNull { (key, value) -> (value as? JsonPrimitive)?.contentOrNull?.let { key to it } }.toMap()
+                val data = OkHttpDataSource.Factory(secureClient(url, headers)).setUserAgent("Kleer/0.1")
+                createPlayer(token, Uri.parse(url), data, payload.text("mimeType") ?: payload.objectValue("behaviorHints").text("mimeType"))
+            } else fail(token, PlaybackFailure.UNSUPPORTED_SOURCE)
+        } catch (_: CancellationException) {
+            // A reentrant release/replacement invalidated this preparation.
+        } catch (error: Exception) {
+            fail(token, torrentFailure(error) ?: PlaybackFailure.SOURCE)
+        }
+    }
+
+    private fun createPlayer(token: Long, uri: Uri, data: DataSource.Factory, mime: String?) {
+        if (generation != token) return
         val created = ExoPlayer.Builder(context).setMediaSourceFactory(DefaultMediaSourceFactory(data)).build()
         player = created
+        output?.player = created
         created.setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
         created.setHandleAudioBecomingNoisy(true)
+        val signals = Media3PlaybackSignals({ preparation.playWhenReady }) { requested ->
+            if (requested) { preparation.play(); session?.resume() }
+            else { preparation.pause(); session?.pause() }
+        }
         created.addListener(object : Player.Listener {
+            private fun active() = generation == token && player === created
+            override fun onTimelineChanged(timeline: Timeline, reason: Int) { if (active()) updateTimeline(created) }
             override fun onPlaybackStateChanged(playbackState: Int) {
-                when (playbackState) {
-                    Player.STATE_IDLE -> if (created.playerError == null) listener(EngineEvent.Stopped)
-                    Player.STATE_BUFFERING -> listener(EngineEvent.Buffering)
-                    Player.STATE_READY -> listener(if (created.isPlaying) EngineEvent.Playing else EngineEvent.Paused)
-                    Player.STATE_ENDED -> listener(EngineEvent.Ended)
-                }
+                if (!active()) return
+                updateTimeline(created)
+                val event = signals.stateChanged(playbackState, created.isPlaying, created.playerError != null)
+                event?.let { events?.invoke(it) }
+            }
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (active()) control { signals.intentChanged(playWhenReady).let { events?.invoke(it) } }
             }
             override fun onIsPlayingChanged(isPlaying: Boolean) {
-                if (created.playbackState == Player.STATE_READY) listener(if (isPlaying) EngineEvent.Playing else EngineEvent.Paused)
+                if (active() && created.playbackState == Player.STATE_READY) {
+                    updateTimeline(created)
+                    events?.invoke(if (isPlaying) EngineEvent.Playing else EngineEvent.Paused)
+                }
             }
             override fun onTracksChanged(tracks: Tracks) {
-                pendingSubtitle?.let { id ->
-                    nativeSubtitle(id)?.let { native -> pendingSubtitle = null; select(C.TRACK_TYPE_TEXT, native) }
-                }
+                if (!active()) return
+                pendingSubtitle?.let { id -> nativeSubtitle(id)?.let { native -> pendingSubtitle = null; select(C.TRACK_TYPE_TEXT, native) } }
                 emitTracks()
             }
             override fun onPlayerError(error: PlaybackException) {
+                if (!active()) return
+                val torrent = torrentFailure(error)
                 var cause: Throwable? = error
                 var expired = false
                 while (cause != null) {
                     if (cause is HttpDataSource.InvalidResponseCodeException && cause.responseCode in listOf(401, 403, 410)) expired = true
                     cause = cause.cause
                 }
-                listener(EngineEvent.Failed(when {
+                fail(token, torrent ?: when {
                     expired -> PlaybackFailure.EXPIRED
                     error.errorCode in 4000..4999 -> PlaybackFailure.CODEC
                     error.errorCode in 2000..2999 -> PlaybackFailure.NETWORK
                     else -> PlaybackFailure.SOURCE
-                }))
+                })
             }
         })
-        val item = MediaItem.Builder().setUri(Uri.parse(url)).setMediaId("kleer-current")
+        val item = MediaItem.Builder().setUri(uri).setMediaId("kleer-current")
             .setMediaMetadata(MediaMetadata.Builder().setTitle("Kleer playback").build())
             .setSubtitleConfigurations(subtitleConfigurations())
-        // Opaque HLS/DASH endpoints need an explicit descriptor mimeType; no speculative URL preflight.
-        (payload.text("mimeType") ?: payload.objectValue("behaviorHints").text("mimeType"))?.let(item::setMimeType)
+        mime?.let(item::setMimeType)
         onPlayer(created)
-        created.setMediaItem(item.build(), request.resumeMs.coerceAtLeast(0))
+        if (generation != token || player !== created) return
+        created.setMediaItem(item.build(), preparation.positionMs)
         created.prepare()
-        created.play()
+        if (generation == token && player === created) created.playWhenReady = preparation.playWhenReady
+    }
+
+    private fun updateTimeline(created: ExoPlayer) {
+        if (created.playbackState == Player.STATE_READY && !created.currentTimeline.isEmpty &&
+            !created.currentTimeline.getWindow(created.currentMediaItemIndex, Timeline.Window()).isPlaceholder) timelineReady = true
+    }
+    private fun onSourceState(state: TorrentSessionState, token: Long) {
+        val status = when (state) {
+            TorrentSessionState.FindingPeers -> TorrentPlaybackStatus.FINDING_PEERS
+            TorrentSessionState.Buffering -> TorrentPlaybackStatus.BUFFERING
+            TorrentSessionState.Ready -> TorrentPlaybackStatus.READY
+            TorrentSessionState.Stalled -> TorrentPlaybackStatus.STALLED
+            TorrentSessionState.Paused -> TorrentPlaybackStatus.PAUSED
+            is TorrentSessionState.Failed -> { fail(token, torrentFailure(TorrentSessionException(state.failure))!!); return }
+            TorrentSessionState.Closed -> return
+        }
+        events?.invoke(EngineEvent.SourceStatus(status))
+    }
+    private fun fail(token: Long, failure: PlaybackFailure) {
+        if (generation != token) return
+        val callback = events
+        val failedGeneration = ++generation
+        events = null
+        sourceStates.close()
+        preparation.release() // Settle blocked readers now; keep trusted player progress for callback.
+        session = null
+        try { callback?.invoke(EngineEvent.Failed(failure)) }
+        finally { if (generation == failedGeneration) clearResources(detachOutput = false) }
     }
     private fun subtitleConfigurations() = external.filter { it.url.startsWith("https://") || it.url.startsWith("http://") }.map { subtitle ->
         val mime = when (Uri.parse(subtitle.url).path?.substringAfterLast('.')?.lowercase()) {
@@ -127,9 +237,13 @@ class Media3Engine(context: Context, private val onPlayer: (ExoPlayer?) -> Unit 
     }
     fun attachVideo(view: PlayerView) { if (output !== view) output?.player = null; output = view; view.player = player; view.useController = false }
     fun detachVideo(view: PlayerView) { view.player = null; if (output === view) output = null }
-    override fun play() { player?.play() }
-    override fun pause() { player?.pause() }
-    override fun seekTo(positionMs: Long) { player?.seekTo(positionMs) }
+    override fun play() = control { preparation.play(); session?.resume(); player?.play() }
+    override fun pause() = control { preparation.pause(); session?.pause(); player?.pause() }
+    override fun seekTo(positionMs: Long) = control { preparation.seekTo(positionMs); player?.seekTo(preparation.positionMs) }
+    private inline fun control(action: () -> Unit) {
+        val token = generation
+        try { action() } catch (error: Exception) { fail(token, torrentFailure(error) ?: PlaybackFailure.SOURCE) }
+    }
     override fun selectAudio(trackId: String) { select(C.TRACK_TYPE_AUDIO, trackId) }
     override fun addSubtitles(tracks: List<ExternalSubtitle>) {
         external = (external + tracks).distinctBy { it.url }
@@ -143,7 +257,9 @@ class Media3Engine(context: Context, private val onPlayer: (ExoPlayer?) -> Unit 
         nativeSubtitle(id)?.let { select(C.TRACK_TYPE_TEXT, it); return }
         val active = player ?: return
         val item = active.currentMediaItem ?: return
-        val position = active.currentPosition
+        val position = positionMs
+        preparation.seekTo(position)
+        timelineReady = false
         val shouldPlay = active.playWhenReady
         // Late addon discovery only exposes choices. Reload occurs on explicit subtitle selection.
         pendingSubtitle = id
@@ -153,10 +269,46 @@ class Media3Engine(context: Context, private val onPlayer: (ExoPlayer?) -> Unit 
         active.prepare()
         active.playWhenReady = shouldPlay
     }
-    override fun release() {
-        output?.player = null; output = null
-        player?.let { onPlayer(null); it.release() }
+    override fun release() { clearResources(detachOutput = true) }
+    private fun clearResources(detachOutput: Boolean) {
+        val retainedPosition = positionMs
+        generation++ // Invalidate every native/Media3 callback before releasing resources.
+        events = null
+        preparation.seekTo(retainedPosition)
+        preparation.release()
+        session = null
+        sourceStates.close()
+        val prior = player
         player = null
-        events = null; external = emptyList(); pendingSubtitle = null
+        timelineReady = false
+        output?.player = null
+        if (detachOutput) output = null
+        if (prior != null) { onPlayer(null); prior.release() }
+        external = emptyList(); pendingSubtitle = null
     }
+    private companion object {
+        val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val subtitleClient = OkHttpClient.Builder().followRedirects(true).followSslRedirects(false).build()
+    }
+}
+
+internal fun torrentFailure(error: Throwable): PlaybackFailure? {
+    var cause: Throwable? = error
+    while (cause != null) {
+        when (cause) {
+            is TorrentSessionException -> return when (cause.failure) {
+                TorrentSessionFailure.STORAGE -> PlaybackFailure.TORRENT_STORAGE
+                TorrentSessionFailure.INVALID_FILE, TorrentSessionFailure.INVALID_SOURCE -> PlaybackFailure.TORRENT_FILE
+                TorrentSessionFailure.RELEASE -> PlaybackFailure.TORRENT_RELEASE
+                else -> PlaybackFailure.TORRENT_NATIVE
+            }
+            is TorrentReadException -> return when (cause.failure) {
+                TorrentReadFailure.INVALID_FILE, TorrentReadFailure.INVALID_LAYOUT, TorrentReadFailure.NO_VIDEO,
+                TorrentReadFailure.INVALID_RANGE, TorrentReadFailure.PIECE_TOO_LARGE -> PlaybackFailure.TORRENT_FILE
+                else -> PlaybackFailure.TORRENT_NATIVE
+            }
+        }
+        cause = cause.cause
+    }
+    return null
 }

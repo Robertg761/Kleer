@@ -1,6 +1,7 @@
 package app.kleer.playback.torrent
 
 import app.kleer.core.StreamDescriptor
+import app.kleer.playback.classifyTransportUrl
 import java.io.IOException
 import kotlinx.serialization.json.*
 
@@ -38,8 +39,9 @@ sealed class TorrentSource(val fileIndex: Int?) {
                 else -> invalid()
             }
             val transportUrl = (payload["url"] as? JsonPrimitive)?.takeIf { it.isString }?.content
-            // Match the core descriptor's URL-first branch; the caller routes HTTP(S) directly.
-            if (transportUrl != null) return magnet(transportUrl, index)
+            // A malformed optional URL must not hide native core's torrent fallback.
+            // Accepted HTTP/unsupported URLs still take precedence and are rejected by this torrent-only parser.
+            if (classifyTransportUrl(transportUrl) != null) return magnet(requireNotNull(transportUrl), index)
             val hash = payload["infoHash"]
             if (hash != null && hash != JsonNull) {
                 val value = (hash as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() } ?: invalid()

@@ -70,11 +70,13 @@
 
 **Interfaces:** preserve existing `SelectedStream`, exact parent/video identity, typed core command results and application-owned playback lifecycle. Route direct URLs through the existing HTTP source and torrent sources through `TorrentDataSource`. Subtitle fetching retains the HTTP factory and never mistakes subtitle URLs for torrent readers.
 
-- [ ] Add regressions that a torrent source starts only after explicit selection, cancellation returns to sources, unsupported/error states retain resume position, and replacing direct↔torrent at `90_000L` preserves that position and rejects stale callbacks.
-- [ ] Implement finding-peers/buffering/stalled text with focusable Cancel/recovery, source readiness, pause/seek/stop and normal Media3 controls. Add magnet/torrent-file import through Android's document/intent APIs without requiring broad storage permissions.
+- [x] Add regressions that a torrent source starts only after explicit selection, cancellation returns to sources, unsupported/error states retain resume position, and replacing direct↔torrent at `90_000L` preserves that position and rejects stale callbacks.
+- [x] Implement finding-peers/buffering/stalled text with focusable Cancel/recovery, source readiness, pause/seek/stop and normal Media3 controls. Add magnet/torrent-file import through Android's document/intent APIs without requiring broad storage permissions.
 - [ ] Exercise the complete fixture addon→catalog→torrent choice→decode→seek→source switch→stop journey on phone/TV configurations. Include media whose metadata lies near EOF and an unavailable piece. Check native source shutdown and private-file cleanup.
-- [ ] Produce and inspect the APK, record artifact hash and exact device/native test evidence. Mark Comet torrent compatibility only to the level actually exercised; private Comet services and hardware codec behavior remain unverified until tested.
-- [ ] Independent whole-plan review and fixes precede delivery. Other playback engines, Usenet, accounts, casting, profiles and remaining parity continue in their own focused plans.
+- [x] Produce and inspect the APK, record artifact hash and exact device/native test evidence. Mark Comet torrent compatibility only to the level actually exercised; private Comet services and hardware codec behavior remain unverified until tested.
+- [x] Independent whole-plan review and fixes precede delivery. Other playback engines, Usenet, accounts, casting, profiles and remaining parity continue in their own focused plans.
+
+Task 4 remains incomplete: the full rendered phone/TV journey above has not passed. The [validation record](../../validation/torrents.md) separates source review, host tests, surface-free Android decoder tests and pending rendered/device acceptance.
 
 ## Primary references checked
 

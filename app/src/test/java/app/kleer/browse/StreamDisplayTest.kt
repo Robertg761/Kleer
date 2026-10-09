@@ -6,6 +6,33 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class StreamDisplayTest {
+    @Test fun invalidOptionalUrlLeavesTorrentPickerActionEnabled() {
+        for (url in listOf("", "relative/movie.mp4", "https://", "http://[invalid")) {
+            val payload = buildJsonObject { put("url", url); put("infoHash", "0123456789012345678901234567890123456789") }
+            val display = describeStream(StreamDescriptor("addon", payload))
+            assertTrue(display.playable)
+            assertEquals("Torrent", display.kind)
+        }
+    }
+    @Test fun torrentAndMagnetHaveSelectableNativePlayback() {
+        for (payload in listOf("""{"infoHash":"0123456789012345678901234567890123456789","fileIdx":2}""",
+            """{"url":"magnet:?xt=urn:btih:0123456789012345678901234567890123456789"}""")) {
+            val display = describeStream(StreamDescriptor("a", Json.parseToJsonElement(payload).jsonObject))
+            assertTrue(display.playable)
+            assertEquals("Torrent", display.kind)
+        }
+    }
+    @Test fun directUrlTakesPrecedenceOverOptionalHashAndDoesNotSniffTorrentSuffix() {
+        val display = describeStream(StreamDescriptor("a", Json.parseToJsonElement(
+            """{"url":"https://example.test/stream.torrent?token=private","infoHash":"0123456789012345678901234567890123456789"}""").jsonObject))
+        assertTrue(display.playable)
+        assertEquals("Direct video", display.kind)
+    }
+    @Test fun multipleNzbUrlsRemainRecognizableAndUnavailable() {
+        val display = describeStream(StreamDescriptor("a", Json.parseToJsonElement("""{"nzbUrls":["https://example.test/file.nzb"]}""").jsonObject))
+        assertFalse(display.playable)
+        assertTrue(display.kind.contains("Usenet"))
+    }
     @Test fun descriptiveCacheStatusDoesNotHidePlayableSource() {
         val stream = StreamDescriptor("a", buildJsonObject { put("name", "Provider A"); put("description", "Cache status: ready"); put("url", "https://example.test/video") })
         assertTrue(describeStream(stream).playable)
