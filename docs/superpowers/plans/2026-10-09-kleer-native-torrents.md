@@ -34,11 +34,11 @@
 
 **Interfaces:** `NativePieceCopy.copy(pointer: Long, length: Int): ByteArray` accepts a live read-piece alert buffer only. It checks null/negative/oversize inputs and copies at most 32 MiB. JNI symbols are retained under shrinking. Later session code calls it synchronously from the alert callback.
 
-- [ ] Resolve the exact Java and three Android ABI artifacts from Maven Central. Record hashes/licenses, inspect ELF dependencies and LOAD alignment, and fail packaging if an ABI is missing or mismatched. Do not substitute a newer version.
-- [ ] Add a native test that seeds original repository fixture bytes locally, downloads into a separate private directory, requests a verified piece and asserts `assertContentEquals(expected, copied)`. Disable DHT, LSD, UPnP and external trackers for this test. Demonstrate failure before adding the JNI copier.
-- [ ] Implement the C copier and reproducible three-ABI build with the existing workspace toolchain. Keep the native dependency and helper independent of core JNI.
-- [ ] Run byte-exact native loading/copy validation early. Android execution is required for final acceptance; if temporarily unavailable, a real desktop libtorrent/JNI run is supplemental evidence and must be labeled separately. Compile Android instrumentation and inspect all packaged libraries.
-- [ ] Review and commit the dependency, helper, controlled fixture and provenance together.
+- [x] Resolve the exact Java and three Android ABI artifacts from Maven Central. Record hashes/licenses, inspect ELF dependencies and LOAD alignment, and fail packaging if an ABI is missing or mismatched. Do not substitute a newer version.
+- [x] Add a native test that seeds original repository fixture bytes locally, downloads into a separate private directory, requests a verified piece and asserts `assertContentEquals(expected, copied)`. Disable DHT, LSD, UPnP and external trackers for this test. Demonstrate failure before adding the JNI copier.
+- [x] Implement the C copier and reproducible three-ABI build with the existing workspace toolchain. Keep the native dependency and helper independent of core JNI.
+- [x] Run byte-exact native loading/copy validation early. Android execution is required for final acceptance; if temporarily unavailable, a real desktop libtorrent/JNI run is supplemental evidence and must be labeled separately. Compile Android instrumentation and inspect all packaged libraries.
+- [x] Review and commit the dependency, helper, controlled fixture and provenance together.
 
 ## Task 2: Verified piece reader and bounded seek window
 
