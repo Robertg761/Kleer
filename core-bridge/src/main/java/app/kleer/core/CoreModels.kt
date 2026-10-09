@@ -30,6 +30,7 @@ sealed class CoreCommand {
     class SetVideoParameters(val videoHash: String? = null, val videoSize: Long? = null, val filename: String? = null) : CoreCommand()
     class ReportPlayback(val positionMs: Long, val durationMs: Long, val paused: Boolean = false,
         val seek: Boolean = false, val ended: Boolean = false) : CoreCommand()
+    data object RetryLibraryPersistence : CoreCommand()
     data object StopPlayback : CoreCommand()
 }
 

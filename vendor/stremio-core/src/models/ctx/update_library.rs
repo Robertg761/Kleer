@@ -33,6 +33,9 @@ pub fn update_library<E: Env + 'static>(
 ) -> Effects {
     let auth_key = profile.auth_key();
     match msg {
+        Msg::Action(Action::Ctx(ActionCtx::RetryLibraryPersistence)) => {
+            Effects::one(push_library_to_storage::<E>(library)).unchanged()
+        }
         Msg::Internal(Internal::Logout(_)) => {
             let next_library = LibraryBucket::default();
             if *library != next_library {

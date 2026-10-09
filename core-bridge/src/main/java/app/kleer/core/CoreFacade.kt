@@ -166,6 +166,7 @@ class CoreFacade internal constructor(private val driver: CoreDriver,
                         send("Player", "Player", "PausedChanged", obj("paused" to command.paused))
                         if (command.ended) send("Player", "Player", "Ended")
                     }
+                    CoreCommand.RetryLibraryPersistence -> send("Ctx", "Ctx", "RetryLibraryPersistence")
                     CoreCommand.StopPlayback -> driver.dispatch("Player", obj("action" to "Unload"))
                 }
                 refresh()
@@ -308,5 +309,6 @@ private fun operation(command: CoreCommand) = when (command) {
     is CoreCommand.LoadDetails -> CoreOperation.DETAILS
     is CoreCommand.LoadStreams -> CoreOperation.STREAMS
     is CoreCommand.SetLibraryMembership, is CoreCommand.SetWatched -> CoreOperation.LIBRARY
+    CoreCommand.RetryLibraryPersistence -> CoreOperation.STORAGE
     else -> CoreOperation.PLAYBACK
 }

@@ -52,7 +52,8 @@ interface PlaybackEngine {
 class PlaybackController(private val scope: CoroutineScope, private val factory: () -> PlaybackEngine,
     private val dispatch: suspend (CoreCommand) -> CoreCommandResult,
     private val subtitleResolver: SubtitleResolver = SubtitleResolver.StreamOnly,
-    private val onStopped: () -> Unit = {}) {
+    private val onStopped: () -> Unit = {},
+    runtimeErrors: Flow<List<CoreError>> = emptyFlow()) {
     private val mutableState = MutableStateFlow(PlaybackState())
     val state = mutableState.asStateFlow()
     private var engine: PlaybackEngine? = null
@@ -65,10 +66,22 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
     private var lastProgress: CoreCommand.ReportPlayback? = null
     private class PendingProgress(val selection: SelectedStream, val report: CoreCommand.ReportPlayback, val token: Long)
     private var pendingProgress: PendingProgress? = null
+    private var synchronousFailure: CoreErrorCategory? = null
+    private var nativeLibraryFailure = false
     private class Command(val value: CoreCommand, val token: Long, val selection: SelectedStream?,
         val recovery: CoreCommand.ReportPlayback?, val done: CompletableDeferred<CoreCommandResult> = CompletableDeferred())
     private val commands = kotlinx.coroutines.channels.Channel<Command>(kotlinx.coroutines.channels.Channel.UNLIMITED)
-    init { scope.launch { for (command in commands) {
+    init {
+        scope.launch {
+            runtimeErrors.map { errors -> errors.any {
+                it.operation == CoreOperation.STORAGE && it.category == CoreErrorCategory.STORAGE && it.requestKey == "runtime-library"
+            } }.distinctUntilChanged().collect { failed ->
+                // This is library-wide persistence health, not an attribution to the active video.
+                nativeLibraryFailure = failed
+                refreshProgressStatus()
+            }
+        }
+        scope.launch { for (command in commands) {
         val result = try { dispatch(command.value) }
         catch (cancelled: CancellationException) { throw cancelled }
         catch (_: CoreStorageException) { CoreCommandResult.Failure(CoreError(CoreOperation.STORAGE, "command", CoreErrorCategory.STORAGE)) }
@@ -79,15 +92,21 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
                 progressFailed(result.error.category, retry)
             } else if (result == CoreCommandResult.Success && command.value is CoreCommand.ReportPlayback) {
                 pendingProgress = null
-                mutableState.value = mutableState.value.copy(progressFailure = null, canRetryProgress = false)
+                synchronousFailure = null
+                refreshProgressStatus()
             }
         }
         command.done.complete(result)
     } } }
     private fun progressFailed(category: CoreErrorCategory, retry: PendingProgress?) {
         pendingProgress = retry
-        mutableState.value = mutableState.value.copy(progressFailure = category, canRetryProgress = retry != null)
+        synchronousFailure = category
+        refreshProgressStatus()
     }
+    private fun withProgressStatus(state: PlaybackState) = state.copy(
+        progressFailure = if (nativeLibraryFailure) CoreErrorCategory.STORAGE else synchronousFailure,
+        canRetryProgress = nativeLibraryFailure || pendingProgress != null)
+    private fun refreshProgressStatus() { mutableState.value = withProgressStatus(mutableState.value) }
     private fun send(command: CoreCommand, token: Long = generation): CompletableDeferred<CoreCommandResult> =
         Command(command, token, activeSelection, (command as? CoreCommand.ReportPlayback) ?: lastProgress)
             .also { commands.trySend(it) }.done
@@ -104,9 +123,9 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
             selection.metaId == null && selection.type != "movie" -> PlaybackFailure.MISSING_IDENTITY
             else -> null
         }
-        if (failure != null) { mutableState.value = PlaybackState(PlaybackPhase.FAILED, selection.resumeMs, failure = failure); onStopped(); return }
+        if (failure != null) { mutableState.value = withProgressStatus(PlaybackState(PlaybackPhase.FAILED, selection.resumeMs, failure = failure)); onStopped(); return }
         activeSelection = selection
-        mutableState.value = PlaybackState(PlaybackPhase.RESOLVING, selection.resumeMs)
+        mutableState.value = withProgressStatus(PlaybackState(PlaybackPhase.RESOLVING, selection.resumeMs))
         resolving = scope.launch {
             val started = send(CoreCommand.StartPlayback(selection, selection.metaId ?: selection.videoId), token).await()
             if (generation != token) return@launch
@@ -133,14 +152,14 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
                 }
             } catch (_: Exception) {
                 clear(endService = true)
-                mutableState.value = PlaybackState(PlaybackPhase.FAILED, selection.resumeMs, failure = PlaybackFailure.SOURCE)
+                mutableState.value = withProgressStatus(PlaybackState(PlaybackPhase.FAILED, selection.resumeMs, failure = PlaybackFailure.SOURCE))
             }
         }
     }
     private fun failStartup(selection: SelectedStream, token: Long) {
         if (generation != token) return
         clear(endService = true)
-        mutableState.value = PlaybackState(PlaybackPhase.FAILED, selection.resumeMs, failure = PlaybackFailure.CORE_STARTUP)
+        mutableState.value = withProgressStatus(PlaybackState(PlaybackPhase.FAILED, selection.resumeMs, failure = PlaybackFailure.CORE_STARTUP))
     }
     private fun onEvent(event: EngineEvent) {
         if (event == EngineEvent.Stopped) { stop(); return }
@@ -163,19 +182,28 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         send(report, token)
     } }
     fun retryProgress() {
-        val retry = pendingProgress ?: return
-        if (retry.token != generation || retryJob?.isActive == true) return
+        val retry = pendingProgress
+        val token = generation
+        val retryNative = nativeLibraryFailure
+        if ((!retryNative && retry == null) || (retry != null && retry.token != token) || retryJob?.isActive == true) return
         retryJob = scope.launch {
-            // After explicit stop the native Player is unloaded: restore only core identity, never a media engine.
-            val stopped = engine == null
-            if (stopped) {
-                val restored = send(CoreCommand.StartPlayback(retry.selection, retry.selection.metaId ?: retry.selection.videoId), retry.token).await()
-                if (generation != retry.token) return@launch
-                if (restored is CoreCommandResult.Failure) { progressFailed(restored.error.category, retry); return@launch }
+            if (retry != null) {
+                // A synchronous rejection may require restoring the stopped core player and its exact report.
+                val stopped = engine == null
+                if (stopped) {
+                    val restored = send(CoreCommand.StartPlayback(retry.selection, retry.selection.metaId ?: retry.selection.videoId), token).await()
+                    if (generation != token) return@launch
+                    if (restored is CoreCommandResult.Failure) { progressFailed(restored.error.category, retry); return@launch }
+                }
+                send(retry.report, token).await()
+                if (generation != token) return@launch
+                if (stopped) send(CoreCommand.StopPlayback, token).await()
+                if (generation != token) return@launch
             }
-            send(retry.report, retry.token).await()
-            if (generation != retry.token) return@launch
-            if (stopped) send(CoreCommand.StopPlayback, retry.token).await()
+            // Native memory may already contain the identical report. Persist its authoritative snapshot,
+            // without replaying an old session or changing time/identity/membership to force a write.
+            if (retryNative || nativeLibraryFailure) send(CoreCommand.RetryLibraryPersistence, token).await()
+            // Synchronous Success is not a storage acknowledgement. Only the matching native recovery clears it.
         }
     }
     fun resume() { engine?.play() }
@@ -194,11 +222,12 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         generation++
         retryJob?.cancel(); retryJob = null
         pendingProgress = null
+        synchronousFailure = null
         resolving?.cancel(); resolving = null
         ticker?.cancel(); ticker = null
         subtitleJob?.cancel(); subtitleJob = null
         val outcomeToken = if (endService) generation else priorToken
-        mutableState.value = PlaybackState()
+        mutableState.value = withProgressStatus(PlaybackState())
         report(paused = true, token = outcomeToken)
         engine?.release(); engine = null
         send(CoreCommand.StopPlayback, outcomeToken)

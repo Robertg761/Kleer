@@ -44,6 +44,8 @@ pub enum ActionCtx {
     UpgradeAddon(Descriptor),
     UninstallAddon(Descriptor),
     UpdateSettings(ProfileSettings),
+    /// Kleer: retry storage of the authoritative library without changing its items.
+    RetryLibraryPersistence,
     AddToLibrary(MetaItemPreview),
     RemoveFromLibrary(String),
     RewindLibraryItem(String),

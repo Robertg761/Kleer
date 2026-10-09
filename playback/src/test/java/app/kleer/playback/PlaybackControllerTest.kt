@@ -272,4 +272,63 @@ class PlaybackControllerTest {
         assertNull(controller.state.value.progressFailure)
     }
 
+    @Test fun nativeLibraryFailureStaysVisibleUntilMatchingPersistenceRecovery() = runTest {
+        val errors = kotlinx.coroutines.flow.MutableStateFlow<List<CoreError>>(emptyList())
+        val library = CoreError(CoreOperation.STORAGE, "runtime-library", CoreErrorCategory.STORAGE)
+        val profile = CoreError(CoreOperation.STORAGE, "runtime-profile", CoreErrorCategory.STORAGE)
+        val commands = mutableListOf<CoreCommand>()
+        val controller = PlaybackController(backgroundScope, { Engine() }, { commands += it; CoreCommandResult.Success }, runtimeErrors = errors)
+        controller.play(selection()); runCurrent()
+        errors.value = listOf(library, profile); runCurrent()
+        assertEquals(CoreErrorCategory.STORAGE, controller.state.value.progressFailure)
+        controller.seekTo(90_000); runCurrent() // Synchronous acceptance is not a completed write.
+        assertEquals(CoreErrorCategory.STORAGE, controller.state.value.progressFailure)
+        errors.value = listOf(library); runCurrent() // Profile recovery cannot acknowledge library failure.
+        assertEquals(CoreErrorCategory.STORAGE, controller.state.value.progressFailure)
+        controller.retryProgress(); runCurrent()
+        assertTrue(commands.last() is CoreCommand.RetryLibraryPersistence)
+        assertEquals(CoreErrorCategory.STORAGE, controller.state.value.progressFailure)
+        errors.value = emptyList(); runCurrent()
+        assertNull(controller.state.value.progressFailure)
+        assertFalse(controller.state.value.canRetryProgress)
+    }
+    @Test fun nativeStorageWarningSurvivesStopAndReplacementWithoutReplayingOldProgress() = runTest {
+        val errors = kotlinx.coroutines.flow.MutableStateFlow<List<CoreError>>(emptyList())
+        val pending = kotlinx.coroutines.CompletableDeferred<CoreCommandResult>()
+        val commands = mutableListOf<CoreCommand>()
+        val engines = mutableListOf<Engine>()
+        val controller = PlaybackController(backgroundScope, { Engine().also(engines::add) }, {
+            commands += it
+            if (it is CoreCommand.RetryLibraryPersistence) pending.await() else CoreCommandResult.Success
+        }, runtimeErrors = errors)
+        controller.play(selection(90_000)); runCurrent()
+        errors.value = listOf(CoreError(CoreOperation.STORAGE, "runtime-library", CoreErrorCategory.STORAGE)); runCurrent()
+        controller.stop(); runCurrent()
+        assertEquals(CoreErrorCategory.STORAGE, controller.state.value.progressFailure)
+        controller.retryProgress(); runCurrent()
+        val reportCount = commands.filterIsInstance<CoreCommand.ReportPlayback>().size
+        controller.play(selection(120_000)); runCurrent()
+        errors.value = emptyList(); runCurrent()
+        pending.complete(CoreCommandResult.Failure(CoreError(CoreOperation.STORAGE, "command", CoreErrorCategory.STORAGE))); runCurrent()
+        assertEquals(reportCount, commands.filterIsInstance<CoreCommand.ReportPlayback>().size)
+        assertEquals(120_000L, engines.last().initial)
+        assertNull(controller.state.value.progressFailure)
+    }
+
+    @Test fun rejectedPersistenceRetryRemainsRetryableAndMatchingRecoveryClearsWarning() = runTest {
+        val errors = kotlinx.coroutines.flow.MutableStateFlow<List<CoreError>>(emptyList())
+        val controller = PlaybackController(backgroundScope, { Engine() }, {
+            if (it is CoreCommand.RetryLibraryPersistence) CoreCommandResult.Failure(CoreError(CoreOperation.STORAGE, "command", CoreErrorCategory.UNAVAILABLE))
+            else CoreCommandResult.Success
+        }, runtimeErrors = errors)
+        controller.play(selection()); runCurrent()
+        errors.value = listOf(CoreError(CoreOperation.STORAGE, "runtime-library", CoreErrorCategory.STORAGE)); runCurrent()
+        controller.retryProgress(); runCurrent()
+        assertEquals(CoreErrorCategory.STORAGE, controller.state.value.progressFailure)
+        assertTrue(controller.state.value.canRetryProgress)
+        errors.value = emptyList(); runCurrent()
+        assertNull(controller.state.value.progressFailure)
+        assertFalse(controller.state.value.canRetryProgress)
+    }
+
 }

@@ -8,6 +8,7 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import app.kleer.core.CoreFacade
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.map
 
 /** Application-owned controller survives Activity rotation; the service owns the system media session. */
 @androidx.annotation.OptIn(UnstableApi::class)
@@ -38,7 +39,7 @@ object PlaybackRuntime {
             service = null
             previous?.replaceSession(null)
             application.stopService(Intent(application, PlaybackService::class.java))
-        }).also { owner = it }
+        }, runtimeErrors = core.state.map { it.errors }).also { owner = it }
     }
     internal fun serviceDestroyed(previous: PlaybackService) {
         if (service === previous) { service = null; owner?.stop() }
