@@ -6,6 +6,7 @@ import os
 import pathlib
 import platform
 import shutil
+import stat
 import subprocess
 import tarfile
 import tempfile
@@ -19,13 +20,74 @@ def run(*args, **kwargs):
     subprocess.run(args, check=True, **kwargs)
 
 
+def zip_destination(destination, name):
+    """Validate archive paths and create parents without following installed links."""
+    destination = pathlib.Path(destination).absolute()
+    for parent in (destination, *destination.parents):
+        if parent.is_symlink():
+            raise ValueError(f'Archive destination contains a symlink: {parent}')
+    destination.mkdir(parents=True, exist_ok=True)
+    member = pathlib.PurePosixPath(name)
+    if member.is_absolute() or '..' in member.parts or not member.parts:
+        raise ValueError(f'Unsafe archive member: {name}')
+    parent = destination
+    for part in member.parts[:-1]:
+        parent = parent / part
+        if parent.is_symlink():
+            raise ValueError(f'Archive parent is a symlink: {parent}')
+        parent.mkdir(exist_ok=True)
+    return destination.joinpath(*member.parts)
+
+
+def extract_zip_entry(source, entry, destination, name=None):
+    target = zip_destination(destination, name or entry.filename)
+    mode = entry.external_attr >> 16
+    if entry.is_dir():
+        if target.is_symlink():
+            raise ValueError(f'Archive directory is a symlink: {target}')
+        target.mkdir(exist_ok=True)
+        if mode:
+            target.chmod(mode & 0o777)
+        return
+    with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
+        pending = pathlib.Path(tmp) / 'entry'
+        if stat.S_ISLNK(mode):
+            link = source.read(entry).decode('utf-8')
+            try:
+                if pathlib.PurePosixPath(link).is_absolute() or not link:
+                    raise ValueError('Absolute or empty symlink')
+                (target.parent / link).resolve().relative_to(pathlib.Path(destination).resolve())
+            except (ValueError, RuntimeError) as error:
+                raise ValueError(f'Unsafe archive symlink: {entry.filename} -> {link}') from error
+            pending.symlink_to(link)
+        else:
+            with source.open(entry) as stream, pending.open('wb') as output:
+                shutil.copyfileobj(stream, output)
+            if mode:
+                pending.chmod(mode & 0o777)
+        # Replace a leaf symlink itself; never write/chmod through its target.
+        os.replace(pending, target)
+
+
 def extract_zip(archive, destination):
     with zipfile.ZipFile(archive) as source:
-        source.extractall(destination)
         for entry in source.infolist():
-            mode = entry.external_attr >> 16
-            if mode and not entry.is_dir():
-                (destination / entry.filename).chmod(mode & 0o777)
+            extract_zip_entry(source, entry, destination)
+
+
+def install_ndk_strip(base):
+    """Preserve Google's original tools and use native LLVM for cross-ELF stripping."""
+    relative_bin = pathlib.Path('android-sdk/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin')
+    strip = zip_destination(base, (relative_bin / 'llvm-strip').as_posix())
+    originals = strip.parent / '.kleer-original'
+    with zipfile.ZipFile(base / 'downloads/ndk.zip') as archive:
+        for name in ('llvm-objcopy', 'llvm-strip'):
+            entry = archive.getinfo('android-ndk-r27c/toolchains/llvm/prebuilt/linux-x86_64/bin/' + name)
+            extract_zip_entry(archive, entry, originals, name)
+    with tempfile.TemporaryDirectory(dir=strip.parent) as tmp:
+        pending = pathlib.Path(tmp) / 'llvm-strip'
+        pending.symlink_to('/usr/bin/llvm-strip')
+        os.replace(pending, strip)
 
 
 def install_sdk_aapt(base):
@@ -48,7 +110,7 @@ def install_sdk_aapt(base):
 def main():
     if platform.machine() != 'aarch64' or platform.system() != 'Linux':
         raise SystemExit('This bootstrap is pinned to Linux aarch64. See docs/building.md.')
-    for command in ('curl', 'ar', 'tar', 'clang', 'llvm-ar', 'llvm-readelf'):
+    for command in ('curl', 'ar', 'tar', 'clang', 'llvm-ar', 'llvm-readelf', 'llvm-strip'):
         if not shutil.which(command):
             raise SystemExit(f'Missing host prerequisite: {command}')
     manifest = json.loads((ROOT / 'scripts/toolchain-downloads.json').read_text())
@@ -126,6 +188,7 @@ def main():
         link.unlink(missing_ok=True)
         link.symlink_to(os.path.relpath(target, bin_dir))
     install_sdk_aapt(BASE)
+    install_ndk_strip(BASE)
     platform_tools = BASE / 'android-sdk/platform-tools'
     platform_tools.mkdir(parents=True, exist_ok=True)
     adb = platform_tools / 'adb'
