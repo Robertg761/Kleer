@@ -15,7 +15,8 @@ doctor() {
   "$KLEER_TOOLCHAINS/bin/aapt2" version || return 1
   mkdir -p "$KLEER_TOOLCHAINS/probes"
   for compiler in aarch64-linux-android28-clang armv7a-linux-androideabi28-clang x86_64-linux-android28-clang; do
-    printf '#include <stdlib.h>\nvoid *kleer_probe(void) { return malloc(32); }\n' | "$KLEER_TOOLCHAINS/bin/$compiler" -x c - -shared -fPIC -o "$KLEER_TOOLCHAINS/probes/$compiler.so" || return 1
+    "$KLEER_TOOLCHAINS/bin/$compiler" "$KLEER_ROOT/scripts/tests/android-toolchain-probe.c" \
+      -shared -fPIC -Wl,--no-undefined -llog -o "$KLEER_TOOLCHAINS/probes/$compiler.so" || return 1
     echo "Android compile/link passed: $compiler"
   done
   if command -v adb >/dev/null; then adb devices; else echo 'Instrumentation unavailable: adb/device not provisioned (APK compilation is supported).'; fi
