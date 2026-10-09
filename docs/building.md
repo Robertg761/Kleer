@@ -10,6 +10,14 @@ scripts/android-build.sh assemble
 
 `bootstrap` verifies every downloaded archive against `scripts/toolchain-downloads.json`, installs below `.toolchains/`, and runs the doctor. That directory is ignored by Git. Rustup installs pinned Rust plus all three Android standard libraries without changing the shell profile. The first build needs network access for locked Cargo dependencies and Gradle/Maven artifacts. Do not remove `.toolchains/` during a build.
 
+Development native builds consistently default to `CARGO_PROFILE_RELEASE_LTO=false`, `CARGO_PROFILE_RELEASE_DEBUG=0`, and `CARGO_BUILD_JOBS=2`. These defaults apply both to direct scripts and Gradle-triggered Cargo builds, avoiding an unexpected full LTO rebuild when switching commands. They leave the pinned upstream Cargo manifests unchanged. Explicit environment values override each default, for example:
+
+```sh
+CARGO_PROFILE_RELEASE_LTO=true CARGO_PROFILE_RELEASE_DEBUG=1 CARGO_BUILD_JOBS=4 scripts/android-build.sh native
+```
+
+Changing these profile values can trigger a Cargo rebuild and increases memory requirements. Host JNI verification uses Gradle `--rerun-tasks` after every native rebuild, because the native shared library is built outside Gradle's test inputs; a previous up-to-date result cannot substitute for executing the rebuilt core.
+
 ## Versions and host compatibility
 
 | Component | Version / execution |

@@ -8,5 +8,6 @@ mkdir -p "$KLEER_TOOLCHAINS/host-test"
 cargo build --locked --manifest-path "$KLEER_ROOT/vendor/stremio-core-kotlin/Cargo.toml" \
   -p stremio-core-kotlin --release --target "$host"
 export LD_PRELOAD="$KLEER_TOOLCHAINS/host-test/libandroid-log-stub.so${LD_PRELOAD:+:$LD_PRELOAD}"
-exec "$KLEER_ROOT/scripts/android-build.sh" gradle :core-bridge:testDebugUnitTest \
+# Native Cargo output is external to Gradle inputs: always execute JNI tests after rebuilding.
+exec "$KLEER_ROOT/scripts/android-build.sh" gradle --rerun-tasks :core-bridge:testDebugUnitTest \
   -x :core-bridge:buildNative "-Pkleer.nativeHostLib=$CARGO_TARGET_DIR/$host/release"

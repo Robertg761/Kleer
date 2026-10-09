@@ -18,3 +18,8 @@ export CC_aarch64_linux_android="$CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER"
 export CC_armv7_linux_androideabi="$CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_LINKER"
 export CC_x86_64_linux_android="$CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER"
 export AR_aarch64_linux_android=/usr/bin/llvm-ar AR_armv7_linux_androideabi=/usr/bin/llvm-ar AR_x86_64_linux_android=/usr/bin/llvm-ar
+
+# Stable development profile: retain upstream Cargo.toml, bound local build memory.
+export CARGO_PROFILE_RELEASE_LTO="${CARGO_PROFILE_RELEASE_LTO:-false}"
+export CARGO_PROFILE_RELEASE_DEBUG="${CARGO_PROFILE_RELEASE_DEBUG:-0}"
+export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}"

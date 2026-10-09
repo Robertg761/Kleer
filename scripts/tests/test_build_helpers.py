@@ -64,5 +64,46 @@ class ApkInspectionTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn('ELF machine' if machine != 183 else 'ELF LOAD alignment 4096', result.stderr)
 
+class NativeExecutionTests(unittest.TestCase):
+    def test_host_jni_invocation_forces_execution_after_native_rebuild(self):
+        import shutil
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            scripts = root / 'scripts'
+            (scripts / 'tests').mkdir(parents=True)
+            shutil.copy(ROOT / 'scripts/test-native-host.sh', scripts)
+            shutil.copy(ROOT / 'scripts/tests/android-log-stub.c', scripts / 'tests')
+            (scripts / 'android-env.sh').write_text("""KLEER_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+KLEER_TOOLCHAINS="$KLEER_ROOT/tools"
+CARGO_TARGET_DIR="$KLEER_ROOT/target"
+rustc() { printf 'host: aarch64-unknown-linux-gnu\\n'; }
+cargo() { return 0; }
+""")
+            runner = scripts / 'android-build.sh'
+            runner.write_text('#!/usr/bin/env bash\n' + "printf '%s\\n' \"$@\"\n")
+            runner.chmod(0o755)
+            result = subprocess.run(['bash', str(scripts / 'test-native-host.sh')], text=True, capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            arguments = result.stdout.splitlines()
+            self.assertIn('--rerun-tasks', arguments)
+            self.assertIn(':core-bridge:testDebugUnitTest', arguments)
+            self.assertIn('-x', arguments)
+            self.assertIn(':core-bridge:buildNative', arguments)
+
+    def _native_environment(self, overrides):
+        names = ('CARGO_PROFILE_RELEASE_LTO', 'CARGO_PROFILE_RELEASE_DEBUG', 'CARGO_BUILD_JOBS')
+        env = {key: value for key, value in os.environ.items() if key not in names}
+        env.update(overrides)
+        result = subprocess.run(['bash', '-c', 'source "$1"; printf "%s,%s,%s" "${CARGO_PROFILE_RELEASE_LTO-unset}" "${CARGO_PROFILE_RELEASE_DEBUG-unset}" "${CARGO_BUILD_JOBS-unset}"', '_', str(ROOT / 'scripts/android-env.sh')], env=env, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout
+
+    def test_native_build_defaults_bound_memory(self):
+        self.assertEqual(self._native_environment({}), 'false,0,2')
+
+    def test_native_build_defaults_preserve_explicit_overrides(self):
+        self.assertEqual(self._native_environment({'CARGO_PROFILE_RELEASE_LTO': 'true', 'CARGO_PROFILE_RELEASE_DEBUG': '1', 'CARGO_BUILD_JOBS': '4'}), 'true,1,4')
+
+
 if __name__ == '__main__':
     unittest.main()
