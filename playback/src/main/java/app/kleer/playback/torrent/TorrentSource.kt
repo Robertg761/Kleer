@@ -1,0 +1,67 @@
+package app.kleer.playback.torrent
+
+import app.kleer.core.StreamDescriptor
+import java.io.IOException
+import kotlinx.serialization.json.*
+
+enum class TorrentSessionFailure { INVALID_SOURCE, INVALID_FILE, NATIVE, STORAGE, CLOSED, RELEASE, LIMIT }
+/** Never attach native exceptions: their messages may contain tracker credentials or file paths. */
+class TorrentSessionException(val failure: TorrentSessionFailure) : IOException(when (failure) {
+    TorrentSessionFailure.INVALID_SOURCE -> "The torrent source is invalid."
+    TorrentSessionFailure.INVALID_FILE -> "The selected torrent file is unavailable."
+    TorrentSessionFailure.NATIVE -> "The torrent could not be read."
+    TorrentSessionFailure.STORAGE -> "There is not enough private storage for torrent playback."
+    TorrentSessionFailure.CLOSED -> "Torrent playback was stopped."
+    TorrentSessionFailure.RELEASE -> "The previous torrent could not be released."
+    TorrentSessionFailure.LIMIT -> "The torrent exceeds the playback resource limit."
+})
+
+/** Transport values are preserved verbatim until consumed at the native boundary. */
+sealed class TorrentSource(val fileIndex: Int?) {
+    class InfoHash internal constructor(val infoHash: String, sources: List<String>, fileIndex: Int?) : TorrentSource(fileIndex) {
+        val sources: List<String> = sources.toList()
+    }
+    class Magnet internal constructor(val uri: String, fileIndex: Int?) : TorrentSource(fileIndex)
+    class LocalTorrent internal constructor(bytes: ByteArray, fileIndex: Int?) : TorrentSource(fileIndex) {
+        private val data = bytes.copyOf()
+        fun bytes(): ByteArray = data.copyOf()
+    }
+    final override fun toString() = "TorrentSource([private])"
+
+    companion object {
+        const val MAX_METADATA_BYTES = 8 * 1024 * 1024
+        fun fromDescriptor(stream: StreamDescriptor): TorrentSource {
+            val payload = stream.payload
+            val index = when (val raw = payload["fileIdx"]) {
+                null, JsonNull -> null
+                is JsonPrimitive -> raw.intOrNull?.takeIf { !raw.isString && it >= 0 } ?: invalid()
+                else -> invalid()
+            }
+            val transportUrl = (payload["url"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+            // Match the core descriptor's URL-first branch; the caller routes HTTP(S) directly.
+            if (transportUrl != null) return magnet(transportUrl, index)
+            val hash = payload["infoHash"]
+            if (hash != null && hash != JsonNull) {
+                val value = (hash as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() } ?: invalid()
+                val sources = when (val raw = payload["sources"].takeUnless { it == JsonNull } ?: payload["announce"]) {
+                    null, JsonNull -> emptyList()
+                    is JsonArray -> raw.map { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content ?: invalid() }
+                    else -> invalid()
+                }
+                return InfoHash(value, sources, index)
+            }
+            val url = (payload["url"] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: invalid()
+            return magnet(url, index)
+        }
+        fun magnet(uri: String, fileIndex: Int? = null): TorrentSource {
+            if (!uri.startsWith("magnet:?", ignoreCase = true) || fileIndex != null && fileIndex < 0 || uri.length > MAX_METADATA_BYTES) invalid()
+            return Magnet(uri, fileIndex)
+        }
+        /** Android document imports supply owned bytes, never an arbitrary filesystem path. */
+        fun localTorrent(bytes: ByteArray, fileIndex: Int? = null): TorrentSource {
+            if (bytes.isEmpty() || bytes.size > MAX_METADATA_BYTES || fileIndex != null && fileIndex < 0) invalid()
+            return LocalTorrent(bytes, fileIndex)
+        }
+        private fun invalid(): Nothing = throw TorrentSessionException(TorrentSessionFailure.INVALID_SOURCE)
+    }
+}

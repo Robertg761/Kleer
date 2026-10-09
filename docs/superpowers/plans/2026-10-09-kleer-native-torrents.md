@@ -58,11 +58,11 @@
 
 **Interfaces:** `TorrentSource` parses existing `StreamDescriptor` infoHash/fileIdx/sources plus magnet and local torrent input without logging private values. `TorrentSession` implements `VerifiedPieceSource`, exposes typed finding-peers/buffering/ready/stalled/failure state, `pause()`, `resume()` and suspending `close()`. `TorrentStorage` allocates a session directory in app-private cache and checks actual free bytes before/during writes.
 
-- [ ] Add failing state tests for metadata arrival, invalid file selection, native read errors, stalled peers, pause/resume, replacement and cancelled startup. Delay callbacks after close and assert they cannot revive a closed session.
-- [ ] Add low-space tests at `128 * 1024 * 1024` bytes plus bounded pending-write headroom. Assert storage error stops downloads, and deletion occurs only after native remove/storage-release acknowledgement. Failed release retains files for safe next-launch cleanup.
-- [ ] Implement sparse storage, nonselected-file priorities with required shared boundary pieces, explicit reader deadlines, synchronous owned alert copying and one active native session. Pause limits new work; stop disables continuing torrent/seed activity.
-- [ ] Extend the local native test to multiple files, an explicit non-largest selected file, end-of-file seeks, peer loss/recovery, cancellation and cleanup. Use original fixtures and local peers only.
-- [ ] Run focused logic and native tests, compile all ABI integrations, then review and commit. Record any runtime prerequisite separately.
+- [x] Add failing state tests for metadata arrival, invalid file selection, native read errors, stalled peers, pause/resume, replacement and cancelled startup. Delay callbacks after close and assert they cannot revive a closed session.
+- [x] Add low-space tests at `128 * 1024 * 1024` bytes plus bounded pending-write headroom. Assert storage error stops downloads, and deletion occurs only after native remove/storage-release acknowledgement. Failed release retains files for safe next-launch cleanup.
+- [x] Implement sparse storage, nonselected-file priorities with required shared boundary pieces, explicit reader deadlines, synchronous owned alert copying and one active native session. Pause limits new work; stop disables continuing torrent/seed activity.
+- [x] Extend the local native test to multiple files, an explicit non-largest selected file, end-of-file seeks, peer loss/recovery, cancellation and cleanup. Use original fixtures and local peers only.
+- [x] Run focused logic and native tests, compile all ABI integrations, then review and commit. Record any runtime prerequisite separately.
 
 ## Task 4: Player integration and Comet torrent build
 
