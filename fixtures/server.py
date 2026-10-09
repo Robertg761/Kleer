@@ -184,6 +184,8 @@ class Handler(BaseHTTPRequestHandler):
             metas = [self.meta("series", "tt0903747"), self.meta("series", "kitsu:123")]
         else:
             metas = [self.meta("movie", "tt1254207")]
+            if media_id == "featured":
+                metas += [self.meta("movie", "tt%d" % (9000000 + index)) for index in range(1, 100)]
         if media_id == "search":
             for meta in metas:
                 meta["name"] = "Fixture search: " + extras["search"][0]

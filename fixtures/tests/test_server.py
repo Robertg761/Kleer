@@ -38,6 +38,7 @@ class FixtureHttpTest(unittest.TestCase):
     def test_configurations_keep_same_manifest_id_with_distinct_transport_routes(self):
         prefixes = ["/comet", "/comet/config-one", "/comet/config-two",
                     "/comet/s/fixture-secret-token",
+                    "/comet/config%2Fwith%2Breserved%3D%E9%9B%AA",
                     "/deployment/comet/s/fixture-secret-token/eyJrZXkiOiJhL2I9In0%3D"]
         for prefix in prefixes:
             manifest = self.payload(prefix + "/manifest.json")
@@ -47,7 +48,8 @@ class FixtureHttpTest(unittest.TestCase):
         names = [self.payload(p + "/manifest.json")["name"] for p in prefixes[1:3]]
         self.assertNotEqual(*names)
         paths = [request["path"] for request in self.server.requests]
-        self.assertIn(prefixes[-1] + "/stream/series/kitsu:123:7.json", paths)
+        for prefix in prefixes:
+            self.assertIn(prefix + "/stream/series/kitsu:123:7.json", paths)
         self.assertEqual(404, self.get("/comet/s/wrong-token/manifest.json")[0])
 
     def test_catalog_search_pagination_and_episode_identity(self):
@@ -55,6 +57,10 @@ class FixtureHttpTest(unittest.TestCase):
         search = next(c for c in manifest["catalogs"] if c["id"] == "search")
         self.assertTrue(search["extra"][0]["isRequired"])
         self.assertEqual(400, self.get("/catalog-addon/catalog/movie/search.json")[0])
+        first = self.payload("/catalog-addon/catalog/movie/featured.json")["metas"]
+        self.assertEqual(100, len(first))
+        self.assertEqual("tt1254207", first[0]["id"])
+        self.assertEqual(100, len({item["id"] for item in first}))
         page = self.payload("/catalog-addon/catalog/movie/featured/skip=100.json")
         self.assertEqual("tt9000100", page["metas"][0]["id"])
         result = self.payload("/catalog-addon/catalog/movie/search/search=caf%C3%A9%20%26%20tea.json")
