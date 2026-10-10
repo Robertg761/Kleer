@@ -1,0 +1,468 @@
+package app.kleer.player
+
+import android.app.Dialog
+import android.os.SystemClock
+import android.widget.TextView
+import android.text.format.DateFormat
+import android.view.InputDevice
+import android.view.KeyEvent
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.InputModeManager
+import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.lifecycle.Lifecycle
+import app.kleer.core.*
+import app.kleer.playback.*
+import app.kleer.ui.KleerTheme
+import java.util.Date
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlinx.coroutines.*
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+
+/** Actual Compose/Android input, real controller, fake media boundary; no decoder or JNI needed. */
+@OptIn(ExperimentalComposeUiApi::class)
+class PlaybackInputTest {
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+    private lateinit var inputModeManager: InputModeManager
+
+    @Test fun nativeRepeatsPreviewAndMatchingUpSeeksAndReportsExactlyOnce() = withPlayer(keyboard = true) { f ->
+        seek().performScrollTo().assertIsDisplayed().performSemanticsAction(SemanticsActions.RequestFocus)
+        val at = SystemClock.uptimeMillis() - 4_000
+        compose.runOnIdle {
+            native(at, at, KeyEvent.ACTION_DOWN)
+            native(at, at, KeyEvent.ACTION_DOWN) // duplicate initial DOWN must not add a step
+            native(at, at + 249, KeyEvent.ACTION_DOWN, repeat = 1)
+            native(at, at + 250, KeyEvent.ACTION_DOWN, repeat = 2)
+            for ((index, offset) in listOf(1_000L, 1_700L, 2_400L, 3_000L).withIndex()) {
+                native(at, at + offset, KeyEvent.ACTION_DOWN, repeat = index + 3)
+            }
+        }
+        assertProgress(220_000, f.engine.durationMs)
+        assertTrue(f.engine.seeks.isEmpty())
+        assertTrue(f.seekReports().isEmpty())
+        // Neither a different device nor a stale physical press owns this preview.
+        compose.runOnIdle {
+            native(at, at + 3_010, KeyEvent.ACTION_UP, device = 8)
+            // Compose 1.7.6 tracks pressed keyCode only, before target preview callbacks.
+            // Re-arm that tracker with a duplicate original DOWN, which the adapter must ignore.
+            native(at, at + 3_011, KeyEvent.ACTION_DOWN)
+        }
+        assertProgress(220_000, f.engine.durationMs)
+        assertTrue(f.engine.seeks.isEmpty())
+        assertTrue(f.seekReports().isEmpty())
+        compose.runOnIdle {
+            native(at - 1, at + 3_020, KeyEvent.ACTION_UP)
+            native(at, at + 3_021, KeyEvent.ACTION_DOWN)
+        }
+        assertProgress(220_000, f.engine.durationMs)
+        assertTrue(f.engine.seeks.isEmpty())
+        assertTrue(f.seekReports().isEmpty())
+        compose.runOnIdle {
+            native(at, at + 3_030, KeyEvent.ACTION_UP)
+            native(at, at + 3_031, KeyEvent.ACTION_UP)
+        }
+        compose.waitUntil(5_000) { f.seekReports().size == 1 }
+        assertEquals(listOf(220_000L), f.engine.seeks.toList())
+        assertEquals(220_000L, f.seekReports().single().positionMs)
+        assertEquals(0, f.engine.pauses)
+    }
+
+    @Test fun focusWindowAndLifecycleLossCancelTheOwnedPress() = withPlayer(keyboard = true) { f ->
+        var press = beginPress()
+        compose.onNodeWithText("Pause").performScrollTo().assertIsDisplayed().performSemanticsAction(SemanticsActions.RequestFocus)
+        endPress(press)
+        assertNoSeek(f)
+
+        press = beginPress()
+        lateinit var focusDialog: Dialog
+        compose.runOnIdle {
+            focusDialog = Dialog(compose.activity).apply {
+                setContentView(TextView(compose.activity).apply { text = "Window focus probe" })
+                show()
+            }
+        }
+        try {
+            // Real WindowManager focus changes update AttachInfo and notify ViewTreeObserver.
+            compose.waitUntil(5_000) { !compose.activity.window.decorView.hasWindowFocus() }
+            assertProgress(50_000, f.engine.durationMs)
+        } finally {
+            compose.runOnIdle { focusDialog.dismiss() }
+        }
+        compose.waitUntil(5_000) { compose.activity.window.decorView.hasWindowFocus() }
+        endPress(press)
+        assertNoSeek(f)
+
+        press = beginPress()
+        compose.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
+        compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        endPress(press)
+        assertNoSeek(f)
+        // A fresh input after cancellation still works.
+        press = beginPress()
+        endPress(press)
+        compose.waitUntil(5_000) { f.engine.seeks.size == 1 }
+        assertEquals(listOf(60_000L), f.engine.seeks.toList())
+    }
+
+    @Test fun sourceSettingsCapabilityTerminalAndDisposalChangesDiscardPreview() = withPlayer(playing = false, keyboard = true) { f ->
+        // Both generations intentionally remain RESOLVING: phase is not source identity.
+        var press = beginPress()
+        val old = f.engine
+        val generation = f.controller.state.value.sourceGeneration
+        compose.runOnIdle { f.controller.play(selection("replacement")) }
+        compose.waitUntil(5_000) { f.engines.size == 2 }
+        compose.runOnIdle {
+            assertEquals(PlaybackPhase.RESOLVING, f.controller.state.value.phase)
+            assertTrue(f.controller.state.value.sourceGeneration > generation)
+        }
+        endPress(press)
+        assertTrue(old.seeks.isEmpty())
+        assertNoSeek(f)
+
+        press = beginPress()
+        compose.runOnIdle { f.controller.updatePreferences(f.controller.state.value.preferences.copy(seekStepMs = 20_000)) }
+        endPress(press)
+        assertNoSeek(f)
+
+        press = beginPress()
+        compose.onNodeWithText("Picture · Fit").performScrollTo().assertIsDisplayed().performClick()
+        reveal(compose.onNodeWithText("Crop")).performClick()
+        endPress(press)
+        assertNoSeek(f)
+
+        press = beginPress()
+        compose.runOnIdle { f.engine.listener(EngineEvent.Capabilities(true, Seekability.UNSEEKABLE)) }
+        endPress(press)
+        assertNoSeek(f)
+        compose.runOnIdle { f.engine.listener(EngineEvent.Capabilities(true, Seekability.SEEKABLE)) }
+
+        press = beginPress()
+        compose.runOnIdle { f.visible = false }
+        compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription("Seek position").fetchSemanticsNodes().isEmpty() }
+        compose.runOnIdle { f.visible = true }
+        seek().assertExists()
+        endPress(press)
+        assertNoSeek(f)
+
+        press = beginPress()
+        val ended = f.engine
+        compose.runOnIdle { ended.listener(EngineEvent.Ended) }
+        endPress(press)
+        assertTrue(ended.seeks.isEmpty())
+        assertTrue(f.seekReports().isEmpty())
+    }
+
+    @Test fun touchCancelDiscardsPreviewAndSuccessfulDragCommitsOnce() = withPlayer { f ->
+        seek().performScrollTo().assertIsDisplayed().performTouchInput {
+            down(Offset(width * .2f, centerY))
+            moveTo(Offset(width * .8f, centerY), delayMillis = 100)
+        }
+        assertTrue(f.engine.seeks.isEmpty())
+        assertTrue(f.seekReports().isEmpty())
+        seek().performTouchInput { cancel() }
+        assertNoSeek(f)
+        assertProgress(50_000, f.engine.durationMs)
+
+        seek().assertIsDisplayed().performTouchInput {
+            down(Offset(width * .2f, centerY))
+            moveTo(Offset(width * .8f, centerY), delayMillis = 100)
+        }
+        assertTrue(f.engine.seeks.isEmpty())
+        seek().performTouchInput { up() }
+        compose.waitUntil(5_000) { f.seekReports().size == 1 }
+        assertEquals(1, f.engine.seeks.size)
+        assertTrue("drag ends near 80%", f.engine.seeks.single() in 450_000L..510_000L)
+        assertEquals(f.engine.seeks.single(), f.seekReports().single().positionMs)
+    }
+
+    @Test fun accessibilityProgressCommitsWithoutAKeyOrPointerTerminal() = withPlayer { f ->
+        var accepted = false
+        seek().performScrollTo().assertIsDisplayed().performSemanticsAction(SemanticsActions.SetProgress) { accepted = it(.5f) }
+        assertTrue(accepted)
+        compose.waitUntil(5_000) { f.seekReports().size == 1 }
+        assertEquals(listOf(300_000L), f.engine.seeks.toList())
+        assertProgress(300_000, 600_000)
+    }
+
+    @Test fun ordinaryTvDpadNavigationAndButtonActivationDoNotSeek() = withPlayer(television = true, keyboard = true) { f ->
+        val pause = compose.onNodeWithText("Pause")
+        pause.performScrollTo().assertIsDisplayed().performSemanticsAction(SemanticsActions.RequestFocus)
+        val at = SystemClock.uptimeMillis() - 100
+        compose.runOnIdle {
+            native(at, at, KeyEvent.ACTION_DOWN)
+            native(at, at + 1, KeyEvent.ACTION_UP)
+        }
+        pause.assertIsNotFocused()
+        assertNoSeek(f)
+        pause.performScrollTo().assertIsDisplayed().performSemanticsAction(SemanticsActions.RequestFocus)
+        compose.runOnIdle {
+            native(at + 2, at + 2, KeyEvent.ACTION_DOWN, key = KeyEvent.KEYCODE_DPAD_CENTER)
+            native(at + 2, at + 3, KeyEvent.ACTION_UP, key = KeyEvent.KEYCODE_DPAD_CENTER)
+        }
+        compose.waitUntil(5_000) { !f.controller.state.value.playWhenReady }
+        assertEquals(1, f.engine.pauses)
+        assertNoSeek(f)
+    }
+
+    @Test fun selectorsExposeChoicesRetainCustomSpeedAndRestoreLaunchingFocus() = withPlayer(keyboard = true) { f ->
+        choose("Speed · 1×", "1.5×", "Speed · 1.5×") {
+            for (label in listOf("0.5×", "0.75×", "1×", "1.25×", "1.5×", "1.75×", "2×")) {
+                compose.onNodeWithText(label).assertExists()
+            }
+        }
+        choose("Picture · Fit", "Crop", "Picture · Crop") {
+            for (label in listOf("Fit", "Crop", "Stretch")) compose.onNodeWithText(label).assertExists()
+        }
+        choose("Seek · 10s", "30s", "Seek · 30s") {
+            for (label in listOf("5s", "10s", "20s", "30s", "60s")) compose.onNodeWithText(label).assertExists()
+            reveal(compose.onNodeWithText("Progressive seeking")).performClick()
+            compose.runOnIdle { assertFalse(f.controller.state.value.preferences.progressiveSeeking) }
+        }
+        choose("Time · Elapsed/total", "Remaining", "Time · Remaining") {
+            for (label in listOf("Elapsed/total", "Remaining", "Finish time")) compose.onNodeWithText(label).assertExists()
+        }
+        compose.runOnIdle { f.engine.listener(EngineEvent.Parameters(1.1f)) }
+        choose("Speed · 1.1×", "1.1× (current)", "Speed · 1.1×")
+        compose.runOnIdle {
+            val p = f.controller.state.value.preferences
+            assertEquals(1.1f, p.options.speed, 0f)
+            assertEquals(VideoFit.CROP, p.options.videoFit)
+            assertEquals(30_000L, p.seekStepMs)
+            assertEquals(TimeDisplay.REMAINING, p.timeDisplay)
+        }
+        assertNoSeek(f)
+    }
+
+    @Test fun speedCanBeChosenBeforePlayerCreationButKnownUnavailableCapabilitiesAreDisabled() = withPlayer(gated = true, playing = false, keyboard = true) { f ->
+        assertEquals(PlaybackPhase.RESOLVING, f.controller.state.value.phase)
+        assertTrue(f.engines.isEmpty())
+        choose("Speed · 1×", "1.75×", "Speed · 1.75×")
+        compose.runOnIdle { f.start.complete(CoreCommandResult.Success) }
+        compose.waitUntil(5_000) { f.engines.size == 1 }
+        assertEquals(1.75f, f.engine.request.options.speed, 0f)
+        compose.runOnIdle {
+            f.engine.listener(EngineEvent.Capabilities(false, Seekability.UNKNOWN))
+            assertEquals(PlaybackPhase.RESOLVING, f.controller.state.value.phase)
+        }
+        compose.onNodeWithText("Speed · 1.75×").assertIsNotEnabled()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Unavailable for this source"))
+        // Unknown seekability permits remote relative seeking, independent of speed refusal.
+        seek().assertIsEnabled()
+        compose.runOnIdle { f.engine.listener(EngineEvent.Capabilities(false, Seekability.UNSEEKABLE)) }
+        seek().assertIsNotEnabled()
+        var accepted = true
+        val seekConfig = seek().fetchSemanticsNode().config
+        if (seekConfig.contains(SemanticsActions.SetProgress)) {
+            seek().performSemanticsAction(SemanticsActions.SetProgress) { accepted = it(.5f) }
+            assertFalse(accepted)
+        }
+        assertNoSeek(f)
+    }
+
+    @Test fun clockLabelsUseActualSpeedAndRefreshWithoutSeeking() = withPlayer(keyboard = true) { f ->
+        compose.onNode(hasText("0:50 / 10:00", substring = true)).assertExists()
+        choose("Time · Elapsed/total", "Remaining", "Time · Remaining")
+        compose.onNode(hasText("9:10", substring = true)).assertExists()
+        compose.runOnIdle { f.engine.listener(EngineEvent.Parameters(2f)) }
+        choose("Time · Remaining", "Finish time", "Time · Finish time")
+        fun finishLabel() = DateFormat.getTimeFormat(compose.activity).format(Date(f.now + 275_000))
+        compose.onNode(hasText(finishLabel(), substring = true)).assertExists()
+        compose.runOnIdle { f.now += 120_000 }
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(hasText(finishLabel(), substring = true)).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.runOnIdle { f.controller.pause() }
+        compose.onNode(hasText("--:--", substring = true)).assertExists()
+        compose.runOnIdle {
+            f.engine.durationMs = 0
+            f.engine.listener(EngineEvent.PositionDiscontinuity)
+            f.engine.listener(EngineEvent.Playing)
+        }
+        compose.onNode(hasText("--:--", substring = true)).assertExists()
+        assertNoSeek(f)
+    }
+
+    @Test fun duplicateInitialDownAfterPreferenceChangeBeforeEffectsCannotRestartThePress() = withPlayer(keyboard = true) { f ->
+        val press = beginPress()
+        compose.runOnIdle {
+            // These inputs share one main callback: cancellation must not depend on a Compose effect.
+            f.controller.updatePreferences(f.controller.state.value.preferences.copy(seekStepMs = 20_000))
+            native(press, SystemClock.uptimeMillis(), KeyEvent.ACTION_DOWN)
+            native(press, SystemClock.uptimeMillis(), KeyEvent.ACTION_UP)
+        }
+        assertNoSeek(f)
+        assertProgress(50_000, f.engine.durationMs)
+
+        val fresh = beginPress()
+        endPress(fresh)
+        compose.waitUntil(5_000) { f.seekReports().size == 1 }
+        assertEquals(listOf(70_000L), f.engine.seeks.toList())
+        assertEquals(70_000L, f.seekReports().single().positionMs)
+    }
+
+    @Test fun duplicateInitialDownAfterWatchdogExpiryCannotRestartThePress() = withPlayer(keyboard = true) { f ->
+        val press = beginPress()
+        // Observe actual product expiry; the test neither calls a reducer nor changes product state.
+        compose.waitUntil(5_000) {
+            val progress = seek().fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo]
+            kotlin.math.abs(progress.current - (50_000.0 / f.engine.durationMs).toFloat()) < .0001f
+        }
+        assertProgress(50_000, f.engine.durationMs)
+        compose.runOnIdle {
+            native(press, SystemClock.uptimeMillis(), KeyEvent.ACTION_DOWN)
+            native(press, SystemClock.uptimeMillis(), KeyEvent.ACTION_UP)
+        }
+        assertNoSeek(f)
+        assertProgress(50_000, f.engine.durationMs)
+
+        val fresh = beginPress()
+        endPress(fresh)
+        compose.waitUntil(5_000) { f.seekReports().size == 1 }
+        assertEquals(listOf(60_000L), f.engine.seeks.toList())
+        assertEquals(60_000L, f.seekReports().single().positionMs)
+    }
+
+    private fun choose(before: String, choice: String, after: String, inspect: () -> Unit = {}) {
+        keyboardMode()
+        compose.onNodeWithText(before).performScrollTo().assertIsDisplayed().performSemanticsAction(SemanticsActions.RequestFocus)
+        compose.onNodeWithText(before).performClick()
+        inspect()
+        reveal(compose.onNodeWithText(choice)).performClick()
+        compose.onNodeWithText(after).assertIsFocused()
+    }
+
+    /** Dialog choices may have their own scroller; a short dialog needs none. */
+    private fun reveal(node: SemanticsNodeInteraction): SemanticsNodeInteraction {
+        val ancestors = generateSequence(node.fetchSemanticsNode().parent) { it.parent }
+        if (ancestors.any { it.config.contains(SemanticsActions.ScrollBy) }) node.performScrollTo()
+        return node.assertIsDisplayed()
+    }
+
+    /** Match BrowseJourney's TV fixture: Activity key dispatch alone may retain touch mode. */
+    private fun keyboardMode() {
+        compose.runOnIdle {
+            assertTrue("fixture must enter keyboard input mode", inputModeManager.requestInputMode(InputMode.Keyboard))
+        }
+        compose.waitUntil(5_000) { inputModeManager.inputMode == InputMode.Keyboard }
+    }
+
+    private fun seek() = compose.onNodeWithContentDescription("Seek position")
+
+    private fun assertProgress(position: Long, duration: Long) {
+        val progress = seek().fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo]
+        assertEquals(0f, progress.range.start, 0f)
+        assertEquals(1f, progress.range.endInclusive, 0f)
+        assertEquals((position.toDouble() / duration).toFloat(), progress.current, .0001f)
+    }
+
+    private fun beginPress(): Long {
+        keyboardMode()
+        seek().performScrollTo().assertIsDisplayed().performSemanticsAction(SemanticsActions.RequestFocus)
+        val before = seek().fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current
+        val at = SystemClock.uptimeMillis()
+        compose.runOnIdle { native(at, at, KeyEvent.ACTION_DOWN) }
+        val preview = seek().fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current
+        assertTrue("a real DOWN must start a forward preview before cancellation", preview > before)
+        return at
+    }
+
+    private fun endPress(at: Long) {
+        compose.runOnIdle { native(at, SystemClock.uptimeMillis(), KeyEvent.ACTION_UP) }
+    }
+
+    /** Called on main; bypasses neither Android dispatch nor Compose key routing. */
+    private fun native(down: Long, time: Long, action: Int, repeat: Int = 0,
+        key: Int = KeyEvent.KEYCODE_DPAD_RIGHT, device: Int = 7) {
+        compose.activity.dispatchKeyEvent(KeyEvent(down, time, action, key, repeat, 0,
+            device, 0, 0, InputDevice.SOURCE_DPAD))
+    }
+
+    private fun assertNoSeek(f: Fixture) {
+        compose.waitForIdle()
+        assertTrue(f.engines.all { it.seeks.isEmpty() })
+        assertTrue(f.seekReports().isEmpty())
+    }
+
+    private fun withPlayer(television: Boolean = false, playing: Boolean = true,
+        gated: Boolean = false, keyboard: Boolean = false, test: (Fixture) -> Unit) {
+        val f = Fixture(playing, gated)
+        compose.runOnUiThread { f.open() }
+        try {
+            compose.setContent {
+                val mode = LocalInputModeManager.current
+                SideEffect { inputModeManager = mode }
+                KleerTheme(television) {
+                    if (f.visible) PlayerScreen(f.controller, {}, television = television, wallClockMs = { f.now })
+                }
+            }
+            if (keyboard) keyboardMode()
+            if (!gated) compose.waitUntil(5_000) { f.engines.isNotEmpty() }
+            test(f)
+        } finally {
+            compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+            compose.runOnUiThread { f.controller.stop(); f.scope.cancel() }
+        }
+    }
+
+    private class Fixture(private val playing: Boolean, private val gated: Boolean) {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val engines = CopyOnWriteArrayList<Engine>()
+        val commands = CopyOnWriteArrayList<CoreCommand>()
+        val start = CompletableDeferred<CoreCommandResult>()
+        lateinit var controller: PlaybackController
+        var visible by mutableStateOf(true)
+        // Plain variable: the product's clock refresh, rather than test-state recomposition, must update it.
+        @Volatile var now = 1_800_000_000_000L
+        val engine get() = engines.last()
+        fun open() {
+            controller = PlaybackController(scope, { Engine(playing).also(engines::add) }, {
+                commands += it
+                if (gated && it is CoreCommand.StartPlayback) start.await() else CoreCommandResult.Success
+            })
+            controller.play(selection("fixture"))
+        }
+        fun seekReports() = commands.filterIsInstance<CoreCommand.ReportPlayback>().filter { it.seek }
+    }
+
+    private class Engine(private val playing: Boolean) : PlaybackEngine {
+        lateinit var request: PlaybackRequest
+        var listener: (EngineEvent) -> Unit = {}
+        val seeks = CopyOnWriteArrayList<Long>()
+        var pauses = 0
+        override var positionMs = 50_000L
+        override var durationMs = 600_000L
+        override fun prepare(request: PlaybackRequest, listener: (EngineEvent) -> Unit) {
+            this.request = request
+            this.listener = listener
+            positionMs = request.resumeMs
+            listener(EngineEvent.Capabilities(true, Seekability.SEEKABLE))
+            if (playing) listener(EngineEvent.Playing)
+        }
+        override fun applyOptions(options: PlaybackOptions) { listener(EngineEvent.Parameters(options.speed)) }
+        override fun play() { listener(EngineEvent.Playing) }
+        override fun pause() { pauses++; listener(EngineEvent.Paused) }
+        override fun seekTo(positionMs: Long) { seeks += positionMs; this.positionMs = positionMs }
+        override fun selectAudio(trackId: String) {}
+        override fun selectSubtitle(trackId: String?) {}
+        override fun release() {}
+    }
+
+    companion object {
+        private fun selection(id: String) = SelectedStream("movie", id,
+            StreamDescriptor("fixture", buildJsonObject { put("url", "https://fixture.invalid/video") }), 50_000)
+    }
+}

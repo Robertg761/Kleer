@@ -1,8 +1,10 @@
-# Kleer — Android / Google TV foundation
+# Kleer — Android / Google TV
 
-Kleer is an early native Android media app built around a maintained Stremio Rust core, Kotlin/Compose and Media3. This foundation implements addon installation and management, separate catalog browsing, source selection, direct HTTP playback and local library/progress storage. Full foundation device execution remains **unverified**; scoped Android core/Keystore checks have passed. See [the validation record](docs/validation/foundation.md) for exact results and outstanding device journeys.
+Kleer is an early native Android media app built around a maintained Stremio Rust core, Kotlin/Compose and Media3. It implements Stremio-compatible addon installation and management, catalog browsing, source selection, direct HTTP and native torrent playback, and local library/progress storage. Playback controls now include saved speed, fit/crop/stretch, configurable progressive seeking, and elapsed/remaining/finish-time displays for touch and remote input.
 
-**This is not full Stremio parity or the completed Comet install-and-watch milestone.** The development source now includes native torrent playback and magnet/file imports, with complete playback acceptance still pending; see the [torrent validation record](docs/validation/torrents.md). Usenet remains unsupported. Accounts/sync, other engines, casting, profiles, downloads and the remaining [parity checklist](docs/stremio-parity.md) are required future work.
+The latest local development artifact is [kleer-playback-development-debug.apk](dist/kleer-playback-development-debug.apk), with [SHA-256](dist/kleer-playback-development-debug.apk.sha256) and [build evidence](dist/playback-development-build.json). Its changed modules passed 270 JVM tests and 27 scoped Android integration tests; see [playback validation](docs/validation/playback-controls.md). Android integration used an API 34 ARM64 virtual device; physical Google TV, rendered-video and live Comet acceptance remain open.
+
+**This is not full Stremio parity or the completed Comet install-and-watch milestone.** Accounts/sync, other engines, casting, profiles, downloads, Usenet and the remaining [parity checklist](docs/stremio-parity.md) are required future work. The [foundation](docs/validation/foundation.md) and [torrent](docs/validation/torrents.md) records retain their separate test results and outstanding journeys.
 
 ## Build and install
 
@@ -20,7 +22,7 @@ To sideload on an authorized device:
 ```sh
 source scripts/android-env.sh
 adb devices -l
-adb -s YOUR_DEVICE_SERIAL install dist/kleer-foundation-debug.apk
+adb -s YOUR_DEVICE_SERIAL install dist/kleer-playback-development-debug.apk
 adb -s YOUR_DEVICE_SERIAL shell am start -n app.kleer/.MainActivity
 ```
 

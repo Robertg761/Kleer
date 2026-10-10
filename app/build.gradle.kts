@@ -23,6 +23,9 @@ android {
     buildTypes { release { isMinifyEnabled = true; proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro") } }
     packaging { jniLibs {
         useLegacyPackaging = false
+        // DataStore 1.1.7 loads this JNI only for MultiProcessCoordinator.
+        // Playback preferences use FileStorage's default SingleProcessCoordinator.
+        excludes += "**/libdatastore_shared_counter.so"
         // Preserve the verified upstream torrent artifacts and owned JNI helper.
         keepDebugSymbols += setOf("**/libstremio_core_kotlin.so", "**/libtorrent4j.so", "**/libkleer_piececopy.so")
     } }

@@ -10,6 +10,7 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
+import androidx.media3.ui.AspectRatioFrameLayout
 import app.kleer.core.ImportedSource
 import app.kleer.playback.torrent.*
 import java.util.UUID
@@ -29,7 +30,13 @@ class Media3Engine internal constructor(
         { root, source -> TorrentSessionCoordinator.shared.open(root, source) })
     private val context = context.applicationContext
     private val scope = applicationScope
+    internal val sessionPlayer: Player? get() = sessionControls
+    private var sessionControls: PlaybackSessionPlayer? = null
     private var player: ExoPlayer? = null
+    private var options = PlaybackOptions()
+    private var seekStepMs = 10_000L
+    private var sessionSeekTo: (Long) -> Unit = {}
+    private var sessionSeekBy: (Long) -> Unit = {}
     private var output: PlayerView? = null
     private var external = emptyList<ExternalSubtitle>()
     private var events: ((EngineEvent) -> Unit)? = null
@@ -41,6 +48,7 @@ class Media3Engine internal constructor(
     private val preparation = PlaybackPreparation<TorrentSession, TorrentSelection>(scope, { it.cancel() }, { it.close() })
     override val progressReady get() = timelineReady && player != null
     override val positionMs get() = if (progressReady) player!!.currentPosition.coerceAtLeast(0) else preparation.positionMs
+    override val bufferedPositionMs get() = if (progressReady) player!!.bufferedPosition.coerceAtLeast(0) else preparation.positionMs
     override val durationMs get() = if (progressReady) player!!.duration.takeIf { it != C.TIME_UNSET }?.coerceAtLeast(0) ?: 0L else 0L
 
     override fun prepare(request: PlaybackRequest, listener: (EngineEvent) -> Unit) {
@@ -51,6 +59,8 @@ class Media3Engine internal constructor(
         external = request.subtitles.distinctBy { it.url }
         events = listener
         preparation.reset(request.resumeMs, request.playWhenReady)
+        options = request.options
+        applyVideoFit()
         val payload = request.selection.stream.payload
         try {
             if (request.selection.importedMedia != null || classifyStream(request.selection.stream) == PlaybackSourceKind.TORRENT) {
@@ -107,6 +117,9 @@ class Media3Engine internal constructor(
         output?.player = created
         created.setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
         created.setHandleAudioBecomingNoisy(true)
+        // Apply before listener installation/registration so default 1x cannot replace pending options.
+        created.playbackParameters = PlaybackParameters(options.speed, created.playbackParameters.pitch)
+        if (generation != token || player !== created) return
         val signals = Media3PlaybackSignals({ preparation.playWhenReady }) { requested ->
             if (requested) { preparation.play(); session?.resume() }
             else { preparation.pause(); session?.pause() }
@@ -114,9 +127,24 @@ class Media3Engine internal constructor(
         created.addListener(object : Player.Listener {
             private fun active() = generation == token && player === created
             override fun onTimelineChanged(timeline: Timeline, reason: Int) { if (active()) updateTimeline(created) }
+            override fun onAvailableCommandsChanged(availableCommands: Player.Commands) { if (active()) emitCapabilities(created) }
+            override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) {
+                if (!active()) return
+                val speed = playbackParameters.speed
+                if (speed.isFinite() && speed > 0f) {
+                    options = options.copy(speed = speed)
+                    events?.invoke(EngineEvent.Parameters(speed))
+                }
+            }
+            override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+                if (!active()) return
+                updateTimeline(created)
+                if (active()) events?.invoke(EngineEvent.PositionDiscontinuity)
+            }
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (!active()) return
                 updateTimeline(created)
+                if (!active()) return
                 val event = signals.stateChanged(playbackState, created.isPlaying, created.playerError != null)
                 event?.let { events?.invoke(it) }
             }
@@ -126,6 +154,7 @@ class Media3Engine internal constructor(
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (active() && created.playbackState == Player.STATE_READY) {
                     updateTimeline(created)
+                    if (!active()) return
                     events?.invoke(if (isPlaying) EngineEvent.Playing else EngineEvent.Paused)
                 }
             }
@@ -151,13 +180,22 @@ class Media3Engine internal constructor(
                 })
             }
         })
+        val absoluteSeek = sessionSeekTo
+        val relativeSeek = sessionSeekBy
+        sessionControls = PlaybackSessionPlayer(created, seekStepMs,
+            active = { generation == token && player === created }, seekTo = absoluteSeek, seekBy = relativeSeek)
         val item = MediaItem.Builder().setUri(uri).setMediaId("kleer-current")
             .setMediaMetadata(MediaMetadata.Builder().setTitle("Kleer playback").build())
             .setSubtitleConfigurations(subtitleConfigurations())
         mime?.let(item::setMimeType)
+        events?.invoke(EngineEvent.Parameters(created.playbackParameters.speed))
+        if (generation != token || player !== created) return
+        emitCapabilities(created)
+        if (generation != token || player !== created) return
         onPlayer(created)
         if (generation != token || player !== created) return
         created.setMediaItem(item.build(), preparation.positionMs)
+        if (generation != token || player !== created) return
         created.prepare()
         if (generation == token && player === created) created.playWhenReady = preparation.playWhenReady
     }
@@ -165,6 +203,18 @@ class Media3Engine internal constructor(
     private fun updateTimeline(created: ExoPlayer) {
         if (created.playbackState == Player.STATE_READY && !created.currentTimeline.isEmpty &&
             !created.currentTimeline.getWindow(created.currentMediaItemIndex, Timeline.Window()).isPlaceholder) timelineReady = true
+        emitCapabilities(created)
+    }
+    private fun emitCapabilities(created: ExoPlayer) {
+        val timeline = created.currentTimeline
+        val index = created.currentMediaItemIndex
+        val window = if (!timeline.isEmpty && index in 0 until timeline.windowCount) timeline.getWindow(index, Timeline.Window()) else null
+        val seekability = when {
+            window == null || window.isPlaceholder -> Seekability.UNKNOWN
+            window.isSeekable && created.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM) -> Seekability.SEEKABLE
+            else -> Seekability.UNSEEKABLE
+        }
+        events?.invoke(EngineEvent.Capabilities(created.isCommandAvailable(Player.COMMAND_SET_SPEED_AND_PITCH), seekability))
     }
     private fun onSourceState(state: TorrentSessionState, token: Long) {
         val status = when (state) {
@@ -235,7 +285,35 @@ class Media3Engine internal constructor(
         }
         player.trackSelectionParameters = builder.build()
     }
-    fun attachVideo(view: PlayerView) { if (output !== view) output?.player = null; output = view; view.player = player; view.useController = false }
+    private fun applyVideoFit() {
+        output?.resizeMode = when (options.videoFit) {
+            VideoFit.FIT -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+            VideoFit.CROP -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+            VideoFit.STRETCH -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+        }
+    }
+    override fun applyOptions(options: PlaybackOptions) = control {
+        this.options = options
+        applyVideoFit()
+        val current = player
+        if (current != null && current.playbackParameters.speed != options.speed) {
+            current.playbackParameters = PlaybackParameters(options.speed, current.playbackParameters.pitch)
+        }
+    }
+    override fun bindSessionControls(seekTo: (Long) -> Unit, seekBy: (Long) -> Unit) {
+        sessionSeekTo = seekTo
+        sessionSeekBy = seekBy
+    }
+    override fun updateSeekStep(stepMs: Long) {
+        require(stepMs in setOf(5_000L, 10_000L, 20_000L, 30_000L, 60_000L))
+        seekStepMs = stepMs
+        sessionControls?.updateStep(stepMs)
+    }
+    fun attachVideo(view: PlayerView) {
+        if (output !== view) output?.player = null
+        output = view; view.player = player; view.useController = false
+        applyVideoFit()
+    }
     fun detachVideo(view: PlayerView) { view.player = null; if (output === view) output = null }
     override fun play() = control { preparation.play(); session?.resume(); player?.play() }
     override fun pause() = control { preparation.pause(); session?.pause(); player?.pause() }
@@ -279,11 +357,16 @@ class Media3Engine internal constructor(
         session = null
         sourceStates.close()
         val prior = player
+        val priorControls = sessionControls
+        sessionControls = null
         player = null
         timelineReady = false
         output?.player = null
         if (detachOutput) output = null
-        if (prior != null) { onPlayer(null); prior.release() }
+        if (prior != null) {
+            onPlayer(null) // Detach the MediaSession before its engine-owned player is released.
+            if (priorControls != null) priorControls.release() else prior.release()
+        }
         external = emptyList(); pendingSubtitle = null
     }
     private companion object {

@@ -4,6 +4,7 @@ import app.kleer.core.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 
+enum class Seekability { UNKNOWN, SEEKABLE, UNSEEKABLE }
 enum class PlaybackPhase { IDLE, RESOLVING, BUFFERING, PLAYING, PAUSED, ENDED, FAILED }
 enum class PlaybackFailure(val message: String) {
     UNSUPPORTED_NZB("Usenet playback is not supported in this build."),
@@ -24,8 +25,14 @@ data class PlaybackTrack(val id: String, val label: String, val selected: Boolea
 data class PlaybackState(val phase: PlaybackPhase = PlaybackPhase.IDLE, val positionMs: Long = 0,
     val durationMs: Long = 0, val audio: List<PlaybackTrack> = emptyList(), val subtitles: List<PlaybackTrack> = emptyList(),
     val failure: PlaybackFailure? = null, val progressFailure: CoreErrorCategory? = null, val canRetryProgress: Boolean = false,
-    val sourceStatus: TorrentPlaybackStatus? = null, val playWhenReady: Boolean = false)
+    val sourceStatus: TorrentPlaybackStatus? = null, val playWhenReady: Boolean = false,
+    val preferences: PlaybackPreferences = PlaybackPreferences(), val effectiveSpeed: Float = 1f,
+    val canSetSpeed: Boolean = false, val seekability: Seekability = Seekability.UNKNOWN,
+    val bufferedPositionMs: Long = 0, val sourceGeneration: Long = 0, val capabilitiesKnown: Boolean = false)
 sealed interface EngineEvent {
+    data class Parameters(val speed: Float) : EngineEvent
+    data class Capabilities(val canSetSpeed: Boolean, val seekability: Seekability) : EngineEvent
+    data object PositionDiscontinuity : EngineEvent
     data object Buffering : EngineEvent
     data object Playing : EngineEvent
     data object Paused : EngineEvent
@@ -40,10 +47,15 @@ class ExternalSubtitle(val id: String, val language: String, val url: String) {
     override fun toString() = "ExternalSubtitle([private])"
 }
 class PlaybackRequest(val selection: SelectedStream, val subtitles: List<ExternalSubtitle>,
-    val resumeMs: Long = selection.resumeMs, val playWhenReady: Boolean = true) {
+    val resumeMs: Long = selection.resumeMs, val playWhenReady: Boolean = true,
+    val options: PlaybackOptions = PlaybackOptions()) {
     override fun toString() = "PlaybackRequest([private])"
 }
 interface PlaybackEngine {
+    val bufferedPositionMs: Long get() = positionMs
+    fun applyOptions(options: PlaybackOptions) {}
+    fun bindSessionControls(seekTo: (Long) -> Unit, seekBy: (Long) -> Unit) {}
+    fun updateSeekStep(stepMs: Long) {}
     val positionMs: Long
     val durationMs: Long
     /** False while source preparation has no real media timeline; do not persist placeholder progress. */
@@ -67,6 +79,9 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
     val state = mutableState.asStateFlow()
     private var engine: PlaybackEngine? = null
     private var generation = 0L
+    // Published preferences are intent; this record tracks what this engine has received.
+    private class EngineOptions(var applied: PlaybackOptions, var applying: Boolean = false)
+    private var engineOptions: EngineOptions? = null
     private var resolving: Job? = null
     private var startup: Deferred<CoreCommandResult>? = null
     private var ticker: Job? = null
@@ -135,6 +150,40 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
     private fun send(command: CoreCommand, token: Long = generation): CompletableDeferred<CoreCommandResult> =
         Command(command, token, activeSelection, (command as? CoreCommand.ReportPlayback) ?: lastProgress)
             .also { commands.trySend(it) }.done
+    fun updatePreferences(preferences: PlaybackPreferences) {
+        val previous = mutableState.value.preferences
+        if (previous == preferences) return
+        val token = generation
+        val current = engine
+        // Publish first: synchronous player feedback may correct this speed or replace the source.
+        mutableState.value = mutableState.value.copy(preferences = preferences)
+        try {
+            if (previous.seekStepMs != preferences.seekStepMs) current?.updateSeekStep(preferences.seekStepMs)
+            if (generation != token || engine !== current || current == null) return
+            applyPendingOptions(current, token)
+        } catch (_: Exception) {
+            if (generation == token && engine === current && current != null) onEvent(EngineEvent.Failed(PlaybackFailure.SOURCE))
+        }
+    }
+    private fun applyPendingOptions(current: PlaybackEngine, token: Long) {
+        val applied = engineOptions ?: return // Before prepare, the request will take live preferences.
+        if (applied.applying) return // The active engine call drains any nested preference changes.
+        while (generation == token && engine === current && engineOptions === applied) {
+            val options = mutableState.value.preferences.options
+            if (applied.applied == options) return
+            // Claim this intent before entering the callback boundary. Parameter feedback corrects
+            // only its speed; a nested preference update remains pending until this call returns.
+            applied.applied = options
+            applied.applying = true
+            try { current.applyOptions(options) } finally { applied.applying = false }
+        }
+    }
+    fun seekBy(deltaMs: Long) {
+        val current = engine
+        val position = if (current?.progressReady == true) current.positionMs else mutableState.value.positionMs
+        val duration = current?.takeIf { it.progressReady }?.durationMs?.takeIf { it > 0 }
+        seekTo(seekTarget(position, deltaMs, duration))
+    }
     fun play(selection: SelectedStream) {
         clear(endService = false)
         finalReportAcknowledgment = null
@@ -147,10 +196,10 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
             selection.metaId == null && selection.type != "movie" -> PlaybackFailure.MISSING_IDENTITY
             else -> null
         }
-        if (failure != null) { mutableState.value = withProgressStatus(PlaybackState(PlaybackPhase.FAILED, selection.resumeMs, failure = failure)); onStopped(); return }
+        if (failure != null) { mutableState.value = withProgressStatus(PlaybackState(PlaybackPhase.FAILED, selection.resumeMs, failure = failure, preferences = mutableState.value.preferences, effectiveSpeed = mutableState.value.effectiveSpeed, sourceGeneration = generation)); onStopped(); return }
         activeSelection = selection
         desiredPlaying = true
-        mutableState.value = withProgressStatus(PlaybackState(PlaybackPhase.RESOLVING, selection.resumeMs, playWhenReady = true))
+        mutableState.value = withProgressStatus(PlaybackState(PlaybackPhase.RESOLVING, selection.resumeMs, playWhenReady = true, preferences = mutableState.value.preferences, effectiveSpeed = mutableState.value.effectiveSpeed, sourceGeneration = generation))
         resolving = scope.launch {
             val started = send(CoreCommand.StartPlayback(selection, selection.metaId ?: selection.videoId), token).await()
             if (generation != token) return@launch
@@ -162,9 +211,24 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
             try {
                 val created = factory()
                 engine = created
-                created.prepare(PlaybackRequest(selection, streamSubtitles(selection.stream), mutableState.value.positionMs, desiredPlaying)) { event ->
-                    if (generation == token && engine === created) onEvent(event)
-                }
+                created.bindSessionControls(
+                    seekTo = { position -> if (generation == token && engine === created) seekTo(position) },
+                    seekBy = { delta -> if (generation == token && engine === created) seekBy(delta) },
+                )
+                if (generation != token || engine !== created) return@launch
+                created.updateSeekStep(mutableState.value.preferences.seekStepMs)
+                if (generation != token || engine !== created) return@launch
+                val request = PlaybackRequest(selection, streamSubtitles(selection.stream), mutableState.value.positionMs,
+                    desiredPlaying, mutableState.value.preferences.options)
+                val applied = EngineOptions(request.options, applying = true)
+                engineOptions = applied
+                try {
+                    created.prepare(request) { event ->
+                        if (generation == token && engine === created) onEvent(event)
+                    }
+                } finally { applied.applying = false }
+                if (generation != token || engine !== created) return@launch
+                applyPendingOptions(created, token)
                 if (generation != token || engine !== created) return@launch
                 subtitleJob = scope.launch {
                     val tracks = try { subtitleResolver.resolve(selection.type, selection.videoId, selection.stream) }
@@ -173,7 +237,13 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
                     if (generation == token && engine === created) created.addSubtitles(tracks)
                 }
                 ticker = scope.launch {
-                    while (isActive) { delay(5_000); report(); updatePosition() }
+                    var samples = 0
+                    while (isActive) {
+                        delay(500)
+                        if (generation != token || engine !== created) break
+                        updatePosition()
+                        if (++samples == 10) { samples = 0; report() }
+                    }
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -200,6 +270,14 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         if (event is EngineEvent.PlayIntent) desiredPlaying = event.playWhenReady
         if (event == EngineEvent.Playing) desiredPlaying = true
         mutableState.value = when (event) {
+            is EngineEvent.Parameters -> if (event.speed.isFinite() && event.speed > 0f) {
+                // Actual speed feedback does not acknowledge a fit choice still awaiting application.
+                engineOptions?.let { it.applied = it.applied.copy(speed = event.speed) }
+                mutableState.value.copy(effectiveSpeed = event.speed,
+                    preferences = mutableState.value.preferences.copy(options = mutableState.value.preferences.options.copy(speed = event.speed)))
+            } else mutableState.value
+            is EngineEvent.Capabilities -> mutableState.value.copy(canSetSpeed = event.canSetSpeed, seekability = event.seekability, capabilitiesKnown = true)
+            EngineEvent.PositionDiscontinuity -> mutableState.value
             EngineEvent.Buffering -> mutableState.value.copy(phase = if (desiredPlaying) PlaybackPhase.BUFFERING else PlaybackPhase.PAUSED)
             EngineEvent.Playing -> mutableState.value.copy(phase = PlaybackPhase.PLAYING, playWhenReady = true)
             EngineEvent.Paused -> mutableState.value.copy(phase = PlaybackPhase.PAUSED)
@@ -218,7 +296,7 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         updatePosition()
         if (event == EngineEvent.Paused || event is EngineEvent.PlayIntent && !event.playWhenReady) report()
     }
-    private fun updatePosition() { engine?.takeIf { it.progressReady }?.let { mutableState.value = mutableState.value.copy(positionMs = it.positionMs.coerceAtLeast(0), durationMs = it.durationMs.coerceAtLeast(0)) } }
+    private fun updatePosition() { engine?.takeIf { it.progressReady }?.let { mutableState.value = mutableState.value.copy(positionMs = it.positionMs.coerceAtLeast(0), durationMs = it.durationMs.coerceAtLeast(0), bufferedPositionMs = it.bufferedPositionMs.coerceAtLeast(0)) } }
     private fun report(seek: Boolean = false, ended: Boolean = false, paused: Boolean = mutableState.value.phase != PlaybackPhase.PLAYING, token: Long = generation): Deferred<CoreCommandResult>? = engine?.takeIf { it.progressReady }?.let {
         val report = CoreCommand.ReportPlayback(it.positionMs.coerceAtLeast(0), it.durationMs.coerceAtLeast(0), paused, seek, ended)
         lastProgress = report
@@ -293,10 +371,12 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         mutableState.value = mutableState.value.copy(phase = PlaybackPhase.PAUSED); report(); updatePosition()
     }
     fun seekTo(positionMs: Long) {
-        if (mutableState.value.phase in setOf(PlaybackPhase.IDLE, PlaybackPhase.FAILED, PlaybackPhase.ENDED)) return
+        if (mutableState.value.phase in setOf(PlaybackPhase.IDLE, PlaybackPhase.FAILED, PlaybackPhase.ENDED) ||
+            mutableState.value.seekability == Seekability.UNSEEKABLE) return
         val token = generation
         val current = engine
-        val target = positionMs.coerceAtLeast(0)
+        val duration = current?.takeIf { it.progressReady }?.durationMs?.takeIf { it > 0 }
+        val target = seekTarget(positionMs, 0, duration)
         current?.seekTo(target)
         if (generation != token || engine !== current) return
         mutableState.value = mutableState.value.copy(positionMs = target)
@@ -323,15 +403,20 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
     private fun clear(endService: Boolean, retained: PlaybackState? = null, ended: Boolean = false) {
         val priorToken = generation
         generation++
+        engineOptions = null
         retryJob?.cancel(); retryJob = null
         pendingProgress = null
-        synchronousFailure = null
+        // Keep the warning through this engine's final report acknowledgment, without replaying
+        // its older failed report. Replacement and an engine-less repeated stop clear attribution.
+        if (!endService || engine == null) synchronousFailure = null
         startup?.cancel(); startup = null
         resolving?.cancel(); resolving = null
         ticker?.cancel(); ticker = null
         subtitleJob?.cancel(); subtitleJob = null
         val outcomeToken = if (endService) generation else priorToken
-        mutableState.value = withProgressStatus(retained ?: PlaybackState())
+        val previous = mutableState.value
+        mutableState.value = withProgressStatus((retained ?: PlaybackState(
+            preferences = previous.preferences, effectiveSpeed = previous.effectiveSpeed)).copy(sourceGeneration = generation))
         report(paused = true, ended = ended, token = outcomeToken)?.let { finalReportAcknowledgment = it }
         engine?.release(); engine = null
         val report = finalReportAcknowledgment

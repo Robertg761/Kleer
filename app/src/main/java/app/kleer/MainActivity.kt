@@ -15,6 +15,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.unit.dp
 import app.kleer.addons.*
 import app.kleer.imports.PendingInputs
+import app.kleer.player.PlaybackSettingsRuntime
 import androidx.lifecycle.ViewModelProvider
 import app.kleer.core.CoreFacade
 import app.kleer.ui.*
@@ -33,7 +34,11 @@ class MainActivity : ComponentActivity() {
             val retryFocus = remember { FocusRequester() }
             LaunchedEffect(attempt) {
                 failed = false
-                try { core = AddonRuntime.core(applicationContext, retryFailed = attempt > 0).await() }
+                try {
+                    val opened = AddonRuntime.core(applicationContext, retryFailed = attempt > 0).await()
+                    PlaybackSettingsRuntime.coordinator(applicationContext, opened).initialize().await()
+                    core = opened
+                }
                 catch (cancelled: CancellationException) { throw cancelled }
                 catch (_: Exception) { failed = true }
             }

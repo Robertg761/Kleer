@@ -21,6 +21,7 @@ import app.kleer.core.CoreCommand
 import kotlinx.coroutines.launch
 import app.kleer.playback.*
 import app.kleer.player.PlayerScreen
+import app.kleer.player.PlaybackSettingsRuntime
 import app.kleer.imports.*
 
 @Composable fun PhoneShell(core: CoreFacade, incomingLink: String?, onLinkConsumed: () -> Unit,
@@ -40,6 +41,8 @@ import app.kleer.imports.*
     val importState by imports.state.collectAsState()
     val player = remember(core) { PlaybackRuntime.controller(context, core) }
     val playbackState by player.state.collectAsState()
+    val playbackSettings = remember(core) { PlaybackSettingsRuntime.coordinator(context, core) }
+    val playbackSettingsState by playbackSettings.state.collectAsState()
     val scope = rememberCoroutineScope()
     val addonController = remember(core) { AddonController(core) }
     var section by rememberSaveable { mutableStateOf("Home") }
@@ -93,7 +96,10 @@ import app.kleer.imports.*
         PersistenceWarnings(state.errors, playbackState,
             retryProfile = { scope.launch { core.dispatch(CoreCommand.RetryProfilePersistence) } },
             retryLibrary = { scope.launch { core.dispatch(CoreCommand.RetryLibraryPersistence) } },
-            retryProgress = player::retryProgress)
+            retryProgress = player::retryProgress,
+            playbackSettings = playbackSettingsState,
+            retrySettingsRead = { playbackSettings.retryRead() },
+            retrySettingsSave = playbackSettings::retrySave)
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when (pane) {
                 "imports" -> ImportsScreen(imports, ::back)
