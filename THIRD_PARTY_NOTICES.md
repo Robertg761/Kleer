@@ -11,6 +11,7 @@ Kleer includes the Stremio Rust core and its maintained JNI bridge. Source reuse
 | AndroidX graphics-path | Published 1.0.1 API/resources; native source release `8a05a22af450d589ef911d772a001a49dcb05b71`, rebuilt for 16 KiB RELRO | Apache-2.0; complete license, notices and checksummed source provenance in `vendor/androidx-graphics-path/`; bundled in APK assets |
 | Kotlin | 2.0.21 | Apache-2.0; https://github.com/JetBrains/kotlin |
 | AndroidX Media3 (ExoPlayer, HLS, DASH, UI, session, OkHttp data source) | 1.5.1 | Apache-2.0; https://github.com/androidx/media |
+| AndroidX DataStore preferences | 1.1.7 | Apache-2.0; https://android.googlesource.com/platform/frameworks/support/+/androidx-main/datastore/ |
 | Coil (Compose artwork loading) | 2.7.0 | Apache-2.0; https://github.com/coil-kt/coil |
 | OkHttp | 4.12.0 | Apache-2.0; https://github.com/square/okhttp |
 | ZXing core (configuration QR) | 3.5.3 | Apache-2.0; https://github.com/zxing/zxing |

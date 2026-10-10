@@ -1,6 +1,6 @@
 # Playback controls baseline and validation
 
-Playback controls are planned, not implemented or verified. The existing player has pause and basic seeking. No P12 parity claim is made.
+Validated playback preference types, DataStore persistence and time/seek calculations are implemented and JVM-tested. Player wiring and new controls remain in progress; the existing player has pause and basic seeking. No P12 parity claim is made.
 
 ## Official baseline
 
@@ -19,6 +19,12 @@ No current official native phone/TV UI or MediaSession implementation revision w
 
 ## Kleer implementation choices
 
-The [implementation plan](../superpowers/plans/2026-10-09-kleer-playback-controls.md) starts with 0.5–2× speed choices, fit/crop/stretch, 5/10/20/30/60-second seek choices and a 10-second default. Its held-seek acceleration and time-display modes are Kleer decisions, not verified upstream menu values. DataStore will retain device preferences independently of native playback history.
+The [implementation plan](../superpowers/plans/2026-10-09-kleer-playback-controls.md) starts with 0.5–2× speed menu presets, fit/crop/stretch, 5/10/20/30/60-second seek choices and a 10-second default. Other positive finite rates received from system controls must also survive source changes; a preset menu is not the full valid speed domain. Its held-seek acceleration and time-display modes are Kleer decisions, not verified upstream menu values. The DataStore adapter retains device preferences independently of native playback history; application wiring is still pending.
 
 Required evidence remains open: actual speed/capability feedback, paused and resolving playback, source/view replacement, unchanged history-write cadence, settings-save failures, touch and held remote gestures, system transport commands, rendered aspect changes, audio passthrough, and separate phone/TV installed-app comparisons.
+
+## Preference and time calculations
+
+The 31 focused tests passed after an observed revised RED run (27 expected failures, 4 passes). Coverage includes real-file DataStore close/reopen, field-wise corrupt-value defaults, malformed-file recovery, awaited write completion, read/write errors, cancellation propagation, custom positive finite speed retention, saturated seeks and precise finish-time arithmetic. The complete changed-module regression run passed **132 playback + 51 app JVM tests**, with zero failures/errors/skips. Existing native core source is unchanged and was not rebuilt for this unit. Evidence is retained under `.superpowers/evidence/playback-preferences-{revised-red,green,regression}/`; independent staged source review accepted the exact integrated hashes.
+
+These checks validate helpers and storage, not application startup loading, device menu behavior, rendered video, system controls or persisted user choices through a real playback journey. The previously exported torrent development APK does not contain these new preference files.

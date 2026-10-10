@@ -34,9 +34,9 @@
 **Interfaces:** `VideoFit { FIT, CROP, STRETCH }`; `TimeDisplay { ELAPSED_TOTAL, REMAINING, FINISH_TIME }`; immutable `PlaybackOptions(speed: Float = 1f, videoFit: VideoFit = FIT)` and `PlaybackPreferences(options, seekStepMs: Long = 10_000, progressiveSeeking: Boolean = true, timeDisplay = ELAPSED_TOTAL)`. Store only validated scalar settings, separately from native history.
 
 - [ ] Record the actual baseline phone/TV settings and map any additional speed/aspect/time choices to this plan before claiming P12 parity.
-- [ ] Add failing validation/round-trip tests: initial speeds 0.5/0.75/1/1.25/1.5/1.75/2; steps 5/10/20/30/60 seconds; defaults for unknown/corrupt data; reject nonfinite speeds; report preference-write failure separately from native history failure. Use an injectable DataStore adapter for device settings, as required by the design spec.
-- [ ] Add failing pure tests for saturated relative-seek arithmetic and duration clamping; format m:ss/h:mm:ss and unknown total as `--:--`. Finish-time estimation uses effective speed and injected wall clock; paused/unknown-duration playback shows no misleading moving finish time.
-- [ ] Implement the types, calculations and injectable local store; run focused app/playback JVM tests, review and commit the bounded unit.
+- [x] Add failing validation/round-trip tests: initial speed menu presets 0.5/0.75/1/1.25/1.5/1.75/2; retain other positive finite speeds received from system playback controls (for example 1.1); steps 5/10/20/30/60 seconds; defaults for unknown/corrupt data; reject nonpositive/nonfinite speeds; report preference-write failure separately from native history failure. Use an injectable DataStore adapter for device settings, as required by the design spec.
+- [x] Add failing pure tests for saturated relative-seek arithmetic and duration clamping; format m:ss/h:mm:ss and unknown total as `--:--`. Finish-time estimation uses effective speed and injected wall clock; paused/unknown-duration playback shows no misleading moving finish time.
+- [x] Implement the types, calculations and injectable local store; run focused app/playback JVM tests, review and commit the bounded unit.
 
 ## Task 2: Controller and Media3 option/capability ownership
 
@@ -45,7 +45,7 @@
 **Interfaces:** add defaulted `PlaybackRequest.options`, `PlaybackEngine.applyOptions(options)`, `PlaybackController.updatePreferences(preferences)` and `seekBy(deltaMs)`. State exposes preferences, effective speed, speed capability, seekability (`UNKNOWN/SEEKABLE/UNSEEKABLE`) and buffered position. Engine events report actual parameter/capability/discontinuity changes.
 
 - [ ] Add failing tests for options before core acknowledgment and before torrent metadata, paused preparation, direct/torrent replacement, late previous-engine feedback, subtitle reload, synchronous option failure and preservation of progress retry state.
-- [ ] Retain options before Media3 creation; apply speed before prepare/play and resize mode on every view attachment. Use pinned `onPlaybackParametersChanged` and command/timeline callbacks for real feedback; guard post-call mutations against reentrant release.
+- [ ] Retain options before Media3 creation; apply speed before prepare/play and resize mode on every view attachment. Use pinned `onPlaybackParametersChanged` and command/timeline callbacks for feedback; parameter callbacks may first report an optimistic request and then a renderer correction. Keep the latest captured-generation feedback without reapplying it recursively, and guard post-call mutations against reentrant release. Menu presets do not restrict valid system-originated speeds.
 - [ ] Sample UI position at 500 ms while active but retain the existing five-second core-report cadence. Add tests showing the write cadence is unchanged and immediate pause/seek samples use actual media time.
 - [ ] Inspect the pinned MediaSession/ForwardingPlayer API and route runtime relative-seek commands through the configured policy. Do not rebuild a decoder merely to change the seek increment or assume nonexistent runtime increment setters.
 - [ ] Run focused controller tests and actual Media3 option/capability tests; explicitly verify pause intent, view replacement and system-originated speed changes. Review and commit.

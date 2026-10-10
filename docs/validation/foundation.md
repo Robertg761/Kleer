@@ -15,7 +15,7 @@ Recorded 2026-10-09. Scope: the first Android/Google TV foundation, not the full
 | Scoped Android core JNI / Keystore | 3/3 passed on the earlier Android 14/API 34/ARM64 runtime; this alone does not validate the final APK |
 | Scoped Android addon/browse checks | Configured addon management, cold/warm link and share input, phone catalog/episode/source and Compose D-pad journeys passed on earlier snapshots |
 | Android TV hardware | Not run; Compose D-pad tests are not physical Google TV acceptance |
-| Rendered playback and process-stop/resume | Pending: earlier seed failed in the 64-bit-only runtime's graphics allocator; the full ARM32/ARM64 decoder experiment registered OMX but host OOM stopped the VM before app tests |
+| Rendered playback and process-stop/resume | Pending: earlier seed failed in the 64-bit-only runtime's graphics allocator; the full ARM32/ARM64 decoder experiment registered OMX, but the latest exclusive retry lost Android package-service readiness before app tests |
 | Live Comet / debrid service | Not run; no personal credentials used |
 | Physical codec/HDR, audio focus, remote, casting | Not run |
 | Store/cloud publication | Not performed |
@@ -93,3 +93,7 @@ A separate full ARM64 image (`redroid/redroid@sha256:d9ef29d08c5e7ff6d4771a9894d
 Run the full device journeys and launch the actual app on phone and TV. Verify focus restoration, controls, background/foreground transitions, process loss during playback, audio focus, system playback, subtitles/track selection and failures with actual touch/remotes. Test real Comet configured/protected manifests and direct/debrid media with authorized service access. Confirm physical decoder, HDR/audio and large-file behavior on each supported device class. A 16 KiB-aligned APK does not establish execution on a 16 KiB Android device.
 
 Direct torrents (including native verified-piece data source, native copy helper, controlled multi-file seek/cancellation/storage tests), Usenet/archive sources, VLC/MPV/external players, next-episode continuity and complete track/timing controls remain required. Account/device linking/sync, Trakt, casting, launcher/search/frame-rate integration, profiles/restrictions, downloads, customization, calendar/notifications, EPG and the installed stable-app settings audit remain incomplete. See [all parity rows](../stremio-parity.md).
+
+## Exclusive full-image retry
+
+A subsequent build-free TCG attempt reached actual ARM32 execution, OMX registration and `sys.boot_completed=1`, but the Android package service disappeared and new ANRs were recorded. A Bluetooth simulator SIGABRT was captured; it does not establish the cause of the framework restart. No APK was installed or tested. The clone shut down gracefully, its PID was absent, and the original disk hash remained unchanged. Rendered playback and process restart/resume remain pending. See the [bounded retry report](../../.superpowers/evidence/tcg-render-retry/report.md).
