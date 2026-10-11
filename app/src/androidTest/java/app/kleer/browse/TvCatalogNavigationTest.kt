@@ -3,8 +3,10 @@ package app.kleer.browse
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -16,6 +18,7 @@ import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
@@ -119,6 +122,54 @@ class TvCatalogNavigationTest {
             color.green > 0.75f && color.red in 0.3f..0.6f && color.blue in 0.6f..0.85f
         }
         assertTrue("The focused first poster must show its left mint outline; shelf clipping must not cut it off", visibleMintOutline)
+    }
+
+    @Test fun homePosterBottomOutlineRemainsVisibleAfterFocusScroll() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val model = BrowseViewModel(MutableStateFlow(CoreSnapshot()), {}, scope)
+        val movies = CatalogRow("movies", "fixture", "movie", "popular", "Popular",
+            (1..8).map { media("movie-$it", "Card $it") }, false)
+        val series = CatalogRow("series", "fixture", "series", "popular", "Popular",
+            listOf(media("series-1", "Next shelf", "series")), false)
+        try {
+            compose.setContent {
+                KeyboardInput {
+                    Box(Modifier.requiredSize(724.dp, 484.dp).background(CinemaBackground).testTag("home-viewport")) {
+                        HomeScreen(BrowseUiState(catalogRows = listOf(movies, series)), model, { _, _ -> }, onAddons = {})
+                    }
+                }
+            }
+            val hero = compose.onNodeWithText("Explore title")
+            hero.performSemanticsAction(SemanticsActions.RequestFocus)
+            hero.assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
+            assertFocusedPosterBottomOutlineVisible("Card 1")
+            for (index in 1..3) {
+                compose.onNodeWithContentDescription("Card $index").performKeyInput { pressKey(Key.DirectionRight) }
+            }
+            assertFocusedPosterBottomOutlineVisible("Card 4")
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    private fun assertFocusedPosterBottomOutlineVisible(name: String) {
+        val card = compose.onNodeWithContentDescription(name).assertIsFocused().assertIsDisplayed()
+        compose.mainClock.advanceTimeBy(200)
+        compose.waitForIdle()
+        val bounds = card.fetchSemanticsNode().boundsInRoot
+        val viewport = compose.onNodeWithTag("home-viewport").fetchSemanticsNode().boundsInRoot
+        val pixels = compose.onRoot().captureToImage().toPixelMap()
+        val x = bounds.center.x.roundToInt()
+        val lowerEdge = minOf(bounds.bottom, viewport.bottom).roundToInt()
+        val firstY = (lowerEdge - 24).coerceAtLeast(viewport.top.roundToInt())
+        val lastY = (lowerEdge + 24).coerceAtMost(viewport.bottom.roundToInt() - 1).coerceAtMost(pixels.height - 1)
+        val visibleBottomBorder = (firstY..lastY).any { y ->
+            (x - 8..x + 8).all { column ->
+                val color = pixels[column, y]
+                color.green > 0.75f && color.red in 0.3f..0.6f && color.blue in 0.6f..0.85f
+            }
+        }
+        assertTrue("$name's scaled bottom outline must remain visible inside the Home viewport after focus scrolling", visibleBottomBorder)
     }
 
     @Test fun sameNamedCatalogsIdentifyTheirMediaType() {

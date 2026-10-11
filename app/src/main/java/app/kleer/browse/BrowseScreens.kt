@@ -8,6 +8,9 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -321,10 +324,19 @@ import androidx.compose.ui.platform.LocalContext
     val television = LocalTelevision.current
     val width = if (television) 164.dp else 138.dp
     val title = name.trim().ifEmpty { "Untitled" }
-    Column(modifier.semantics { contentDescription = SafeDiagnostics.displayText(title) }.width(width).onFocusChanged { focused = it.isFocused }
+    val interaction = remember { MutableInteractionSource() }
+    val target = modifier.semantics { contentDescription = SafeDiagnostics.displayText(title) }
+        .width(width).onFocusChanged { focused = it.isFocused }
+    // Include the scale clearance in the TV focus target so the outer list brings it
+    // into view. Row padding alone does not enlarge this child's requested rectangle.
+    val focusBounds = if (television) target.clickable(interactionSource = interaction, indication = null, onClick = onClick)
+        .padding(vertical = 8.dp) else target
+    Column(focusBounds
         .graphicsLayer { scaleX = scale; scaleY = scale }
         .border(if (focused) 2.dp else 0.dp, if (focused) CinemaMint else Color.Transparent, RoundedCornerShape(14.dp))
-        .clip(RoundedCornerShape(14.dp)).clickable(onClick = onClick).padding(4.dp),
+        .clip(RoundedCornerShape(14.dp))
+        .then(if (television) Modifier.indication(interaction, LocalIndication.current) else Modifier.clickable(onClick = onClick))
+        .padding(4.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Artwork(poster, title, Modifier.fillMaxWidth().aspectRatio(2f / 3f))
         if (progress != null) LinearProgressIndicator(progress = { progress.coerceIn(0f, 1f) },
