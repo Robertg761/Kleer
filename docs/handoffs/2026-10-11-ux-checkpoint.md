@@ -1,6 +1,6 @@
 # UX remediation checkpoint — 2026-10-11
 
-**Continuation completed:** See the [current validation record, APK and 23-finding acceptance map](../validation/ux-remediation.md). The implementation/build blockers below are resolved. This document preserves the committed checkpoint; current changes remain uncommitted on `feat/ux-remediation-continuation`.
+**Continuation completed:** See the [current validation record, APK and 23-finding acceptance map](../validation/ux-remediation.md). The implementation/build blockers below are resolved in commit `616c61e`. This document preserves the earlier checkpoint.
 
 The user asked to stop implementation and push the current work to `main`, with this handoff. This is an **unfinished development checkpoint**, not a release or a claim that all audit findings are fixed. Parallel implementers were stopped before verification and staging.
 

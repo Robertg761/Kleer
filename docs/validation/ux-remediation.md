@@ -2,7 +2,7 @@
 
 Continuation of [the 2026-10-11 checkpoint](../handoffs/2026-10-11-ux-checkpoint.md), starting at `0f5282f`. The accepted scope is the [23-finding UX audit](../audits/2026-10-10-ux-review/report.html) and [remediation plan](../superpowers/plans/2026-10-10-ux-remediation.md).
 
-The 23-finding implementation is complete, with the device/service limits below. The final build and selected test batches passed. Changes remain uncommitted on `feat/ux-remediation-continuation`; nothing was pushed.
+The 23-finding implementation is complete, with the device/service limits below. The final build and selected test batches passed. Commit `616c61e` contains the completed implementation and its validation evidence.
 
 Development APK: [kleer-foundation-debug.apk](../../dist/ux-remediation/kleer-foundation-debug.apk), [SHA-256](../../dist/ux-remediation/kleer-foundation-debug.apk.sha256). The APK hash is `44fa4891c26429ee454a7d874db71e307e3480920a8784a349d6dc18ed73d4ac`.
 

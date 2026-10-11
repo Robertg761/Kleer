@@ -1,6 +1,6 @@
 # Kleer UX audit remediation
 
-**Continuation status:** Implementation and selected verification are complete. See the [validation and remaining device/service limits](../../validation/ux-remediation.md). No continuation commit or push was performed. The checkpoint note below records the earlier state.
+**Continuation status:** Implementation and selected verification are complete in commit `616c61e`. See the [validation and remaining device/service limits](../../validation/ux-remediation.md). The checkpoint note below records the earlier state.
 
 **2026-10-11 checkpoint:** The user subsequently requested that the current work be pushed to `main`, including unfinished implementation and a handoff. That request supersedes the original no-commit/publication constraint below. See [checkpoint status and remaining work](../../handoffs/2026-10-11-ux-checkpoint.md). At that checkpoint this plan was not completed.
 
