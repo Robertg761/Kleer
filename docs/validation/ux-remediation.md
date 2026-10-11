@@ -4,7 +4,11 @@ Continuation of [the 2026-10-11 checkpoint](../handoffs/2026-10-11-ux-checkpoint
 
 The 23-finding implementation is complete, with the device/service limits below. The final build and selected test batches passed. Commit `616c61e` contains the completed implementation and its validation evidence.
 
-Development APK: [kleer-foundation-debug.apk](../../dist/ux-remediation/kleer-foundation-debug.apk), [SHA-256](../../dist/ux-remediation/kleer-foundation-debug.apk.sha256). The APK hash is `44fa4891c26429ee454a7d874db71e307e3480920a8784a349d6dc18ed73d4ac`.
+A subsequent [physical Google TV Streamer run](google-tv-streamer.md) passed 58 selected test invocations, rendered the generated video through the MediaTek decoder, and exercised TV navigation, pause, seek and Back in the installed app. The record below preserves the earlier emulator run and its scope.
+
+The later [TV polish fixes and verification](google-tv-polish-fixes.md) covers additional focus, layout, transition, card-outline and TV Addons-entry improvements, with 64 passing physical-device checks, final optimized measurements, motion inspection and passing live Addons acceptance. Current TV builds are the [optimized APK](../../dist/tv-polish/kleer-tv-release.apk) and [debug APK](../../dist/tv-polish/kleer-tv-debug.apk). Cleanup is complete, and the optimized release remains installed on Home.
+
+Remediation checkpoint APK: [kleer-foundation-debug.apk](../../dist/ux-remediation/kleer-foundation-debug.apk), [SHA-256](../../dist/ux-remediation/kleer-foundation-debug.apk.sha256). The APK hash is `44fa4891c26429ee454a7d874db71e307e3480920a8784a349d6dc18ed73d4ac`.
 
 ## Build and JVM verification
 

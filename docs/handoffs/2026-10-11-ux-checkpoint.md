@@ -1,6 +1,6 @@
 # UX remediation checkpoint — 2026-10-11
 
-**Continuation completed:** See the [current validation record, APK and 23-finding acceptance map](../validation/ux-remediation.md). The implementation/build blockers below are resolved in commit `616c61e`. This document preserves the earlier checkpoint.
+**Continuation completed:** See the [current validation record, APK and 23-finding acceptance map](../validation/ux-remediation.md). The implementation/build blockers below are resolved in commit `616c61e`. This document preserves the earlier checkpoint. Subsequent physical-device testing, TV polish fixes, Opus reviews and current APKs are recorded in the [TV verification report](../validation/google-tv-polish-fixes.md).
 
 The user asked to stop implementation and push the current work to `main`, with this handoff. This is an **unfinished development checkpoint**, not a release or a claim that all audit findings are fixed. Parallel implementers were stopped before verification and staging.
 
