@@ -1,6 +1,10 @@
 package app.kleer.ui
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -24,7 +28,7 @@ import app.kleer.player.PlaybackSettingsState
     val libraryAction = errors.firstOrNull { it.operation == CoreOperation.LIBRARY }
     if (!profile && !library && !other && playback.progressFailure == null && libraryAction == null &&
         playbackSettings.readFailure == null && playbackSettings.saveFailure == null) return
-    Column(Modifier.fillMaxWidth().heightIn(max = 240.dp).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 12.dp),
+    Column(Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite }.background(CinemaSurface).heightIn(max = 240.dp).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (playbackSettings.readFailure != null) {
             CinemaText("Playback settings could not be loaded.")

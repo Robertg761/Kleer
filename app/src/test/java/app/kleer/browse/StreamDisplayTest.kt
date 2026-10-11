@@ -1,6 +1,7 @@
 package app.kleer.browse
 
 import app.kleer.core.StreamDescriptor
+import app.kleer.core.StreamGroup
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
@@ -52,5 +53,11 @@ class StreamDisplayTest {
         assertEquals("Addon notice", describeStream(notice).kind)
         assertTrue(describeStream(nzb).kind.contains("Usenet"))
         assertFalse(describeStream(nzb).playable)
+    }
+    @Test fun playableProviderGroupsPrecedeUnavailableGroupsWithoutLosingTheirOrder() {
+        val notice = StreamGroup("notice", "film", "movie", listOf(StreamDescriptor("notice", buildJsonObject { put("name", "Notice") })), false)
+        val directA = StreamGroup("first", "film", "movie", listOf(StreamDescriptor("first", buildJsonObject { put("url", "https://example.test/a") })), false)
+        val directB = StreamGroup("second", "film", "movie", listOf(StreamDescriptor("second", buildJsonObject { put("url", "https://example.test/b") })), false)
+        assertEquals(listOf(directA, directB, notice), prioritizeStreamGroups(listOf(notice, directA, directB)))
     }
 }

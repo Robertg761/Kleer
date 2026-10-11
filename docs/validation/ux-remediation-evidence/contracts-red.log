@@ -1,0 +1,143 @@
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/8.9/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+
+> Configure project :app
+WARNING: The option setting 'android.aapt2FromMavenOverride=/home/robert/Projects/Kleer/.toolchains/bin/aapt2' is experimental.
+
+> Task :app:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :app:bundleThirdPartyNotices UP-TO-DATE
+> Task :app:preBuild UP-TO-DATE
+> Task :app:preDebugBuild UP-TO-DATE
+> Task :app:rebuildGraphicsPath UP-TO-DATE
+> Task :core-bridge:preBuild
+> Task :core-bridge:preDebugBuild
+> Task :core-bridge:writeDebugAarMetadata UP-TO-DATE
+> Task :playback:bundleTorrentFixtures UP-TO-DATE
+> Task :playback:bundleTorrentNotices UP-TO-DATE
+
+> Task :playback:verifyTorrentDependencies
+Verified libtorrent4j 2.1.0-39: Java, ARMv7, ARM64, x86_64 and native hashes
+
+> Task :playback:preBuild
+> Task :playback:preDebugBuild
+> Task :playback:writeDebugAarMetadata UP-TO-DATE
+> Task :app:checkDebugAarMetadata UP-TO-DATE
+> Task :app:generateDebugResValues UP-TO-DATE
+> Task :core-bridge:generateDebugResValues UP-TO-DATE
+> Task :core-bridge:generateDebugResources UP-TO-DATE
+> Task :core-bridge:packageDebugResources UP-TO-DATE
+> Task :playback:generateDebugResValues UP-TO-DATE
+> Task :playback:generateDebugResources UP-TO-DATE
+> Task :playback:packageDebugResources UP-TO-DATE
+> Task :app:mapDebugSourceSetPaths UP-TO-DATE
+> Task :app:generateDebugResources UP-TO-DATE
+> Task :app:mergeDebugResources UP-TO-DATE
+> Task :app:packageDebugResources UP-TO-DATE
+> Task :app:parseDebugLocalResources UP-TO-DATE
+> Task :app:createDebugCompatibleScreenManifests UP-TO-DATE
+> Task :app:extractDeepLinksDebug UP-TO-DATE
+> Task :core-bridge:extractDeepLinksDebug UP-TO-DATE
+> Task :core-bridge:processDebugManifest UP-TO-DATE
+> Task :playback:extractDeepLinksDebug UP-TO-DATE
+> Task :playback:processDebugManifest UP-TO-DATE
+> Task :app:processDebugMainManifest UP-TO-DATE
+> Task :app:processDebugManifest UP-TO-DATE
+> Task :app:processDebugManifestForPackage UP-TO-DATE
+> Task :core-bridge:compileDebugLibraryResources UP-TO-DATE
+> Task :core-bridge:parseDebugLocalResources UP-TO-DATE
+> Task :core-bridge:generateDebugRFile UP-TO-DATE
+> Task :playback:compileDebugLibraryResources UP-TO-DATE
+> Task :playback:parseDebugLocalResources UP-TO-DATE
+> Task :playback:generateDebugRFile UP-TO-DATE
+> Task :app:processDebugResources UP-TO-DATE
+> Task :core-bridge:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :core-bridge:compileDebugKotlin
+> Task :core-bridge:javaPreCompileDebug UP-TO-DATE
+> Task :core-bridge:compileDebugJavaWithJavac NO-SOURCE
+> Task :core-bridge:bundleLibCompileToJarDebug
+> Task :playback:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :playback:compileDebugKotlin
+> Task :playback:javaPreCompileDebug UP-TO-DATE
+> Task :playback:compileDebugJavaWithJavac NO-SOURCE
+> Task :playback:bundleLibCompileToJarDebug
+> Task :app:compileDebugKotlin
+> Task :app:javaPreCompileDebug UP-TO-DATE
+> Task :app:compileDebugJavaWithJavac NO-SOURCE
+> Task :app:bundleDebugClassesToRuntimeJar UP-TO-DATE
+> Task :app:bundleDebugClassesToCompileJar UP-TO-DATE
+
+> Task :app:compileDebugUnitTestKotlin FAILED
+e: file:///home/robert/Projects/Kleer/app/src/test/java/app/kleer/browse/BrowseViewModelTest.kt:144:41 Unresolved reference 'detailsLoading'.
+e: file:///home/robert/Projects/Kleer/app/src/test/java/app/kleer/browse/BrowseViewModelTest.kt:147:59 No parameter with name 'streamsLoading' found.
+e: file:///home/robert/Projects/Kleer/app/src/test/java/app/kleer/browse/BrowseViewModelTest.kt:148:41 Unresolved reference 'streamsLoading'.
+e: file:///home/robert/Projects/Kleer/app/src/test/java/app/kleer/browse/BrowseViewModelTest.kt:155:21 None of the following candidates is applicable:
+constructor(source: StateFlow<CoreSnapshot>, dispatch: suspend (CoreCommand) -> Unit, scope: CoroutineScope): BrowseViewModel
+constructor(core: CoreFacade): BrowseViewModel
+e: file:///home/robert/Projects/Kleer/app/src/test/java/app/kleer/browse/BrowseViewModelTest.kt:155:59 Unresolved reference 'it'.
+e: file:///home/robert/Projects/Kleer/app/src/test/java/app/kleer/browse/BrowseViewModelTest.kt:156:15 Unresolved reference 'openDetails'.
+e: file:///home/robert/Projects/Kleer/app/src/test/java/app/kleer/browse/BrowseViewModelTest.kt:158:15 Unresolved reference 'openStreams'.
+e: file:///home/robert/Projects/Kleer/app/src/test/java/app/kleer/browse/BrowseViewModelTest.kt:160:24 None of the following candidates is applicable:
+constructor(source: StateFlow<CoreSnapshot>, dispatch: suspend (CoreCommand) -> Unit, scope: CoroutineScope): BrowseViewModel
+constructor(core: CoreFacade): BrowseViewModel
+e: file:///home/robert/Projects/Kleer/app/src/test/java/app/kleer/browse/BrowseViewModelTest.kt:160:62 Unresolved reference 'it'.
+e: file:///home/robert/Projects/Kleer/app/src/test/java/app/kleer/browse/BrowseViewModelTest.kt:161:44 Unresolved reference 'state'.
+e: file:///home/robert/Projects/Kleer/app/src/test/java/app/kleer/browse/BrowseViewModelTest.kt:162:46 Unresolved reference 'state'.
+e: file:///home/robert/Projects/Kleer/app/src/test/java/app/kleer/browse/BrowseViewModelTest.kt:169:21 None of the following candidates is applicable:
+constructor(source: StateFlow<CoreSnapshot>, dispatch: suspend (CoreCommand) -> Unit, scope: CoroutineScope): BrowseViewModel
+constructor(core: CoreFacade): BrowseViewModel
+e: file:///home/robert/Projects/Kleer/app/src/test/java/app/kleer/browse/BrowseViewModelTest.kt:169:59 Unresolved reference 'it'.
+e: file:///home/robert/Projects/Kleer/app/src/test/java/app/kleer/browse/BrowseViewModelTest.kt:170:15 Unresolved reference 'search'.
+e: file:///home/robert/Projects/Kleer/app/src/test/java/app/kleer/browse/BrowseViewModelTest.kt:171:15 Unresolved reference 'openCatalog'.
+e: file:///home/robert/Projects/Kleer/app/src/test/java/app/kleer/browse/BrowseViewModelTest.kt:173:24 None of the following candidates is applicable:
+constructor(source: StateFlow<CoreSnapshot>, dispatch: suspend (CoreCommand) -> Unit, scope: CoroutineScope): BrowseViewModel
+constructor(core: CoreFacade): BrowseViewModel
+e: file:///home/robert/Projects/Kleer/app/src/test/java/app/kleer/browse/BrowseViewModelTest.kt:173:62 Unresolved reference 'it'.
+e: file:///home/robert/Projects/Kleer/app/src/test/java/app/kleer/browse/BrowseViewModelTest.kt:174:46 Unresolved reference 'state'.
+e: file:///home/robert/Projects/Kleer/app/src/test/java/app/kleer/browse/BrowseViewModelTest.kt:175:43 Unresolved reference 'state'.
+e: file:///home/robert/Projects/Kleer/app/src/test/java/app/kleer/browse/BrowseViewModelTest.kt:183:21 None of the following candidates is applicable:
+constructor(source: StateFlow<CoreSnapshot>, dispatch: suspend (CoreCommand) -> Unit, scope: CoroutineScope): BrowseViewModel
+constructor(core: CoreFacade): BrowseViewModel
+e: file:///home/robert/Projects/Kleer/app/src/test/java/app/kleer/browse/BrowseViewModelTest.kt:183:59 Unresolved reference 'it'.
+e: file:///home/robert/Projects/Kleer/app/src/test/java/app/kleer/browse/BrowseViewModelTest.kt:184:35 Cannot infer type for this parameter. Please specify it explicitly.
+e: file:///home/robert/Projects/Kleer/app/src/test/java/app/kleer/browse/BrowseViewModelTest.kt:188:15 Unresolved reference 'setLibrary'.
+e: file:///home/robert/Projects/Kleer/app/src/test/java/app/kleer/browse/BrowseViewModelTest.kt:189:15 Unresolved reference 'undoLibraryRemoval'.
+e: file:///home/robert/Projects/Kleer/app/src/test/java/app/kleer/browse/BrowseViewModelTest.kt:190:41 Unresolved reference 'state'.
+e: file:///home/robert/Projects/Kleer/app/src/test/java/app/kleer/browse/BrowseViewModelTest.kt:192:15 Unresolved reference 'undoLibraryRemoval'.
+e: file:///home/robert/Projects/Kleer/app/src/test/java/app/kleer/imports/ImportControllerTest.kt:18:9 'isStalled' overrides nothing.
+e: file:///home/robert/Projects/Kleer/app/src/test/java/app/kleer/imports/ImportControllerTest.kt:36:37 Unresolved reference 'ImportCapacityException'.
+e: file:///home/robert/Projects/Kleer/app/src/test/java/app/kleer/imports/ImportControllerTest.kt:36:37 Type mismatch: inferred type is 'ERROR CLASS: Unresolved name: ImportCapacityException', but 'kotlin.Throwable' was expected.
+e: file:///home/robert/Projects/Kleer/app/src/test/java/app/kleer/imports/ImportControllerTest.kt:39:9 'remove' overrides nothing.
+e: file:///home/robert/Projects/Kleer/app/src/test/java/app/kleer/imports/ImportControllerTest.kt:172:24 Unresolved reference 'requestRemoval'.
+e: file:///home/robert/Projects/Kleer/app/src/test/java/app/kleer/imports/ImportControllerTest.kt:173:59 Unresolved reference 'removalCandidate'.
+e: file:///home/robert/Projects/Kleer/app/src/test/java/app/kleer/imports/ImportControllerTest.kt:175:24 Unresolved reference 'confirmRemoval'.
+e: file:///home/robert/Projects/Kleer/app/src/test/java/app/kleer/imports/ImportControllerTest.kt:178:47 Unresolved reference 'removalCandidate'.
+e: file:///home/robert/Projects/Kleer/app/src/test/java/app/kleer/imports/ImportControllerTest.kt:187:24 Unresolved reference 'requestRemoval'.
+e: file:///home/robert/Projects/Kleer/app/src/test/java/app/kleer/imports/ImportControllerTest.kt:187:58 Unresolved reference 'confirmRemoval'.
+e: file:///home/robert/Projects/Kleer/app/src/test/java/app/kleer/imports/ImportControllerTest.kt:189:59 Unresolved reference 'removalCandidate'.
+e: file:///home/robert/Projects/Kleer/app/src/test/java/app/kleer/imports/ImportControllerTest.kt:191:54 Unresolved reference 'confirmRemoval'.
+e: file:///home/robert/Projects/Kleer/app/src/test/java/app/kleer/imports/ImportControllerTest.kt:199:64 No parameter with name 'clockMillis' found.
+e: file:///home/robert/Projects/Kleer/app/src/test/java/app/kleer/imports/ImportControllerTest.kt:199:87 No parameter with name 'metadataWaitMs' found.
+e: file:///home/robert/Projects/Kleer/app/src/test/java/app/kleer/imports/ImportControllerTest.kt:200:17 No parameter with name 'metadataTimeoutMs' found.
+e: file:///home/robert/Projects/Kleer/app/src/test/java/app/kleer/imports/ImportControllerTest.kt:200:41 No parameter with name 'metadataTickMs' found.
+e: file:///home/robert/Projects/Kleer/app/src/test/java/app/kleer/imports/ImportControllerTest.kt:205:47 Unresolved reference 'metadataWaiting'.
+e: file:///home/robert/Projects/Kleer/app/src/test/java/app/kleer/imports/ImportControllerTest.kt:206:53 Unresolved reference 'metadataElapsedSeconds'.
+e: file:///home/robert/Projects/Kleer/app/src/test/java/app/kleer/imports/ImportFileLabelsTest.kt:28:68 Cannot infer type for this parameter. Please specify it explicitly.
+e: file:///home/robert/Projects/Kleer/app/src/test/java/app/kleer/imports/ImportFileLabelsTest.kt:28:68 Not enough information to infer type argument for 'R'.
+e: file:///home/robert/Projects/Kleer/app/src/test/java/app/kleer/imports/ImportFileLabelsTest.kt:28:72 Cannot infer type for this parameter. Please specify it explicitly.
+e: file:///home/robert/Projects/Kleer/app/src/test/java/app/kleer/imports/ImportFileLabelsTest.kt:28:77 Unresolved reference 'detail'.
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':app:compileDebugUnitTestKotlin'.
+> A failure occurred while executing org.jetbrains.kotlin.compilerRunner.GradleCompilerRunnerWithWorkers$GradleKotlinCompilerWorkAction
+   > Compilation error. See log for more details
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights.
+> Get more help at https://help.gradle.org.
+
+BUILD FAILED in 1m 14s
+47 actionable tasks: 7 executed, 40 up-to-date

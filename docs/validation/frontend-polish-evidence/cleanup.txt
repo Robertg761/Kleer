@@ -1,0 +1,11 @@
+Success
+Success
+Success
+Deleted 1 rows
+adb: error: listener 'tcp:18765' not found
+Physical size: 960x540
+Physical density: 160
+1.0
+null
+
+Verified: VM and task fixture server stopped; no task packages, display overrides or reverse listeners remain.

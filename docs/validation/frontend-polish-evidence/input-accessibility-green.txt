@@ -1,0 +1,10 @@
+
+app.kleer.player.PlaybackInputTest:.............
+app.kleer.ui.PersistenceSurfaceTest:.
+app.kleer.addons.ConfigurationQrLayoutTest:.
+
+Time: 36.03
+
+OK (15 tests)
+
+

@@ -5,6 +5,54 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AddonControllerTest {
+    @Test fun failedInstallKeepsReviewedPreviewAndDraftForRetry() = runBlocking<Unit> {
+        var attempts = 0
+        val reviewed = AddonPreview("Fixture", "", emptyList(), emptyList(), false, false) {
+            if (++attempts == 1) error("unavailable")
+        }
+        val controller = AddonController { reviewed }
+        val draft = "https://example.test/private/manifest.json"
+        controller.updateInput(draft)
+        controller.previewInput()
+        controller.install(reviewed)
+        assertSame(reviewed, controller.state.value.preview)
+        assertEquals(draft, controller.state.value.input)
+        assertNotNull(controller.state.value.message)
+        controller.install(reviewed)
+        assertEquals(2, attempts)
+        assertNull(controller.state.value.preview)
+        assertTrue(controller.state.value.input.isEmpty())
+    }
+
+    @Test fun invalidDraftStaysEditableAndNeverFetches() = runBlocking<Unit> {
+        var fetches = 0
+        val controller = AddonController { fetches++; null }
+        val draft = "https://example.test/private-token/manifes.json"
+        controller.updateInput(draft)
+        controller.previewInput()
+        assertEquals(draft, controller.state.value.input)
+        assertNotNull(controller.state.value.message)
+        assertEquals(0, fetches)
+        assertFalse(controller.state.value.toString().contains("private-token"))
+    }
+    @Test fun failedPreviewRetriesTheExactDraftAndDismissalClearsIt() = runBlocking<Unit> {
+        var fetches = 0
+        val preview = AddonPreview("Fixture", "", emptyList(), emptyList(), false, false) {}
+        val controller = AddonController { request ->
+            assertEquals("https://example.test/token%2Fopaque/manifest.json", request.transportUrl)
+            if (++fetches == 1) null else preview
+        }
+        controller.updateInput("https://example.test/token%2Fopaque/manifest.json")
+        controller.previewInput()
+        assertNotNull(controller.state.value.message)
+        assertTrue(controller.state.value.input.isNotEmpty())
+        controller.previewInput()
+        assertSame(preview, controller.state.value.preview)
+        assertEquals(2, fetches)
+        controller.dismiss()
+        assertTrue(controller.state.value.input.isEmpty())
+        assertNull(controller.state.value.preview)
+    }
     @Test fun previewNeverInstallsAndCancelledConfirmationCannotInstall() = runBlocking<Unit> {
         var installs = 0
         val preview = AddonPreview("Fixture", "Synthetic addon", listOf("stream"), listOf("movie"), false, false) { installs++ }

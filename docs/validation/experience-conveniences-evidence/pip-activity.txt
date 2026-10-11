@@ -1,0 +1,15 @@
+  * Task{c7f80b8 #78 type=standard A=10087:app.kleer U=0 visible=true visibleRequested=true mode=pinned translucent=false sz=1}
+    * Hist  #0: ActivityRecord{ae6571b u0 app.kleer/.MainActivity t78}
+      packageName=app.kleer processName=app.kleer
+      app=ProcessRecord{c0691f6 2140:app.kleer/u0a87}
+      Intent { flg=0x10000000 cmp=app.kleer/.MainActivity }
+      rootOfTask=true task=Task{c7f80b8 #78 type=standard A=10087:app.kleer}
+      taskAffinity=10087:app.kleer
+      mActivityComponent=app.kleer/.MainActivity
+      baseDir=/data/app/~~O8Mp2uZeg2Yw-LQn5FKW6Q==/app.kleer-NnlyMp6R2ANkxx8CIkeIoQ==/base.apk
+      dataDir=/data/user/0/app.kleer
+      windows=[Window{78652f5 u0 app.kleer/app.kleer.MainActivity}]
+      * Task{c7f80b8 #78 type=standard A=10087:app.kleer U=0 visible=true visibleRequested=true mode=pinned translucent=false sz=1}
+        * ActivityRecord{ae6571b u0 app.kleer/.MainActivity t78}
+        (pinned) Task{c7f80b8 #78 type=standard A=10087:app.kleer}
+  VisibleActivityProcess:[ ProcessRecord{5897ae0 730:com.android.launcher3/u0a62} ProcessRecord{c0691f6 2140:app.kleer/u0a87}]

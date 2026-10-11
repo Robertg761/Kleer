@@ -1,0 +1,2 @@
+      package=app.kleer
+      state=PlaybackState {state=BUFFERING(6), position=0, buffered position=0, speed=0.0, updated=219335, actions=7095247, custom actions=[], active item id=0, error=null}

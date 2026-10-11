@@ -21,7 +21,7 @@ enum class PlaybackFailure(val message: String) {
     TORRENT_RELEASE("The previous torrent could not be stopped safely. Restart Kleer before retrying.")
 }
 enum class TorrentPlaybackStatus { FINDING_PEERS, BUFFERING, READY, STALLED, PAUSED }
-data class PlaybackTrack(val id: String, val label: String, val selected: Boolean = false)
+data class PlaybackTrack(val id: String, val label: String, val selected: Boolean = false, val language: String? = null)
 data class PlaybackState(val phase: PlaybackPhase = PlaybackPhase.IDLE, val positionMs: Long = 0,
     val durationMs: Long = 0, val audio: List<PlaybackTrack> = emptyList(), val subtitles: List<PlaybackTrack> = emptyList(),
     val failure: PlaybackFailure? = null, val progressFailure: CoreErrorCategory? = null, val canRetryProgress: Boolean = false,
@@ -66,6 +66,8 @@ interface PlaybackEngine {
     fun seekTo(positionMs: Long)
     fun selectAudio(trackId: String)
     fun selectSubtitle(trackId: String?)
+    fun selectAudioAutomatically() {}
+    fun selectSubtitleAutomatically() {}
     fun addSubtitles(tracks: List<ExternalSubtitle>) {}
     fun release()
 }
@@ -77,7 +79,10 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
     runtimeErrors: Flow<List<CoreError>> = emptyFlow()) {
     private val mutableState = MutableStateFlow(PlaybackState())
     val state = mutableState.asStateFlow()
+    val sleepTimer = PlaybackSleepTimer(scope, { pause() })
     private var engine: PlaybackEngine? = null
+    // The mounted view belongs to the UI lifetime, which can span engine startup/replacement.
+    private var videoView: androidx.media3.ui.PlayerView? = null
     private var generation = 0L
     // Published preferences are intent; this record tracks what this engine has received.
     private class EngineOptions(var applied: PlaybackOptions, var applying: Boolean = false)
@@ -217,6 +222,8 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
                 )
                 if (generation != token || engine !== created) return@launch
                 created.updateSeekStep(mutableState.value.preferences.seekStepMs)
+                if (generation != token || engine !== created) return@launch
+                videoView?.let { (created as? Media3Engine)?.attachVideo(it) }
                 if (generation != token || engine !== created) return@launch
                 val request = PlaybackRequest(selection, streamSubtitles(selection.stream), mutableState.value.positionMs,
                     desiredPlaying, mutableState.value.preferences.options)
@@ -358,7 +365,13 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         mutableState.value = mutableState.value.copy(playWhenReady = true)
         current?.play()
         if (generation != token || engine !== current) return
-        if (current?.progressReady != true) mutableState.value = mutableState.value.copy(phase = PlaybackPhase.RESOLVING)
+        if (current?.progressReady != true) mutableState.value = mutableState.value.copy(
+            phase = if (mutableState.value.capabilitiesKnown) PlaybackPhase.BUFFERING else PlaybackPhase.RESOLVING)
+    }
+    /** A completed video is a fresh viewing session, even if its prior report is still being saved. */
+    fun replay() {
+        if (mutableState.value.phase != PlaybackPhase.ENDED) return
+        activeSelection?.let { play(it.withResume(0)) }
     }
     fun pause() {
         if (mutableState.value.phase in setOf(PlaybackPhase.IDLE, PlaybackPhase.FAILED, PlaybackPhase.ENDED)) return
@@ -384,15 +397,56 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
     }
     /** Capture the current position before stop clears the player and invalidates its callbacks. */
     fun stopForSourcePicker(): Long {
+        val ended = mutableState.value.phase == PlaybackPhase.ENDED
         updatePosition()
-        val position = mutableState.value.positionMs
+        val position = if (ended) 0L else mutableState.value.positionMs
         stop()
         return position
     }
-    fun selectAudio(trackId: String) { engine?.selectAudio(trackId) }
-    fun selectSubtitle(trackId: String?) { engine?.selectSubtitle(trackId) }
-    fun attachVideo(view: androidx.media3.ui.PlayerView) { (engine as? Media3Engine)?.attachVideo(view) }
-    fun detachVideo(view: androidx.media3.ui.PlayerView) { (engine as? Media3Engine)?.detachVideo(view); view.player = null }
+    fun selectAudio(trackId: String) {
+        val current = engine ?: return
+        val token = generation
+        val preferences = state.value.preferences
+        normalizePlaybackLanguage(state.value.audio.firstOrNull { it.id == trackId }?.language)?.let { language ->
+            updatePreferences(preferences.copy(options = preferences.options.copy(preferredAudioLanguage = language)))
+        }
+        if (generation == token && engine === current) current.selectAudio(trackId)
+    }
+    fun selectAudioAutomatically() {
+        val current = engine
+        val token = generation
+        val preferences = state.value.preferences
+        updatePreferences(preferences.copy(options = preferences.options.copy(preferredAudioLanguage = null)))
+        if (generation == token && engine === current) current?.selectAudioAutomatically()
+    }
+    fun selectSubtitleAutomatically() {
+        val current = engine
+        val token = generation
+        val preferences = state.value.preferences
+        updatePreferences(preferences.copy(options = preferences.options.copy(preferredSubtitleLanguage = null, subtitlesEnabled = true)))
+        if (generation == token && engine === current) current?.selectSubtitleAutomatically()
+    }
+    fun selectSubtitle(trackId: String?) {
+        val current = engine
+        val token = generation
+        val preferences = state.value.preferences
+        val language = normalizePlaybackLanguage(state.value.subtitles.firstOrNull { it.id == trackId }?.language)
+        updatePreferences(preferences.copy(options = preferences.options.copy(subtitlesEnabled = trackId != null,
+            preferredSubtitleLanguage = language ?: preferences.options.preferredSubtitleLanguage)))
+        if (generation == token && engine === current) current?.selectSubtitle(trackId)
+    }
+    fun attachVideo(view: androidx.media3.ui.PlayerView) {
+        if (videoView !== view) videoView?.player = null
+        videoView = view
+        (engine as? Media3Engine)?.attachVideo(view)
+    }
+    fun detachVideo(view: androidx.media3.ui.PlayerView) {
+        if (videoView === view) {
+            videoView = null
+            (engine as? Media3Engine)?.detachVideo(view)
+        }
+        view.player = null
+    }
     fun stop() = clear(endService = true)
     /** Await final progress and Stop before reading authoritative resume for a reopened import. */
     suspend fun awaitStopped(): CoreCommandResult {
@@ -401,6 +455,7 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         return acknowledged?.await() ?: CoreCommandResult.Success
     }
     private fun clear(endService: Boolean, retained: PlaybackState? = null, ended: Boolean = false) {
+        sleepTimer.schedule(null)
         val priorToken = generation
         generation++
         engineOptions = null

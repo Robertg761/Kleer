@@ -1,0 +1,151 @@
+
+app.kleer.player.PlaybackInputTest:
+Error in duplicateInitialDownAfterPreferenceChangeBeforeEffectsCannotRestartThePress(app.kleer.player.PlaybackInputTest):
+java.lang.AssertionError: a real DOWN must start a forward preview before cancellation
+	at org.junit.Assert.fail(Assert.java:89)
+	at org.junit.Assert.assertTrue(Assert.java:42)
+	at app.kleer.player.PlaybackInputTest.beginPress(PlaybackInputTest.kt:415)
+	at app.kleer.player.PlaybackInputTest.duplicateInitialDownAfterPreferenceChangeBeforeEffectsCannotRestartThePress$lambda$70(PlaybackInputTest.kt:346)
+	at app.kleer.player.PlaybackInputTest.$r8$lambda$cnpMSwuSk1zUShB_5hjGlMnOB3A(Unknown Source:0)
+	at app.kleer.player.PlaybackInputTest$$ExternalSyntheticLambda38.invoke(D8$$SyntheticClass:0)
+	at app.kleer.player.PlaybackInputTest.withPlayer(PlaybackInputTest.kt:450)
+	at app.kleer.player.PlaybackInputTest.withPlayer$default(PlaybackInputTest.kt:436)
+	at app.kleer.player.PlaybackInputTest.duplicateInitialDownAfterPreferenceChangeBeforeEffectsCannotRestartThePress(PlaybackInputTest.kt:335)
+
+Error in sourceSettingsCapabilityTerminalAndDisposalChangesDiscardPreview(app.kleer.player.PlaybackInputTest):
+java.lang.AssertionError: a real DOWN must start a forward preview before cancellation
+	at org.junit.Assert.fail(Assert.java:89)
+	at org.junit.Assert.assertTrue(Assert.java:42)
+	at app.kleer.player.PlaybackInputTest.beginPress(PlaybackInputTest.kt:415)
+	at app.kleer.player.PlaybackInputTest.sourceSettingsCapabilityTerminalAndDisposalChangesDiscardPreview$lambda$24(PlaybackInputTest.kt:148)
+	at app.kleer.player.PlaybackInputTest.$r8$lambda$_YF_n9Bv5v2ZijkRZQiPZl4ud40(Unknown Source:0)
+	at app.kleer.player.PlaybackInputTest$$ExternalSyntheticLambda46.invoke(D8$$SyntheticClass:0)
+	at app.kleer.player.PlaybackInputTest.withPlayer(PlaybackInputTest.kt:450)
+	at app.kleer.player.PlaybackInputTest.withPlayer$default(PlaybackInputTest.kt:436)
+	at app.kleer.player.PlaybackInputTest.sourceSettingsCapabilityTerminalAndDisposalChangesDiscardPreview(PlaybackInputTest.kt:122)
+..
+Error in focusWindowAndLifecycleLossCancelTheOwnedPress(app.kleer.player.PlaybackInputTest):
+androidx.compose.ui.test.ComposeTimeoutException: Condition still not satisfied after 5000 ms
+	at androidx.compose.ui.test.AndroidComposeUiTestEnvironment$AndroidComposeUiTestImpl.waitUntil(ComposeUiTest.android.kt:441)
+	at androidx.compose.ui.test.junit4.AndroidComposeTestRule.waitUntil(AndroidComposeTestRule.android.kt:306)
+	at app.kleer.player.PlaybackInputTest.focusWindowAndLifecycleLossCancelTheOwnedPress$lambda$13(PlaybackInputTest.kt:106)
+	at app.kleer.player.PlaybackInputTest.$r8$lambda$Dow8sG_Z-SlriAHTU5pI58oCyH4(Unknown Source:0)
+	at app.kleer.player.PlaybackInputTest$$ExternalSyntheticLambda48.invoke(D8$$SyntheticClass:0)
+	at app.kleer.player.PlaybackInputTest.withPlayer(PlaybackInputTest.kt:450)
+	at app.kleer.player.PlaybackInputTest.withPlayer$default(PlaybackInputTest.kt:436)
+	at app.kleer.player.PlaybackInputTest.focusWindowAndLifecycleLossCancelTheOwnedPress(PlaybackInputTest.kt:85)
+......
+Error in duplicateInitialDownAfterWatchdogExpiryCannotRestartThePress(app.kleer.player.PlaybackInputTest):
+java.lang.AssertionError: a real DOWN must start a forward preview before cancellation
+	at org.junit.Assert.fail(Assert.java:89)
+	at org.junit.Assert.assertTrue(Assert.java:42)
+	at app.kleer.player.PlaybackInputTest.beginPress(PlaybackInputTest.kt:415)
+	at app.kleer.player.PlaybackInputTest.duplicateInitialDownAfterWatchdogExpiryCannotRestartThePress$lambda$74(PlaybackInputTest.kt:368)
+	at app.kleer.player.PlaybackInputTest.$r8$lambda$BgR2TphCm4HHay-Gv8BNj-gjBeA(Unknown Source:0)
+	at app.kleer.player.PlaybackInputTest$$ExternalSyntheticLambda49.invoke(D8$$SyntheticClass:0)
+	at app.kleer.player.PlaybackInputTest.withPlayer(PlaybackInputTest.kt:450)
+	at app.kleer.player.PlaybackInputTest.withPlayer$default(PlaybackInputTest.kt:436)
+	at app.kleer.player.PlaybackInputTest.duplicateInitialDownAfterWatchdogExpiryCannotRestartThePress(PlaybackInputTest.kt:353)
+.
+app.kleer.ui.PersistenceSurfaceTest:
+Error in errorsAndRecoveryRemainVisibleAcrossAddonsLibraryDetailsAndSourcePicker(app.kleer.ui.PersistenceSurfaceTest):
+java.lang.AssertionError: Failed: performScrollToNode(Text + EditableText contains 'Explore title' (ignoreCase: false))
+Reason: Expected exactly '1' node but found '2' nodes that satisfy: (((ScrollToIndex is defined) && (ScrollBy is defined)) && ((HorizontalScrollAxisRange is defined) || (VerticalScrollAxisRange is defined)))
+Nodes found:
+1) Node #981 at (l=88.0, t=180.0, r=640.0, b=312.0)px
+IsTraversalGroup = 'true'
+VerticalScrollAxisRange = 'ScrollAxisRange(value=144.0, maxValue=244.0, reverseScrolling=false)'
+CollectionInfo = 'androidx.compose.ui.semantics.CollectionInfo@77e842'
+Actions = [ScrollBy, ScrollByOffset, IndexForKey, ScrollToIndex, GetScrollViewportLength]
+Has 7 children, 4 siblings
+2) Node #998 at (l=88.0, t=180.0, r=88.0, b=180.0)px
+IsTraversalGroup = 'true'
+HorizontalScrollAxisRange = 'ScrollAxisRange(value=0.0, maxValue=0.0, reverseScrolling=false)'
+CollectionInfo = 'androidx.compose.ui.semantics.CollectionInfo@bab3b7c'
+Actions = [ScrollBy, ScrollByOffset, IndexForKey, ScrollToIndex, GetScrollViewportLength]
+Has 1 child, 6 siblings
+
+	at androidx.compose.ui.test.SemanticsNodeInteraction.fetchOneOrThrow(SemanticsNodeInteraction.kt:178)
+	at androidx.compose.ui.test.SemanticsNodeInteraction.fetchOneOrThrow$default(SemanticsNodeInteraction.kt:150)
+	at androidx.compose.ui.test.SemanticsNodeInteraction.fetchSemanticsNode(SemanticsNodeInteraction.kt:84)
+	at androidx.compose.ui.test.ActionsKt.scrollToMatchingDescendantOrReturnScrollable(Actions.kt:291)
+	at androidx.compose.ui.test.ActionsKt.performScrollToNode(Actions.kt:243)
+	at app.kleer.ui.PersistenceSurfaceTest.errorsAndRecoveryRemainVisibleAcrossAddonsLibraryDetailsAndSourcePicker(PersistenceSurfaceTest.kt:46)
+
+app.kleer.ui.PlaybackSettingsWarningTest:.
+app.kleer.addons.ConfigurationQrLayoutTest:.
+app.kleer.addons.AddonTvInputTest:.
+
+Time: 40.581
+There were 5 failures:
+1) duplicateInitialDownAfterPreferenceChangeBeforeEffectsCannotRestartThePress(app.kleer.player.PlaybackInputTest)
+java.lang.AssertionError: a real DOWN must start a forward preview before cancellation
+	at org.junit.Assert.fail(Assert.java:89)
+	at org.junit.Assert.assertTrue(Assert.java:42)
+	at app.kleer.player.PlaybackInputTest.beginPress(PlaybackInputTest.kt:415)
+	at app.kleer.player.PlaybackInputTest.duplicateInitialDownAfterPreferenceChangeBeforeEffectsCannotRestartThePress$lambda$70(PlaybackInputTest.kt:346)
+	at app.kleer.player.PlaybackInputTest.$r8$lambda$cnpMSwuSk1zUShB_5hjGlMnOB3A(Unknown Source:0)
+	at app.kleer.player.PlaybackInputTest$$ExternalSyntheticLambda38.invoke(D8$$SyntheticClass:0)
+	at app.kleer.player.PlaybackInputTest.withPlayer(PlaybackInputTest.kt:450)
+	at app.kleer.player.PlaybackInputTest.withPlayer$default(PlaybackInputTest.kt:436)
+	at app.kleer.player.PlaybackInputTest.duplicateInitialDownAfterPreferenceChangeBeforeEffectsCannotRestartThePress(PlaybackInputTest.kt:335)
+2) sourceSettingsCapabilityTerminalAndDisposalChangesDiscardPreview(app.kleer.player.PlaybackInputTest)
+java.lang.AssertionError: a real DOWN must start a forward preview before cancellation
+	at org.junit.Assert.fail(Assert.java:89)
+	at org.junit.Assert.assertTrue(Assert.java:42)
+	at app.kleer.player.PlaybackInputTest.beginPress(PlaybackInputTest.kt:415)
+	at app.kleer.player.PlaybackInputTest.sourceSettingsCapabilityTerminalAndDisposalChangesDiscardPreview$lambda$24(PlaybackInputTest.kt:148)
+	at app.kleer.player.PlaybackInputTest.$r8$lambda$_YF_n9Bv5v2ZijkRZQiPZl4ud40(Unknown Source:0)
+	at app.kleer.player.PlaybackInputTest$$ExternalSyntheticLambda46.invoke(D8$$SyntheticClass:0)
+	at app.kleer.player.PlaybackInputTest.withPlayer(PlaybackInputTest.kt:450)
+	at app.kleer.player.PlaybackInputTest.withPlayer$default(PlaybackInputTest.kt:436)
+	at app.kleer.player.PlaybackInputTest.sourceSettingsCapabilityTerminalAndDisposalChangesDiscardPreview(PlaybackInputTest.kt:122)
+3) focusWindowAndLifecycleLossCancelTheOwnedPress(app.kleer.player.PlaybackInputTest)
+androidx.compose.ui.test.ComposeTimeoutException: Condition still not satisfied after 5000 ms
+	at androidx.compose.ui.test.AndroidComposeUiTestEnvironment$AndroidComposeUiTestImpl.waitUntil(ComposeUiTest.android.kt:441)
+	at androidx.compose.ui.test.junit4.AndroidComposeTestRule.waitUntil(AndroidComposeTestRule.android.kt:306)
+	at app.kleer.player.PlaybackInputTest.focusWindowAndLifecycleLossCancelTheOwnedPress$lambda$13(PlaybackInputTest.kt:106)
+	at app.kleer.player.PlaybackInputTest.$r8$lambda$Dow8sG_Z-SlriAHTU5pI58oCyH4(Unknown Source:0)
+	at app.kleer.player.PlaybackInputTest$$ExternalSyntheticLambda48.invoke(D8$$SyntheticClass:0)
+	at app.kleer.player.PlaybackInputTest.withPlayer(PlaybackInputTest.kt:450)
+	at app.kleer.player.PlaybackInputTest.withPlayer$default(PlaybackInputTest.kt:436)
+	at app.kleer.player.PlaybackInputTest.focusWindowAndLifecycleLossCancelTheOwnedPress(PlaybackInputTest.kt:85)
+4) duplicateInitialDownAfterWatchdogExpiryCannotRestartThePress(app.kleer.player.PlaybackInputTest)
+java.lang.AssertionError: a real DOWN must start a forward preview before cancellation
+	at org.junit.Assert.fail(Assert.java:89)
+	at org.junit.Assert.assertTrue(Assert.java:42)
+	at app.kleer.player.PlaybackInputTest.beginPress(PlaybackInputTest.kt:415)
+	at app.kleer.player.PlaybackInputTest.duplicateInitialDownAfterWatchdogExpiryCannotRestartThePress$lambda$74(PlaybackInputTest.kt:368)
+	at app.kleer.player.PlaybackInputTest.$r8$lambda$BgR2TphCm4HHay-Gv8BNj-gjBeA(Unknown Source:0)
+	at app.kleer.player.PlaybackInputTest$$ExternalSyntheticLambda49.invoke(D8$$SyntheticClass:0)
+	at app.kleer.player.PlaybackInputTest.withPlayer(PlaybackInputTest.kt:450)
+	at app.kleer.player.PlaybackInputTest.withPlayer$default(PlaybackInputTest.kt:436)
+	at app.kleer.player.PlaybackInputTest.duplicateInitialDownAfterWatchdogExpiryCannotRestartThePress(PlaybackInputTest.kt:353)
+5) errorsAndRecoveryRemainVisibleAcrossAddonsLibraryDetailsAndSourcePicker(app.kleer.ui.PersistenceSurfaceTest)
+java.lang.AssertionError: Failed: performScrollToNode(Text + EditableText contains 'Explore title' (ignoreCase: false))
+Reason: Expected exactly '1' node but found '2' nodes that satisfy: (((ScrollToIndex is defined) && (ScrollBy is defined)) && ((HorizontalScrollAxisRange is defined) || (VerticalScrollAxisRange is defined)))
+Nodes found:
+1) Node #981 at (l=88.0, t=180.0, r=640.0, b=312.0)px
+IsTraversalGroup = 'true'
+VerticalScrollAxisRange = 'ScrollAxisRange(value=144.0, maxValue=244.0, reverseScrolling=false)'
+CollectionInfo = 'androidx.compose.ui.semantics.CollectionInfo@77e842'
+Actions = [ScrollBy, ScrollByOffset, IndexForKey, ScrollToIndex, GetScrollViewportLength]
+Has 7 children, 4 siblings
+2) Node #998 at (l=88.0, t=180.0, r=88.0, b=180.0)px
+IsTraversalGroup = 'true'
+HorizontalScrollAxisRange = 'ScrollAxisRange(value=0.0, maxValue=0.0, reverseScrolling=false)'
+CollectionInfo = 'androidx.compose.ui.semantics.CollectionInfo@bab3b7c'
+Actions = [ScrollBy, ScrollByOffset, IndexForKey, ScrollToIndex, GetScrollViewportLength]
+Has 1 child, 6 siblings
+
+	at androidx.compose.ui.test.SemanticsNodeInteraction.fetchOneOrThrow(SemanticsNodeInteraction.kt:178)
+	at androidx.compose.ui.test.SemanticsNodeInteraction.fetchOneOrThrow$default(SemanticsNodeInteraction.kt:150)
+	at androidx.compose.ui.test.SemanticsNodeInteraction.fetchSemanticsNode(SemanticsNodeInteraction.kt:84)
+	at androidx.compose.ui.test.ActionsKt.scrollToMatchingDescendantOrReturnScrollable(Actions.kt:291)
+	at androidx.compose.ui.test.ActionsKt.performScrollToNode(Actions.kt:243)
+	at app.kleer.ui.PersistenceSurfaceTest.errorsAndRecoveryRemainVisibleAcrossAddonsLibraryDetailsAndSourcePicker(PersistenceSurfaceTest.kt:46)
+
+FAILURES!!!
+Tests run: 17,  Failures: 5
+
+

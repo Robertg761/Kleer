@@ -29,6 +29,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.kleer.playback.*
 import kotlinx.coroutines.delay
 
+private val SeekTrackInset = 12.dp
+
 internal fun PlaybackState.canSeekRelative(): Boolean =
     phase !in setOf(PlaybackPhase.IDLE, PlaybackPhase.FAILED, PlaybackPhase.ENDED) &&
         seekability != Seekability.UNSEEKABLE
@@ -256,7 +258,12 @@ internal fun SeekControl(owner: SeekInputOwner, state: PlaybackState, modifier: 
         .pointerInput(owner) {
             var dragId: Long? = null
             var x = 0f
-            fun fraction(): Double = if (size.width > 0) x.toDouble() / size.width else 0.0
+            fun fraction(): Double {
+                // Match the pixel rounding used by the Canvas padding below.
+                val inset = SeekTrackInset.roundToPx()
+                val trackWidth = size.width - inset * 2
+                return if (trackWidth > 0) ((x - inset).toDouble() / trackWidth).coerceIn(0.0, 1.0) else 0.0
+            }
             try {
                 detectHorizontalDragGestures(
                     onDragStart = { offset ->
@@ -274,7 +281,7 @@ internal fun SeekControl(owner: SeekInputOwner, state: PlaybackState, modifier: 
                 dragId?.let { owner.endDrag(it, canceled = true) }
             }
         }) {
-        Canvas(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
+        Canvas(Modifier.fillMaxSize().padding(horizontal = SeekTrackInset)) {
             val y = size.height / 2
             drawLine(Color.DarkGray, Offset(0f, y), Offset(size.width, y), 4.dp.toPx())
             drawLine(color, Offset(0f, y), Offset(size.width * fraction, y), 4.dp.toPx())

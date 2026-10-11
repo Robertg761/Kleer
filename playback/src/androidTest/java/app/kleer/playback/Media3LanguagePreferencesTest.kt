@@ -1,0 +1,315 @@
+package app.kleer.playback
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.view.View
+import androidx.media3.common.C
+import androidx.media3.common.Format
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.Player
+import androidx.media3.common.TrackGroup
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.text.Cue
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.PlayerView
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import app.kleer.core.SelectedStream
+import app.kleer.core.StreamDescriptor
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
+import okio.Buffer
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/** Real Media3 selection with local media; these tests do not establish caption rendering parity. */
+@RunWith(AndroidJUnit4::class)
+@androidx.annotation.OptIn(UnstableApi::class)
+class Media3LanguagePreferencesTest {
+    private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
+    private fun main(action: () -> Unit) = instrumentation.runOnMainSync(action)
+
+    @Test fun preferredLanguagesApplyBeforeRegistrationAndSelectInitiallyAvailableSubtitle() = runBlocking {
+        val fixture = Fixture()
+        try {
+            fixture.start(PlaybackOptions(preferredAudioLanguage = "fr", preferredSubtitleLanguage = "en"), initialSubtitle = true) { raw ->
+                assertEquals(Player.STATE_IDLE, raw.playbackState)
+                assertEquals(listOf("fr"), raw.trackSelectionParameters.preferredAudioLanguages)
+                assertEquals(listOf("en"), raw.trackSelectionParameters.preferredTextLanguages)
+            }
+            fixture.await { fixture.subtitleSelected() }
+            main {
+                assertEquals(listOf("external:fixture"), fixture.lastTracks!!.subtitles.map { it.id })
+                assertEquals("en", fixture.lastTracks!!.subtitles.single { it.id == "external:fixture" }.language)
+                assertTrue(fixture.raw.currentTracks.groups.any { group ->
+                    group.type == C.TRACK_TYPE_TEXT && (0 until group.length).any { group.isTrackSelected(it) }
+                })
+                assertFalse(fixture.raw.playWhenReady)
+                assertEquals(30_000L, fixture.raw.currentPosition)
+            }
+        } finally { fixture.close() }
+    }
+
+    @Test fun speedFitAndAppearancePreserveManualOverridesAndLanguageChangesClearOnlyTheirType() {
+        val fixture = Fixture()
+        try {
+            var options = PlaybackOptions(preferredAudioLanguage = "en", preferredSubtitleLanguage = "en")
+            fixture.start(options)
+            main {
+                val audio = TrackGroup("manual-audio", Format.Builder().setSampleMimeType(MimeTypes.AUDIO_AAC).setLanguage("de").build())
+                val text = TrackGroup("manual-text", Format.Builder().setSampleMimeType(MimeTypes.TEXT_VTT).setLanguage("de").build())
+                fixture.raw.trackSelectionParameters = fixture.raw.trackSelectionParameters.buildUpon()
+                    .addOverride(TrackSelectionOverride(audio, 0)).addOverride(TrackSelectionOverride(text, 0)).build()
+                val manual = fixture.raw.trackSelectionParameters
+                options = options.copy(speed = 1.5f, videoFit = VideoFit.CROP, subtitleSize = SubtitleSize.LARGE, subtitleStyle = SubtitleStyle.HIGH_CONTRAST)
+                fixture.engine.applyOptions(options)
+                assertEquals(manual, fixture.raw.trackSelectionParameters)
+
+                options = options.copy(preferredAudioLanguage = "fr")
+                fixture.engine.applyOptions(options)
+                assertFalse(fixture.raw.trackSelectionParameters.overrides.containsKey(audio))
+                assertTrue(fixture.raw.trackSelectionParameters.overrides.containsKey(text))
+                assertEquals(listOf("fr"), fixture.raw.trackSelectionParameters.preferredAudioLanguages)
+
+                fixture.raw.trackSelectionParameters = fixture.raw.trackSelectionParameters.buildUpon()
+                    .addOverride(TrackSelectionOverride(audio, 0)).build()
+                options = options.copy(preferredSubtitleLanguage = "fr", subtitlesEnabled = false)
+                fixture.engine.applyOptions(options)
+                assertTrue(fixture.raw.trackSelectionParameters.overrides.containsKey(audio))
+                assertFalse(fixture.raw.trackSelectionParameters.overrides.containsKey(text))
+                assertTrue(C.TRACK_TYPE_TEXT in fixture.raw.trackSelectionParameters.disabledTrackTypes)
+
+                fixture.engine.applyOptions(options.copy(preferredAudioLanguage = null, preferredSubtitleLanguage = null, subtitlesEnabled = true))
+                assertTrue(fixture.raw.trackSelectionParameters.preferredAudioLanguages.isEmpty())
+                assertTrue(fixture.raw.trackSelectionParameters.preferredTextLanguages.isEmpty())
+                assertFalse(C.TRACK_TYPE_TEXT in fixture.raw.trackSelectionParameters.disabledTrackTypes)
+
+                // Unknown-language manual tracks leave the remembered preference null. Automatic
+                // must still clear the explicit choice even though no preference field changes.
+                fixture.raw.trackSelectionParameters = fixture.raw.trackSelectionParameters.buildUpon()
+                    .addOverride(TrackSelectionOverride(audio, 0)).addOverride(TrackSelectionOverride(text, 0)).build()
+                fixture.engine.selectAudioAutomatically()
+                assertFalse(fixture.raw.trackSelectionParameters.overrides.containsKey(audio))
+                assertTrue(fixture.raw.trackSelectionParameters.overrides.containsKey(text))
+                fixture.engine.selectSubtitleAutomatically()
+                assertTrue(fixture.raw.trackSelectionParameters.overrides.isEmpty())
+            }
+        } finally { fixture.close() }
+    }
+
+    @Test fun lateMatchingSubtitleIsExposedWithoutReloadingOrOverridingOff() = runBlocking {
+        val fixture = Fixture()
+        try {
+            fixture.start(PlaybackOptions(preferredSubtitleLanguage = "en", subtitlesEnabled = false))
+            fixture.await { fixture.engine.progressReady }
+            main {
+                val item = fixture.raw.currentMediaItem
+                val parameters = fixture.raw.trackSelectionParameters
+                fixture.engine.addSubtitles(listOf(fixture.subtitle))
+                assertSame(item, fixture.raw.currentMediaItem)
+                assertEquals(parameters, fixture.raw.trackSelectionParameters)
+                assertTrue(C.TRACK_TYPE_TEXT in parameters.disabledTrackTypes)
+                assertEquals(30_000L, fixture.raw.currentPosition)
+                assertFalse(fixture.raw.playWhenReady)
+                assertTrue(fixture.engine.progressReady)
+                assertFalse(fixture.lastTracks!!.subtitles.single { it.id == "external:fixture" }.selected)
+            }
+        } finally { fixture.close() }
+    }
+
+    @Test fun explicitLateSelectionSurvivesImmediateSpeedAndAppearanceChange() = runBlocking {
+        val fixture = Fixture()
+        try {
+            fixture.start(PlaybackOptions(preferredSubtitleLanguage = "fr"))
+            fixture.await { fixture.engine.progressReady }
+            main {
+                fixture.engine.addSubtitles(listOf(fixture.subtitle))
+                fixture.engine.selectSubtitle("external:fixture")
+                fixture.engine.applyOptions(PlaybackOptions(preferredSubtitleLanguage = "fr", speed = 1.25f,
+                    subtitleSize = SubtitleSize.LARGE, subtitleStyle = SubtitleStyle.OUTLINED))
+            }
+            fixture.await { fixture.engine.progressReady && fixture.subtitleSelected() }
+            main {
+                assertEquals(listOf("external:fixture"), fixture.lastTracks!!.subtitles.map { it.id })
+                val selectedText = fixture.raw.currentTracks.groups.single { group ->
+                    group.type == C.TRACK_TYPE_TEXT && (0 until group.length).any { group.isTrackSelected(it) }
+                }
+                assertEquals(TrackSelectionOverride(selectedText.mediaTrackGroup, 0),
+                    fixture.raw.trackSelectionParameters.overrides[selectedText.mediaTrackGroup])
+                assertEquals(30_000L, fixture.raw.currentPosition)
+                assertEquals(1.25f, fixture.raw.playbackParameters.speed, 0f)
+                assertFalse(fixture.raw.playWhenReady)
+            }
+        } finally { fixture.close() }
+    }
+
+    @Test fun externalIdMatchingAcceptsOnlyNumericMergePrefixesAndAnOwnedConfiguration() {
+        val configuration = "kleer-subtitle-fixture:3:0"
+        val owned = mapOf(configuration to "12:public:subtitle")
+        for (native in listOf(configuration, "1:$configuration", "0:2:$configuration")) {
+            assertEquals("12:public:subtitle", matchExternalSubtitleId(native, owned))
+        }
+        for (native in listOf(null, "fixture", "1:fixture", "12:public:subtitle", "native:$configuration", "$configuration:0")) {
+            assertNull(matchExternalSubtitleId(native, owned))
+        }
+    }
+
+    @Test fun automaticSubtitlesCancelPendingExplicitLateChoice() = runBlocking {
+        val fixture = Fixture()
+        try {
+            fixture.start(PlaybackOptions(preferredSubtitleLanguage = "fr"))
+            fixture.await { fixture.engine.progressReady }
+            main {
+                fixture.engine.addSubtitles(listOf(fixture.subtitle))
+                fixture.engine.selectSubtitle("external:fixture")
+                fixture.engine.selectSubtitleAutomatically()
+            }
+            fixture.await { fixture.engine.progressReady }
+            main {
+                assertFalse(fixture.subtitleSelected())
+                assertTrue(fixture.raw.trackSelectionParameters.overrides.isEmpty())
+                assertFalse(fixture.raw.playWhenReady)
+            }
+        } finally { fixture.close() }
+    }
+
+    @Test fun captionPresetsRenderAtDifferentSizesSurviveViewReplacementAndRestoreSystem() = main {
+        val engine = Media3Engine(instrumentation.targetContext)
+        val images = mutableListOf<Bitmap>()
+        try {
+            fun render(view: PlayerView): Bitmap {
+                val subtitles = checkNotNull(view.subtitleView)
+                subtitles.setCues(listOf(Cue.Builder().setText("Subtitle sample").build()))
+                subtitles.measure(View.MeasureSpec.makeMeasureSpec(640, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(360, View.MeasureSpec.EXACTLY))
+                subtitles.layout(0, 0, 640, 360)
+                return Bitmap.createBitmap(640, 360, Bitmap.Config.ARGB_8888).also { bitmap ->
+                    images += bitmap
+                    subtitles.draw(Canvas(bitmap).apply { drawColor(Color.rgb(48, 64, 80)) })
+                }
+            }
+            fun textHeight(bitmap: Bitmap): Int {
+                val background = Color.rgb(48, 64, 80)
+                var top = bitmap.height
+                var bottom = -1
+                val pixels = IntArray(bitmap.width * bitmap.height)
+                bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+                pixels.forEachIndexed { index, color ->
+                    if (color != background) { val y = index / bitmap.width; top = minOf(top, y); bottom = maxOf(bottom, y) }
+                }
+                return (bottom - top + 1).coerceAtLeast(0)
+            }
+            val first = PlayerView(instrumentation.targetContext)
+            engine.attachVideo(first)
+            val system = render(first)
+            engine.applyOptions(PlaybackOptions(subtitleSize = SubtitleSize.SMALL, subtitleStyle = SubtitleStyle.OUTLINED))
+            val small = render(first)
+            engine.applyOptions(PlaybackOptions(subtitleSize = SubtitleSize.LARGE, subtitleStyle = SubtitleStyle.OUTLINED))
+            val large = render(first)
+            assertTrue(textHeight(small) > 0)
+            assertTrue(textHeight(large) > textHeight(small))
+            engine.applyOptions(PlaybackOptions(subtitleSize = SubtitleSize.LARGE, subtitleStyle = SubtitleStyle.HIGH_CONTRAST))
+            val contrast = render(first)
+            assertFalse(large.sameAs(contrast))
+            val replacement = PlayerView(instrumentation.targetContext)
+            engine.attachVideo(replacement)
+            assertTrue(contrast.sameAs(render(replacement)))
+            engine.applyOptions(PlaybackOptions())
+            assertTrue(system.sameAs(render(replacement)))
+        } finally {
+            engine.release()
+            images.forEach(Bitmap::recycle)
+        }
+    }
+
+    private inner class Fixture {
+        private val server = MockWebServer()
+        private val mediaUrl: String
+        val subtitle: ExternalSubtitle
+        lateinit var engine: Media3Engine
+        lateinit var raw: ExoPlayer
+        var lastTracks: EngineEvent.Tracks? = null
+        private var initialized = false
+
+        init {
+            val bytes = instrumentation.context.assets.open("torrent-fixtures/test-pattern.mp4").use { it.readBytes() }
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    if (request.path == "/fixture.vtt") return MockResponse().setHeader("Content-Type", "text/vtt")
+                        .setBody("WEBVTT\n\n00:00:00.000 --> 00:02:05.000\nFixture\n")
+                    val range = request.getHeader("Range")?.let { Regex("bytes=(\\d+)-(\\d*)").matchEntire(it) }
+                    val start = range?.groupValues?.get(1)?.toIntOrNull() ?: 0
+                    val end = range?.groupValues?.get(2)?.toIntOrNull()?.coerceAtMost(bytes.lastIndex) ?: bytes.lastIndex
+                    if (start !in bytes.indices || end < start) return MockResponse().setResponseCode(416)
+                    return MockResponse().setResponseCode(if (range == null) 200 else 206)
+                        .setHeader("Content-Type", "video/mp4").setHeader("Accept-Ranges", "bytes")
+                        .apply { if (range != null) setHeader("Content-Range", "bytes $start-$end/${bytes.size}") }
+                        .setBody(Buffer().write(bytes, start, end - start + 1))
+                }
+            }
+            server.start()
+            mediaUrl = server.url("/media.mp4").toString()
+            subtitle = ExternalSubtitle("fixture", "en", server.url("/fixture.vtt").toString())
+        }
+
+        fun start(options: PlaybackOptions, initialSubtitle: Boolean = false, registered: (ExoPlayer) -> Unit = {}) = main {
+            engine = Media3Engine(instrumentation.targetContext) { player ->
+                if (player != null) { raw = player; registered(player) }
+            }
+            initialized = true
+            val selected = SelectedStream("movie", "fixture", StreamDescriptor("fixture", buildJsonObject { put("url", mediaUrl) }), 30_000)
+            engine.prepare(PlaybackRequest(selected, if (initialSubtitle) listOf(subtitle) else emptyList(),
+                playWhenReady = false, options = options)) { event -> if (event is EngineEvent.Tracks) lastTracks = event }
+        }
+
+        fun subtitleSelected() = lastTracks?.subtitles?.any { it.id == "external:fixture" && it.selected } == true
+        suspend fun await(condition: () -> Boolean) {
+            try {
+                withTimeout(15_000) {
+                    var ready = false
+                    while (!ready) { main { ready = condition() }; if (!ready) delay(25) }
+                }
+            } catch (timeout: TimeoutCancellationException) {
+                var diagnostic = "Player not initialized"
+                main {
+                    if (::raw.isInitialized) {
+                        // Fixture IDs only; never expose a source URL or an exception message.
+                        fun id(value: String?): String = when {
+                            value == null -> "null"
+                            Regex("(?:[0-9]+:)*(?:[0-9]+|fixture|external:fixture|kleer-subtitle-[0-9a-f-]{36}:[0-9]+:[0-9]+)").matches(value) -> value.take(100)
+                            else -> "<other:${value.length}>"
+                        }
+                        diagnostic = buildString {
+                            append("state=${raw.playbackState}, errorCode=${raw.playerError?.errorCode}, ready=${engine.progressReady}")
+                            append(", tracks=")
+                            raw.currentTracks.groups.take(12).forEachIndexed { groupIndex, group ->
+                                append("[group=$groupIndex,id=${id(group.mediaTrackGroup.id)},type=${group.type}:")
+                                for (index in 0 until minOf(group.length, 12)) {
+                                    append("{id=${id(group.getTrackFormat(index).id)},selected=${group.isTrackSelected(index)},supported=${group.isTrackSupported(index)}}")
+                                }
+                                append(']')
+                            }
+                            append(", exported=")
+                            lastTracks?.subtitles?.take(24)?.forEach { append("{id=${id(it.id)},selected=${it.selected}}") }
+                        }.take(4_096)
+                    }
+                }
+                throw AssertionError("Timed out waiting for Media3 fixture: $diagnostic", timeout)
+            }
+        }
+        fun close() {
+            try { if (initialized) main { engine.release() } } finally { server.shutdown() }
+        }
+    }
+}

@@ -82,23 +82,35 @@ internal const val IMPORT_BASE = "kleer-import://local/"
 internal const val IMPORT_ADDON_KEY = "kleer-private-import"
 internal fun ByteArray.hex() = joinToString("") { "%02x".format(it) }
 
+/** A distinct capacity outcome so callers can offer saved-import removal. */
+class ImportCapacityException : IllegalArgumentException("Saved import limit reached")
+
 /** Synchronous durable provenance acknowledgement. Failed writes never change the live registry. */
 internal class ImportedMediaRegistry(private val storage: Storage) {
     private var items: List<ImportedMedia> = load()
-    fun entries(): List<ImportedMedia> = items.toList()
-    fun register(hash: String, file: Int, name: String, source: ImportedSource): ImportedMedia {
+    @Synchronized fun entries(): List<ImportedMedia> = items.toList()
+    @Synchronized fun register(hash: String, file: Int, name: String, source: ImportedSource): ImportedMedia {
         val item = validated(hash, file, name, source)
         val next = items.filterNot { it.id == item.id } + item
-        require(next.size <= MAX_ENTRIES) { "Import limit reached" }
+        persist(next)
+        return item
+    }
+    /** A missing ID is already removed. A failed durable write retains the live entry. */
+    @Synchronized fun remove(id: String): Boolean {
+        if (items.none { it.id == id }) return false
+        persist(items.filterNot { it.id == id })
+        return true
+    }
+    @Synchronized fun requireCurrent(media: ImportedMedia): ImportedMedia = items.firstOrNull { it.id == media.id && it.json() == media.json() }
+        ?: throw IllegalArgumentException("Import is no longer registered")
+    private fun persist(next: List<ImportedMedia>) {
+        if (next.size > MAX_ENTRIES) throw ImportCapacityException()
         val encoded = obj("version" to 1, "items" to JsonArray(next.map { it.json() })).toString()
-        require(encoded.toByteArray(Charsets.UTF_8).size <= MAX_REGISTRY_BYTES) { "Import limit reached" }
+        if (encoded.toByteArray(Charsets.UTF_8).size > MAX_REGISTRY_BYTES) throw ImportCapacityException()
         try { if (storage.set(KEY, encoded) is Storage.Result.Err) throw CoreStorageException() }
         catch (_: Exception) { throw CoreStorageException() }
         items = next
-        return item
     }
-    fun requireCurrent(media: ImportedMedia): ImportedMedia = items.firstOrNull { it.id == media.id && it.json() == media.json() }
-        ?: throw IllegalArgumentException("Import is no longer registered")
     private fun load(): List<ImportedMedia> = try {
         val stored = when (val result = storage.get(KEY)) {
             is Storage.Result.Ok -> result.value ?: return emptyList()

@@ -1,0 +1,14 @@
+
+app.kleer.player.PlaybackInputTest:..............
+app.kleer.player.PlayerLayoutTest:.......
+app.kleer.player.PlaybackPreferenceAndroidTest:.
+app.kleer.ui.PhoneNavigationLayoutTest:..
+app.kleer.ui.PersistenceSurfaceTest:.
+app.kleer.ui.PlaybackSettingsWarningTest:.
+app.kleer.addons.ConfigurationQrLayoutTest:.
+
+Time: 55.748
+
+OK (27 tests)
+
+

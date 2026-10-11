@@ -1,0 +1,52 @@
+{
+  "date": "2026-10-10",
+  "revision": "72f46eede01b8689bbf4542410d8388308213496",
+  "sourceInventoryMatched": 116,
+  "apkSha256": "92f035129caf014ccdc65112b093bacae3ab73e0d1fcee8b4110dc9d7b54e332",
+  "device": "Redroid 14 API34 ARM64",
+  "densityDpi": 160,
+  "viewports": [
+    [
+      960,
+      540
+    ],
+    [
+      640,
+      360
+    ],
+    [
+      540,
+      960
+    ],
+    [
+      360,
+      800
+    ]
+  ],
+  "fontScales": [
+    1,
+    2
+  ],
+  "screenshotsAccepted": 17,
+  "qrScreenshot": "Blocked by FLAG_SECURE; hierarchy retained",
+  "findings": {
+    "P1": 3,
+    "P2": 10,
+    "P3": 2
+  },
+  "jvmTests": {
+    "app": {
+      "tests": 71,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "playback": {
+      "tests": 199,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    }
+  },
+  "cleanup": "app uninstalled, reverse port removed, font and size overrides restored, fixture server stopped, VM stopped"
+}

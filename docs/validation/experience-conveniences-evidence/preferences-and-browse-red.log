@@ -1,0 +1,121 @@
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/8.9/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+
+> Configure project :app
+WARNING: The option setting 'android.aapt2FromMavenOverride=/home/robert/Projects/Kleer/.toolchains/bin/aapt2' is experimental.
+
+> Task :app:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :app:bundleThirdPartyNotices UP-TO-DATE
+> Task :app:preBuild UP-TO-DATE
+> Task :app:preDebugBuild UP-TO-DATE
+> Task :app:rebuildGraphicsPath UP-TO-DATE
+> Task :core-bridge:preBuild
+> Task :core-bridge:preDebugBuild
+> Task :core-bridge:writeDebugAarMetadata UP-TO-DATE
+> Task :playback:bundleTorrentFixtures UP-TO-DATE
+> Task :playback:bundleTorrentNotices UP-TO-DATE
+
+> Task :playback:verifyTorrentDependencies
+Verified libtorrent4j 2.1.0-39: Java, ARMv7, ARM64, x86_64 and native hashes
+
+> Task :playback:preBuild
+> Task :playback:preDebugBuild
+> Task :playback:writeDebugAarMetadata UP-TO-DATE
+> Task :app:checkDebugAarMetadata UP-TO-DATE
+> Task :app:generateDebugResValues UP-TO-DATE
+> Task :core-bridge:generateDebugResValues UP-TO-DATE
+> Task :core-bridge:generateDebugResources UP-TO-DATE
+> Task :core-bridge:packageDebugResources UP-TO-DATE
+> Task :playback:generateDebugResValues UP-TO-DATE
+> Task :playback:generateDebugResources UP-TO-DATE
+> Task :playback:packageDebugResources UP-TO-DATE
+> Task :app:mapDebugSourceSetPaths UP-TO-DATE
+> Task :app:generateDebugResources UP-TO-DATE
+> Task :app:mergeDebugResources UP-TO-DATE
+> Task :app:packageDebugResources UP-TO-DATE
+> Task :app:parseDebugLocalResources UP-TO-DATE
+> Task :app:createDebugCompatibleScreenManifests UP-TO-DATE
+> Task :app:extractDeepLinksDebug UP-TO-DATE
+> Task :core-bridge:extractDeepLinksDebug UP-TO-DATE
+> Task :core-bridge:processDebugManifest UP-TO-DATE
+> Task :playback:extractDeepLinksDebug UP-TO-DATE
+> Task :playback:processDebugManifest UP-TO-DATE
+> Task :app:processDebugMainManifest UP-TO-DATE
+> Task :app:processDebugManifest UP-TO-DATE
+> Task :app:processDebugManifestForPackage UP-TO-DATE
+> Task :core-bridge:compileDebugLibraryResources UP-TO-DATE
+> Task :core-bridge:parseDebugLocalResources UP-TO-DATE
+> Task :core-bridge:generateDebugRFile UP-TO-DATE
+> Task :playback:compileDebugLibraryResources UP-TO-DATE
+> Task :playback:parseDebugLocalResources UP-TO-DATE
+> Task :playback:generateDebugRFile UP-TO-DATE
+> Task :app:processDebugResources UP-TO-DATE
+> Task :core-bridge:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :core-bridge:compileDebugKotlin UP-TO-DATE
+> Task :core-bridge:javaPreCompileDebug UP-TO-DATE
+> Task :core-bridge:compileDebugJavaWithJavac NO-SOURCE
+> Task :core-bridge:bundleLibCompileToJarDebug UP-TO-DATE
+> Task :playback:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :playback:compileDebugKotlin
+> Task :playback:javaPreCompileDebug UP-TO-DATE
+> Task :playback:compileDebugJavaWithJavac NO-SOURCE
+> Task :playback:bundleLibCompileToJarDebug
+
+> Task :app:compileDebugKotlin FAILED
+e: file:///home/robert/Projects/Kleer/app/src/main/java/app/kleer/browse/EpisodeNavigation.kt:18:35 Smart cast to 'kotlin.Int' is impossible, because 'season' is a public API property declared in different module.
+
+> Task :app:javaPreCompileDebug UP-TO-DATE
+> Task :app:preDebugUnitTestBuild UP-TO-DATE
+> Task :app:javaPreCompileDebugUnitTest UP-TO-DATE
+> Task :core-bridge:bundleLibRuntimeToJarDebug UP-TO-DATE
+> Task :core-bridge:processDebugJavaRes UP-TO-DATE
+> Task :playback:bundleLibRuntimeToJarDebug
+> Task :playback:processDebugJavaRes UP-TO-DATE
+> Task :playback:preDebugUnitTestBuild
+> Task :playback:generateDebugUnitTestStubRFile UP-TO-DATE
+> Task :playback:compileDebugUnitTestKotlin
+> Task :playback:javaPreCompileDebugUnitTest UP-TO-DATE
+> Task :playback:compileDebugUnitTestJavaWithJavac NO-SOURCE
+> Task :playback:processDebugUnitTestJavaRes UP-TO-DATE
+
+> Task :playback:testDebugUnitTest FAILED
+
+PlaybackPreferencesTest > preferredAddonAcceptsOnlyOpaqueSha256Identity FAILED
+    java.lang.AssertionError at PlaybackPreferencesTest.kt:39
+
+PlaybackPreferencesTest > languagePreferencesRejectInvalidValuesAtConstructionAndCopy FAILED
+    java.lang.AssertionError at PlaybackPreferencesTest.kt:29
+
+PlaybackPreferencesTest > languageNormalizationAcceptsBoundedTagsAndRejectsUnknownOrPrivateInput FAILED
+    org.junit.ComparisonFailure at PlaybackPreferencesTest.kt:18
+
+11 tests completed, 3 failed
+
+FAILURE: Build completed with 2 failures.
+
+1: Task failed with an exception.
+-----------
+* What went wrong:
+Execution failed for task ':app:compileDebugKotlin'.
+> A failure occurred while executing org.jetbrains.kotlin.compilerRunner.GradleCompilerRunnerWithWorkers$GradleKotlinCompilerWorkAction
+   > Compilation error. See log for more details
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights.
+> Get more help at https://help.gradle.org.
+==============================================================================
+
+2: Task failed with an exception.
+-----------
+* What went wrong:
+Execution failed for task ':playback:testDebugUnitTest'.
+> There were failing tests. See the report at: file:///home/robert/Projects/Kleer/playback/build/reports/tests/testDebugUnitTest/index.html
+
+* Try:
+> Run with --scan to get full insights.
+==============================================================================
+
+BUILD FAILED in 28s
+54 actionable tasks: 7 executed, 47 up-to-date

@@ -12,8 +12,11 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import app.kleer.playback.PlaybackOptions
 import app.kleer.playback.PlaybackPreferences
+import app.kleer.playback.SubtitleSize
+import app.kleer.playback.SubtitleStyle
 import app.kleer.playback.TimeDisplay
 import app.kleer.playback.VideoFit
+import app.kleer.playback.normalizePlaybackLanguage
 import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
@@ -33,6 +36,14 @@ class DataStorePlaybackPreferenceStore(private val dataStore: DataStore<Preferen
             stored[seekStepKey] = preferences.seekStepMs
             stored[progressiveSeekingKey] = preferences.progressiveSeeking
             stored[timeDisplayKey] = preferences.timeDisplay.name
+            normalizePlaybackLanguage(preferences.options.preferredAudioLanguage)?.let { stored[audioLanguageKey] = it }
+                ?: stored.remove(audioLanguageKey)
+            normalizePlaybackLanguage(preferences.options.preferredSubtitleLanguage)?.let { stored[subtitleLanguageKey] = it }
+                ?: stored.remove(subtitleLanguageKey)
+            stored[subtitlesEnabledKey] = preferences.options.subtitlesEnabled
+            stored[subtitleSizeKey] = preferences.options.subtitleSize.name
+            stored[subtitleStyleKey] = preferences.options.subtitleStyle.name
+            preferences.preferredAddonKey?.let { stored[preferredAddonKey] = it } ?: stored.remove(preferredAddonKey)
         }
         Result.success(Unit)
     } catch (failure: IOException) {
@@ -46,17 +57,22 @@ class DataStorePlaybackPreferenceStore(private val dataStore: DataStore<Preferen
         val values = stored.asMap()
         val videoFit = VideoFit.entries.firstOrNull { it.name == values[videoFitKey] }
             ?: defaults.options.videoFit
-        val options = try {
-            PlaybackOptions(values[speedKey] as? Float ?: defaults.options.speed, videoFit)
-        } catch (_: IllegalArgumentException) {
-            PlaybackOptions(videoFit = videoFit)
-        }
+        val options = PlaybackOptions(
+            speed = (values[speedKey] as? Float)?.takeIf { it.isFinite() && it > 0f } ?: defaults.options.speed,
+            videoFit = videoFit,
+            preferredAudioLanguage = normalizePlaybackLanguage(values[audioLanguageKey] as? String),
+            preferredSubtitleLanguage = normalizePlaybackLanguage(values[subtitleLanguageKey] as? String),
+            subtitlesEnabled = values[subtitlesEnabledKey] as? Boolean ?: defaults.options.subtitlesEnabled,
+            subtitleSize = SubtitleSize.entries.firstOrNull { it.name == values[subtitleSizeKey] } ?: defaults.options.subtitleSize,
+            subtitleStyle = SubtitleStyle.entries.firstOrNull { it.name == values[subtitleStyleKey] } ?: defaults.options.subtitleStyle,
+        )
         val timeDisplay = TimeDisplay.entries.firstOrNull { it.name == values[timeDisplayKey] }
             ?: defaults.timeDisplay
         val validFields = PlaybackPreferences(
             options = options,
             progressiveSeeking = values[progressiveSeekingKey] as? Boolean ?: defaults.progressiveSeeking,
             timeDisplay = timeDisplay,
+            preferredAddonKey = (values[preferredAddonKey] as? String)?.takeIf { addonIdentity.matches(it) },
         )
         return try {
             validFields.copy(seekStepMs = values[seekStepKey] as? Long ?: defaults.seekStepMs)
@@ -71,6 +87,13 @@ class DataStorePlaybackPreferenceStore(private val dataStore: DataStore<Preferen
         val seekStepKey = longPreferencesKey("playback_seek_step_ms")
         val progressiveSeekingKey = booleanPreferencesKey("playback_progressive_seeking")
         val timeDisplayKey = stringPreferencesKey("playback_time_display")
+        val audioLanguageKey = stringPreferencesKey("playback_audio_language")
+        val subtitleLanguageKey = stringPreferencesKey("playback_subtitle_language")
+        val subtitlesEnabledKey = booleanPreferencesKey("playback_subtitles_enabled")
+        val subtitleSizeKey = stringPreferencesKey("playback_subtitle_size")
+        val subtitleStyleKey = stringPreferencesKey("playback_subtitle_style")
+        val preferredAddonKey = stringPreferencesKey("playback_preferred_addon_key")
+        val addonIdentity = Regex("[0-9a-f]{64}")
     }
 }
 

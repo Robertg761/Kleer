@@ -1,0 +1,65 @@
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/8.9/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+
+> Configure project :app
+WARNING: The option setting 'android.aapt2FromMavenOverride=/home/robert/Projects/Kleer/.toolchains/bin/aapt2' is experimental.
+
+> Task :core-bridge:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :core-bridge:preBuild
+> Task :core-bridge:preDebugBuild
+> Task :core-bridge:generateDebugResValues UP-TO-DATE
+> Task :core-bridge:generateDebugResources UP-TO-DATE
+> Task :core-bridge:packageDebugResources UP-TO-DATE
+> Task :core-bridge:parseDebugLocalResources UP-TO-DATE
+> Task :core-bridge:generateDebugRFile UP-TO-DATE
+> Task :core-bridge:compileDebugKotlin UP-TO-DATE
+> Task :core-bridge:javaPreCompileDebug UP-TO-DATE
+> Task :core-bridge:compileDebugJavaWithJavac NO-SOURCE
+> Task :core-bridge:bundleLibRuntimeToJarDebug UP-TO-DATE
+> Task :core-bridge:bundleLibCompileToJarDebug UP-TO-DATE
+> Task :core-bridge:preDebugUnitTestBuild
+> Task :playback:bundleTorrentFixtures UP-TO-DATE
+> Task :playback:bundleTorrentNotices UP-TO-DATE
+
+> Task :playback:verifyTorrentDependencies
+Verified libtorrent4j 2.1.0-39: Java, ARMv7, ARM64, x86_64 and native hashes
+
+> Task :playback:preBuild
+> Task :playback:preDebugBuild
+> Task :playback:generateDebugResValues UP-TO-DATE
+> Task :playback:generateDebugResources UP-TO-DATE
+> Task :playback:packageDebugResources UP-TO-DATE
+> Task :playback:parseDebugLocalResources UP-TO-DATE
+> Task :playback:generateDebugRFile UP-TO-DATE
+> Task :core-bridge:generateDebugUnitTestStubRFile UP-TO-DATE
+> Task :playback:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :playback:compileDebugKotlin UP-TO-DATE
+> Task :playback:javaPreCompileDebug UP-TO-DATE
+> Task :playback:compileDebugJavaWithJavac NO-SOURCE
+> Task :playback:bundleLibCompileToJarDebug UP-TO-DATE
+> Task :core-bridge:compileDebugUnitTestKotlin
+> Task :core-bridge:javaPreCompileDebugUnitTest UP-TO-DATE
+> Task :core-bridge:compileDebugUnitTestJavaWithJavac NO-SOURCE
+> Task :core-bridge:processDebugJavaRes UP-TO-DATE
+> Task :core-bridge:processDebugUnitTestJavaRes UP-TO-DATE
+> Task :playback:bundleLibRuntimeToJarDebug UP-TO-DATE
+> Task :playback:processDebugJavaRes UP-TO-DATE
+
+> Task :core-bridge:testDebugUnitTest FAILED
+
+LibraryRestoreTest > restoreUsesStoredMetadataWithoutAnyBrowseCache FAILED
+    java.lang.AssertionError at LibraryRestoreTest.kt:9
+
+2 tests completed, 1 failed
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':core-bridge:testDebugUnitTest'.
+> There were failing tests. See the report at: file:///home/robert/Projects/Kleer/core-bridge/build/reports/tests/testDebugUnitTest/index.html
+
+* Try:
+> Run with --scan to get full insights.
+
+BUILD FAILED in 14s
+28 actionable tasks: 3 executed, 25 up-to-date

@@ -19,7 +19,12 @@ internal object CoreProjection {
                 m.arr("catalogs").mapNotNull { it as? JsonObject }.map { c ->
                     val extras = c.arr("extra").mapNotNull { it as? JsonObject }
                     AddonCatalog(c.str("id").orEmpty(), c.str("type").orEmpty(), text(c, "name"),
-                        extras.mapNotNull { it.str("name") }, extras.filter { it.bool("isRequired") }.mapNotNull { it.str("name") })
+                        extras.mapNotNull { it.str("name") }, extras.filter { it.bool("isRequired") }.mapNotNull { it.str("name") },
+                        extras.mapNotNull { extra -> extra.str("name")?.let { name ->
+                            AddonExtra(name, extra.bool("isRequired"),
+                                extra.arr("options").mapNotNull { (it as? JsonPrimitive)?.contentOrNull },
+                                (extra["optionsLimit"] as? JsonPrimitive)?.intOrNull ?: 1)
+                        } })
                 }, supportsConfiguration = m.obj("behaviorHints").bool("configurable"))
         }
         val errors = mutableListOf<CoreError>()
@@ -62,6 +67,7 @@ internal object CoreProjection {
         val searchRows = rows("search", CoreOperation.SEARCH)
         val md = root.obj("metaDetails")
         val detailResources = md.arr("metaItems").mapNotNull { it as? JsonObject }
+        val detailsLoading = detailResources.any { it.obj("content").str("type") == "Loading" }
         detailResources.forEach { error(it.obj("content"), CoreOperation.DETAILS, opaqueKey(it.obj("request").toString())) }
         val detail = detailResources.firstNotNullOfOrNull { (ready(it) as? JsonObject)?.let(::media) }
         val streams = listOf("streams" to StreamOrigin.FETCHED, "metaStreams" to StreamOrigin.EMBEDDED).flatMap { (field, origin) ->
@@ -76,7 +82,7 @@ internal object CoreProjection {
         val library = root.obj("library").obj("items").values.mapNotNull { it as? JsonObject }.map { item ->
             val state = item.obj("state")
             LibraryEntry(item.str("_id").orEmpty(), item.str("type").orEmpty(), text(item, "name"), item.str("poster"),
-                !item.bool("removed"), state.long("flaggedWatched") > 0 || state.long("timesWatched") > 0,
+                !item.bool("removed"), state.long("timesWatched") > 0,
                 state.str("video_id"), state.long("timeOffset"), state.long("duration"))
         }
         error(root.obj("player").obj("metaItem").obj("content"), CoreOperation.PLAYBACK, "player-metadata")
@@ -89,14 +95,26 @@ internal object CoreProjection {
         }
         val selected = root.obj("discover").obj("selected").obj("request")
         val selectedPath = selected.obj("path")
-        fun pairs(value: JsonArray) = value.mapNotNull { (it as? JsonArray)?.takeIf { it.size == 2 }?.let { pair -> pair[0].jsonPrimitive.content to pair[1].jsonPrimitive.content } }.toMap()
+        fun listPairs(value: JsonArray) = value.mapNotNull { (it as? JsonArray)?.takeIf { it.size == 2 }?.let { pair -> pair[0].jsonPrimitive.content to pair[1].jsonPrimitive.content } }
+        fun pairs(value: JsonArray) = listPairs(value).toMap()
+        val selectedAddonKey = selected.str("base")?.let(::opaqueKey)
+        val selectedCatalogManifest = addons.firstOrNull { it.key == selectedAddonKey }?.catalogs?.firstOrNull {
+            it.type == selectedPath.str("type") && it.id == selectedPath.str("id")
+        }
+        val optionNames = selectedCatalogManifest?.extra?.filter { it.options.isNotEmpty() }?.map { it.name }?.toSet().orEmpty()
+        val selectedExtras = listPairs(selectedPath.arr("extra")).filter { it.first != "skip" }
         return CoreSnapshot(addons, catalogRows, searchRows, detail, streams, library, errors,
-            catalogRows.any { it.loading } || searchRows.any { it.loading } || streams.any { it.loading } || detailResources.any { it.obj("content").str("type") == "Loading" },
+            catalogRows.any { it.loading } || searchRows.any { it.loading } || streams.any { it.loading } || detailsLoading,
             searchQuery = pairs(root.obj("search").obj("selected").arr("extra"))["search"],
             selectedMetaId = md.obj("selected").obj("metaPath").str("id"), selectedVideoId = md.obj("selected").obj("streamPath").str("id"),
-            selectedCatalog = selected.str("base")?.let { CatalogSelection(opaqueKey(it), selectedPath.str("type").orEmpty(), selectedPath.str("id").orEmpty(), pairs(selectedPath.arr("extra"))) }, subtitles = subtitles,
+            selectedCatalog = selectedAddonKey?.let { CatalogSelection(it, selectedPath.str("type").orEmpty(), selectedPath.str("id").orEmpty(),
+                selectedExtras.filter { pair -> pair.first !in optionNames }.toMap(),
+                selectedExtras.filter { pair -> pair.first in optionNames }.groupBy({ it.first }, { it.second })) }, subtitles = subtitles,
             subtitlesLoading = root.obj("player").arr("subtitles").any { (it as? JsonObject)?.obj("content")?.str("type") == "Loading" },
-            subtitlesVideoId = root.obj("player").obj("selected").obj("streamRequest").obj("path").str("id"))
+            subtitlesVideoId = root.obj("player").obj("selected").obj("streamRequest").obj("path").str("id"),
+            detailsLoading = detailsLoading,
+            streamsLoading = streams.any { it.loading }, searchLoading = searchRows.any { it.loading },
+            catalogHasNextPage = root.obj("discover").obj("selectable")["nextPage"] is JsonObject)
     }
     private fun ready(resource: JsonObject): JsonElement? = resource.obj("content").takeIf { it.str("type") == "Ready" }?.get("content")
     private fun text(value: JsonObject, key: String) = SafeDiagnostics.displayText(value.str(key).orEmpty())

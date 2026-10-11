@@ -1,6 +1,8 @@
 package app.kleer.core
 
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 
 /** UI identities never contain transport credentials. Raw payloads are for transport consumers only. */
 class StreamDescriptor(val addonKey: String, val payload: JsonObject) {
@@ -20,15 +22,19 @@ sealed class CoreCommand {
     class InstallPreview(val preview: AddonPreview) : CoreCommand()
     class RemoveAddon(val addonKey: String) : CoreCommand()
     class SetAddonEnabled(val addonKey: String, val enabled: Boolean) : CoreCommand()
+    class SetAddonLabel(val addonKey: String, val label: String) : CoreCommand()
     class ReorderAddons(val addonKeys: List<String>) : CoreCommand()
     class LoadCatalog(val addonKey: String? = null, val type: String? = null,
         val catalogId: String? = null, val extras: Map<String, String> = emptyMap(),
-        val nextPage: Boolean = false, val forceReload: Boolean = false) : CoreCommand()
+        val nextPage: Boolean = false, val forceReload: Boolean = false,
+        val extraSelections: Map<String, List<String>> = emptyMap()) : CoreCommand()
     class RetryCatalog(val rowKey: String) : CoreCommand()
     class Search(val query: String, val type: String? = null, val forceReload: Boolean = false) : CoreCommand()
     class LoadDetails(val type: String, val id: String, val forceReload: Boolean = false) : CoreCommand()
     class LoadStreams(val type: String, val metaId: String, val videoId: String, val forceReload: Boolean = false) : CoreCommand()
     class SetLibraryMembership(val type: String, val id: String, val inLibrary: Boolean) : CoreCommand()
+    /** Clear the resume position only; callers must first stop playback of this title. */
+    class ClearProgress(val type: String, val id: String) : CoreCommand()
     class SetWatched(val type: String, val id: String, val watched: Boolean, val videoId: String? = null) : CoreCommand()
     class StartPlayback(val selection: SelectedStream, val metaId: String) : CoreCommand()
     class SetVideoParameters(val videoHash: String? = null, val videoSize: Long? = null, val filename: String? = null) : CoreCommand()
@@ -51,7 +57,7 @@ data class CoreError(val operation: CoreOperation, val requestKey: String, val c
     val message: String get() = when (category) {
         CoreErrorCategory.NETWORK -> "The addon could not be reached."
         CoreErrorCategory.INVALID_RESPONSE -> "The addon returned an unreadable response."
-        CoreErrorCategory.INVALID_INPUT -> "Check the requested item or addon address."
+        CoreErrorCategory.INVALID_INPUT -> if (operation == CoreOperation.LIBRARY) "The saved title could not be updated. Try again." else "Check the requested item or addon address."
         CoreErrorCategory.STORAGE -> "Private storage is unavailable."
         CoreErrorCategory.UNSUPPORTED -> "This operation is not supported."
         CoreErrorCategory.UNAVAILABLE -> "The requested item is unavailable."
@@ -59,12 +65,25 @@ data class CoreError(val operation: CoreOperation, val requestKey: String, val c
         CoreErrorCategory.CANCELLED -> "The request was cancelled."
     }
 }
+data class AddonExtra(val name: String, val required: Boolean = false, val options: List<String> = emptyList(),
+    val optionsLimit: Int = 1) { override fun toString() = "AddonExtra([private])" }
 data class AddonCatalog(val id: String, val type: String, val name: String,
-    val extraNames: List<String> = emptyList(), val requiredExtras: List<String> = emptyList()) { override fun toString() = "AddonCatalog([private])" }
+    val extraNames: List<String> = emptyList(), val requiredExtras: List<String> = emptyList(),
+    val extra: List<AddonExtra> = emptyList()) { override fun toString() = "AddonCatalog([private])" }
 data class AddonInfo(val key: String, val manifestId: String, val name: String, val types: List<String>,
-    val catalogs: List<AddonCatalog>, val enabled: Boolean = true, val supportsConfiguration: Boolean = false) { override fun toString() = "AddonInfo([private])" }
+    val catalogs: List<AddonCatalog>, val enabled: Boolean = true, val supportsConfiguration: Boolean = false,
+    val localLabel: String? = null) {
+    val displayName: String get() = localLabel?.takeIf { it.isNotBlank() } ?: name
+    override fun toString() = "AddonInfo([private])"
+}
 class MediaItem(val id: String, val type: String, val name: String, val poster: String? = null,
     val description: String? = null, val videos: List<VideoInfo> = emptyList(), internal val payload: JsonObject) {
+    val summary: String get() = listOfNotNull(
+        (payload["releaseInfo"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() },
+        (payload["runtime"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() },
+        (payload["imdbRating"] as? JsonPrimitive)?.contentOrNull?.toFloatOrNull()?.takeIf { it in 0f..10f }?.let { "$it IMDb" }
+    ).joinToString(" · ")
+    val background: String? get() = (payload["background"] as? JsonPrimitive)?.contentOrNull
     override fun toString() = "MediaItem([private])"
 }
 data class VideoInfo(val id: String, val title: String, val season: Int?, val episode: Int?, val released: String?) { override fun toString() = "VideoInfo([private])" }
@@ -78,14 +97,21 @@ data class StreamGroup(val addonKey: String, val videoId: String, val type: Stri
     override fun toString() = "StreamGroup([private])"
 }
 data class LibraryEntry(val id: String, val type: String, val name: String, val poster: String?,
-    val inLibrary: Boolean, val watched: Boolean, val videoId: String?, val positionMs: Long, val durationMs: Long) { override fun toString() = "LibraryEntry([private])" }
+    val inLibrary: Boolean, val watched: Boolean, val videoId: String?, val positionMs: Long, val durationMs: Long) {
+    // Watched is title history; a later episode or a repeat viewing can still have progress.
+    // The native core clears/advances the offset when a video has finished.
+    val canResume: Boolean get() = positionMs > 0 && (durationMs <= 0 || positionMs < durationMs)
+    override fun toString() = "LibraryEntry([private])"
+}
 class CoreSnapshot(val addons: List<AddonInfo> = emptyList(), val catalogRows: List<CatalogRow> = emptyList(),
     val searchRows: List<CatalogRow> = emptyList(), val details: MediaItem? = null,
     val streams: List<StreamGroup> = emptyList(), val library: List<LibraryEntry> = emptyList(),
     val errors: List<CoreError> = emptyList(), val loading: Boolean = false,
     val searchQuery: String? = null, val selectedMetaId: String? = null, val selectedVideoId: String? = null,
     val selectedCatalog: CatalogSelection? = null, val subtitles: List<AddonSubtitle> = emptyList(),
-    val subtitlesLoading: Boolean = false, val subtitlesVideoId: String? = null) {
+    val subtitlesLoading: Boolean = false, val subtitlesVideoId: String? = null,
+    val detailsLoading: Boolean = false, val streamsLoading: Boolean = false,
+    val searchLoading: Boolean = false, val catalogHasNextPage: Boolean = false) {
     override fun toString() = "CoreSnapshot(addons=${addons.size}, rows=${catalogRows.size}, errors=${errors.size})"
 }
 
@@ -97,7 +123,10 @@ class AddonPreview internal constructor(val manifestId: String, val name: String
     override fun toString() = "AddonPreview([private])"
 }
 
-data class CatalogSelection(val addonKey: String, val type: String, val catalogId: String, val extras: Map<String, String>) { override fun toString() = "CatalogSelection([private])" }
+data class CatalogSelection(val addonKey: String, val type: String, val catalogId: String,
+    val extras: Map<String, String>, val extraSelections: Map<String, List<String>> = emptyMap()) {
+    override fun toString() = "CatalogSelection([private])"
+}
 
 class AddonSubtitle(val addonKey: String, val id: String, val language: String, val url: String) {
     override fun toString() = "AddonSubtitle([private])"

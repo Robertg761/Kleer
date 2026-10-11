@@ -1,0 +1,23 @@
+
+app.kleer.ui.PhoneNavigationLayoutTest:.
+Error in everyDestinationRemainsReadableAtTwiceFontSize(app.kleer.ui.PhoneNavigationLayoutTest):
+java.lang.AssertionError: Home must not be clipped: size=72 x 38, paragraph=128.0x38.0, constraints=Constraints(minWidth = 0, maxWidth = 128, minHeight = 0, maxHeight = 248), widthOverflow=true, heightOverflow=false, exceededLines=false
+	at org.junit.Assert.fail(Assert.java:89)
+	at org.junit.Assert.assertTrue(Assert.java:42)
+	at org.junit.Assert.assertFalse(Assert.java:65)
+	at app.kleer.ui.PhoneNavigationLayoutTest.everyDestinationRemainsReadableAtTwiceFontSize(PhoneNavigationLayoutTest.kt:34)
+
+
+Time: 2.297
+There was 1 failure:
+1) everyDestinationRemainsReadableAtTwiceFontSize(app.kleer.ui.PhoneNavigationLayoutTest)
+java.lang.AssertionError: Home must not be clipped: size=72 x 38, paragraph=128.0x38.0, constraints=Constraints(minWidth = 0, maxWidth = 128, minHeight = 0, maxHeight = 248), widthOverflow=true, heightOverflow=false, exceededLines=false
+	at org.junit.Assert.fail(Assert.java:89)
+	at org.junit.Assert.assertTrue(Assert.java:42)
+	at org.junit.Assert.assertFalse(Assert.java:65)
+	at app.kleer.ui.PhoneNavigationLayoutTest.everyDestinationRemainsReadableAtTwiceFontSize(PhoneNavigationLayoutTest.kt:34)
+
+FAILURES!!!
+Tests run: 2,  Failures: 1
+
+

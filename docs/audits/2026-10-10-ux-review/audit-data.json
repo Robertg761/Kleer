@@ -1,0 +1,674 @@
+{
+  "metadata": {
+    "date_local": "2026-10-10",
+    "timezone": "America/St_Johns",
+    "capture_utc": "2026-10-11T00:09:20.599670+00:00",
+    "apk": "dist/kleer-experience-debug.apk",
+    "sha256": "198fedf611cb479d74b32d40b3d18229683ada49025f5d02b1dd3bae418e8fd4",
+    "source_inventory": "docs/validation/experience-conveniences-evidence/source-sha256.json",
+    "inventory_matches": true,
+    "device": "Disposable Redroid API 34 ARM64 software renderer",
+    "viewport": "432 \u00d7 960 pixels, density 160 (phone layout)",
+    "findings": 23,
+    "production_edits": false
+  },
+  "steps": [
+    {
+      "number": 1,
+      "title": "Home / first launch",
+      "health": "Good visual foundation",
+      "screenshots": [
+        "01-home.png"
+      ],
+      "notes": "Readable typography, consistent artwork and clear navigation. A fresh install immediately shows a catalog, but does not establish whether the user has a working playback provider.",
+      "finding_ids": "browse-02"
+    },
+    {
+      "number": 2,
+      "title": "Title details",
+      "health": "Mostly clear",
+      "screenshots": [
+        "02-details.png"
+      ],
+      "notes": "The primary source action and library controls are easy to find. Large-text synopsis expansion and TV return focus need attention.",
+      "finding_ids": "A11Y-02, A11Y-06"
+    },
+    {
+      "number": 3,
+      "title": "First source attempt",
+      "health": "High friction",
+      "screenshots": [
+        "03-sources.png"
+      ],
+      "notes": "The featured title returned three provider errors. Refresh is available; setup/configuration is not reachable directly from this screen. These live-provider responses are observations from this run, not claims of a permanent service outage.",
+      "finding_ids": "browse-02, playback-02"
+    },
+    {
+      "number": 4,
+      "title": "Addon setup and management",
+      "health": "Needs guidance and recovery",
+      "screenshots": [
+        "04-addons.png"
+      ],
+      "notes": "Catalog versus source copy helps. Setup still requires a manifest URL without an in-app path explaining how to obtain one. Removal has no confirmation or Undo. A synthetic fixture addon installed successfully. The URL preview stage blocks screenshot capture with FLAG_SECURE; no protection was bypassed.",
+      "finding_ids": "browse-02, browse-03, browse-08, A11Y-07"
+    },
+    {
+      "number": 5,
+      "title": "Search for a known title",
+      "health": "Basic search works",
+      "screenshots": [
+        "05-search.png",
+        "05-search-results.png"
+      ],
+      "notes": "Searching Metropolis returned identifiable posters and movie/series filters. Result shelves are titled Popular, which is less clear than Movies or Series in search. Provider-defined catalog filters are implemented as free text; pagination and empty/filter states need refinement.",
+      "finding_ids": "browse-04, browse-05, browse-06, browse-07"
+    },
+    {
+      "number": 6,
+      "title": "Find a playable source",
+      "health": "Needs clearer prioritization",
+      "screenshots": [
+        "fixture-sources.png",
+        "06-playable-sources.png"
+      ],
+      "notes": "Unsupported commercial-service notices and failed providers precede the playable synthetic fixture. A playable entry was reachable after scrolling. Successful source groups have no dedicated refresh control of their own.",
+      "finding_ids": "UX-01, playback-02"
+    },
+    {
+      "number": 7,
+      "title": "Player controls and picture settings",
+      "health": "Controls reviewed; video blocked",
+      "screenshots": [
+        "player-settings.png",
+        "07-player-picture.png"
+      ],
+      "notes": "The settings dialog is organized and scrollable. Picture size provides Fit, Crop and Stretch without identifying the current choice. The synthetic video stayed at Buffering with a black surface; actual video, seeking, completion and audio/subtitle output were not validated.",
+      "finding_ids": "A11Y-01, playback-03, playback-06, playback-07"
+    },
+    {
+      "number": 8,
+      "title": "Library removal and Undo after restart",
+      "health": "Confirmed failure",
+      "screenshots": [
+        "08-library.png",
+        "08-library-removed.png",
+        "08-library-undo.png"
+      ],
+      "notes": "Saved Metropolis (1927), force-stopped/relaunched, opened Library without reopening the title, removed it and tapped Undo. The library remained at 0 saved, the Undo banner disappeared, and a generic error appeared. The code restore path requires transient metadata instead of the retained library record.",
+      "finding_ids": "browse-01"
+    },
+    {
+      "number": 9,
+      "title": "Settings and about",
+      "health": "Clear limits; shallow settings",
+      "screenshots": [
+        "09-settings.png"
+      ],
+      "notes": "Local-only storage and unsupported capabilities are communicated honestly. Playback defaults are only adjustable from the player. The unrelated library error persisted at the top when navigating here.",
+      "finding_ids": "A11Y-03, A11Y-05"
+    },
+    {
+      "number": 10,
+      "title": "Torrent import entry",
+      "health": "Clear entry; lifecycle gaps in code",
+      "screenshots": [
+        "10-imports.png"
+      ],
+      "notes": "Magnet/file entry is straightforward. The registry has a 16-item cap and no removal path; file selection includes nonvideo files; stalled metadata discovery lacks specific feedback. The capacity/stall conditions were traced in code, not reproduced in this run.",
+      "finding_ids": "playback-01, playback-04, playback-05"
+    }
+  ],
+  "findings": [
+    {
+      "id": "browse-01",
+      "severity": "P1",
+      "title": "Library Undo depends on transient browsing metadata",
+      "impact": "After process restart, removing a saved title absent from current details, catalog and search results makes Undo fail with a generic error. The undo banner disappears before restoration succeeds. Retained details or catalog results can mask this defect.",
+      "evidence_type": "Reproduced on Android API 34 after app restart; code path confirmed",
+      "recommendation": "Restore membership using the existing library record or retained metadata, and clear the undo affordance only after successful restoration.",
+      "acceptance_check": "Save a title, force-stop and relaunch, then remove and undo it directly in Library without opening its details. Ensure the title is absent from current Home shelves. It returns with its watched state and progress intact; a failed restore retains a retry action.",
+      "refs": [
+        {
+          "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/browse/LibraryScreens.kt",
+          "line": 69
+        },
+        {
+          "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/browse/BrowseViewModel.kt",
+          "line": 137
+        },
+        {
+          "file": "/home/robert/Projects/Kleer/core-bridge/src/main/java/app/kleer/core/CoreFacade.kt",
+          "line": 140
+        },
+        {
+          "file": "/home/robert/Projects/Kleer/core-bridge/src/main/java/app/kleer/core/CoreFacade.kt",
+          "line": 368
+        },
+        {
+          "file": "/home/robert/Projects/Kleer/vendor/stremio-core-kotlin/stremio-core-kotlin/src/commonMain/rust/model/model.rs",
+          "line": 96
+        }
+      ],
+      "reproduction": "Search Metropolis \u2192 save the 1927 title \u2192 force-stop/relaunch \u2192 Library \u2192 More actions \u2192 Remove from library \u2192 Undo. Result: 0 saved, Undo disappears, generic library change error."
+    },
+    {
+      "id": "browse-02",
+      "severity": "P2",
+      "title": "Missing sources have no direct provider setup action",
+      "impact": "The source picker tells users to install a compatible addon but offers only retry and navigation back to details. Users must leave the title to find Addons, where setup requires an externally obtained manifest link.",
+      "evidence_type": "Observed in fresh-install first-watch journey; missing setup action confirmed in code",
+      "recommendation": "Add a provider setup action to source recovery, explain how to obtain a configured manifest link, and return to the same title and episode after setup.",
+      "acceptance_check": "Open sources with no compatible stream provider. A clearly named setup action opens provider guidance and installation, and completing setup returns to the original title with refreshed sources.",
+      "refs": [
+        {
+          "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/browse/DetailScreens.kt",
+          "line": 100
+        },
+        {
+          "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/browse/DetailScreens.kt",
+          "line": 107
+        },
+        {
+          "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/ui/PhoneShell.kt",
+          "line": 179
+        },
+        {
+          "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/addons/AddonScreens.kt",
+          "line": 157
+        }
+      ]
+    },
+    {
+      "id": "browse-03",
+      "severity": "P2",
+      "title": "Configured addon removal has no confirmation or undo",
+      "impact": "A single Remove action uninstalls the addon and discards its retained descriptor. Recovering an accidentally removed private configuration requires obtaining and reinstalling its original link.",
+      "evidence_type": "Code-confirmed; not reproduced on device",
+      "recommendation": "Provide undo retaining the descriptor, or a confirmation naming the addon and explaining that its configuration must be reinstalled.",
+      "acceptance_check": "Remove a configured addon using touch and TV remote. Either confirmation prevents accidental removal or Undo restores the identical configuration, enabled state and ordering without re-entering its link.",
+      "refs": [
+        {
+          "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/addons/AddonScreens.kt",
+          "line": 211
+        },
+        {
+          "file": "/home/robert/Projects/Kleer/core-bridge/src/main/java/app/kleer/core/CoreFacade.kt",
+          "line": 88
+        }
+      ]
+    },
+    {
+      "id": "browse-04",
+      "severity": "P2",
+      "title": "Catalog filters discard provider-declared choices",
+      "impact": "Projection retains filter names and required flags but drops options and selection limits. Every filter becomes a text field, forcing users to guess valid genres or other provider-specific values, especially on TV.",
+      "evidence_type": "Code-confirmed; not reproduced on device",
+      "recommendation": "Project declared options and selection limits, render appropriate selection controls, and retain text entry only for free-form filters.",
+      "acceptance_check": "Open a catalog exposing required and optional enumerated filters. All supported choices are discoverable without typing, selection limits are respected, and the resulting request contains valid values.",
+      "refs": [
+        {
+          "file": "/home/robert/Projects/Kleer/core-bridge/src/main/java/app/kleer/core/CoreProjection.kt",
+          "line": 20
+        },
+        {
+          "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/browse/BrowseScreens.kt",
+          "line": 123
+        },
+        {
+          "file": "/home/robert/Projects/Kleer/vendor/stremio-core/src/types/addon/manifest.rs",
+          "line": 386
+        }
+      ]
+    },
+    {
+      "id": "browse-05",
+      "severity": "P2",
+      "title": "Load more remains actionable after catalog exhaustion",
+      "impact": "The button depends only on skip support rather than actual next-page availability. After the final empty page, native dispatch does nothing while the button remains available, so repeated activation produces no feedback.",
+      "evidence_type": "Code-confirmed; not reproduced on device",
+      "recommendation": "Project native next-page availability and replace Load more with an end-of-results state when exhausted.",
+      "acceptance_check": "Browse a finite catalog through its final page and an initially empty catalog. Load more appears only while another request is available, and completion is clearly communicated.",
+      "refs": [
+        {
+          "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/browse/BrowseScreens.kt",
+          "line": 145
+        },
+        {
+          "file": "/home/robert/Projects/Kleer/vendor/stremio-core/src/models/catalog_with_filters.rs",
+          "line": 191
+        },
+        {
+          "file": "/home/robert/Projects/Kleer/vendor/stremio-core/src/models/catalog_with_filters.rs",
+          "line": 478
+        }
+      ]
+    },
+    {
+      "id": "browse-06",
+      "severity": "P2",
+      "title": "Unrelated requests can keep the current screen in a loading state",
+      "impact": "A global loading flag combines catalog, search, metadata and source requests. Details and source empty states use it, so a delayed background provider can make completed unavailable content appear to be loading.",
+      "evidence_type": "Code-confirmed; not reproduced on device",
+      "recommendation": "Project and render loading and completion per current request rather than using a combined global flag.",
+      "acceptance_check": "Keep one catalog or search provider delayed while opening an already returned title whose metadata or source request finishes empty. The current screen promptly shows its own completed state and relevant recovery actions.",
+      "refs": [
+        {
+          "file": "/home/robert/Projects/Kleer/core-bridge/src/main/java/app/kleer/core/CoreProjection.kt",
+          "line": 94
+        },
+        {
+          "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/browse/BrowseViewModel.kt",
+          "line": 41
+        },
+        {
+          "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/browse/DetailScreens.kt",
+          "line": 32
+        },
+        {
+          "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/browse/DetailScreens.kt",
+          "line": 107
+        }
+      ]
+    },
+    {
+      "id": "browse-07",
+      "severity": "P2",
+      "title": "Empty search filters look like no search was submitted",
+      "impact": "When Movies or Series filtering removes all result rows, an active search displays the initial instruction to search a title or browse catalog filters. No-search-provider states receive the same unhelpful message.",
+      "evidence_type": "Code-confirmed; not reproduced on device",
+      "recommendation": "Differentiate initial, no-matching-type, no-results and missing-search-provider states, with Clear filter or Manage addons actions where relevant.",
+      "acceptance_check": "Search for a title available only in one media type, select the other type, then test with no search-capable provider. Each state explains what happened and offers the appropriate next action without discarding the query.",
+      "refs": [
+        {
+          "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/browse/BrowseScreens.kt",
+          "line": 138
+        },
+        {
+          "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/browse/BrowseScreens.kt",
+          "line": 141
+        }
+      ]
+    },
+    {
+      "id": "browse-08",
+      "severity": "P2",
+      "title": "Different configurations of one addon have no meaningful distinguishing label",
+      "impact": "Distinct configured installations are preserved, but management shows only order, shared manifest name, enabled state, counts and types. Source groups use only the shared name, making it difficult to choose, disable or remove the intended configuration.",
+      "evidence_type": "Code-confirmed; not reproduced on device",
+      "recommendation": "Allow a private local label for each installed configuration and show it consistently in management and source selection without exposing credential-bearing links.",
+      "acceptance_check": "Install two configurations with identical manifest metadata. Assign distinguishable labels and verify that management, source selection and removal identify the intended installation after restart and reordering.",
+      "refs": [
+        {
+          "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/addons/AddonScreens.kt",
+          "line": 192
+        },
+        {
+          "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/browse/DetailScreens.kt",
+          "line": 109
+        }
+      ]
+    },
+    {
+      "id": "playback-01",
+      "severity": "P1",
+      "title": "Imports fill up permanently after 16 distinct files",
+      "impact": "A seventeenth imported file is rejected with a generic message asking the user to try Play again. The app has no import removal action, so retrying cannot recover.",
+      "evidence_type": "Code-confirmed; not reproduced on device",
+      "recommendation": "Add removal of saved imports and a specific capacity message that links to that action.",
+      "acceptance_check": "Import 16 distinct files, attempt a seventeenth, remove one saved import, and confirm the new file can then be opened without clearing app data.",
+      "refs": [
+        {
+          "file": "/home/robert/Projects/Kleer/core-bridge/src/main/java/app/kleer/core/ImportedMedia.kt",
+          "line": 89
+        },
+        {
+          "file": "/home/robert/Projects/Kleer/core-bridge/src/main/java/app/kleer/core/ImportedMedia.kt",
+          "line": 131
+        },
+        {
+          "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/imports/ImportsScreen.kt",
+          "line": 68
+        },
+        {
+          "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/imports/ImportController.kt",
+          "line": 120
+        }
+      ]
+    },
+    {
+      "id": "playback-02",
+      "severity": "P1",
+      "title": "Expired links lead back to stale sources without a refresh action",
+      "impact": "After an expired-link error, Choose another source reopens the existing source list. Refresh is only available for missing groups or provider errors, so a successfully fetched list can trap the user with expired URLs or empty results.",
+      "evidence_type": "Code-confirmed; not reproduced on device",
+      "recommendation": "Always offer Refresh sources, and provide a retry action that fetches fresh sources while preserving playback position.",
+      "acceptance_check": "Make a previously listed URL return HTTP 403, then refresh from the failure or source screen. Confirm a new source request occurs and playback resumes using the updated URL and saved position.",
+      "refs": [
+        {
+          "file": "/home/robert/Projects/Kleer/playback/src/main/java/app/kleer/playback/Media3Engine.kt",
+          "line": 179
+        },
+        {
+          "file": "/home/robert/Projects/Kleer/playback/src/main/java/app/kleer/playback/PlaybackController.kt",
+          "line": 13
+        },
+        {
+          "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/ui/PhoneShell.kt",
+          "line": 124
+        },
+        {
+          "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/browse/DetailScreens.kt",
+          "line": 107
+        }
+      ]
+    },
+    {
+      "id": "playback-03",
+      "severity": "P2",
+      "title": "Choosing a source after playback ends retains the end position",
+      "impact": "The ended player carries its final position into the source picker as a resume override. Choosing the same video can immediately end again; a different rendition starts near the old ending.",
+      "evidence_type": "Code-confirmed; not reproduced on device",
+      "recommendation": "Offer Replay from the beginning and discard the final position when changing source from an ended session.",
+      "acceptance_check": "Finish a short video, choose its source again, and verify playback starts at zero. Verify changing source during an unfinished video still preserves position.",
+      "refs": [
+        {
+          "file": "/home/robert/Projects/Kleer/playback/src/main/java/app/kleer/playback/PlaybackController.kt",
+          "line": 270
+        },
+        {
+          "file": "/home/robert/Projects/Kleer/playback/src/main/java/app/kleer/playback/PlaybackController.kt",
+          "line": 394
+        },
+        {
+          "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/player/PlayerScreens.kt",
+          "line": 232
+        },
+        {
+          "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/ui/PhoneShell.kt",
+          "line": 251
+        },
+        {
+          "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/browse/BrowseViewModel.kt",
+          "line": 120
+        }
+      ]
+    },
+    {
+      "id": "playback-04",
+      "severity": "P2",
+      "title": "Unavailable magnets can remain at Finding files indefinitely",
+      "impact": "Import resolution waits for metadata without a timeout or visible status changes. The backend detects a stall, but the import screen does not receive that state, leaving users unable to distinguish slow discovery from unavailable peers.",
+      "evidence_type": "Code-confirmed; not reproduced on device",
+      "recommendation": "Show waiting-for-peers status and elapsed time, then offer retry or change input after a reasonable delay while retaining cancellation.",
+      "acceptance_check": "Open a valid magnet with no reachable peers. Confirm the screen changes from initial discovery to an explanatory waiting state and that cancel, retry, and change input remain usable.",
+      "refs": [
+        {
+          "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/imports/ImportController.kt",
+          "line": 72
+        },
+        {
+          "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/imports/ImportsViewModel.kt",
+          "line": 25
+        },
+        {
+          "file": "/home/robert/Projects/Kleer/playback/src/main/java/app/kleer/playback/torrent/TorrentSession.kt",
+          "line": 112
+        },
+        {
+          "file": "/home/robert/Projects/Kleer/playback/src/main/java/app/kleer/playback/torrent/LibtorrentBackend.kt",
+          "line": 135
+        },
+        {
+          "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/imports/ImportsScreen.kt",
+          "line": 53
+        }
+      ]
+    },
+    {
+      "id": "playback-05",
+      "severity": "P2",
+      "title": "Torrent file selection offers nonvideo files as playable imports",
+      "impact": "Every nonempty torrent file is selectable, including documents, images, subtitles, and archives. Explicit selection bypasses the video filter, leading to avoidable playback failures and consuming saved-import capacity.",
+      "evidence_type": "Code-confirmed; not reproduced on device",
+      "recommendation": "Filter or clearly disable unsupported file types, and show file type and size to help users choose the intended video.",
+      "acceptance_check": "Open a torrent containing a video, README, cover image, and subtitle file. Confirm only supported videos can be launched or registered as playable imports.",
+      "refs": [
+        {
+          "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/imports/ImportsViewModel.kt",
+          "line": 48
+        },
+        {
+          "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/imports/ImportsScreen.kt",
+          "line": 60
+        },
+        {
+          "file": "/home/robert/Projects/Kleer/playback/src/main/java/app/kleer/playback/torrent/TorrentModels.kt",
+          "line": 34
+        }
+      ]
+    },
+    {
+      "id": "playback-06",
+      "severity": "P2",
+      "title": "Sleep timer leaves screen-awake ownership enabled after pausing",
+      "impact": "The timer pauses playback, but paused playback still sets keepScreenOn. The screen may remain lit after a bedtime timer expires. Actual idle and sleep behavior requires a hardware check.",
+      "evidence_type": "Code-confirmed; not reproduced on device",
+      "recommendation": "Release screen-awake ownership when paused, optionally after a short grace period.",
+      "acceptance_check": "On physical phone and TV hardware, expire the timer and wait beyond the system idle interval. Confirm the display can sleep or enter its normal screensaver, while active playback keeps it awake.",
+      "refs": [
+        {
+          "file": "/home/robert/Projects/Kleer/playback/src/main/java/app/kleer/playback/PlaybackController.kt",
+          "line": 82
+        },
+        {
+          "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/player/PlayerScreens.kt",
+          "line": 126
+        },
+        {
+          "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/player/PlayerScreens.kt",
+          "line": 183
+        },
+        {
+          "file": "/home/robert/Projects/Kleer/app/src/androidTest/java/app/kleer/player/PlayerLayoutTest.kt",
+          "line": 51
+        }
+      ]
+    },
+    {
+      "id": "playback-07",
+      "severity": "P2",
+      "title": "TV controls require manual dismissal and Back stops playback",
+      "impact": "TV is excluded from automatic control hiding. Users must navigate to Hide controls; Back instead leaves the player and stops playback. The practical focus path and remote usability require a hardware check.",
+      "evidence_type": "Code-confirmed; not reproduced on device",
+      "recommendation": "Hide TV controls after inactivity with reliable focus restoration, and let the first Back dismiss a visible overlay before leaving playback.",
+      "acceptance_check": "Using a physical TV remote, start playback, wait without input, reveal controls, open and close a selector, and press Back. Confirm the video remains unobstructed when idle and focus and Back behavior are predictable.",
+      "refs": [
+        {
+          "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/player/PlayerScreens.kt",
+          "line": 165
+        },
+        {
+          "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/player/PlayerScreens.kt",
+          "line": 198
+        },
+        {
+          "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/player/PlayerScreens.kt",
+          "line": 204
+        },
+        {
+          "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/ui/PhoneShell.kt",
+          "line": 133
+        }
+      ]
+    },
+    {
+      "id": "A11Y-01",
+      "severity": "P2",
+      "title": "Player option lists do not identify the current choice",
+      "impact": "Speed, picture size, seek interval and time-display options appear as equivalent buttons. Users must remember the value shown in the previous menu. Audio/subtitle choices use a checkmark character without selection semantics, whose spoken interpretation requires verification.",
+      "evidence_type": "Picture-size menu visually confirmed; missing selection semantics confirmed in code; TalkBack untested",
+      "recommendation": "Give each option visible and semantic selected state, use radio-group semantics where appropriate, and place initial keyboard/TV focus on the current choice.",
+      "acceptance_check": "Open each settings selector with a non-default value. The current option is visually distinct, exposes selected state to accessibility services, and is the initial D-pad focus target.",
+      "refs": [
+        {
+          "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/player/PlayerScreens.kt",
+          "line": 329
+        },
+        {
+          "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/player/PlayerScreens.kt",
+          "line": 297
+        },
+        {
+          "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/player/PlayerScreens.kt",
+          "line": 380
+        }
+      ]
+    },
+    {
+      "id": "A11Y-02",
+      "severity": "P2",
+      "title": "Short descriptions can lose their expansion control at large text sizes",
+      "impact": "Collapsed descriptions are limited to four lines, but Read more appears only above 180 characters. A shorter description that overflows four lines at increased font size or narrow width would remain truncated without an expansion action.",
+      "evidence_type": "Code-confirmed; assistive-technology/device verification pending",
+      "recommendation": "Show the expansion action based on measured text overflow, or always make descriptions expandable, instead of using character count as a proxy for rendered height.",
+      "acceptance_check": "At 200% font size on a narrow phone, render a 100\u2013180 character description that occupies more than four lines. All text is reachable through Read more; Read less remains available after expansion.",
+      "refs": [
+        {
+          "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/browse/DetailScreens.kt",
+          "line": 70
+        }
+      ]
+    },
+    {
+      "id": "A11Y-03",
+      "severity": "P2",
+      "title": "Process recreation loses the active browsing task",
+      "impact": "The shell saves the section and pane, but BrowseViewModel starts with unsaved title, episode, query and catalog selection. Restored details/source panes are explicitly redirected to root when metaId is absent, and the saved search input is replaced by the fresh empty model query. This concerns process death; ordinary configuration recreation retains the ViewModel.",
+      "evidence_type": "Code-confirmed; assistive-technology/device verification pending",
+      "recommendation": "Persist route identifiers, submitted query and catalog selection using SavedStateHandle, then reload their data when restoring the task.",
+      "acceptance_check": "Background and kill the app process while viewing details, an episode source list and search results, then restore the task from Recents. Each route and query returns with reloaded data and a usable Back path.",
+      "refs": [
+        {
+          "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/browse/BrowseViewModel.kt",
+          "line": 22
+        },
+        {
+          "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/ui/PhoneShell.kt",
+          "line": 65
+        },
+        {
+          "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/ui/PhoneShell.kt",
+          "line": 89
+        },
+        {
+          "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/browse/BrowseScreens.kt",
+          "line": 85
+        }
+      ]
+    },
+    {
+      "id": "A11Y-04",
+      "severity": "P2",
+      "title": "Repeated action labels omit the affected title or provider",
+      "impact": "Library and addon rows expose independent buttons named Details, Mark watched, Remove, Disable and Move up without item context. Users navigating controls without reading the preceding heading may have difficulty identifying which title or provider an action affects.",
+      "evidence_type": "Code-confirmed; assistive-technology/device verification pending",
+      "recommendation": "Include title/provider context in accessible action names, or expose contextual custom actions on a grouped item while preserving clear visible labels.",
+      "acceptance_check": "With multiple library titles and addons present, inspect accessibility nodes and navigate by controls using TalkBack. Every repeated action identifies its affected item without relying on the previously spoken heading.",
+      "refs": [
+        {
+          "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/browse/LibraryScreens.kt",
+          "line": 57
+        },
+        {
+          "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/addons/AddonScreens.kt",
+          "line": 196
+        }
+      ]
+    },
+    {
+      "id": "A11Y-05",
+      "severity": "P2",
+      "title": "Important asynchronous changes lack deliberate announcement semantics",
+      "impact": "Search, source loading, torrent import and playback status text updates have no live-region semantics or deliberate focus transition. Whether TalkBack announces each actual transition remains unverified; users may otherwise need to search the screen for completion or failure. Addons and persistence warnings already use polite live regions.",
+      "evidence_type": "Code-confirmed; assistive-technology/device verification pending",
+      "recommendation": "Use polite live regions or targeted announcements for result counts, meaningful completion states and actionable failures. Avoid announcing every playback-time update or transient buffering fluctuation.",
+      "acceptance_check": "Keep TalkBack focus on the initiating control during search, source lookup and torrent import, including empty/error responses. Completion and actionable failures are announced once without moving focus unexpectedly; playback time does not create repeated announcements.",
+      "refs": [
+        {
+          "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/browse/BrowseScreens.kt",
+          "line": 131
+        },
+        {
+          "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/browse/DetailScreens.kt",
+          "line": 107
+        },
+        {
+          "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/imports/ImportsScreen.kt",
+          "line": 53
+        },
+        {
+          "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/player/PlayerScreens.kt",
+          "line": 221
+        }
+      ]
+    },
+    {
+      "id": "A11Y-06",
+      "severity": "P2",
+      "title": "Detail-screen return focus remembers only some launch actions",
+      "impact": "Back and episode buttons update the saved focus key, while Resume and Choose source actions do not. On returning from the source picker, restoration requests the older Back/episode target instead of the launching action, potentially requiring repeated TV remote navigation.",
+      "evidence_type": "Code-confirmed; assistive-technology/device verification pending",
+      "recommendation": "Assign stable focus keys to all actions that launch another pane and restore the actual launching control, with a safe fallback if it no longer exists.",
+      "acceptance_check": "On TV, open sources from Choose a source, Choose source and an episode action, then press Back. Focus returns to the initiating control and that control is brought into view.",
+      "refs": [
+        {
+          "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/browse/DetailScreens.kt",
+          "line": 26
+        },
+        {
+          "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/browse/DetailScreens.kt",
+          "line": 53
+        },
+        {
+          "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/ui/Theme.kt",
+          "line": 78
+        }
+      ]
+    },
+    {
+      "id": "A11Y-07",
+      "severity": "P2",
+      "title": "Visible Back and system Back have different addon-preview behavior",
+      "impact": "While an addon preview is loading or displayed, system Back cancels that stage and remains in Addons. The visible Back button directly dismisses the screen. Equivalent navigation actions therefore lead to different destinations.",
+      "evidence_type": "Code-confirmed; assistive-technology/device verification pending",
+      "recommendation": "Route visible and system Back through the same hierarchical handler, retaining a separate explicit Cancel preview action.",
+      "acceptance_check": "During preview loading and with a completed preview, compare the visible Back button with system/remote Back. Both cancel the same stage and return to the same destination without installing anything.",
+      "refs": [
+        {
+          "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/addons/AddonScreens.kt",
+          "line": 119
+        },
+        {
+          "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/addons/AddonScreens.kt",
+          "line": 148
+        }
+      ]
+    },
+    {
+      "id": "UX-01",
+      "severity": "P2",
+      "title": "Playable sources are buried below unsupported services and failures",
+      "impact": "For Metropolis, three unsupported WatchHub options and two failed providers appeared before the synthetic playable provider. The first actionable video required scrolling beyond the initial viewport. Users may conclude that nothing is playable.",
+      "evidence_type": "Observed on Android API 34; screenshots in steps 3 and 6",
+      "recommendation": "Prioritize playable source groups and collapse unavailable or unsupported options behind a clearly labeled summary. Keep provider identity and a way to inspect all results.",
+      "acceptance_check": "With mixed playable, unsupported and failed providers, the first playable choice is visible without passing every unavailable option; all provider failures remain inspectable.",
+      "refs": [
+        {
+          "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/browse/DetailScreens.kt",
+          "line": 108
+        }
+      ]
+    }
+  ]
+}

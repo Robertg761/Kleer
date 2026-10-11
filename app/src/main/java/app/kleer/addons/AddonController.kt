@@ -1,8 +1,10 @@
 package app.kleer.addons
 
+import app.kleer.core.CoreCommandResult
 import app.kleer.core.CoreCommand
 import app.kleer.core.CoreFacade
-import kotlinx.coroutines.CancellationException
+import androidx.lifecycle.ViewModel
+import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -15,40 +17,77 @@ class AddonPreview internal constructor(val name: String, val description: Strin
     internal suspend fun install() = confirm()
     override fun toString() = "AddonPreview([private])"
 }
-data class AddonInstallState(val preview: AddonPreview? = null, val loading: Boolean = false, val message: String? = null)
+data class AddonInstallState(val preview: AddonPreview? = null, val loading: Boolean = false,
+    val message: String? = null, val input: String = "") {
+    override fun toString() = "AddonInstallState(loading=$loading,[private])"
+}
 
-class AddonController internal constructor(private val fetch: suspend (InstallRequest) -> AddonPreview?) {
-    constructor(core: CoreFacade) : this({ request ->
+/** Activity-owned memory only: credentials survive rotation, never process death or saved state. */
+class AddonController internal constructor(
+    private val workScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+    private val fetch: suspend (InstallRequest) -> AddonPreview?) : ViewModel() {
+    constructor(core: CoreFacade) : this(fetch = { request ->
         core.previewAddon(request.transportUrl)?.let { reviewed ->
             AddonPreview(reviewed.name, reviewed.description, reviewed.resources, reviewed.types,
                 reviewed.supportsConfiguration, reviewed.requiresConfiguration, configure = { core.configurationUrl(reviewed) }) {
-                core.dispatch(CoreCommand.InstallPreview(reviewed))
+                check(core.dispatchWithResult(CoreCommand.InstallPreview(reviewed)) == CoreCommandResult.Success) {
+                    "Addon installation was rejected."
+                }
             }
         }
     })
     private val mutableState = MutableStateFlow(AddonInstallState())
     val state: StateFlow<AddonInstallState> = mutableState.asStateFlow()
     private var generation = 0L
+    private var operationJob: Job? = null
+
+    fun updateInput(value: String) {
+        cancelPreview()
+        mutableState.value = state.value.copy(input = value)
+    }
+    suspend fun previewInput(): AddonPreview? {
+        val request = try { InstallLinkParser().parse(state.value.input) }
+        catch (_: IllegalArgumentException) {
+            mutableState.value = state.value.copy(message = "Enter an HTTP(S) or stremio addon manifest link.")
+            return null
+        }
+        return preview(request)
+    }
+    fun submitPreview() {
+        operationJob?.cancel()
+        operationJob = workScope.launch { previewInput() }
+    }
+    fun submitInstall(preview: AddonPreview) {
+        if (state.value.preview !== preview || state.value.loading) return
+        operationJob = workScope.launch { install(preview) }
+    }
 
     suspend fun preview(request: InstallRequest): AddonPreview? {
         val mine = ++generation
-        mutableState.value = AddonInstallState(loading = true)
+        mutableState.value = AddonInstallState(loading = true, input = state.value.input)
         val result = try { fetch(request) }
         catch (cancelled: CancellationException) { if (mine == generation) cancelPreview(); throw cancelled }
         catch (_: Exception) { null }
-        if (mine == generation) mutableState.value = AddonInstallState(result, message = if (result == null)
-            "Could not preview this addon. Check the link or try again." else null)
+        if (mine == generation) mutableState.value = AddonInstallState(result, input = state.value.input,
+            message = if (result == null) "Could not preview this addon. Check the link or try again." else null)
         return result.takeIf { mine == generation }
     }
-    fun cancelPreview() { generation++; mutableState.value = AddonInstallState() }
+    fun cancelPreview() {
+        generation++
+        operationJob?.cancel(); operationJob = null
+        mutableState.value = AddonInstallState(input = state.value.input)
+    }
+    fun dismiss() { cancelPreview(); mutableState.value = AddonInstallState() }
+    override fun onCleared() { dismiss(); workScope.cancel() }
     suspend fun install(preview: AddonPreview) {
         check(mutableState.value.preview === preview && !mutableState.value.loading) { "Preview is no longer active." }
         val mine = ++generation
-        mutableState.value = AddonInstallState(loading = true)
+        mutableState.value = AddonInstallState(loading = true, input = state.value.input)
         try {
             preview.install()
             if (mine == generation) mutableState.value = AddonInstallState(message = "Installation request sent.")
         } catch (cancelled: CancellationException) { if (mine == generation) cancelPreview(); throw cancelled }
-        catch (_: Exception) { if (mine == generation) mutableState.value = AddonInstallState(message = "Could not install this addon. Try again.") }
+        catch (_: Exception) { if (mine == generation) mutableState.value = AddonInstallState(
+            preview = preview, message = "Could not install this addon. Try again.", input = state.value.input) }
     }
 }

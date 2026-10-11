@@ -1,0 +1,108 @@
+[
+  {
+    "id": "playback-01",
+    "severity": "P1",
+    "title": "Imports fill up permanently after 16 distinct files",
+    "impact": "A seventeenth imported file is rejected with a generic message asking the user to try Play again. The app has no import removal action, so retrying cannot recover.",
+    "evidence_type": "Code-confirmed; not reproduced on device",
+    "recommendation": "Add removal of saved imports and a specific capacity message that links to that action.",
+    "acceptance_check": "Import 16 distinct files, attempt a seventeenth, remove one saved import, and confirm the new file can then be opened without clearing app data.",
+    "refs": [
+      { "file": "/home/robert/Projects/Kleer/core-bridge/src/main/java/app/kleer/core/ImportedMedia.kt", "line": 89 },
+      { "file": "/home/robert/Projects/Kleer/core-bridge/src/main/java/app/kleer/core/ImportedMedia.kt", "line": 131 },
+      { "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/imports/ImportsScreen.kt", "line": 68 },
+      { "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/imports/ImportController.kt", "line": 120 }
+    ]
+  },
+  {
+    "id": "playback-02",
+    "severity": "P1",
+    "title": "Expired links lead back to stale sources without a refresh action",
+    "impact": "After an expired-link error, Choose another source reopens the existing source list. Refresh is only available for missing groups or provider errors, so a successfully fetched list can trap the user with expired URLs or empty results.",
+    "evidence_type": "Code-confirmed; not reproduced on device",
+    "recommendation": "Always offer Refresh sources, and provide a retry action that fetches fresh sources while preserving playback position.",
+    "acceptance_check": "Make a previously listed URL return HTTP 403, then refresh from the failure or source screen. Confirm a new source request occurs and playback resumes using the updated URL and saved position.",
+    "refs": [
+      { "file": "/home/robert/Projects/Kleer/playback/src/main/java/app/kleer/playback/Media3Engine.kt", "line": 179 },
+      { "file": "/home/robert/Projects/Kleer/playback/src/main/java/app/kleer/playback/PlaybackController.kt", "line": 13 },
+      { "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/ui/PhoneShell.kt", "line": 124 },
+      { "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/browse/DetailScreens.kt", "line": 107 }
+    ]
+  },
+  {
+    "id": "playback-03",
+    "severity": "P2",
+    "title": "Choosing a source after playback ends retains the end position",
+    "impact": "The ended player carries its final position into the source picker as a resume override. Choosing the same video can immediately end again; a different rendition starts near the old ending.",
+    "evidence_type": "Code-confirmed; not reproduced on device",
+    "recommendation": "Offer Replay from the beginning and discard the final position when changing source from an ended session.",
+    "acceptance_check": "Finish a short video, choose its source again, and verify playback starts at zero. Verify changing source during an unfinished video still preserves position.",
+    "refs": [
+      { "file": "/home/robert/Projects/Kleer/playback/src/main/java/app/kleer/playback/PlaybackController.kt", "line": 270 },
+      { "file": "/home/robert/Projects/Kleer/playback/src/main/java/app/kleer/playback/PlaybackController.kt", "line": 394 },
+      { "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/player/PlayerScreens.kt", "line": 232 },
+      { "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/ui/PhoneShell.kt", "line": 251 },
+      { "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/browse/BrowseViewModel.kt", "line": 120 }
+    ]
+  },
+  {
+    "id": "playback-04",
+    "severity": "P2",
+    "title": "Unavailable magnets can remain at Finding files indefinitely",
+    "impact": "Import resolution waits for metadata without a timeout or visible status changes. The backend detects a stall, but the import screen does not receive that state, leaving users unable to distinguish slow discovery from unavailable peers.",
+    "evidence_type": "Code-confirmed; not reproduced on device",
+    "recommendation": "Show waiting-for-peers status and elapsed time, then offer retry or change input after a reasonable delay while retaining cancellation.",
+    "acceptance_check": "Open a valid magnet with no reachable peers. Confirm the screen changes from initial discovery to an explanatory waiting state and that cancel, retry, and change input remain usable.",
+    "refs": [
+      { "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/imports/ImportController.kt", "line": 72 },
+      { "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/imports/ImportsViewModel.kt", "line": 25 },
+      { "file": "/home/robert/Projects/Kleer/playback/src/main/java/app/kleer/playback/torrent/TorrentSession.kt", "line": 112 },
+      { "file": "/home/robert/Projects/Kleer/playback/src/main/java/app/kleer/playback/torrent/LibtorrentBackend.kt", "line": 135 },
+      { "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/imports/ImportsScreen.kt", "line": 53 }
+    ]
+  },
+  {
+    "id": "playback-05",
+    "severity": "P2",
+    "title": "Torrent file selection offers nonvideo files as playable imports",
+    "impact": "Every nonempty torrent file is selectable, including documents, images, subtitles, and archives. Explicit selection bypasses the video filter, leading to avoidable playback failures and consuming saved-import capacity.",
+    "evidence_type": "Code-confirmed; not reproduced on device",
+    "recommendation": "Filter or clearly disable unsupported file types, and show file type and size to help users choose the intended video.",
+    "acceptance_check": "Open a torrent containing a video, README, cover image, and subtitle file. Confirm only supported videos can be launched or registered as playable imports.",
+    "refs": [
+      { "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/imports/ImportsViewModel.kt", "line": 48 },
+      { "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/imports/ImportsScreen.kt", "line": 60 },
+      { "file": "/home/robert/Projects/Kleer/playback/src/main/java/app/kleer/playback/torrent/TorrentModels.kt", "line": 34 }
+    ]
+  },
+  {
+    "id": "playback-06",
+    "severity": "P2",
+    "title": "Sleep timer leaves screen-awake ownership enabled after pausing",
+    "impact": "The timer pauses playback, but paused playback still sets keepScreenOn. The screen may remain lit after a bedtime timer expires. Actual idle and sleep behavior requires a hardware check.",
+    "evidence_type": "Code-confirmed; not reproduced on device",
+    "recommendation": "Release screen-awake ownership when paused, optionally after a short grace period.",
+    "acceptance_check": "On physical phone and TV hardware, expire the timer and wait beyond the system idle interval. Confirm the display can sleep or enter its normal screensaver, while active playback keeps it awake.",
+    "refs": [
+      { "file": "/home/robert/Projects/Kleer/playback/src/main/java/app/kleer/playback/PlaybackController.kt", "line": 82 },
+      { "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/player/PlayerScreens.kt", "line": 126 },
+      { "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/player/PlayerScreens.kt", "line": 183 },
+      { "file": "/home/robert/Projects/Kleer/app/src/androidTest/java/app/kleer/player/PlayerLayoutTest.kt", "line": 51 }
+    ]
+  },
+  {
+    "id": "playback-07",
+    "severity": "P2",
+    "title": "TV controls require manual dismissal and Back stops playback",
+    "impact": "TV is excluded from automatic control hiding. Users must navigate to Hide controls; Back instead leaves the player and stops playback. The practical focus path and remote usability require a hardware check.",
+    "evidence_type": "Code-confirmed; not reproduced on device",
+    "recommendation": "Hide TV controls after inactivity with reliable focus restoration, and let the first Back dismiss a visible overlay before leaving playback.",
+    "acceptance_check": "Using a physical TV remote, start playback, wait without input, reveal controls, open and close a selector, and press Back. Confirm the video remains unobstructed when idle and focus and Back behavior are predictable.",
+    "refs": [
+      { "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/player/PlayerScreens.kt", "line": 165 },
+      { "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/player/PlayerScreens.kt", "line": 198 },
+      { "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/player/PlayerScreens.kt", "line": 204 },
+      { "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/ui/PhoneShell.kt", "line": 133 }
+    ]
+  }
+]

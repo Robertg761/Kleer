@@ -1,0 +1,11 @@
+
+app.kleer.playback.Media3LanguagePreferencesTest:.......
+app.kleer.playback.Media3PlaybackControlsTest:..........
+app.kleer.playback.PlaybackVideoAttachmentTest:.....
+app.kleer.playback.Media3PreparationTest:.
+
+Time: 4.86
+
+OK (23 tests)
+
+

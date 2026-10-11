@@ -6,9 +6,10 @@ import org.junit.Test
 class TorrentSelectionTest {
     private val files = listOf(TorrentFile(0, "../tiny.MKV", 0, 4), TorrentFile(1, "large.mp4", 4, 12), TorrentFile(2, "huge.zip", 16, 16))
     private val layout = TorrentLayout(8, 32, files)
-    @Test fun explicitFileWinsEvenWhenSmallerOrNotVideo() {
+    @Test fun explicitSmallerVideoWinsButNonvideoCannotBeSelected() {
         assertEquals(files[0], selectTorrentFile(layout, 0))
-        assertEquals(files[2], selectTorrentFile(layout, 2))
+        val failure = assertThrows(TorrentReadException::class.java) { selectTorrentFile(layout, 2) }
+        assertEquals(TorrentReadFailure.INVALID_FILE, failure.failure)
     }
     @Test fun invalidExplicitIndexDoesNotFallBack() {
         for (index in listOf(-1, 3, Int.MAX_VALUE)) {

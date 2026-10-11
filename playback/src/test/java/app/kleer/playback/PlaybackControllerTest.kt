@@ -33,6 +33,39 @@ class PlaybackControllerTest {
         override fun addSubtitles(tracks: List<ExternalSubtitle>) { addedSubtitles.addAll(tracks) }
         override fun release() { released = true }
     }
+    @Test fun resumingAnAlreadyCreatedBufferingPlayerDoesNotReturnToSourceResolution() = runTest {
+        val engine = Engine().apply { progressReady = false }
+        val controller = PlaybackController(backgroundScope, { engine }, { CoreCommandResult.Success })
+        controller.play(selection()); runCurrent()
+        engine.listener(EngineEvent.Capabilities(true, Seekability.SEEKABLE))
+        engine.listener(EngineEvent.Buffering)
+        controller.pause(); controller.resume()
+        assertEquals(PlaybackPhase.BUFFERING, controller.state.value.phase)
+        assertTrue(controller.state.value.playWhenReady)
+    }
+
+    @Test fun manualLanguageChoicesPersistAcrossSourceChangesAndAutomaticResetsThem() = runTest {
+        val engine = Engine()
+        val controller = PlaybackController(backgroundScope, { engine }, { CoreCommandResult.Success })
+        controller.play(selection()); runCurrent()
+        engine.listener(EngineEvent.Tracks(listOf(PlaybackTrack("fr", "French", language = "fr_CA")),
+            listOf(PlaybackTrack("es", "Spanish", language = "es"))))
+        controller.selectAudio("fr"); controller.selectSubtitle("es")
+        assertEquals("fr-ca", controller.state.value.preferences.options.preferredAudioLanguage)
+        assertEquals("es", controller.state.value.preferences.options.preferredSubtitleLanguage)
+        controller.selectSubtitle(null)
+        assertFalse(controller.state.value.preferences.options.subtitlesEnabled)
+        controller.sleepTimer.schedule(60_000)
+        controller.play(selection()); runCurrent()
+        assertNull(controller.sleepTimer.remainingMs.value)
+        assertEquals("fr-ca", controller.state.value.preferences.options.preferredAudioLanguage)
+        assertFalse(controller.state.value.preferences.options.subtitlesEnabled)
+        controller.selectAudioAutomatically(); controller.selectSubtitleAutomatically()
+        assertNull(controller.state.value.preferences.options.preferredAudioLanguage)
+        assertNull(controller.state.value.preferences.options.preferredSubtitleLanguage)
+        assertTrue(controller.state.value.preferences.options.subtitlesEnabled)
+    }
+
     @Test fun replacementUsesExplicitNinetySecondResumeAndIgnoresStoppedCallback() = runTest {
         val engines = mutableListOf<Engine>()
         val commands = mutableListOf<CoreCommand>()
@@ -160,6 +193,38 @@ class PlaybackControllerTest {
         engine.listener(EngineEvent.SourceStatus(TorrentPlaybackStatus.READY))
         assertEquals(PlaybackPhase.IDLE, controller.state.value.phase)
         assertNull(controller.state.value.sourceStatus)
+    }
+    @Test fun endedSourcePickerDiscardsFinalPositionWhileFailureKeepsRecoverablePosition() = runTest {
+        val engines = mutableListOf<Engine>()
+        val controller = PlaybackController(backgroundScope, { Engine().also(engines::add) }, { CoreCommandResult.Success })
+        controller.play(selection()); runCurrent()
+        engines.last().positionMs = 125_000
+        engines.last().listener(EngineEvent.Ended); runCurrent()
+        assertEquals(PlaybackPhase.ENDED, controller.state.value.phase)
+        assertEquals(0L, controller.stopForSourcePicker())
+
+        controller.play(selection()); runCurrent()
+        engines.last().positionMs = 38_000
+        engines.last().listener(EngineEvent.Failed(PlaybackFailure.EXPIRED)); runCurrent()
+        assertEquals(38_000L, controller.stopForSourcePicker())
+    }
+
+    @Test fun replayRestartsEndedSelectionFromZeroAndPreservesItsIdentity() = runTest {
+        val engines = mutableListOf<Engine>()
+        val starts = mutableListOf<CoreCommand.StartPlayback>()
+        val controller = PlaybackController(backgroundScope, { Engine().also(engines::add) }, {
+            if (it is CoreCommand.StartPlayback) starts += it
+            CoreCommandResult.Success
+        })
+        controller.play(selection(90_000)); runCurrent()
+        engines.single().positionMs = 125_000
+        engines.single().listener(EngineEvent.Ended); runCurrent()
+        controller.replay(); runCurrent()
+        assertEquals(2, starts.size)
+        assertEquals("kitsu:123:7", starts.last().selection.videoId)
+        assertEquals(0L, starts.last().selection.resumeMs)
+        assertEquals(0L, engines.last().initial)
+        assertTrue(controller.state.value.playWhenReady)
     }
     @Test fun requestedPlayIntentIsVisibleDuringStartupAndClearsOnEnd() = runTest {
         val engine = Engine()

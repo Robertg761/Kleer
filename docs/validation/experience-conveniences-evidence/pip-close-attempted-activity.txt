@@ -1,0 +1,2 @@
+  * Task{c7f80b8 #78 type=standard A=10087:app.kleer U=0 visible=true visibleRequested=true mode=pinned translucent=false sz=1}
+      * Task{c7f80b8 #78 type=standard A=10087:app.kleer U=0 visible=true visibleRequested=true mode=pinned translucent=false sz=1}

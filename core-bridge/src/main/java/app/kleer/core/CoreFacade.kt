@@ -34,12 +34,17 @@ class CoreFacade internal constructor(private val driver: CoreDriver,
     private var projectedManagementRevision = -1L
     private val disabled = mutableListOf<JsonObject>()
     private var addonOrder = mutableListOf<String>()
+    private val addonLabels = mutableMapOf<String, String>()
     init {
         val storedPreferences = storage?.get("kleer_addons")
         if (storedPreferences is Storage.Result.Err) throw CoreStorageException()
         val preferences = try { (storedPreferences as? Storage.Result.Ok)?.value?.let { Json.parseToJsonElement(it).jsonObject } } catch (_: Exception) { throw CoreStorageException() }
         disabled.addAll(preferences?.arr("disabled")?.mapNotNull { it as? JsonObject } ?: emptyList())
         addonOrder.addAll(preferences?.arr("order")?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull } ?: emptyList())
+        preferences?.obj("labels")?.forEach { (key, value) ->
+            if (key.matches(Regex("[0-9a-f]{64}"))) (value as? JsonPrimitive)?.contentOrNull
+                ?.let(::safeLocalLabel)?.takeIf { it.isNotEmpty() }?.let { addonLabels[key] = it }
+        }
         refresh()
         // Complete a interrupted disable before any user catalog/stream command.
         disabled.forEach { descriptor -> send("Ctx", "Ctx", "UninstallAddon", descriptor) }
@@ -63,17 +68,19 @@ class CoreFacade internal constructor(private val driver: CoreDriver,
         val merged = active + disabled.filter { opaqueKey(it.str("transportUrl").orEmpty()) !in activeKeys }
         val projectionRoot = JsonObject(raw + ("ctx" to JsonObject(raw.obj("ctx") + ("profile" to JsonObject(raw.obj("ctx").obj("profile") + ("addons" to JsonArray(merged)))))))
         val projected = CoreProjection.project(projectionRoot)
-        val addons = projected.addons.map { if (it.key in activeKeys) it else it.copy(enabled = false) }
+        val addons = projected.addons.map { it.copy(enabled = it.key in activeKeys, localLabel = addonLabels[it.key]) }
             .sortedBy { addonOrder.indexOf(it.key).let { index -> if (index < 0) Int.MAX_VALUE else index } }
         mutableState.value = CoreSnapshot(addons, projected.catalogRows, projected.searchRows, projected.details,
-            projected.streams, projected.library, projected.errors + listOfNotNull(commandError, managementPersistenceError, importPersistenceError), projected.loading, projected.searchQuery, projected.selectedMetaId, projected.selectedVideoId, projected.selectedCatalog, projected.subtitles, projected.subtitlesLoading, projected.subtitlesVideoId)
+            projected.streams, projected.library, projected.errors + listOfNotNull(commandError, managementPersistenceError, importPersistenceError), projected.loading, projected.searchQuery, projected.selectedMetaId, projected.selectedVideoId, projected.selectedCatalog, projected.subtitles, projected.subtitlesLoading, projected.subtitlesVideoId, projected.detailsLoading,
+            projected.streamsLoading, projected.searchLoading, projected.catalogHasNextPage)
     }
     private fun fail(operation: CoreOperation, category: CoreErrorCategory) {
         diagnostics.record(operation, category)
         commandError = CoreError(operation, "command", category)
         val old = mutableState.value
         mutableState.value = CoreSnapshot(old.addons, old.catalogRows, old.searchRows, old.details, old.streams, old.library,
-            old.errors.filter { it.requestKey != "command" && it.requestKey != "addon-preferences" && it.requestKey != "import-registry" } + listOfNotNull(commandError, managementPersistenceError, importPersistenceError), old.loading, old.searchQuery, old.selectedMetaId, old.selectedVideoId, old.selectedCatalog, old.subtitles, old.subtitlesLoading, old.subtitlesVideoId)
+            old.errors.filter { it.requestKey != "command" && it.requestKey != "addon-preferences" && it.requestKey != "import-registry" } + listOfNotNull(commandError, managementPersistenceError, importPersistenceError), old.loading, old.searchQuery, old.selectedMetaId, old.selectedVideoId, old.selectedCatalog, old.subtitles, old.subtitlesLoading, old.subtitlesVideoId, old.detailsLoading,
+            old.streamsLoading, old.searchLoading, old.catalogHasNextPage)
     }
     suspend fun dispatch(command: CoreCommand) { dispatchWithResult(command) }
     /** Captures synchronous rejection under the command mutex; native async errors remain in state. */
@@ -88,7 +95,15 @@ class CoreFacade internal constructor(private val driver: CoreDriver,
                     is CoreCommand.RemoveAddon -> {
                         val addon = descriptor(command.addonKey)
                         send("Ctx", "Ctx", "UninstallAddon", addon)
-                        disabled.removeAll { key(it) == command.addonKey }; addonOrder.remove(command.addonKey); saveManagement()
+                        disabled.removeAll { key(it) == command.addonKey }; addonOrder.remove(command.addonKey)
+                        addonLabels.remove(command.addonKey); saveManagement()
+                    }
+                    is CoreCommand.SetAddonLabel -> {
+                        descriptor(command.addonKey)
+                        changeManagementBeforeNative {
+                            val label = safeLocalLabel(command.label)
+                            if (label.isEmpty()) addonLabels.remove(command.addonKey) else addonLabels[command.addonKey] = label
+                        }
                     }
                     is CoreCommand.SetAddonEnabled -> {
                         val addon = descriptor(command.addonKey)
@@ -113,9 +128,9 @@ class CoreFacade internal constructor(private val driver: CoreDriver,
                         if (command.nextPage) send("Discover", "CatalogWithFilters", "LoadNextPage")
                         else if (command.addonKey == null) {
                             driver.dispatch("Discover", obj("action" to "Unload"))
-                            load("Board", "CatalogsWithExtra", obj("type" to command.type, "extra" to extras(command.extras)))
+                            load("Board", "CatalogsWithExtra", obj("type" to command.type, "extra" to extras(command.extras, command.extraSelections)))
                         }
-                        else load("Discover", "CatalogWithFilters", obj("request" to request(transport(command.addonKey), "catalog", requireNotNull(command.type), requireNotNull(command.catalogId), command.extras)))
+                        else load("Discover", "CatalogWithFilters", obj("request" to request(transport(command.addonKey), "catalog", requireNotNull(command.type), requireNotNull(command.catalogId), command.extras, command.extraSelections)))
                     }
                     is CoreCommand.RetryCatalog -> {
                         val catalog = raw.obj("board").arr("catalogs").mapNotNull { it as? JsonArray }
@@ -137,8 +152,15 @@ class CoreFacade internal constructor(private val driver: CoreDriver,
                         details(command.type, command.metaId, command.videoId)
                     }
                     is CoreCommand.SetLibraryMembership -> {
-                        if (command.inLibrary) send("Ctx", "Ctx", "AddToLibrary", findMedia(command.type, command.id))
+                        refresh()
+                        if (command.inLibrary) send("Ctx", "Ctx", "AddToLibrary",
+                            storedLibraryMetadata(command.type, command.id) ?: findMedia(command.type, command.id))
                         else send("Ctx", "Ctx", "RemoveFromLibrary", JsonPrimitive(command.id))
+                    }
+                    is CoreCommand.ClearProgress -> {
+                        refresh()
+                        require(state.value.library.any { it.id == command.id && it.type == command.type })
+                        send("Ctx", "Ctx", "RewindLibraryItem", JsonPrimitive(command.id))
                     }
                     is CoreCommand.SetWatched -> {
                         if (command.videoId == null && state.value.library.any { it.id == command.id })
@@ -222,6 +244,8 @@ class CoreFacade internal constructor(private val driver: CoreDriver,
                 diagnostics.record(error.operation, error.category)
                 lastSource = null; refresh()
                 ImportedMediaResult.Failure(error)
+            } catch (_: ImportCapacityException) {
+                ImportedMediaResult.Failure(CoreError(CoreOperation.PLAYBACK, "import-capacity", CoreErrorCategory.INVALID_INPUT))
             } catch (_: IllegalArgumentException) {
                 ImportedMediaResult.Failure(CoreError(CoreOperation.PLAYBACK, "import", CoreErrorCategory.INVALID_INPUT))
             }
@@ -230,6 +254,39 @@ class CoreFacade internal constructor(private val driver: CoreDriver,
     /** Registry provenance survives cache deletion; progress always comes from the native library. */
     suspend fun importedMedia(): List<ImportedMedia> = withContext(Dispatchers.IO) {
         commands.withLock { check(!closed); imports?.entries().orEmpty() }
+    }
+    /** Removes Kleer's saved reference and history, never the user's original torrent or media. */
+    suspend fun removeImported(id: String): CoreCommandResult = withContext(Dispatchers.IO) {
+        commands.withLock {
+            try {
+                check(!closed)
+                require(id.matches(Regex("kleer-import:[0-9a-f]{64}")))
+                refresh()
+                require(raw.obj("player").obj("selected").obj("localMeta").str("id") != id)
+                (imports ?: throw CoreStorageException()).remove(id)
+                // Idempotent native cleanup lets a retry finish after a partial failure.
+                val item = raw.obj("ctx").obj("library").obj("items")[id]
+                    ?: raw.obj("library").obj("items")[id]
+                if (item != null) {
+                    send("Ctx", "Ctx", "RewindLibraryItem", JsonPrimitive(id))
+                    send("Ctx", "Ctx", "RemoveFromLibrary", JsonPrimitive(id))
+                }
+                importPersistenceError = null
+                lastSource = null; refresh()
+                CoreCommandResult.Success
+            } catch (_: CoreStorageException) {
+                val error = CoreError(CoreOperation.STORAGE, "import-registry", CoreErrorCategory.STORAGE)
+                importPersistenceError = error
+                diagnostics.record(error.operation, error.category)
+                lastSource = null; refresh()
+                CoreCommandResult.Failure(error)
+            } catch (_: IllegalArgumentException) {
+                CoreCommandResult.Failure(CoreError(CoreOperation.PLAYBACK, "import-remove", CoreErrorCategory.INVALID_INPUT))
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) {
+                CoreCommandResult.Failure(CoreError(CoreOperation.PLAYBACK, "import-remove", CoreErrorCategory.UNAVAILABLE))
+            }
+        }
     }
     suspend fun selectImported(media: ImportedMedia): SelectedStream = withContext(Dispatchers.IO) {
         commands.withLock {
@@ -333,19 +390,22 @@ class CoreFacade internal constructor(private val driver: CoreDriver,
     private fun changeManagementBeforeNative(change: () -> Unit) {
         val previousDisabled = disabled.toList()
         val previousOrder = addonOrder.toMutableList()
+        val previousLabels = addonLabels.toMap()
         try {
             change()
             saveManagement()
         } catch (failure: Exception) {
             disabled.clear(); disabled.addAll(previousDisabled)
             addonOrder = previousOrder
+            addonLabels.clear(); addonLabels.putAll(previousLabels)
             // Keep saveManagement's sticky failure and revision; only a successful write acknowledges it.
             throw failure
         }
     }
     private fun saveManagement() {
         managementRevision++
-        val value = obj("disabled" to JsonArray(disabled.toList()), "order" to JsonArray(addonOrder.map(::JsonPrimitive)))
+        val value = obj("disabled" to JsonArray(disabled.toList()), "order" to JsonArray(addonOrder.map(::JsonPrimitive)),
+            "labels" to JsonObject(addonLabels.mapValues { JsonPrimitive(it.value) }))
         if (storage?.set("kleer_addons", value.toString()) is Storage.Result.Err) {
             managementPersistenceError = CoreError(CoreOperation.STORAGE, "addon-preferences", CoreErrorCategory.STORAGE)
             throw CoreStorageException()
@@ -360,6 +420,14 @@ class CoreFacade internal constructor(private val driver: CoreDriver,
     private fun descriptor(key: String): JsonObject = (raw.obj("ctx").obj("profile").arr("addons").mapNotNull { it as? JsonObject } + disabled)
         .firstOrNull { opaqueKey(it.str("transportUrl").orEmpty()) == key } ?: throw IllegalArgumentException()
     private fun transport(key: String) = requireNotNull(descriptor(key).str("transportUrl"))
+    /** Removed native records retain history even when all transient browse models are empty. */
+    private fun storedLibraryMetadata(type: String, id: String): JsonObject? {
+        val item = (raw.obj("ctx").obj("library").obj("items")[id]
+            ?: raw.obj("library").obj("items")[id]) as? JsonObject ?: return null
+        if (item.str("_id") != id || item.str("type") != type) return null
+        return JsonObject(item.filterKeys { it in setOf("type", "name", "poster", "posterShape", "behaviorHints") } +
+            ("id" to JsonPrimitive(id)))
+    }
     private fun findMedia(type: String, id: String): JsonObject = sequenceOf(state.value.details).plus(state.value.catalogRows.asSequence().flatMap { it.items.asSequence() })
         .plus(state.value.searchRows.asSequence().flatMap { it.items.asSequence() }).filterNotNull().firstOrNull { it.type == type && it.id == id }?.payload ?: throw IllegalArgumentException()
     private fun load(field: String, model: String, args: JsonObject) {
@@ -405,17 +473,20 @@ class CoreFacade internal constructor(private val driver: CoreDriver,
 internal fun obj(vararg pairs: Pair<String, Any?>): JsonObject = JsonObject(pairs.associate { (key, value) -> key to when (value) {
     null -> JsonNull; is JsonElement -> value; is Boolean -> JsonPrimitive(value); is Number -> JsonPrimitive(value); else -> JsonPrimitive(value.toString())
 } })
-internal fun extras(values: Map<String, String>) = JsonArray(values.map { JsonArray(listOf(JsonPrimitive(it.key), JsonPrimitive(it.value))) })
-internal fun path(resource: String, type: String, id: String, extra: Map<String, String> = emptyMap()) = obj("resource" to resource, "type" to type, "id" to id, "extra" to extras(extra))
-internal fun request(base: String, resource: String, type: String, id: String, extra: Map<String, String> = emptyMap()) = obj("base" to base, "path" to path(resource, type, id, extra))
+private fun safeLocalLabel(value: String) = SafeDiagnostics.displayText(value).replace(Regex("\\s+"), " ").trim().take(60)
+internal fun extras(values: Map<String, String>, selections: Map<String, List<String>> = emptyMap()) = JsonArray(
+    values.filterKeys { it !in selections }.map { JsonArray(listOf(JsonPrimitive(it.key), JsonPrimitive(it.value))) } +
+        selections.flatMap { (name, options) -> options.distinct().map { JsonArray(listOf(JsonPrimitive(name), JsonPrimitive(it))) } })
+internal fun path(resource: String, type: String, id: String, extra: Map<String, String> = emptyMap(), selections: Map<String, List<String>> = emptyMap()) = obj("resource" to resource, "type" to type, "id" to id, "extra" to extras(extra, selections))
+internal fun request(base: String, resource: String, type: String, id: String, extra: Map<String, String> = emptyMap(), selections: Map<String, List<String>> = emptyMap()) = obj("base" to base, "path" to path(resource, type, id, extra, selections))
 private fun operation(command: CoreCommand) = when (command) {
     is CoreCommand.InstallAddon, is CoreCommand.InstallPreview -> CoreOperation.INSTALL
-    is CoreCommand.RemoveAddon, is CoreCommand.SetAddonEnabled, is CoreCommand.ReorderAddons -> CoreOperation.ADDONS
+    is CoreCommand.RemoveAddon, is CoreCommand.SetAddonEnabled, is CoreCommand.SetAddonLabel, is CoreCommand.ReorderAddons -> CoreOperation.ADDONS
     is CoreCommand.LoadCatalog, is CoreCommand.RetryCatalog -> CoreOperation.CATALOG
     is CoreCommand.Search -> CoreOperation.SEARCH
     is CoreCommand.LoadDetails -> CoreOperation.DETAILS
     is CoreCommand.LoadStreams -> CoreOperation.STREAMS
-    is CoreCommand.SetLibraryMembership, is CoreCommand.SetWatched -> CoreOperation.LIBRARY
+    is CoreCommand.SetLibraryMembership, is CoreCommand.ClearProgress, is CoreCommand.SetWatched -> CoreOperation.LIBRARY
     CoreCommand.RetryLibraryPersistence, CoreCommand.RetryProfilePersistence -> CoreOperation.STORAGE
     else -> CoreOperation.PLAYBACK
 }

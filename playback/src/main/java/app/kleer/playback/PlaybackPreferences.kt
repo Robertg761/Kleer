@@ -1,16 +1,38 @@
 package app.kleer.playback
 
+import java.util.Locale
+
 private val supportedSeekStepsMs = setOf(5_000L, 10_000L, 20_000L, 30_000L, 60_000L)
+private val languageTag = Regex("[a-z]{2,3}(?:-[a-z0-9]{2,8})*")
+private val addonIdentity = Regex("[0-9a-f]{64}")
 
 enum class VideoFit { FIT, CROP, STRETCH }
 enum class TimeDisplay { ELAPSED_TOTAL, REMAINING, FINISH_TIME }
+enum class SubtitleSize { SYSTEM, SMALL, MEDIUM, LARGE }
+enum class SubtitleStyle { SYSTEM, OUTLINED, HIGH_CONTRAST }
+
+/** Store bounded language tags only, never arbitrary track labels or provider data. */
+fun normalizePlaybackLanguage(value: String?): String? {
+    if (value == null || value.length > 64 || value.any { it.isISOControl() }) return null
+    val normalized = value.trim().replace('_', '-').lowercase(Locale.ROOT)
+    return normalized.takeIf {
+        it.length <= 35 && languageTag.matches(it) && it.substringBefore('-') !in setOf("und", "zxx", "mul")
+    }
+}
 
 data class PlaybackOptions(
     val speed: Float = 1f,
     val videoFit: VideoFit = VideoFit.FIT,
+    val preferredAudioLanguage: String? = null,
+    val preferredSubtitleLanguage: String? = null,
+    val subtitlesEnabled: Boolean = true,
+    val subtitleSize: SubtitleSize = SubtitleSize.SYSTEM,
+    val subtitleStyle: SubtitleStyle = SubtitleStyle.SYSTEM,
 ) {
     init {
         require(speed.isFinite() && speed > 0f) { "Playback speed must be positive and finite" }
+        require(preferredAudioLanguage == null || normalizePlaybackLanguage(preferredAudioLanguage) != null) { "Invalid audio language" }
+        require(preferredSubtitleLanguage == null || normalizePlaybackLanguage(preferredSubtitleLanguage) != null) { "Invalid subtitle language" }
     }
 }
 
@@ -19,8 +41,10 @@ data class PlaybackPreferences(
     val seekStepMs: Long = 10_000,
     val progressiveSeeking: Boolean = true,
     val timeDisplay: TimeDisplay = TimeDisplay.ELAPSED_TOTAL,
+    val preferredAddonKey: String? = null,
 ) {
     init {
         require(seekStepMs in supportedSeekStepsMs) { "Unsupported playback seek step" }
+        require(preferredAddonKey == null || addonIdentity.matches(preferredAddonKey)) { "Invalid preferred provider identity" }
     }
 }

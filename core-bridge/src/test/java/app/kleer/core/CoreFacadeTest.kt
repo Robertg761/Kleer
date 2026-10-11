@@ -3,6 +3,97 @@ import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
 class CoreFacadeTest {
+    @Test fun detailsLoadingWaitsForRemainingMetadataProviderAfterAnotherFails() {
+        val snapshot = CoreProjection.project(Json.parseToJsonElement("""{
+          "metaDetails":{"selected":{"metaPath":{"type":"series","id":"series:progress"}},"metaItems":[
+            {"request":{"base":"https://failed.test/manifest.json"},"content":{"type":"Err","content":{"type":"EmptyContent"}}},
+            {"request":{"base":"https://pending.test/manifest.json"},"content":{"type":"Loading"}}
+          ]}
+        }""").jsonObject)
+        assertTrue("One failed provider must not finish the current metadata request", snapshot.detailsLoading)
+        assertNull(snapshot.details)
+        assertEquals(1, snapshot.errors.count { it.operation == CoreOperation.DETAILS })
+    }
+
+    @Test fun detailsLoadingIgnoresUnrelatedCatalogWorkAfterMetadataFinishes() {
+        val snapshot = CoreProjection.project(Json.parseToJsonElement("""{
+          "board":{"catalogs":[[{"request":{"base":"https://catalog.test/manifest.json","path":{"type":"movie","id":"top"}},
+            "content":{"type":"Loading"}}]]},
+          "metaDetails":{"selected":{"metaPath":{"type":"series","id":"series:progress"}},"metaItems":[
+            {"request":{"base":"https://metadata.test/manifest.json"},"content":{"type":"Ready", "content":
+              {"id":"series:progress","type":"series","name":"Series"}}}
+          ]}
+        }""").jsonObject)
+        assertTrue(snapshot.loading)
+        assertFalse(snapshot.detailsLoading)
+        assertEquals("series:progress", snapshot.details?.id)
+    }
+
+    @Test fun clearProgressSendsOnlyNativeRewindAndWaitsForAuthoritativeState() = kotlinx.coroutines.runBlocking {
+        val actions = mutableListOf<Pair<String, JsonObject>>()
+        val core = CoreFacade(object : CoreDriver {
+            override fun snapshot() = progressFixture
+            override fun dispatch(field: String, action: JsonObject) { actions += field to action }
+            override fun close() {}
+        })
+        try {
+            val before = core.state.value.library.single()
+            assertEquals(CoreCommandResult.Success,
+                core.dispatchWithResult(CoreCommand.ClearProgress("series", "series:progress")))
+            assertEquals(listOf("Ctx" to Json.parseToJsonElement("""{
+                "action":"Ctx","args":{"action":"RewindLibraryItem","args":"series:progress"}
+            }""").jsonObject), actions)
+            assertEquals("Only native state may update progress, membership, or watched history",
+                before, core.state.value.library.single())
+        } finally { core.close() }
+    }
+
+    @Test fun clearProgressRejectsMissingOrWrongTypeIdentityWithoutDispatching() = kotlinx.coroutines.runBlocking {
+        val actions = mutableListOf<Pair<String, JsonObject>>()
+        val core = CoreFacade(object : CoreDriver {
+            override fun snapshot() = progressFixture
+            override fun dispatch(field: String, action: JsonObject) { actions += field to action }
+            override fun close() {}
+        })
+        try {
+            for (command in listOf(CoreCommand.ClearProgress("movie", "series:progress"),
+                CoreCommand.ClearProgress("series", "missing"))) {
+                val result = core.dispatchWithResult(command)
+                assertTrue(result is CoreCommandResult.Failure)
+                assertEquals(CoreOperation.LIBRARY, (result as CoreCommandResult.Failure).error.operation)
+                assertEquals(CoreErrorCategory.INVALID_INPUT, result.error.category)
+            }
+            assertTrue(actions.isEmpty())
+            assertEquals(45_000L, core.state.value.library.single().positionMs)
+        } finally { core.close() }
+    }
+
+    @Test fun clearProgressReportsNativeRejectionWithoutDroppingHistory() = kotlinx.coroutines.runBlocking {
+        val core = CoreFacade(object : CoreDriver {
+            override fun snapshot() = progressFixture
+            override fun dispatch(field: String, action: JsonObject) {
+                if (field == "Ctx") throw IllegalStateException("private-native-error")
+            }
+            override fun close() {}
+        })
+        try {
+            val before = core.state.value.library.single()
+            val result = core.dispatchWithResult(CoreCommand.ClearProgress("series", "series:progress"))
+            assertTrue(result is CoreCommandResult.Failure)
+            assertEquals(CoreOperation.LIBRARY, (result as CoreCommandResult.Failure).error.operation)
+            assertEquals(CoreErrorCategory.UNAVAILABLE, result.error.category)
+            assertEquals(before, core.state.value.library.single())
+            assertFalse(result.toString().contains("private-native-error"))
+        } finally { core.close() }
+    }
+
+    @Test fun explicitlyUnwatchedItemDoesNotRemainWatchedFromPlaybackBookkeeping() {
+        val snapshot = CoreProjection.project(Json.parseToJsonElement("""{
+          "library":{"items":{"movie":{"_id":"movie","type":"movie","name":"Movie","removed":false,
+            "state":{"timesWatched":0,"flaggedWatched":1,"video_id":"movie","timeOffset":90000,"duration":125000}}}}
+        }""").jsonObject)
+        assertFalse(snapshot.library.single().watched)
+    }
     @Test fun twoConfiguredInstancesKeepSeparateIdentityAndSafeErrors() {
         val snapshot = CoreProjection.project(Json.parseToJsonElement("""{
           "ctx":{"profile":{"addons":[
@@ -64,4 +155,9 @@ class CoreFacadeTest {
         } finally { core.close() }
     }
 
+    private val progressFixture = """{
+      "library":{"items":{"series:progress":{"_id":"series:progress","type":"series","name":"Series",
+        "removed":false,"state":{"timesWatched":2,"flaggedWatched":0,"video_id":"series:progress:1:3",
+          "timeOffset":45000,"duration":120000}}}}
+    }"""
 }

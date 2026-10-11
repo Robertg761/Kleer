@@ -1,6 +1,7 @@
 package app.kleer.playback
 
 import android.content.Context
+import android.graphics.Color
 import android.net.Uri
 import androidx.media3.common.*
 import androidx.media3.common.util.UnstableApi
@@ -11,6 +12,8 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.CaptionStyleCompat
+import androidx.media3.ui.SubtitleView
 import app.kleer.core.ImportedSource
 import app.kleer.playback.torrent.*
 import java.util.UUID
@@ -39,6 +42,8 @@ class Media3Engine internal constructor(
     private var sessionSeekBy: (Long) -> Unit = {}
     private var output: PlayerView? = null
     private var external = emptyList<ExternalSubtitle>()
+    private val subtitleConfigurationPrefix = "kleer-subtitle-${UUID.randomUUID()}:"
+    private var subtitleConfigurationIds = emptyMap<String, String>()
     private var events: ((EngineEvent) -> Unit)? = null
     private var pendingSubtitle: String? = null
     private var generation = 0L
@@ -61,6 +66,7 @@ class Media3Engine internal constructor(
         preparation.reset(request.resumeMs, request.playWhenReady)
         options = request.options
         applyVideoFit()
+        applySubtitleAppearance()
         val payload = request.selection.stream.payload
         try {
             if (request.selection.importedMedia != null || classifyStream(request.selection.stream) == PlaybackSourceKind.TORRENT) {
@@ -119,6 +125,7 @@ class Media3Engine internal constructor(
         created.setHandleAudioBecomingNoisy(true)
         // Apply before listener installation/registration so default 1x cannot replace pending options.
         created.playbackParameters = PlaybackParameters(options.speed, created.playbackParameters.pitch)
+        applyTrackPreferences(created, previous = null)
         if (generation != token || player !== created) return
         val signals = Media3PlaybackSignals({ preparation.playWhenReady }) { requested ->
             if (requested) { preparation.play(); session?.resume() }
@@ -239,20 +246,31 @@ class Media3Engine internal constructor(
         try { callback?.invoke(EngineEvent.Failed(failure)) }
         finally { if (generation == failedGeneration) clearResources(detachOutput = false) }
     }
-    private fun subtitleConfigurations() = external.filter { it.url.startsWith("https://") || it.url.startsWith("http://") }.map { subtitle ->
-        val mime = when (Uri.parse(subtitle.url).path?.substringAfterLast('.')?.lowercase()) {
-            "srt" -> MimeTypes.APPLICATION_SUBRIP
-            "ass", "ssa" -> MimeTypes.TEXT_SSA
-            "ttml", "xml" -> MimeTypes.APPLICATION_TTML
-            else -> MimeTypes.TEXT_VTT
+    private fun subtitleConfigurations(): List<MediaItem.SubtitleConfiguration> {
+        val ids = mutableMapOf<String, String>()
+        val configurations = external.mapIndexedNotNull { index, subtitle ->
+            if (!subtitle.url.startsWith("https://") && !subtitle.url.startsWith("http://")) return@mapIndexedNotNull null
+            val mime = when (Uri.parse(subtitle.url).path?.substringAfterLast('.')?.lowercase()) {
+                "srt" -> MimeTypes.APPLICATION_SUBRIP
+                "ass", "ssa" -> MimeTypes.TEXT_SSA
+                "ttml", "xml" -> MimeTypes.APPLICATION_TTML
+                else -> MimeTypes.TEXT_VTT
+            }
+            // MergingMediaPeriod prefixes Format IDs with a numeric child index. Own the
+            // remainder so matching cannot confuse an embedded ID with an addon subtitle ID.
+            val configurationId = "$subtitleConfigurationPrefix$generation:$index"
+            ids[configurationId] = subtitle.id
+            MediaItem.SubtitleConfiguration.Builder(Uri.parse(subtitle.url)).setId(configurationId).setLanguage(subtitle.language)
+                .setMimeType(mime).setLabel(subtitle.language).build()
         }
-        MediaItem.SubtitleConfiguration.Builder(Uri.parse(subtitle.url)).setId(subtitle.id).setLanguage(subtitle.language)
-            .setMimeType(mime).setLabel(subtitle.language).build()
+        subtitleConfigurationIds = ids
+        return configurations
     }
+    private fun externalSubtitleId(format: Format): String? = matchExternalSubtitleId(format.id, subtitleConfigurationIds)
     private fun nativeSubtitle(id: String): String? {
         player?.currentTracks?.groups.orEmpty().forEachIndexed { groupIndex, group ->
             if (group.type == C.TRACK_TYPE_TEXT) for (index in 0 until group.length) {
-                if (group.getTrackFormat(index).id == id) return "$groupIndex:$index"
+                if (externalSubtitleId(group.getTrackFormat(index)) == id) return "$groupIndex:$index"
             }
         }
         return null
@@ -260,17 +278,18 @@ class Media3Engine internal constructor(
     private fun emitTracks() {
         val externalChoices = external.map { subtitle ->
             val selected = player?.currentTracks?.groups.orEmpty().any { group ->
-                group.type == C.TRACK_TYPE_TEXT && (0 until group.length).any { group.getTrackFormat(it).id == subtitle.id && group.isTrackSelected(it) }
+                group.type == C.TRACK_TYPE_TEXT && (0 until group.length).any { externalSubtitleId(group.getTrackFormat(it)) == subtitle.id && group.isTrackSelected(it) }
             }
-            PlaybackTrack("external:${subtitle.id}", subtitle.language, selected)
+            PlaybackTrack("external:${subtitle.id}", subtitle.language, selected, normalizePlaybackLanguage(subtitle.language))
         }
         events?.invoke(EngineEvent.Tracks(trackList(C.TRACK_TYPE_AUDIO), trackList(C.TRACK_TYPE_TEXT) + externalChoices))
     }
     private fun trackList(type: Int): List<PlaybackTrack> = player?.currentTracks?.groups.orEmpty().flatMapIndexed { groupIndex, group ->
         if (group.type != type) emptyList() else (0 until group.length).filter { group.isTrackSupported(it) }
-            .filter { type != C.TRACK_TYPE_TEXT || group.getTrackFormat(it).id !in external.map { sub -> sub.id } }.map { index ->
+            .filter { type != C.TRACK_TYPE_TEXT || externalSubtitleId(group.getTrackFormat(it)) == null }.map { index ->
                 val format = group.getTrackFormat(index)
-                PlaybackTrack("$groupIndex:$index", format.label ?: format.language ?: "Track ${index + 1}", group.isTrackSelected(index))
+                PlaybackTrack("$groupIndex:$index", format.label ?: format.language ?: "Track ${index + 1}", group.isTrackSelected(index),
+                    normalizePlaybackLanguage(format.language))
             }
     }
     private fun select(type: Int, id: String?) {
@@ -292,12 +311,52 @@ class Media3Engine internal constructor(
             VideoFit.STRETCH -> AspectRatioFrameLayout.RESIZE_MODE_FILL
         }
     }
+    private fun applySubtitleAppearance() {
+        val subtitles = output?.subtitleView ?: return
+        subtitles.setApplyEmbeddedStyles(options.subtitleStyle == SubtitleStyle.SYSTEM)
+        subtitles.setApplyEmbeddedFontSizes(options.subtitleSize == SubtitleSize.SYSTEM)
+        when (options.subtitleSize) {
+            SubtitleSize.SYSTEM -> subtitles.setUserDefaultTextSize()
+            SubtitleSize.SMALL -> subtitles.setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * 0.8f)
+            SubtitleSize.MEDIUM -> subtitles.setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION)
+            SubtitleSize.LARGE -> subtitles.setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * 1.3f)
+        }
+        when (options.subtitleStyle) {
+            SubtitleStyle.SYSTEM -> subtitles.setUserDefaultStyle()
+            SubtitleStyle.OUTLINED -> subtitles.setStyle(CaptionStyleCompat(Color.WHITE, Color.TRANSPARENT, Color.TRANSPARENT,
+                CaptionStyleCompat.EDGE_TYPE_OUTLINE, Color.BLACK, null))
+            SubtitleStyle.HIGH_CONTRAST -> subtitles.setStyle(CaptionStyleCompat(Color.WHITE, Color.BLACK, Color.TRANSPARENT,
+                CaptionStyleCompat.EDGE_TYPE_NONE, Color.BLACK, null))
+        }
+    }
+    private fun applyTrackPreferences(current: ExoPlayer, previous: PlaybackOptions?) {
+        val audio = normalizePlaybackLanguage(options.preferredAudioLanguage)
+        val text = normalizePlaybackLanguage(options.preferredSubtitleLanguage)
+        val audioChanged = previous == null || normalizePlaybackLanguage(previous.preferredAudioLanguage) != audio
+        val textChanged = previous == null || normalizePlaybackLanguage(previous.preferredSubtitleLanguage) != text ||
+            previous.subtitlesEnabled != options.subtitlesEnabled
+        if (!audioChanged && !textChanged) return
+        val builder = current.trackSelectionParameters.buildUpon()
+        if (audioChanged) builder.clearOverridesOfType(C.TRACK_TYPE_AUDIO).setPreferredAudioLanguage(audio)
+        if (textChanged) {
+            pendingSubtitle = null
+            builder.clearOverridesOfType(C.TRACK_TYPE_TEXT).setPreferredTextLanguage(text)
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !options.subtitlesEnabled)
+        }
+        current.trackSelectionParameters = builder.build()
+    }
     override fun applyOptions(options: PlaybackOptions) = control {
+        val previous = this.options
         this.options = options
         applyVideoFit()
+        applySubtitleAppearance()
         val current = player
-        if (current != null && current.playbackParameters.speed != options.speed) {
-            current.playbackParameters = PlaybackParameters(options.speed, current.playbackParameters.pitch)
+        if (current != null) {
+            // Unrelated preferences must not erase a manual track or pending external selection.
+            applyTrackPreferences(current, previous)
+            if (current.playbackParameters.speed != options.speed) {
+                current.playbackParameters = PlaybackParameters(options.speed, current.playbackParameters.pitch)
+            }
         }
     }
     override fun bindSessionControls(seekTo: (Long) -> Unit, seekBy: (Long) -> Unit) {
@@ -313,6 +372,7 @@ class Media3Engine internal constructor(
         if (output !== view) output?.player = null
         output = view; view.player = player; view.useController = false
         applyVideoFit()
+        applySubtitleAppearance()
     }
     fun detachVideo(view: PlayerView) { view.player = null; if (output === view) output = null }
     override fun play() = control { preparation.play(); session?.resume(); player?.play() }
@@ -323,6 +383,17 @@ class Media3Engine internal constructor(
         try { action() } catch (error: Exception) { fail(token, torrentFailure(error) ?: PlaybackFailure.SOURCE) }
     }
     override fun selectAudio(trackId: String) { select(C.TRACK_TYPE_AUDIO, trackId) }
+    override fun selectAudioAutomatically() {
+        val current = player ?: return
+        current.trackSelectionParameters = current.trackSelectionParameters.buildUpon()
+            .clearOverridesOfType(C.TRACK_TYPE_AUDIO).build()
+    }
+    override fun selectSubtitleAutomatically() {
+        pendingSubtitle = null
+        val current = player ?: return
+        current.trackSelectionParameters = current.trackSelectionParameters.buildUpon()
+            .clearOverridesOfType(C.TRACK_TYPE_TEXT).build()
+    }
     override fun addSubtitles(tracks: List<ExternalSubtitle>) {
         external = (external + tracks).distinctBy { it.url }
         emitTracks()
@@ -367,12 +438,20 @@ class Media3Engine internal constructor(
             onPlayer(null) // Detach the MediaSession before its engine-owned player is released.
             if (priorControls != null) priorControls.release() else prior.release()
         }
-        external = emptyList(); pendingSubtitle = null
+        external = emptyList(); subtitleConfigurationIds = emptyMap(); pendingSubtitle = null
     }
     private companion object {
         val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         val subtitleClient = OkHttpClient.Builder().followRedirects(true).followSslRedirects(false).build()
     }
+}
+
+private val mergedSubtitleIdPrefix = Regex("^(?:[0-9]+:)+")
+
+/** Only Media3's numeric merge prefixes may precede an ID owned by this preparation. */
+internal fun matchExternalSubtitleId(formatId: String?, configurationIds: Map<String, String>): String? {
+    if (formatId == null) return null
+    return configurationIds[formatId.replaceFirst(mergedSubtitleIdPrefix, "")]
 }
 
 internal fun torrentFailure(error: Throwable): PlaybackFailure? {

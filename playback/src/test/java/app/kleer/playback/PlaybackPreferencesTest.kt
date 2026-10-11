@@ -4,6 +4,42 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PlaybackPreferencesTest {
+    @Test fun languageAndSubtitleDefaultsPreserveAutomaticSelectionAndSystemAppearance() {
+        val value = PlaybackPreferences()
+        assertNull(value.options.preferredAudioLanguage)
+        assertNull(value.options.preferredSubtitleLanguage)
+        assertTrue(value.options.subtitlesEnabled)
+        assertEquals(SubtitleSize.SYSTEM, value.options.subtitleSize)
+        assertEquals(SubtitleStyle.SYSTEM, value.options.subtitleStyle)
+        assertNull(value.preferredAddonKey)
+    }
+
+    @Test fun languageNormalizationAcceptsBoundedTagsAndRejectsUnknownOrPrivateInput() {
+        assertEquals("en", normalizePlaybackLanguage(" EN "))
+        assertEquals("pt-br", normalizePlaybackLanguage("pt_BR"))
+        assertEquals("zh-hant", normalizePlaybackLanguage("zh-Hant"))
+        assertEquals("eng", normalizePlaybackLanguage("eng"))
+        for (invalid in listOf(null, "", "und", "zxx", "English", "a", "en--US", "https://private.test/token", "en\nUS", "en-" + "x".repeat(80))) {
+            assertNull("Invalid language must not become a stored preference", normalizePlaybackLanguage(invalid))
+        }
+    }
+
+    @Test fun languagePreferencesRejectInvalidValuesAtConstructionAndCopy() {
+        for (invalid in listOf("", "und", "https://private.test/token", "en\nUS", "en-" + "x".repeat(80))) {
+            assertThrows(IllegalArgumentException::class.java) { PlaybackOptions(preferredAudioLanguage = invalid) }
+            assertThrows(IllegalArgumentException::class.java) { PlaybackOptions().copy(preferredSubtitleLanguage = invalid) }
+        }
+    }
+
+    @Test fun preferredAddonAcceptsOnlyOpaqueSha256Identity() {
+        val key = "0123456789abcdef".repeat(4)
+        assertEquals(key, PlaybackPreferences(preferredAddonKey = key).preferredAddonKey)
+        assertNull(PlaybackPreferences().preferredAddonKey)
+        for (invalid in listOf("", "https://private.test/token/manifest.json", "a".repeat(63), "a".repeat(65), "A".repeat(64), "g".repeat(64))) {
+            assertThrows(IllegalArgumentException::class.java) { PlaybackPreferences().copy(preferredAddonKey = invalid) }
+        }
+    }
+
     @Test fun defaultsGiveNormalSpeedFitTenSecondProgressiveSeekingAndElapsedTotal() {
         val value = PlaybackPreferences()
         assertEquals(1f, value.options.speed, 0f)

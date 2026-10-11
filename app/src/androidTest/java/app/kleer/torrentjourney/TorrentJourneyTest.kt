@@ -93,7 +93,7 @@ class TorrentJourneyTest {
                 val state by model.state.collectAsState()
                 KleerTheme(television) {
                     when (pane) {
-                        "catalog" -> HomeScreen(state, model, { type, id -> model.openDetails(type, id); pane = "details" }, {})
+                        "catalog" -> HomeScreen(state, model, { type, id -> model.openDetails(type, id); pane = "details" }, onAddons = {})
                         "details" -> DetailScreen(state, model, { pane = "catalog" }) { type, id -> model.openStreams(type, id); pane = "sources" }
                         "sources" -> StreamPickerScreen(state, model, { pane = "details" }) { choice ->
                             selected = choice; player.play(choice); pane = "player"

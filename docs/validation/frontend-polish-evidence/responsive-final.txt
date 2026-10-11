@@ -1,0 +1,9 @@
+
+app.kleer.ui.PhoneNavigationLayoutTest:..
+app.kleer.player.PlayerLayoutTest:......
+
+Time: 10.278
+
+OK (8 tests)
+
+

@@ -1,0 +1,2 @@
+feature:android.software.activities_on_secondary_displays
+feature:android.software.picture_in_picture

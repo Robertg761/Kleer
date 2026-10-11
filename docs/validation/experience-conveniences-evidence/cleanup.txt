@@ -1,0 +1,11 @@
+Deleted 1 rows
+Success
+Success
+Success
+Physical size: 960x540
+Physical density: 160
+1.0
+null
+
+
+Verified: VM stopped; task fixture server stopped.

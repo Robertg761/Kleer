@@ -1,0 +1,420 @@
+{
+  "core-bridge": {
+    "tests": 49,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 18,
+    "executed": 31,
+    "suites": [
+      {
+        "name": "app.kleer.core.AddonLabelTest",
+        "tests": "2",
+        "skipped": "0",
+        "failures": "0",
+        "errors": "0",
+        "timestamp": "2026-10-11T15:43:34",
+        "hostname": "alarm",
+        "time": "0.012"
+      },
+      {
+        "name": "app.kleer.core.AddonRecoveryIntegrationTest",
+        "tests": "3",
+        "skipped": "3",
+        "failures": "0",
+        "errors": "0",
+        "timestamp": "2026-10-11T15:43:34",
+        "hostname": "alarm",
+        "time": "0.002"
+      },
+      {
+        "name": "app.kleer.core.CoreBrowseProjectionTest",
+        "tests": "3",
+        "skipped": "0",
+        "failures": "0",
+        "errors": "0",
+        "timestamp": "2026-10-11T15:43:34",
+        "hostname": "alarm",
+        "time": "0.003"
+      },
+      {
+        "name": "app.kleer.core.CoreFacadeTest",
+        "tests": "10",
+        "skipped": "0",
+        "failures": "0",
+        "errors": "0",
+        "timestamp": "2026-10-11T15:43:34",
+        "hostname": "alarm",
+        "time": "0.012"
+      },
+      {
+        "name": "app.kleer.core.CoreFinalReviewIntegrationTest",
+        "tests": "4",
+        "skipped": "4",
+        "failures": "0",
+        "errors": "0",
+        "timestamp": "2026-10-11T15:43:34",
+        "hostname": "alarm",
+        "time": "0.002"
+      },
+      {
+        "name": "app.kleer.core.CoreImportedPlaybackIntegrationTest",
+        "tests": "4",
+        "skipped": "4",
+        "failures": "0",
+        "errors": "0",
+        "timestamp": "2026-10-11T15:43:34",
+        "hostname": "alarm",
+        "time": "0.002"
+      },
+      {
+        "name": "app.kleer.core.CoreNativeIntegrationTest",
+        "tests": "1",
+        "skipped": "1",
+        "failures": "0",
+        "errors": "0",
+        "timestamp": "2026-10-11T15:43:34",
+        "hostname": "alarm",
+        "time": "0.001"
+      },
+      {
+        "name": "app.kleer.core.CorePlaybackPersistenceIntegrationTest",
+        "tests": "1",
+        "skipped": "1",
+        "failures": "0",
+        "errors": "0",
+        "timestamp": "2026-10-11T15:43:34",
+        "hostname": "alarm",
+        "time": "0.0"
+      },
+      {
+        "name": "app.kleer.core.CoreRetryIntegrationTest",
+        "tests": "1",
+        "skipped": "1",
+        "failures": "0",
+        "errors": "0",
+        "timestamp": "2026-10-11T15:43:34",
+        "hostname": "alarm",
+        "time": "0.0"
+      },
+      {
+        "name": "app.kleer.core.CoreRuntimeErrorsTest",
+        "tests": "1",
+        "skipped": "0",
+        "failures": "0",
+        "errors": "0",
+        "timestamp": "2026-10-11T15:43:34",
+        "hostname": "alarm",
+        "time": "0.0"
+      },
+      {
+        "name": "app.kleer.core.CoreStorageJvmTest",
+        "tests": "1",
+        "skipped": "0",
+        "failures": "0",
+        "errors": "0",
+        "timestamp": "2026-10-11T15:43:34",
+        "hostname": "alarm",
+        "time": "0.05"
+      },
+      {
+        "name": "app.kleer.core.CoreStreamUrlPrecedenceIntegrationTest",
+        "tests": "1",
+        "skipped": "1",
+        "failures": "0",
+        "errors": "0",
+        "timestamp": "2026-10-11T15:43:35",
+        "hostname": "alarm",
+        "time": "0.001"
+      },
+      {
+        "name": "app.kleer.core.ImportedMediaRegistryTest",
+        "tests": "11",
+        "skipped": "0",
+        "failures": "0",
+        "errors": "0",
+        "timestamp": "2026-10-11T15:43:35",
+        "hostname": "alarm",
+        "time": "0.033"
+      },
+      {
+        "name": "app.kleer.core.LibraryRestoreTest",
+        "tests": "2",
+        "skipped": "0",
+        "failures": "0",
+        "errors": "0",
+        "timestamp": "2026-10-11T15:43:34",
+        "hostname": "alarm",
+        "time": "0.06"
+      },
+      {
+        "name": "app.kleer.core.NativeCoreHostJvmTest",
+        "tests": "3",
+        "skipped": "3",
+        "failures": "0",
+        "errors": "0",
+        "timestamp": "2026-10-11T15:43:35",
+        "hostname": "alarm",
+        "time": "0.0"
+      },
+      {
+        "name": "app.kleer.core.SafeDiagnosticsTest",
+        "tests": "1",
+        "skipped": "0",
+        "failures": "0",
+        "errors": "0",
+        "timestamp": "2026-10-11T15:43:35",
+        "hostname": "alarm",
+        "time": "0.001"
+      }
+    ]
+  },
+  "playback": {
+    "tests": 209,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "executed": 209,
+    "suites": [
+      {
+        "name": "app.kleer.playback.FixturePlaybackHttpTest",
+        "tests": "1",
+        "skipped": "0",
+        "failures": "0",
+        "errors": "0",
+        "timestamp": "2026-10-11T15:43:42",
+        "hostname": "alarm",
+        "time": "0.389"
+      },
+      {
+        "name": "app.kleer.playback.Media3PlaybackSignalsTest",
+        "tests": "5",
+        "skipped": "0",
+        "failures": "0",
+        "errors": "0",
+        "timestamp": "2026-10-11T15:43:43",
+        "hostname": "alarm",
+        "time": "0.058"
+      },
+      {
+        "name": "app.kleer.playback.PlaybackCapabilityKnowledgeTest",
+        "tests": "1",
+        "skipped": "0",
+        "failures": "0",
+        "errors": "0",
+        "timestamp": "2026-10-11T15:43:43",
+        "hostname": "alarm",
+        "time": "0.019"
+      },
+      {
+        "name": "app.kleer.playback.PlaybackControllerTest",
+        "tests": "45",
+        "skipped": "0",
+        "failures": "0",
+        "errors": "0",
+        "timestamp": "2026-10-11T15:43:43",
+        "hostname": "alarm",
+        "time": "0.099"
+      },
+      {
+        "name": "app.kleer.playback.PlaybackControlsTest",
+        "tests": "17",
+        "skipped": "0",
+        "failures": "0",
+        "errors": "0",
+        "timestamp": "2026-10-11T15:43:43",
+        "hostname": "alarm",
+        "time": "0.018"
+      },
+      {
+        "name": "app.kleer.playback.PlaybackOptionFailureProgressTest",
+        "tests": "1",
+        "skipped": "0",
+        "failures": "0",
+        "errors": "0",
+        "timestamp": "2026-10-11T15:43:43",
+        "hostname": "alarm",
+        "time": "0.002"
+      },
+      {
+        "name": "app.kleer.playback.PlaybackPreferenceReentrancyTest",
+        "tests": "4",
+        "skipped": "0",
+        "failures": "0",
+        "errors": "0",
+        "timestamp": "2026-10-11T15:43:43",
+        "hostname": "alarm",
+        "time": "0.004"
+      },
+      {
+        "name": "app.kleer.playback.PlaybackPreferencesTest",
+        "tests": "11",
+        "skipped": "0",
+        "failures": "0",
+        "errors": "0",
+        "timestamp": "2026-10-11T15:43:43",
+        "hostname": "alarm",
+        "time": "0.003"
+      },
+      {
+        "name": "app.kleer.playback.PlaybackPreparationTest",
+        "tests": "6",
+        "skipped": "0",
+        "failures": "0",
+        "errors": "0",
+        "timestamp": "2026-10-11T15:43:43",
+        "hostname": "alarm",
+        "time": "0.006"
+      },
+      {
+        "name": "app.kleer.playback.PlaybackSleepTimerTest",
+        "tests": "2",
+        "skipped": "0",
+        "failures": "0",
+        "errors": "0",
+        "timestamp": "2026-10-11T15:43:43",
+        "hostname": "alarm",
+        "time": "0.002"
+      },
+      {
+        "name": "app.kleer.playback.PlaybackSourceObserverTest",
+        "tests": "2",
+        "skipped": "0",
+        "failures": "0",
+        "errors": "0",
+        "timestamp": "2026-10-11T15:43:43",
+        "hostname": "alarm",
+        "time": "0.004"
+      },
+      {
+        "name": "app.kleer.playback.PlaybackSourceTest",
+        "tests": "5",
+        "skipped": "0",
+        "failures": "0",
+        "errors": "0",
+        "timestamp": "2026-10-11T15:43:43",
+        "hostname": "alarm",
+        "time": "0.0"
+      },
+      {
+        "name": "app.kleer.playback.PlaybackTimeTest",
+        "tests": "12",
+        "skipped": "0",
+        "failures": "0",
+        "errors": "0",
+        "timestamp": "2026-10-11T15:43:43",
+        "hostname": "alarm",
+        "time": "0.004"
+      },
+      {
+        "name": "app.kleer.playback.PrivateTorrentUriTest",
+        "tests": "2",
+        "skipped": "0",
+        "failures": "0",
+        "errors": "0",
+        "timestamp": "2026-10-11T15:43:43",
+        "hostname": "alarm",
+        "time": "0.0"
+      },
+      {
+        "name": "app.kleer.playback.RedirectHeadersTest",
+        "tests": "1",
+        "skipped": "0",
+        "failures": "0",
+        "errors": "0",
+        "timestamp": "2026-10-11T15:43:43",
+        "hostname": "alarm",
+        "time": "0.011"
+      },
+      {
+        "name": "app.kleer.playback.SeekGestureTest",
+        "tests": "44",
+        "skipped": "0",
+        "failures": "0",
+        "errors": "0",
+        "timestamp": "2026-10-11T15:43:43",
+        "hostname": "alarm",
+        "time": "0.004"
+      },
+      {
+        "name": "app.kleer.playback.TorrentFailureMappingTest",
+        "tests": "1",
+        "skipped": "0",
+        "failures": "0",
+        "errors": "0",
+        "timestamp": "2026-10-11T15:43:43",
+        "hostname": "alarm",
+        "time": "0.001"
+      },
+      {
+        "name": "app.kleer.playback.torrent.PieceReaderTest",
+        "tests": "13",
+        "skipped": "0",
+        "failures": "0",
+        "errors": "0",
+        "timestamp": "2026-10-11T15:43:43",
+        "hostname": "alarm",
+        "time": "0.159"
+      },
+      {
+        "name": "app.kleer.playback.torrent.TorrentCoordinatorTest",
+        "tests": "3",
+        "skipped": "0",
+        "failures": "0",
+        "errors": "0",
+        "timestamp": "2026-10-11T15:43:43",
+        "hostname": "alarm",
+        "time": "0.014"
+      },
+      {
+        "name": "app.kleer.playback.torrent.TorrentSelectionTest",
+        "tests": "5",
+        "skipped": "0",
+        "failures": "0",
+        "errors": "0",
+        "timestamp": "2026-10-11T15:43:43",
+        "hostname": "alarm",
+        "time": "0.001"
+      },
+      {
+        "name": "app.kleer.playback.torrent.TorrentSessionTest",
+        "tests": "13",
+        "skipped": "0",
+        "failures": "0",
+        "errors": "0",
+        "timestamp": "2026-10-11T15:43:43",
+        "hostname": "alarm",
+        "time": "0.013"
+      },
+      {
+        "name": "app.kleer.playback.torrent.TorrentSourceTest",
+        "tests": "8",
+        "skipped": "0",
+        "failures": "0",
+        "errors": "0",
+        "timestamp": "2026-10-11T15:43:43",
+        "hostname": "alarm",
+        "time": "0.002"
+      },
+      {
+        "name": "app.kleer.playback.torrent.TorrentStorageTest",
+        "tests": "3",
+        "skipped": "0",
+        "failures": "0",
+        "errors": "0",
+        "timestamp": "2026-10-11T15:43:43",
+        "hostname": "alarm",
+        "time": "0.001"
+      },
+      {
+        "name": "app.kleer.playback.torrent.TorrentWriteBudgetTest",
+        "tests": "4",
+        "skipped": "0",
+        "failures": "0",
+        "errors": "0",
+        "timestamp": "2026-10-11T15:43:43",
+        "hostname": "alarm",
+        "time": "0.017"
+      }
+    ]
+  }
+}

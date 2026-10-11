@@ -6,6 +6,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
@@ -14,25 +15,33 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import app.kleer.ui.*
+import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable fun ImportsScreen(controller: ImportController, onBack: () -> Unit) {
     val state by controller.state.collectAsState()
     val focus = remember { FocusRequester() }
+    val inputFocus = remember { FocusRequester() }
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
     var pickerUnavailable by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { controller.refresh(); focus.requestFocus() }
     val document = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let { controller.pending(ImportInput.Document(it.toString())) }
     }
-    val busy = state.phase == ImportPhase.RESOLVING || state.phase == ImportPhase.SAVING
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    val busy = state.phase == ImportPhase.RESOLVING || state.phase == ImportPhase.SAVING || state.phase == ImportPhase.REMOVING
+    LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         item { CinemaAction("Back", Modifier.focusRequester(focus), onClick = onBack) }
         item { CinemaText("Open torrent", heading = true); CinemaText("Paste a magnet link or choose a torrent file.", muted = true) }
         item {
             OutlinedTextField(value = (state.input as? ImportInput.Magnet)?.value.orEmpty(),
                 onValueChange = { controller.pending(ImportInput.Magnet(it)) }, enabled = !busy,
-                label = { Text("Magnet link") }, modifier = Modifier.fillMaxWidth(), maxLines = 3,
+                label = { Text("Magnet link") }, modifier = Modifier.fillMaxWidth().focusRequester(inputFocus), maxLines = 3,
                 colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White,
                     disabledTextColor = Color.LightGray, cursorColor = CinemaMint, focusedLabelColor = CinemaMint,
                     unfocusedLabelColor = Color.LightGray, focusedBorderColor = CinemaMint, unfocusedBorderColor = Color.Gray))
@@ -47,27 +56,61 @@ import app.kleer.ui.*
         }
         if (state.input is ImportInput.Document) item { CinemaText("Torrent file selected. Choose Open to find its files.", muted = true) }
         if (state.phase == ImportPhase.INPUT || state.phase == ImportPhase.FAILED) item {
-            CinemaAction("Open", enabled = state.input != null) { controller.open() }
+            CinemaAction(if (state.phase == ImportPhase.FAILED) "Retry" else "Open", primary = true,
+                enabled = state.input != null) { controller.open() }
         }
         if (busy) item {
-            CinemaText(if (state.phase == ImportPhase.RESOLVING) "Finding files…" else "Opening your video…")
-            CinemaAction("Cancel") { controller.cancel() }
-        }
-        state.message?.let { message -> item { CinemaText(message, muted = true) } }
-        if (state.phase == ImportPhase.CHOOSING) {
-            item { CinemaText("Choose a file", heading = true) }
-            items(state.files, key = { "file:${it.index}" }) { file ->
-                CinemaAction((if (file.index == state.selectedIndex) "✓ " else "") + file.name) { controller.choose(file.index) }
+            val status = when (state.phase) {
+                ImportPhase.RESOLVING -> if (state.metadataWaiting) "Waiting for peers to share the video files…" else "Finding files…"
+                ImportPhase.REMOVING -> "Removing saved import…"
+                else -> "Opening your video…"
             }
-            item { Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                CinemaAction("Play", enabled = state.selectedIndex != null) { controller.play() }
+            CinemaText(status, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            if (state.phase == ImportPhase.RESOLVING) {
+                CinemaText("Elapsed: ${state.metadataElapsedSeconds} seconds", muted = true)
+                if (state.metadataWaiting) {
+                    CinemaText("Peers may be unavailable. You can retry discovery or change the input.", muted = true)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                        CinemaAction("Retry finding files") { controller.open() }
+                        CinemaAction("Change input") { controller.cancel(); inputFocus.requestFocus() }
+                    }
+                }
+            }
+            if (state.phase != ImportPhase.REMOVING) CinemaAction("Cancel") { controller.cancel() }
+        }
+        state.message?.let { message -> item {
+            CinemaText(message, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, muted = true)
+            if (state.capacityReached && state.entries.isNotEmpty()) CinemaAction("Manage saved imports") {
+                scope.launch { listState.animateScrollToItem((listState.layoutInfo.totalItemsCount - state.entries.size - 1).coerceAtLeast(0)) }
+            }
+        } }
+        if (state.phase == ImportPhase.CHOOSING) {
+            item {
+                CinemaText("Choose a file", heading = true)
+                CinemaText("${state.files.size} playable video ${if (state.files.size == 1) "file" else "files"} found",
+                    Modifier.semantics { liveRegion = LiveRegionMode.Polite }, muted = true)
+            }
+            items(state.files, key = { "file:${it.index}" }) { file ->
+                CinemaAction("${file.name} · ${file.detail}", selected = file.index == state.selectedIndex) { controller.choose(file.index) }
+            }
+            item { FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                CinemaAction("Play", primary = true, enabled = state.selectedIndex != null) { controller.play() }
                 CinemaAction("Cancel") { controller.cancel() }
             } }
         }
         if (state.entries.isNotEmpty()) {
             item { CinemaText("Your imports", heading = true) }
-            items(state.entries, key = { "saved:${it.id}" }) { item ->
-                CinemaAction("Open ${item.name}", enabled = !busy) { controller.reopen(item) }
+            items(state.entries, key = { "saved:${it.id}" }) { entry ->
+                CinemaAction("Open ${entry.name}", enabled = !busy) { controller.reopen(entry) }
+                CinemaAction("Remove ${entry.name}", enabled = !busy) { controller.requestRemoval(entry) }
+                if (state.removalCandidate?.id == entry.id) {
+                    CinemaText("Remove saved import ${entry.name}?", heading = true)
+                    CinemaText("The original torrent file will stay where it is.", muted = true)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                        CinemaAction("Keep import") { controller.cancelRemoval() }
+                        CinemaAction("Remove saved import", primary = true) { controller.confirmRemoval() }
+                    }
+                }
             }
         }
     }

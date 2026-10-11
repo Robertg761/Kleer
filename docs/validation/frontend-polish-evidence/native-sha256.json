@@ -1,0 +1,14 @@
+{
+  "lib/arm64-v8a/libandroidx.graphics.path.so": "aa905e88f1881f2c3cc19555049cf880bc84fc15099f8ae5614d5fd87fcbacd8",
+  "lib/arm64-v8a/libkleer_piececopy.so": "8108abb8038e19b7ea884182a225497e324de32f5e4eb26cb6812763703547da",
+  "lib/arm64-v8a/libstremio_core_kotlin.so": "8d36201e615c58ed68bd8a90aef1e3d13b7d853e9a89cde42bc1c4009cec6209",
+  "lib/arm64-v8a/libtorrent4j.so": "6428158f8e012f048f85eb790317e55cf8557ba4018d53e543e86dd9c25cef2f",
+  "lib/armeabi-v7a/libandroidx.graphics.path.so": "e96ffbb9029c4510d6a3db9d6079b4f4d5fa8ba9b4b453139d7d4f2236937c50",
+  "lib/armeabi-v7a/libkleer_piececopy.so": "ba5114418fac3f34d996db7bcbdd31efed532908cb5e58b0f35f0b0cbf2bce02",
+  "lib/armeabi-v7a/libstremio_core_kotlin.so": "d2f0f2a64b2461a451b0583b67e9aea3b9d8f30491509f459ecb7acee493fd9e",
+  "lib/armeabi-v7a/libtorrent4j.so": "f8fbe9f7ba3703092d05bbd8ea39b75227cbd3b84c43aeefa5798464e018863c",
+  "lib/x86_64/libandroidx.graphics.path.so": "3b053302805d36f3b8c5bc1bfd6db19ec5a084ce81f0948f5e56681e68fa4d2a",
+  "lib/x86_64/libkleer_piececopy.so": "2d99272c4733216b144d93745910296bee0b8de2bdc056b34659694278cb1763",
+  "lib/x86_64/libstremio_core_kotlin.so": "b19ceb7b6b3ca9ed6160adb36ae34719327ea3954d7e4624b6dc0896ba26693c",
+  "lib/x86_64/libtorrent4j.so": "5c48c09033912792451ebe8d0c495b9655ce44c921bed8c78b2e08a7c1d6a399"
+}

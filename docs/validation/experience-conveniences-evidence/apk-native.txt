@@ -1,0 +1,13 @@
+lib/arm64-v8a/libandroidx.graphics.path.so: ELF LOAD >= 16384 bytes; APK ZIP 16 KiB aligned; 64-bit RELRO ends checked
+lib/arm64-v8a/libkleer_piececopy.so: ELF LOAD >= 16384 bytes; APK ZIP 16 KiB aligned; 64-bit RELRO ends checked
+lib/arm64-v8a/libstremio_core_kotlin.so: ELF LOAD >= 16384 bytes; APK ZIP 16 KiB aligned; 64-bit RELRO ends checked
+lib/arm64-v8a/libtorrent4j.so: ELF LOAD >= 16384 bytes; APK ZIP 16 KiB aligned; 64-bit RELRO ends checked
+lib/armeabi-v7a/libandroidx.graphics.path.so: ELF LOAD >= 4096 bytes; APK ZIP 16 KiB aligned; 64-bit RELRO ends checked
+lib/armeabi-v7a/libkleer_piececopy.so: ELF LOAD >= 4096 bytes; APK ZIP 16 KiB aligned; 64-bit RELRO ends checked
+lib/armeabi-v7a/libstremio_core_kotlin.so: ELF LOAD >= 4096 bytes; APK ZIP 16 KiB aligned; 64-bit RELRO ends checked
+lib/armeabi-v7a/libtorrent4j.so: ELF LOAD >= 4096 bytes; APK ZIP 16 KiB aligned; 64-bit RELRO ends checked
+lib/x86_64/libandroidx.graphics.path.so: ELF LOAD >= 16384 bytes; APK ZIP 16 KiB aligned; 64-bit RELRO ends checked
+lib/x86_64/libkleer_piececopy.so: ELF LOAD >= 16384 bytes; APK ZIP 16 KiB aligned; 64-bit RELRO ends checked
+lib/x86_64/libstremio_core_kotlin.so: ELF LOAD >= 16384 bytes; APK ZIP 16 KiB aligned; 64-bit RELRO ends checked
+lib/x86_64/libtorrent4j.so: ELF LOAD >= 16384 bytes; APK ZIP 16 KiB aligned; 64-bit RELRO ends checked
+Native APK inspection passed: arm64-v8a, armeabi-v7a, x86_64

@@ -25,10 +25,10 @@ private class AndroidImportServices(private val context: Context, private val co
         return object : ImportSession {
             override suspend fun ready(): ImportResolution {
                 val selected = session.awaitReady()
-                val files = selected.layout.files.filter { it.size > 0 }.map { ImportFile(it.index,
-                    SafeDiagnostics.displayText(it.path.substringAfterLast('/').substringAfterLast('\\')).take(512).ifBlank { "Video ${it.index + 1}" }, it.size) }
+                val files = importFiles(selected.layout.files)
                 return ImportResolution(selected.canonicalInfoHash, files, selected.file.index)
             }
+            override fun isStalled() = session.state.value == TorrentSessionState.Stalled
             override fun cancel() = session.cancel()
             override suspend fun close() = session.close()
         }
@@ -38,9 +38,21 @@ private class AndroidImportServices(private val context: Context, private val co
         require(result.files.any { it === file })
         return when (val registered = core.registerImportedTorrent(result.hash, file.index, file.name, source)) {
             is ImportedMediaResult.Success -> core.selectImported(registered.media)
-            is ImportedMediaResult.Failure -> null
+            is ImportedMediaResult.Failure -> {
+                if (registered.error.requestKey == "import-capacity") throw ImportCapacityException()
+                null
+            }
         }
     }
+    override suspend fun remove(id: String) = core.removeImported(id)
     override suspend fun reopen(entry: ImportEntry) = core.selectImported(requireNotNull(entry.media))
     override suspend fun awaitPlaybackStop() = PlaybackRuntime.controller(context, core).awaitStopped()
+}
+
+/** Preserve folder context for matching basenames, but never interpret it as a filesystem path. */
+internal fun importFiles(files: List<TorrentFile>): List<ImportFile> = files.filter(::isSupportedVideoFile).map { file ->
+    val safe = SafeDiagnostics.displayText(file.path.replace('\\', '/'))
+        .split('/').filter { it.isNotBlank() && it != "." && it != ".." }.joinToString("/")
+        .filterNot { it.isISOControl() }.takeLast(512).ifBlank { "Video ${file.index + 1}" }
+    ImportFile(file.index, safe, file.size)
 }

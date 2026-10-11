@@ -1,0 +1,8 @@
+
+app.kleer.addons.ConfigurationQrLayoutTest:.
+
+Time: 1.751
+
+OK (1 test)
+
+

@@ -1,0 +1,105 @@
+package app.kleer.browse
+
+import app.kleer.core.*
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
+import kotlinx.serialization.json.*
+import org.junit.Assert.*
+import org.junit.Test
+
+class QuickPlayControllerTest {
+    private class Harness : AutoCloseable {
+        val job = SupervisorJob()
+        val source = MutableStateFlow(CoreSnapshot())
+        val commands = mutableListOf<CoreCommand>()
+        var reject = false
+        val controller = QuickPlayController(source, {
+            commands += it
+            if (reject) CoreCommandResult.Failure(CoreError(CoreOperation.STREAMS, "command", CoreErrorCategory.NETWORK)) else CoreCommandResult.Success
+        }, CoroutineScope(job + Dispatchers.Unconfined), timeoutMs = 100)
+        fun ready(groups: List<StreamGroup>, position: Long = 90_000, id: String = "show") {
+            source.value = CoreSnapshot(selectedMetaId = id, selectedVideoId = "$id:1:2",
+                details = MediaItem(id, "series", "Show", payload = buildJsonObject {}), streams = groups,
+                library = listOf(LibraryEntry(id, "series", "Show", null, true, true, "$id:1:2", position, 120_000)))
+        }
+        fun start(preferred: String? = "a", over: Boolean = false) = controller.prepare("series", "show", "show:1:2", over, preferred)
+        override fun close() { job.cancel() }
+    }
+    private fun stream(provider: String, name: String = "Video", url: String? = "https://fixture.invalid/video") = StreamDescriptor(provider, buildJsonObject {
+        put("name", name); if (url != null) put("url", url)
+    })
+    private fun group(key: String, streams: List<StreamDescriptor>, loading: Boolean = false) = StreamGroup(key, "show:1:2", "series", streams, loading)
+
+    @Test fun resumeResolvesFreshAndWaitsForProvidersBeforeUsingPreferredOrder() = Harness().use { h ->
+        val old = stream("a", "Old")
+        h.ready(listOf(group("a", listOf(old))))
+        h.start()
+        assertTrue(h.controller.state.value.loading)
+        assertTrue((h.commands.single() as CoreCommand.LoadStreams).forceReload)
+        assertNull(h.controller.state.value.result)
+        val a = stream("a"); val b = stream("b")
+        h.ready(listOf(group("b", listOf(b)), group("a", emptyList(), true)))
+        assertNull(h.controller.state.value.result)
+        h.ready(listOf(group("b", listOf(b)), group("a", listOf(a))))
+        val result = h.controller.state.value.result!!
+        assertSame(a, result.selection!!.stream)
+        assertEquals(90_000, result.selection.resumeMs)
+        assertTrue(h.controller.consume(result)); assertFalse(h.controller.consume(result))
+    }
+    @Test fun startOverDoesNotReuseSavedPosition() = Harness().use { h ->
+        h.start(over = true); h.ready(listOf(group("a", listOf(stream("a")))))
+        assertEquals(0L, h.controller.state.value.result?.selection?.resumeMs)
+    }
+    @Test fun unknownPreferredProviderReturnsPickerRatherThanSilentlySwitching() = Harness().use { h ->
+        h.start(); h.ready(listOf(group("b", listOf(stream("b")))))
+        assertNotNull(h.controller.state.value.result)
+        assertNull(h.controller.state.value.result!!.selection)
+        assertEquals("show:1:2", h.controller.state.value.result!!.videoId)
+    }
+    @Test fun statusVideosAndUnsupportedSourcesAreNotAutomaticallyPlayed() = Harness().use { h ->
+        h.start(); h.ready(listOf(group("a", listOf(stream("a", "Provider status"), stream("a", url = null)))))
+        assertNotNull(h.controller.state.value.result)
+        assertNull(h.controller.state.value.result!!.selection)
+    }
+    @Test fun cancellationRejectsLateSourceAndNewRequestRejectsOldIdentity() = Harness().use { h ->
+        h.start(); h.controller.cancel(); h.ready(listOf(group("a", listOf(stream("a")))))
+        assertNull(h.controller.state.value.result)
+        h.controller.prepare("series", "another", "another:1:2", false, "a")
+        h.ready(listOf(group("a", listOf(stream("a")))))
+        assertTrue(h.controller.state.value.loading); assertNull(h.controller.state.value.result)
+        h.controller.cancel()
+    }
+    @Test fun readyPreferredProviderDoesNotWaitForUnrelatedSlowProvider() = Harness().use { h ->
+        h.start()
+        val chosen = stream("a")
+        h.ready(listOf(group("a", listOf(chosen)), group("b", emptyList(), loading = true)))
+        assertSame(chosen, h.controller.state.value.result?.selection?.stream)
+    }
+    @Test fun metadataMustSettleBeforeReadyStreamsCanLaunch() = Harness().use { h ->
+        h.start()
+        val groups = listOf(group("a", listOf(stream("a"))))
+        h.source.value = CoreSnapshot(selectedMetaId = "show", selectedVideoId = "show:1:2", streams = groups,
+            details = MediaItem("show", "series", "Show", payload = buildJsonObject {}), detailsLoading = true)
+        assertNull(h.controller.state.value.result)
+        h.ready(groups)
+        assertNotNull(h.controller.state.value.result?.selection)
+    }
+    @Test fun failedFinalProgressPreventsSourceRefreshAndNewPlayback() = Harness().use { h ->
+        h.controller.prepare("series", "show", "show:1:2", false, "a", beforeResolve = { false })
+        assertTrue(h.commands.isEmpty())
+        assertNull(h.controller.state.value.result?.selection)
+        assertNotNull(h.controller.state.value.result?.message)
+    }
+    @Test fun synchronousRejectionAndTimeoutOfferRecovery() = runBlocking {
+        Harness().use { h ->
+            h.reject = true; h.start()
+            assertNotNull(h.controller.state.value.result?.message)
+            assertFalse(h.controller.state.value.loading)
+        }
+        Harness().use { h ->
+            h.start()
+            withTimeout(2_000) { h.controller.state.first { it.result != null } }
+            assertNull(h.controller.state.value.result!!.selection)
+        }
+    }
+}

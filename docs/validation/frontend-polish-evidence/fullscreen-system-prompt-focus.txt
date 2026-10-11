@@ -1,0 +1,48 @@
+19:05:51
+  mCurrentFocus=Window{f70426e u0 com.android.launcher3/com.android.launcher3.uioverrides.QuickstepLauncher}
+  mFocusedApp=ActivityRecord{cb466e5 u0 com.android.launcher3/.uioverrides.QuickstepLauncher t137}
+19:05:52
+  mCurrentFocus=Window{874f6c4 u0 app.kleer/androidx.activity.ComponentActivity}
+  mFocusedApp=ActivityRecord{25d9b32 u0 app.kleer/androidx.activity.ComponentActivity t168}
+19:05:52
+  mCurrentFocus=Window{874f6c4 u0 app.kleer/androidx.activity.ComponentActivity}
+  mFocusedApp=ActivityRecord{25d9b32 u0 app.kleer/androidx.activity.ComponentActivity t168}
+19:05:53
+  mCurrentFocus=Window{874f6c4 u0 app.kleer/androidx.activity.ComponentActivity}
+  mFocusedApp=ActivityRecord{25d9b32 u0 app.kleer/androidx.activity.ComponentActivity t168}
+19:05:54
+  mCurrentFocus=Window{531a19a u0 ImmersiveModeConfirmation}
+  mFocusedApp=ActivityRecord{cb466e5 u0 com.android.launcher3/.uioverrides.QuickstepLauncher t137}
+19:05:54
+  mCurrentFocus=Window{f70426e u0 com.android.launcher3/com.android.launcher3.uioverrides.QuickstepLauncher}
+  mFocusedApp=ActivityRecord{cb466e5 u0 com.android.launcher3/.uioverrides.QuickstepLauncher t137}
+19:05:55
+  mCurrentFocus=Window{f70426e u0 com.android.launcher3/com.android.launcher3.uioverrides.QuickstepLauncher}
+  mFocusedApp=ActivityRecord{cb466e5 u0 com.android.launcher3/.uioverrides.QuickstepLauncher t137}
+19:05:55
+  mCurrentFocus=Window{f70426e u0 com.android.launcher3/com.android.launcher3.uioverrides.QuickstepLauncher}
+  mFocusedApp=ActivityRecord{cb466e5 u0 com.android.launcher3/.uioverrides.QuickstepLauncher t137}
+19:05:56
+  mCurrentFocus=Window{f70426e u0 com.android.launcher3/com.android.launcher3.uioverrides.QuickstepLauncher}
+  mFocusedApp=ActivityRecord{cb466e5 u0 com.android.launcher3/.uioverrides.QuickstepLauncher t137}
+19:05:56
+  mCurrentFocus=Window{f70426e u0 com.android.launcher3/com.android.launcher3.uioverrides.QuickstepLauncher}
+  mFocusedApp=ActivityRecord{cb466e5 u0 com.android.launcher3/.uioverrides.QuickstepLauncher t137}
+19:05:57
+  mCurrentFocus=Window{f70426e u0 com.android.launcher3/com.android.launcher3.uioverrides.QuickstepLauncher}
+  mFocusedApp=ActivityRecord{cb466e5 u0 com.android.launcher3/.uioverrides.QuickstepLauncher t137}
+19:05:57
+  mCurrentFocus=Window{f70426e u0 com.android.launcher3/com.android.launcher3.uioverrides.QuickstepLauncher}
+  mFocusedApp=ActivityRecord{cb466e5 u0 com.android.launcher3/.uioverrides.QuickstepLauncher t137}
+19:05:58
+  mCurrentFocus=Window{f70426e u0 com.android.launcher3/com.android.launcher3.uioverrides.QuickstepLauncher}
+  mFocusedApp=ActivityRecord{cb466e5 u0 com.android.launcher3/.uioverrides.QuickstepLauncher t137}
+19:05:59
+  mCurrentFocus=Window{f70426e u0 com.android.launcher3/com.android.launcher3.uioverrides.QuickstepLauncher}
+  mFocusedApp=ActivityRecord{cb466e5 u0 com.android.launcher3/.uioverrides.QuickstepLauncher t137}
+19:05:59
+  mCurrentFocus=Window{f70426e u0 com.android.launcher3/com.android.launcher3.uioverrides.QuickstepLauncher}
+  mFocusedApp=ActivityRecord{cb466e5 u0 com.android.launcher3/.uioverrides.QuickstepLauncher t137}
+19:06:00
+  mCurrentFocus=Window{f70426e u0 com.android.launcher3/com.android.launcher3.uioverrides.QuickstepLauncher}
+  mFocusedApp=ActivityRecord{cb466e5 u0 com.android.launcher3/.uioverrides.QuickstepLauncher t137}

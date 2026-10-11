@@ -1,0 +1,39 @@
+
+app.kleer.player.PlaybackInputTest:...............
+app.kleer.player.PlayerLayoutTest:.......
+app.kleer.player.PlaybackPreferenceAndroidTest:.
+app.kleer.ui.PhoneNavigationLayoutTest:..
+app.kleer.ui.PersistenceSurfaceTest:
+Error in errorsAndRecoveryRemainVisibleAcrossAddonsLibraryDetailsAndSourcePicker(app.kleer.ui.PersistenceSurfaceTest):
+java.lang.AssertionError: Failed: assertDoesNotExist.
+Reason: Did not expect any node but found '1' node that satisfies: (Text + EditableText contains 'Addon changes could not be saved.' (ignoreCase: false))
+Node found:
+Node #1817 at (l=24.0, t=36.0, r=293.0, b=58.0)px
+Text = '[Addon changes could not be saved.]'
+Actions = [SetTextSubstitution, ShowTextSubstitution, ClearTextSubstitution, GetTextLayoutResult]
+Has 1 sibling
+
+	at androidx.compose.ui.test.SemanticsNodeInteraction.assertDoesNotExist(SemanticsNodeInteraction.kt:100)
+	at app.kleer.ui.PersistenceSurfaceTest.errorsAndRecoveryRemainVisibleAcrossAddonsLibraryDetailsAndSourcePicker(PersistenceSurfaceTest.kt:38)
+
+app.kleer.ui.PlaybackSettingsWarningTest:.
+app.kleer.addons.ConfigurationQrLayoutTest:.
+
+Time: 56.116
+There was 1 failure:
+1) errorsAndRecoveryRemainVisibleAcrossAddonsLibraryDetailsAndSourcePicker(app.kleer.ui.PersistenceSurfaceTest)
+java.lang.AssertionError: Failed: assertDoesNotExist.
+Reason: Did not expect any node but found '1' node that satisfies: (Text + EditableText contains 'Addon changes could not be saved.' (ignoreCase: false))
+Node found:
+Node #1817 at (l=24.0, t=36.0, r=293.0, b=58.0)px
+Text = '[Addon changes could not be saved.]'
+Actions = [SetTextSubstitution, ShowTextSubstitution, ClearTextSubstitution, GetTextLayoutResult]
+Has 1 sibling
+
+	at androidx.compose.ui.test.SemanticsNodeInteraction.assertDoesNotExist(SemanticsNodeInteraction.kt:100)
+	at app.kleer.ui.PersistenceSurfaceTest.errorsAndRecoveryRemainVisibleAcrossAddonsLibraryDetailsAndSourcePicker(PersistenceSurfaceTest.kt:38)
+
+FAILURES!!!
+Tests run: 28,  Failures: 1
+
+

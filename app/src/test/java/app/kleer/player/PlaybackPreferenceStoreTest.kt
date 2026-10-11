@@ -17,6 +17,62 @@ import org.junit.rules.TemporaryFolder
 class PlaybackPreferenceStoreTest {
     @get:Rule val temporary = TemporaryFolder()
 
+    @Test fun languagesSubtitleAppearanceAndOpaqueProviderSurviveReopenedDataStore() = runBlocking<Unit> {
+        val file = File(temporary.root, "language-appearance.preferences_pb")
+        val expected = PlaybackPreferences(options = PlaybackOptions(speed = 1.25f,
+            preferredAudioLanguage = "pt-br", preferredSubtitleLanguage = "en", subtitlesEnabled = false,
+            subtitleSize = SubtitleSize.LARGE, subtitleStyle = SubtitleStyle.HIGH_CONTRAST),
+            preferredAddonKey = "0123456789abcdef".repeat(4))
+        withDataStore(file) { DataStorePlaybackPreferenceStore(it).save(expected).getOrThrow() }
+        withDataStore(file) { assertEquals(expected, DataStorePlaybackPreferenceStore(it).load().getOrThrow()) }
+    }
+
+    @Test fun automaticLanguageAndProviderChoicesRemoveOldStoredValues() = runBlocking<Unit> {
+        withDataStore { dataStore ->
+            val store = DataStorePlaybackPreferenceStore(dataStore)
+            store.save(PlaybackPreferences(options = PlaybackOptions(preferredAudioLanguage = "fr", preferredSubtitleLanguage = "en"),
+                preferredAddonKey = "a".repeat(64))).getOrThrow()
+            assertEquals("fr", dataStore.data.first()[stringPreferencesKey("playback_audio_language")])
+            store.save(PlaybackPreferences()).getOrThrow()
+            val raw = dataStore.data.first()
+            assertNull(raw[stringPreferencesKey("playback_audio_language")])
+            assertNull(raw[stringPreferencesKey("playback_subtitle_language")])
+            assertNull(raw[stringPreferencesKey("playback_preferred_addon_key")])
+            assertEquals(PlaybackPreferences(), store.load().getOrThrow())
+        }
+    }
+
+    @Test fun invalidNewFieldsDefaultIndividuallyWithoutDroppingValidChoices() = runBlocking<Unit> {
+        withDataStore { dataStore ->
+            dataStore.edit {
+                it[floatPreferencesKey("playback_speed")] = 1.5f
+                it[stringPreferencesKey("playback_audio_language")] = "https://private.test/token"
+                it[stringPreferencesKey("playback_subtitle_language")] = "pt_BR"
+                it[booleanPreferencesKey("playback_subtitles_enabled")] = false
+                it[stringPreferencesKey("playback_subtitle_size")] = "UNKNOWN"
+                it[stringPreferencesKey("playback_subtitle_style")] = "HIGH_CONTRAST"
+                it[stringPreferencesKey("playback_preferred_addon_key")] = "https://private.test/token/manifest.json"
+            }
+            assertEquals(PlaybackPreferences(options = PlaybackOptions(speed = 1.5f,
+                preferredSubtitleLanguage = "pt-br", subtitlesEnabled = false, subtitleStyle = SubtitleStyle.HIGH_CONTRAST)),
+                DataStorePlaybackPreferenceStore(dataStore).load().getOrThrow())
+        }
+    }
+
+    @Test fun wrongNewFieldTypesAndUnknownAppearanceValuesUseDefaults() = runBlocking<Unit> {
+        withDataStore { dataStore ->
+            dataStore.edit {
+                it[intPreferencesKey("playback_audio_language")] = 1
+                it[booleanPreferencesKey("playback_subtitle_language")] = true
+                it[stringPreferencesKey("playback_subtitles_enabled")] = "false"
+                it[intPreferencesKey("playback_subtitle_size")] = 2
+                it[stringPreferencesKey("playback_subtitle_style")] = "UNKNOWN"
+                it[longPreferencesKey("playback_preferred_addon_key")] = 1L
+            }
+            assertEquals(PlaybackPreferences(), DataStorePlaybackPreferenceStore(dataStore).load().getOrThrow())
+        }
+    }
+
     private suspend fun <T> withDataStore(file: File = File(temporary.root, "playback.preferences_pb"),
         block: suspend (DataStore<Preferences>) -> T): T {
         val job = SupervisorJob()

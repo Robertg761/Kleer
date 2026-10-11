@@ -1,0 +1,12 @@
+
+app.kleer.browse.BrowseJourneyTest:..
+app.kleer.browse.StreamOriginsTest:.
+app.kleer.ui.PlaybackSettingsWarningTest:.
+app.kleer.addons.AddonTvInputTest:.
+app.kleer.player.PlayerLayoutTest:....
+
+Time: 19.057
+
+OK (9 tests)
+
+

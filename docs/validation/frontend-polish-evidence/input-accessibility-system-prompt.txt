@@ -1,0 +1,79 @@
+
+app.kleer.player.PlaybackInputTest:.
+Error in sourceSettingsCapabilityTerminalAndDisposalChangesDiscardPreview(app.kleer.player.PlaybackInputTest):
+androidx.compose.ui.test.ComposeTimeoutException: Condition still not satisfied after 5000 ms
+	at androidx.compose.ui.test.AndroidComposeUiTestEnvironment$AndroidComposeUiTestImpl.waitUntil(ComposeUiTest.android.kt:441)
+	at androidx.compose.ui.test.junit4.AndroidComposeTestRule.waitUntil(AndroidComposeTestRule.android.kt:306)
+	at app.kleer.player.PlaybackInputTest.beginPress(PlaybackInputTest.kt:412)
+	at app.kleer.player.PlaybackInputTest.sourceSettingsCapabilityTerminalAndDisposalChangesDiscardPreview$lambda$24(PlaybackInputTest.kt:148)
+	at app.kleer.player.PlaybackInputTest.$r8$lambda$_YF_n9Bv5v2ZijkRZQiPZl4ud40(Unknown Source:0)
+	at app.kleer.player.PlaybackInputTest$$ExternalSyntheticLambda47.invoke(D8$$SyntheticClass:0)
+	at app.kleer.player.PlaybackInputTest.withPlayer(PlaybackInputTest.kt:452)
+	at app.kleer.player.PlaybackInputTest.withPlayer$default(PlaybackInputTest.kt:438)
+	at app.kleer.player.PlaybackInputTest.sourceSettingsCapabilityTerminalAndDisposalChangesDiscardPreview(PlaybackInputTest.kt:122)
+..
+Error in focusWindowAndLifecycleLossCancelTheOwnedPress(app.kleer.player.PlaybackInputTest):
+androidx.compose.ui.test.ComposeTimeoutException: Condition still not satisfied after 5000 ms
+	at androidx.compose.ui.test.AndroidComposeUiTestEnvironment$AndroidComposeUiTestImpl.waitUntil(ComposeUiTest.android.kt:441)
+	at androidx.compose.ui.test.junit4.AndroidComposeTestRule.waitUntil(AndroidComposeTestRule.android.kt:306)
+	at app.kleer.player.PlaybackInputTest.focusWindowAndLifecycleLossCancelTheOwnedPress$lambda$13(PlaybackInputTest.kt:106)
+	at app.kleer.player.PlaybackInputTest.$r8$lambda$Dow8sG_Z-SlriAHTU5pI58oCyH4(Unknown Source:0)
+	at app.kleer.player.PlaybackInputTest$$ExternalSyntheticLambda49.invoke(D8$$SyntheticClass:0)
+	at app.kleer.player.PlaybackInputTest.withPlayer(PlaybackInputTest.kt:452)
+	at app.kleer.player.PlaybackInputTest.withPlayer$default(PlaybackInputTest.kt:438)
+	at app.kleer.player.PlaybackInputTest.focusWindowAndLifecycleLossCancelTheOwnedPress(PlaybackInputTest.kt:85)
+......
+Error in duplicateInitialDownAfterWatchdogExpiryCannotRestartThePress(app.kleer.player.PlaybackInputTest):
+androidx.compose.ui.test.ComposeTimeoutException: Condition still not satisfied after 5000 ms
+	at androidx.compose.ui.test.AndroidComposeUiTestEnvironment$AndroidComposeUiTestImpl.waitUntil(ComposeUiTest.android.kt:441)
+	at androidx.compose.ui.test.junit4.AndroidComposeTestRule.waitUntil(AndroidComposeTestRule.android.kt:306)
+	at app.kleer.player.PlaybackInputTest.beginPress(PlaybackInputTest.kt:412)
+	at app.kleer.player.PlaybackInputTest.duplicateInitialDownAfterWatchdogExpiryCannotRestartThePress$lambda$74(PlaybackInputTest.kt:368)
+	at app.kleer.player.PlaybackInputTest.$r8$lambda$BgR2TphCm4HHay-Gv8BNj-gjBeA(Unknown Source:0)
+	at app.kleer.player.PlaybackInputTest$$ExternalSyntheticLambda50.invoke(D8$$SyntheticClass:0)
+	at app.kleer.player.PlaybackInputTest.withPlayer(PlaybackInputTest.kt:452)
+	at app.kleer.player.PlaybackInputTest.withPlayer$default(PlaybackInputTest.kt:438)
+	at app.kleer.player.PlaybackInputTest.duplicateInitialDownAfterWatchdogExpiryCannotRestartThePress(PlaybackInputTest.kt:353)
+.
+app.kleer.ui.PersistenceSurfaceTest:.
+app.kleer.addons.ConfigurationQrLayoutTest:.
+
+Time: 47.311
+There were 3 failures:
+1) sourceSettingsCapabilityTerminalAndDisposalChangesDiscardPreview(app.kleer.player.PlaybackInputTest)
+androidx.compose.ui.test.ComposeTimeoutException: Condition still not satisfied after 5000 ms
+	at androidx.compose.ui.test.AndroidComposeUiTestEnvironment$AndroidComposeUiTestImpl.waitUntil(ComposeUiTest.android.kt:441)
+	at androidx.compose.ui.test.junit4.AndroidComposeTestRule.waitUntil(AndroidComposeTestRule.android.kt:306)
+	at app.kleer.player.PlaybackInputTest.beginPress(PlaybackInputTest.kt:412)
+	at app.kleer.player.PlaybackInputTest.sourceSettingsCapabilityTerminalAndDisposalChangesDiscardPreview$lambda$24(PlaybackInputTest.kt:148)
+	at app.kleer.player.PlaybackInputTest.$r8$lambda$_YF_n9Bv5v2ZijkRZQiPZl4ud40(Unknown Source:0)
+	at app.kleer.player.PlaybackInputTest$$ExternalSyntheticLambda47.invoke(D8$$SyntheticClass:0)
+	at app.kleer.player.PlaybackInputTest.withPlayer(PlaybackInputTest.kt:452)
+	at app.kleer.player.PlaybackInputTest.withPlayer$default(PlaybackInputTest.kt:438)
+	at app.kleer.player.PlaybackInputTest.sourceSettingsCapabilityTerminalAndDisposalChangesDiscardPreview(PlaybackInputTest.kt:122)
+2) focusWindowAndLifecycleLossCancelTheOwnedPress(app.kleer.player.PlaybackInputTest)
+androidx.compose.ui.test.ComposeTimeoutException: Condition still not satisfied after 5000 ms
+	at androidx.compose.ui.test.AndroidComposeUiTestEnvironment$AndroidComposeUiTestImpl.waitUntil(ComposeUiTest.android.kt:441)
+	at androidx.compose.ui.test.junit4.AndroidComposeTestRule.waitUntil(AndroidComposeTestRule.android.kt:306)
+	at app.kleer.player.PlaybackInputTest.focusWindowAndLifecycleLossCancelTheOwnedPress$lambda$13(PlaybackInputTest.kt:106)
+	at app.kleer.player.PlaybackInputTest.$r8$lambda$Dow8sG_Z-SlriAHTU5pI58oCyH4(Unknown Source:0)
+	at app.kleer.player.PlaybackInputTest$$ExternalSyntheticLambda49.invoke(D8$$SyntheticClass:0)
+	at app.kleer.player.PlaybackInputTest.withPlayer(PlaybackInputTest.kt:452)
+	at app.kleer.player.PlaybackInputTest.withPlayer$default(PlaybackInputTest.kt:438)
+	at app.kleer.player.PlaybackInputTest.focusWindowAndLifecycleLossCancelTheOwnedPress(PlaybackInputTest.kt:85)
+3) duplicateInitialDownAfterWatchdogExpiryCannotRestartThePress(app.kleer.player.PlaybackInputTest)
+androidx.compose.ui.test.ComposeTimeoutException: Condition still not satisfied after 5000 ms
+	at androidx.compose.ui.test.AndroidComposeUiTestEnvironment$AndroidComposeUiTestImpl.waitUntil(ComposeUiTest.android.kt:441)
+	at androidx.compose.ui.test.junit4.AndroidComposeTestRule.waitUntil(AndroidComposeTestRule.android.kt:306)
+	at app.kleer.player.PlaybackInputTest.beginPress(PlaybackInputTest.kt:412)
+	at app.kleer.player.PlaybackInputTest.duplicateInitialDownAfterWatchdogExpiryCannotRestartThePress$lambda$74(PlaybackInputTest.kt:368)
+	at app.kleer.player.PlaybackInputTest.$r8$lambda$BgR2TphCm4HHay-Gv8BNj-gjBeA(Unknown Source:0)
+	at app.kleer.player.PlaybackInputTest$$ExternalSyntheticLambda50.invoke(D8$$SyntheticClass:0)
+	at app.kleer.player.PlaybackInputTest.withPlayer(PlaybackInputTest.kt:452)
+	at app.kleer.player.PlaybackInputTest.withPlayer$default(PlaybackInputTest.kt:438)
+	at app.kleer.player.PlaybackInputTest.duplicateInitialDownAfterWatchdogExpiryCannotRestartThePress(PlaybackInputTest.kt:353)
+
+FAILURES!!!
+Tests run: 15,  Failures: 3
+
+

@@ -80,7 +80,7 @@ class ImportedMediaRegistryTest {
         val source = ImportedSource.magnet("magnet:?xt=urn:btih:$hash")
         repeat(ImportedMediaRegistry.MAX_ENTRIES) { registry.register(hash, it, "Video", source) }
         val before = storage.values.toMap()
-        assertThrows(IllegalArgumentException::class.java) { registry.register(hash, 16, "Overflow", source) }
+        assertThrows(ImportCapacityException::class.java) { registry.register(hash, 16, "Overflow", source) }
         assertEquals(before, storage.values)
         assertEquals(16, registry.entries().size)
         assertThrows(IllegalArgumentException::class.java) { ImportedSource.torrent(ByteArray(ImportedSource.MAX_BYTES + 1)) }
@@ -88,6 +88,25 @@ class ImportedMediaRegistryTest {
         listOf("i-0e", "i01e", "i999999999999999999999999e", "03:abc").forEach { invalid ->
             assertThrows(IllegalArgumentException::class.java) { ImportedSource.torrent(invalid.toByteArray()) }
         }
+    }
+    @Test fun removingSavedImportDurablyFreesCapacityWithoutDeletingOtherEntries() {
+        val storage = Memory(); val registry = ImportedMediaRegistry(storage)
+        val source = ImportedSource.magnet("magnet:?xt=urn:btih:$hash")
+        val items = (0 until ImportedMediaRegistry.MAX_ENTRIES).map { registry.register(hash, it, "Video $it", source) }
+        assertTrue(registry.remove(items[3].id))
+        assertEquals(items.filterIndexed { index, _ -> index != 3 }.map { it.id }, ImportedMediaRegistry(storage).entries().map { it.id })
+        assertEquals(16, registry.register(hash, 16, "New video", source).let { registry.entries().size })
+        assertFalse(registry.remove(items[3].id))
+    }
+    @Test fun failedRemovalKeepsSavedImportInMemoryAndOnDisk() {
+        val storage = Memory(); val registry = ImportedMediaRegistry(storage)
+        val source = ImportedSource.magnet("magnet:?xt=urn:btih:$hash")
+        val item = registry.register(hash, 0, "Video", source)
+        storage.fail = true
+        assertThrows(CoreStorageException::class.java) { registry.remove(item.id) }
+        assertEquals(item.id, registry.entries().single().id)
+        storage.fail = false
+        assertEquals(item.id, ImportedMediaRegistry(storage).entries().single().id)
     }
     @Test fun failedImportWriteStaysVisibleAndUnrelatedNativeRetryDoesNotReplayRejectedImport() = runBlocking<Unit> {
         val storage = Memory()

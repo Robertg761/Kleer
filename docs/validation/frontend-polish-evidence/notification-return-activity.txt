@@ -1,0 +1,1 @@
+    topResumedActivity=ActivityRecord{6a9dc33 u0 app.kleer/.MainActivity t219}

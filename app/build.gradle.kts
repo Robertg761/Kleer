@@ -76,6 +76,7 @@ dependencies {
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
     implementation(libs.compose.material3)
+    implementation("androidx.compose.material:material-icons-core")
     implementation(libs.compose.tv)
     implementation(libs.activity.compose)
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")

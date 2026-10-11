@@ -1,0 +1,34 @@
+
+app.kleer.browse.BrowseJourneyTest:..
+app.kleer.browse.StreamOriginsTest:.
+app.kleer.ui.PersistenceSurfaceTest:
+Error in errorsAndRecoveryRemainVisibleAcrossAddonsLibraryDetailsAndSourcePicker(app.kleer.ui.PersistenceSurfaceTest):
+java.lang.AssertionError: Action performScrollTo() failed.
+Reason: Expected exactly '1' node but could not find any node that satisfies: (ContentDescription = 'Unsaved title' (ignoreCase: false))
+
+	at androidx.compose.ui.test.SemanticsNodeInteraction.fetchOneOrThrow(SemanticsNodeInteraction.kt:178)
+	at androidx.compose.ui.test.SemanticsNodeInteraction.fetchOneOrThrow$default(SemanticsNodeInteraction.kt:150)
+	at androidx.compose.ui.test.SemanticsNodeInteraction.fetchSemanticsNode(SemanticsNodeInteraction.kt:84)
+	at androidx.compose.ui.test.ActionsKt.performScrollTo(Actions.kt:76)
+	at app.kleer.ui.PersistenceSurfaceTest.errorsAndRecoveryRemainVisibleAcrossAddonsLibraryDetailsAndSourcePicker(PersistenceSurfaceTest.kt:43)
+
+app.kleer.ui.PlaybackSettingsWarningTest:.
+app.kleer.addons.ConfigurationQrLayoutTest:.
+app.kleer.addons.AddonTvInputTest:.
+
+Time: 17.729
+There was 1 failure:
+1) errorsAndRecoveryRemainVisibleAcrossAddonsLibraryDetailsAndSourcePicker(app.kleer.ui.PersistenceSurfaceTest)
+java.lang.AssertionError: Action performScrollTo() failed.
+Reason: Expected exactly '1' node but could not find any node that satisfies: (ContentDescription = 'Unsaved title' (ignoreCase: false))
+
+	at androidx.compose.ui.test.SemanticsNodeInteraction.fetchOneOrThrow(SemanticsNodeInteraction.kt:178)
+	at androidx.compose.ui.test.SemanticsNodeInteraction.fetchOneOrThrow$default(SemanticsNodeInteraction.kt:150)
+	at androidx.compose.ui.test.SemanticsNodeInteraction.fetchSemanticsNode(SemanticsNodeInteraction.kt:84)
+	at androidx.compose.ui.test.ActionsKt.performScrollTo(Actions.kt:76)
+	at app.kleer.ui.PersistenceSurfaceTest.errorsAndRecoveryRemainVisibleAcrossAddonsLibraryDetailsAndSourcePicker(PersistenceSurfaceTest.kt:43)
+
+FAILURES!!!
+Tests run: 7,  Failures: 1
+
+

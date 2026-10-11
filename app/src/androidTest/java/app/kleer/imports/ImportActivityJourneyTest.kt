@@ -12,6 +12,8 @@ import android.os.Looper
 import android.os.SystemClock
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import app.kleer.MainActivity
@@ -107,6 +109,8 @@ class ImportActivityJourneyTest {
                     click("Open")
                     assertTrue("Real native tracker request required", withContext(Dispatchers.IO) { gate.entered.await(30, TimeUnit.SECONDS) })
                     assertEquals(ImportPhase.RESOLVING, controller.state.value.phase)
+                    compose.onNode(hasText("Finding files…") or hasText("Waiting for peers to share the video files…"))
+                        .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
                     LocalTorrentFixture.await { watcher.count == 1 }
                     scenario.recreate(); awaitImports()
                     assertSame(controller, owner(scenario)); assertEquals(ImportPhase.RESOLVING, controller.state.value.phase)
@@ -191,6 +195,17 @@ class ImportActivityJourneyTest {
                 assertEquals(CoreCommandResult.Success, player.awaitStopped())
                 awaitImport("reopen-playback-session-released", controller, core, watcher) { watcher.empty() }
                 scrollTo("Your imports")
+                click("Remove ${media.name}")
+                scrollTo("Remove saved import ${media.name}?")
+                click("Keep import")
+                assertEquals(media.id, core.importedMedia().single().id)
+                click("Remove ${media.name}")
+                click("Remove saved import")
+                awaitImport("saved-import-removed", controller, core, watcher) {
+                    controller.state.value.entries.none { it.id == media.id }
+                }
+                assertTrue(core.importedMedia().isEmpty())
+                compose.onNodeWithText("Open ${media.name}").assertDoesNotExist()
             }
         }
     }

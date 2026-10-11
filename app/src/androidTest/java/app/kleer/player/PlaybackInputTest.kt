@@ -18,6 +18,8 @@ import androidx.compose.ui.input.InputModeManager
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.lifecycle.Lifecycle
@@ -26,6 +28,7 @@ import app.kleer.playback.*
 import app.kleer.ui.KleerTheme
 import java.util.Date
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.math.roundToInt
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -139,8 +142,10 @@ class PlaybackInputTest {
         assertNoSeek(f)
 
         press = beginPress()
+        settings().performScrollTo().performClick()
         compose.onNodeWithText("Picture · Fit").performScrollTo().assertIsDisplayed().performClick()
         reveal(compose.onNodeWithText("Crop")).performClick()
+        reveal(compose.onNodeWithText("Close")).performClick()
         endPress(press)
         assertNoSeek(f)
 
@@ -198,6 +203,41 @@ class PlaybackInputTest {
         assertProgress(300_000, 600_000)
     }
 
+    @Test fun touchingTheVisibleSeekTrackEndpointsReachesStartAndEnd() = withPlayer { f ->
+        val inset = (12f * compose.activity.resources.displayMetrics.density).roundToInt().toFloat()
+        seek().performScrollTo().assertIsDisplayed().performTouchInput {
+            down(center)
+            moveTo(Offset(inset, centerY), delayMillis = 100)
+            up()
+        }
+        compose.waitUntil(5_000) { f.engine.seeks.size == 1 }
+        assertEquals("The painted track start represents the beginning", 0L, f.engine.seeks.single())
+        seek().performTouchInput {
+            down(center)
+            moveTo(Offset(width - inset, centerY), delayMillis = 100)
+            up()
+        }
+        compose.waitUntil(5_000) { f.engine.seeks.size == 2 }
+        assertEquals("The painted track end represents the duration", 600_000L, f.engine.seeks.last())
+    }
+
+    @Test fun draggingIntoTheSeekTrackPaddingClampsToStartAndEnd() = withPlayer { f ->
+        seek().performScrollTo().assertIsDisplayed().performTouchInput {
+            down(center)
+            moveTo(Offset(0f, centerY), delayMillis = 100)
+            up()
+        }
+        compose.waitUntil(5_000) { f.engine.seeks.size == 1 }
+        assertEquals(0L, f.engine.seeks.single())
+        seek().performTouchInput {
+            down(center)
+            moveTo(Offset(width - 1f, centerY), delayMillis = 100)
+            up()
+        }
+        compose.waitUntil(5_000) { f.engine.seeks.size == 2 }
+        assertEquals(600_000L, f.engine.seeks.last())
+    }
+
     @Test fun ordinaryTvDpadNavigationAndButtonActivationDoNotSeek() = withPlayer(television = true, keyboard = true) { f ->
         val pause = compose.onNodeWithText("Pause")
         pause.performScrollTo().assertIsDisplayed().performSemanticsAction(SemanticsActions.RequestFocus)
@@ -247,6 +287,70 @@ class PlaybackInputTest {
         assertNoSeek(f)
     }
 
+    @Test fun currentPlaybackOptionsAreSelectedAndReceiveInitialRemoteFocus() = withPlayer(television = true, keyboard = true) { f ->
+        fun current(launcher: String, choice: String) {
+            settings().performScrollTo().performClick()
+            reveal(compose.onNodeWithText(launcher)).performClick()
+            reveal(compose.onNodeWithText(choice))
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.Selected, true))
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
+                .assertIsFocused()
+            reveal(compose.onNodeWithText("Back to settings")).performClick()
+            reveal(compose.onNodeWithText("Close")).performClick()
+        }
+        current("Speed · 1×", "1×")
+        current("Picture · Fit", "Fit")
+        current("Seek · 10s", "10s")
+        current("Time · Elapsed/total", "Elapsed/total")
+    }
+
+    @Test fun audioSubtitleChoicesExposeSelectionAndPlaybackFailureIsAnnounced() = withPlayer(keyboard = true) { f ->
+        compose.runOnIdle {
+            f.engine.listener(EngineEvent.Tracks(
+                listOf(PlaybackTrack("audio-en", "English", selected = true)),
+                listOf(PlaybackTrack("subtitle-fr", "French", selected = true))))
+        }
+        reveal(compose.onNodeWithText("Audio & subtitles")).performClick()
+        reveal(compose.onNodeWithText("English"))
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Selected, true))
+        reveal(compose.onNodeWithText("French"))
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Selected, true))
+        reveal(compose.onNodeWithText("Close")).performClick()
+        compose.runOnIdle { f.engine.listener(EngineEvent.Failed(PlaybackFailure.EXPIRED)) }
+        reveal(compose.onNodeWithText(PlaybackFailure.EXPIRED.message))
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+    }
+
+    @Test fun firstTvBackHidesVisibleControlsWithoutLeavingPlayback() = withPlayer(television = true, keyboard = true) { f ->
+        compose.onNodeWithText("Pause").performScrollTo().assertIsDisplayed()
+        val at = SystemClock.uptimeMillis()
+        compose.runOnIdle {
+            native(at, at, KeyEvent.ACTION_DOWN, key = KeyEvent.KEYCODE_BACK)
+            native(at, at + 1, KeyEvent.ACTION_UP, key = KeyEvent.KEYCODE_BACK)
+        }
+        compose.onNodeWithContentDescription("Show controls").assertExists()
+        assertEquals(PlaybackPhase.PLAYING, f.controller.state.value.phase)
+        compose.onNodeWithContentDescription("Show controls").performClick()
+        compose.onNodeWithText("Pause").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test fun endedPlayerOffersReplayThatStartsAtTheBeginning() = withPlayer(television = true, keyboard = true) { f ->
+        compose.runOnIdle { f.engine.positionMs = f.engine.durationMs; f.engine.listener(EngineEvent.Ended) }
+        reveal(compose.onNodeWithText("Replay from beginning")).performClick()
+        compose.waitUntil(5_000) { f.engines.size == 2 }
+        assertEquals(0L, f.engine.request.resumeMs)
+        assertEquals(PlaybackPhase.PLAYING, f.controller.state.value.phase)
+    }
+
+    @Test fun tvControlsHideAfterInactivityAndCanBeRevealed() = withPlayer(television = true, keyboard = true) { _ ->
+        compose.onNodeWithText("Pause").performScrollTo().assertIsDisplayed()
+        compose.waitUntil(8_000) {
+            compose.onAllNodesWithContentDescription("Show controls").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithContentDescription("Show controls").performClick()
+        compose.onNodeWithText("Pause").performScrollTo().assertIsDisplayed()
+    }
+
     @Test fun speedCanBeChosenBeforePlayerCreationButKnownUnavailableCapabilitiesAreDisabled() = withPlayer(gated = true, playing = false, keyboard = true) { f ->
         assertEquals(PlaybackPhase.RESOLVING, f.controller.state.value.phase)
         assertTrue(f.engines.isEmpty())
@@ -258,8 +362,10 @@ class PlaybackInputTest {
             f.engine.listener(EngineEvent.Capabilities(false, Seekability.UNKNOWN))
             assertEquals(PlaybackPhase.RESOLVING, f.controller.state.value.phase)
         }
+        settings().performScrollTo().performClick()
         compose.onNodeWithText("Speed · 1.75×").assertIsNotEnabled()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Unavailable for this source"))
+        reveal(compose.onNodeWithText("Close")).performClick()
         // Unknown seekability permits remote relative seeking, independent of speed refusal.
         seek().assertIsEnabled()
         compose.runOnIdle { f.engine.listener(EngineEvent.Capabilities(false, Seekability.UNSEEKABLE)) }
@@ -338,11 +444,36 @@ class PlaybackInputTest {
 
     private fun choose(before: String, choice: String, after: String, inspect: () -> Unit = {}) {
         keyboardMode()
+        settings().performScrollTo().performClick()
         compose.onNodeWithText(before).performScrollTo().assertIsDisplayed().performSemanticsAction(SemanticsActions.RequestFocus)
         compose.onNodeWithText(before).performClick()
         inspect()
         reveal(compose.onNodeWithText(choice)).performClick()
         compose.onNodeWithText(after).assertIsFocused()
+        reveal(compose.onNodeWithText("Close")).performClick()
+        settings().assertIsFocused()
+    }
+
+    private fun settings() = compose.onNode(hasText("Playback settings") and hasClickAction())
+
+    @Test fun settingsAndTrackMenusKeepCloseVisibleWithoutScrolling() = withPlayer {
+        settings().performScrollTo().performClick()
+        compose.onNodeWithText("Close").assertIsDisplayed().performClick()
+        compose.onNodeWithText("Audio & subtitles").performScrollTo().performClick()
+        compose.onNodeWithText("Close").assertIsDisplayed().performClick()
+    }
+
+    @Test fun timerAndTouchLockKeepSecondaryControlsOutOfTheVideo() = withPlayer { f ->
+        compose.onNodeWithText("Speed · 1×").assertDoesNotExist()
+        settings().performScrollTo().performClick()
+        reveal(compose.onNodeWithText("Sleep timer · Off")).performClick()
+        reveal(compose.onNodeWithText("30 minutes")).performClick()
+        compose.runOnIdle { assertTrue(f.controller.sleepTimer.remainingMs.value!! > 29 * 60_000) }
+        reveal(compose.onNodeWithText("Lock controls")).performClick()
+        compose.onNodeWithText("Pause").assertDoesNotExist()
+        compose.onNodeWithText("Unlock controls").assertIsDisplayed().performClick()
+        compose.onNodeWithText("Pause").performScrollTo().assertIsDisplayed()
+        compose.runOnIdle { f.controller.stop(); assertNull(f.controller.sleepTimer.remainingMs.value) }
     }
 
     /** Dialog choices may have their own scroller; a short dialog needs none. */
@@ -372,11 +503,13 @@ class PlaybackInputTest {
     private fun beginPress(): Long {
         keyboardMode()
         seek().performScrollTo().assertIsDisplayed().performSemanticsAction(SemanticsActions.RequestFocus)
+        seek().assertIsFocused()
+        compose.waitUntil(5_000) { compose.activity.window.decorView.hasWindowFocus() }
         val before = seek().fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current
         val at = SystemClock.uptimeMillis()
         compose.runOnIdle { native(at, at, KeyEvent.ACTION_DOWN) }
         val preview = seek().fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current
-        assertTrue("a real DOWN must start a forward preview before cancellation", preview > before)
+        assertTrue("A real DOWN must start a forward preview: before=$before, after=$preview, elapsed=${SystemClock.uptimeMillis() - at}ms, windowFocused=${compose.activity.window.decorView.hasWindowFocus()}", preview > before)
         return at
     }
 

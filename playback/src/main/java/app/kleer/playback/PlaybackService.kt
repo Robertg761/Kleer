@@ -1,5 +1,6 @@
 package app.kleer.playback
 
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import androidx.media3.common.util.UnstableApi
@@ -13,6 +14,7 @@ import kotlinx.coroutines.flow.map
 /** Application-owned controller survives Activity rotation; the service owns the system media session. */
 @androidx.annotation.OptIn(UnstableApi::class)
 object PlaybackRuntime {
+    const val ACTION_OPEN_PLAYER = "app.kleer.playback.OPEN_PLAYER"
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var owner: PlaybackController? = null
     private var engineGeneration = 0L
@@ -62,7 +64,18 @@ class PlaybackService : MediaSessionService() {
     }
     internal fun replaceSession(player: Player?) {
         session?.let { removeSession(it); it.release() }; session = null
-        if (player != null) session = MediaSession.Builder(this, player).build().also(::addSession)
+        if (player != null) {
+            val launch = packageManager.getLaunchIntentForPackage(packageName)
+                ?: packageManager.getLeanbackLaunchIntentForPackage(packageName)
+            val builder = MediaSession.Builder(this, player)
+            launch?.let { intent ->
+                intent.action = PlaybackRuntime.ACTION_OPEN_PLAYER
+                intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                builder.setSessionActivity(PendingIntent.getActivity(this, 0, intent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
+            }
+            session = builder.build().also(::addSession)
+        }
     }
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
     override fun onDestroy() {

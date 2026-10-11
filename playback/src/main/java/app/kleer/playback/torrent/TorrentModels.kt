@@ -28,14 +28,16 @@ internal fun TorrentLayout.validate() {
 private fun invalidLayout(): Nothing = throw TorrentReadException(TorrentReadFailure.INVALID_LAYOUT, "Invalid torrent file or piece layout")
 
 private val videoExtensions = setOf("mkv", "mp4", "m4v", "avi", "mov", "webm", "ts", "m2ts", "mts", "mpg", "mpeg", "wmv", "flv", "ogv", "3gp", "vob")
+fun isSupportedVideoFile(file: TorrentFile): Boolean = file.size > 0 &&
+    file.path.substringAfterLast('.', "").lowercase(Locale.ROOT) in videoExtensions
 
 fun selectTorrentFile(layout: TorrentLayout, explicitIndex: Int?): TorrentFile {
     layout.validate()
     if (explicitIndex != null) {
-        return layout.files.firstOrNull { it.index == explicitIndex }
+        return layout.files.firstOrNull { it.index == explicitIndex && isSupportedVideoFile(it) }
             ?: throw TorrentReadException(TorrentReadFailure.INVALID_FILE, "Explicit torrent file index is invalid")
     }
-    return layout.files.filter { it.size > 0 && it.path.substringAfterLast('.', "").lowercase(Locale.ROOT) in videoExtensions }
+    return layout.files.filter(::isSupportedVideoFile)
         .maxByOrNull { it.size }
         ?: throw TorrentReadException(TorrentReadFailure.NO_VIDEO, "Torrent contains no recognized video file")
 }

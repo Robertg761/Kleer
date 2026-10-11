@@ -1,0 +1,191 @@
+[
+  {
+    "id": "browse-01",
+    "severity": "P1",
+    "title": "Library Undo depends on transient browsing metadata",
+    "impact": "After process restart, removing a saved title absent from current details, catalog and search results makes Undo fail with a generic error. The undo banner disappears before restoration succeeds. Retained details or catalog results can mask this defect.",
+    "evidence_type": "Reproduced on Android API 34 after app restart; code path confirmed",
+    "recommendation": "Restore membership using the existing library record or retained metadata, and clear the undo affordance only after successful restoration.",
+    "acceptance_check": "Save a title, force-stop and relaunch, then remove and undo it directly in Library without opening its details. Ensure the title is absent from current Home shelves. It returns with its watched state and progress intact; a failed restore retains a retry action.",
+    "refs": [
+      {
+        "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/browse/LibraryScreens.kt",
+        "line": 69
+      },
+      {
+        "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/browse/BrowseViewModel.kt",
+        "line": 137
+      },
+      {
+        "file": "/home/robert/Projects/Kleer/core-bridge/src/main/java/app/kleer/core/CoreFacade.kt",
+        "line": 140
+      },
+      {
+        "file": "/home/robert/Projects/Kleer/core-bridge/src/main/java/app/kleer/core/CoreFacade.kt",
+        "line": 368
+      },
+      {
+        "file": "/home/robert/Projects/Kleer/vendor/stremio-core-kotlin/stremio-core-kotlin/src/commonMain/rust/model/model.rs",
+        "line": 96
+      }
+    ],
+    "reproduction": "Search Metropolis \u2192 save the 1927 title \u2192 force-stop/relaunch \u2192 Library \u2192 More actions \u2192 Remove from library \u2192 Undo. Result: 0 saved, Undo disappears, generic library change error."
+  },
+  {
+    "id": "browse-02",
+    "severity": "P2",
+    "title": "Missing sources have no direct provider setup action",
+    "impact": "The source picker tells users to install a compatible addon but offers only retry and navigation back to details. Users must leave the title to find Addons, where setup requires an externally obtained manifest link.",
+    "evidence_type": "Observed in fresh-install first-watch journey; missing setup action confirmed in code",
+    "recommendation": "Add a provider setup action to source recovery, explain how to obtain a configured manifest link, and return to the same title and episode after setup.",
+    "acceptance_check": "Open sources with no compatible stream provider. A clearly named setup action opens provider guidance and installation, and completing setup returns to the original title with refreshed sources.",
+    "refs": [
+      {
+        "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/browse/DetailScreens.kt",
+        "line": 100
+      },
+      {
+        "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/browse/DetailScreens.kt",
+        "line": 107
+      },
+      {
+        "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/ui/PhoneShell.kt",
+        "line": 179
+      },
+      {
+        "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/addons/AddonScreens.kt",
+        "line": 157
+      }
+    ]
+  },
+  {
+    "id": "browse-03",
+    "severity": "P2",
+    "title": "Configured addon removal has no confirmation or undo",
+    "impact": "A single Remove action uninstalls the addon and discards its retained descriptor. Recovering an accidentally removed private configuration requires obtaining and reinstalling its original link.",
+    "evidence_type": "Code-confirmed; not reproduced on device",
+    "recommendation": "Provide undo retaining the descriptor, or a confirmation naming the addon and explaining that its configuration must be reinstalled.",
+    "acceptance_check": "Remove a configured addon using touch and TV remote. Either confirmation prevents accidental removal or Undo restores the identical configuration, enabled state and ordering without re-entering its link.",
+    "refs": [
+      {
+        "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/addons/AddonScreens.kt",
+        "line": 211
+      },
+      {
+        "file": "/home/robert/Projects/Kleer/core-bridge/src/main/java/app/kleer/core/CoreFacade.kt",
+        "line": 88
+      }
+    ]
+  },
+  {
+    "id": "browse-04",
+    "severity": "P2",
+    "title": "Catalog filters discard provider-declared choices",
+    "impact": "Projection retains filter names and required flags but drops options and selection limits. Every filter becomes a text field, forcing users to guess valid genres or other provider-specific values, especially on TV.",
+    "evidence_type": "Code-confirmed; not reproduced on device",
+    "recommendation": "Project declared options and selection limits, render appropriate selection controls, and retain text entry only for free-form filters.",
+    "acceptance_check": "Open a catalog exposing required and optional enumerated filters. All supported choices are discoverable without typing, selection limits are respected, and the resulting request contains valid values.",
+    "refs": [
+      {
+        "file": "/home/robert/Projects/Kleer/core-bridge/src/main/java/app/kleer/core/CoreProjection.kt",
+        "line": 20
+      },
+      {
+        "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/browse/BrowseScreens.kt",
+        "line": 123
+      },
+      {
+        "file": "/home/robert/Projects/Kleer/vendor/stremio-core/src/types/addon/manifest.rs",
+        "line": 386
+      }
+    ]
+  },
+  {
+    "id": "browse-05",
+    "severity": "P2",
+    "title": "Load more remains actionable after catalog exhaustion",
+    "impact": "The button depends only on skip support rather than actual next-page availability. After the final empty page, native dispatch does nothing while the button remains available, so repeated activation produces no feedback.",
+    "evidence_type": "Code-confirmed; not reproduced on device",
+    "recommendation": "Project native next-page availability and replace Load more with an end-of-results state when exhausted.",
+    "acceptance_check": "Browse a finite catalog through its final page and an initially empty catalog. Load more appears only while another request is available, and completion is clearly communicated.",
+    "refs": [
+      {
+        "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/browse/BrowseScreens.kt",
+        "line": 145
+      },
+      {
+        "file": "/home/robert/Projects/Kleer/vendor/stremio-core/src/models/catalog_with_filters.rs",
+        "line": 191
+      },
+      {
+        "file": "/home/robert/Projects/Kleer/vendor/stremio-core/src/models/catalog_with_filters.rs",
+        "line": 478
+      }
+    ]
+  },
+  {
+    "id": "browse-06",
+    "severity": "P2",
+    "title": "Unrelated requests can keep the current screen in a loading state",
+    "impact": "A global loading flag combines catalog, search, metadata and source requests. Details and source empty states use it, so a delayed background provider can make completed unavailable content appear to be loading.",
+    "evidence_type": "Code-confirmed; not reproduced on device",
+    "recommendation": "Project and render loading and completion per current request rather than using a combined global flag.",
+    "acceptance_check": "Keep one catalog or search provider delayed while opening an already returned title whose metadata or source request finishes empty. The current screen promptly shows its own completed state and relevant recovery actions.",
+    "refs": [
+      {
+        "file": "/home/robert/Projects/Kleer/core-bridge/src/main/java/app/kleer/core/CoreProjection.kt",
+        "line": 94
+      },
+      {
+        "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/browse/BrowseViewModel.kt",
+        "line": 41
+      },
+      {
+        "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/browse/DetailScreens.kt",
+        "line": 32
+      },
+      {
+        "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/browse/DetailScreens.kt",
+        "line": 107
+      }
+    ]
+  },
+  {
+    "id": "browse-07",
+    "severity": "P2",
+    "title": "Empty search filters look like no search was submitted",
+    "impact": "When Movies or Series filtering removes all result rows, an active search displays the initial instruction to search a title or browse catalog filters. No-search-provider states receive the same unhelpful message.",
+    "evidence_type": "Code-confirmed; not reproduced on device",
+    "recommendation": "Differentiate initial, no-matching-type, no-results and missing-search-provider states, with Clear filter or Manage addons actions where relevant.",
+    "acceptance_check": "Search for a title available only in one media type, select the other type, then test with no search-capable provider. Each state explains what happened and offers the appropriate next action without discarding the query.",
+    "refs": [
+      {
+        "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/browse/BrowseScreens.kt",
+        "line": 138
+      },
+      {
+        "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/browse/BrowseScreens.kt",
+        "line": 141
+      }
+    ]
+  },
+  {
+    "id": "browse-08",
+    "severity": "P2",
+    "title": "Different configurations of one addon have no meaningful distinguishing label",
+    "impact": "Distinct configured installations are preserved, but management shows only order, shared manifest name, enabled state, counts and types. Source groups use only the shared name, making it difficult to choose, disable or remove the intended configuration.",
+    "evidence_type": "Code-confirmed; not reproduced on device",
+    "recommendation": "Allow a private local label for each installed configuration and show it consistently in management and source selection without exposing credential-bearing links.",
+    "acceptance_check": "Install two configurations with identical manifest metadata. Assign distinguishable labels and verify that management, source selection and removal identify the intended installation after restart and reordering.",
+    "refs": [
+      {
+        "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/addons/AddonScreens.kt",
+        "line": 192
+      },
+      {
+        "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/browse/DetailScreens.kt",
+        "line": 109
+      }
+    ]
+  }
+]

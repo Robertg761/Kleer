@@ -1,0 +1,166 @@
+{
+  "findings": [
+    {
+      "id": "A11Y-01",
+      "severity": "P2",
+      "title": "Player option lists do not identify the current choice",
+      "impact": "Speed, picture size, seek interval and time-display options appear as equivalent buttons. Users must remember the value shown in the previous menu. Audio/subtitle choices use a checkmark character without selection semantics, whose spoken interpretation requires verification.",
+      "evidence_type": "Picture-size menu visually confirmed; missing selection semantics confirmed in code; TalkBack untested",
+      "recommendation": "Give each option visible and semantic selected state, use radio-group semantics where appropriate, and place initial keyboard/TV focus on the current choice.",
+      "acceptance_check": "Open each settings selector with a non-default value. The current option is visually distinct, exposes selected state to accessibility services, and is the initial D-pad focus target.",
+      "refs": [
+        {
+          "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/player/PlayerScreens.kt",
+          "line": 329
+        },
+        {
+          "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/player/PlayerScreens.kt",
+          "line": 297
+        },
+        {
+          "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/player/PlayerScreens.kt",
+          "line": 380
+        }
+      ]
+    },
+    {
+      "id": "A11Y-02",
+      "severity": "P2",
+      "title": "Short descriptions can lose their expansion control at large text sizes",
+      "impact": "Collapsed descriptions are limited to four lines, but Read more appears only above 180 characters. A shorter description that overflows four lines at increased font size or narrow width would remain truncated without an expansion action.",
+      "evidence_type": "Code-confirmed; assistive-technology/device verification pending",
+      "recommendation": "Show the expansion action based on measured text overflow, or always make descriptions expandable, instead of using character count as a proxy for rendered height.",
+      "acceptance_check": "At 200% font size on a narrow phone, render a 100\u2013180 character description that occupies more than four lines. All text is reachable through Read more; Read less remains available after expansion.",
+      "refs": [
+        {
+          "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/browse/DetailScreens.kt",
+          "line": 70
+        }
+      ]
+    },
+    {
+      "id": "A11Y-03",
+      "severity": "P2",
+      "title": "Process recreation loses the active browsing task",
+      "impact": "The shell saves the section and pane, but BrowseViewModel starts with unsaved title, episode, query and catalog selection. Restored details/source panes are explicitly redirected to root when metaId is absent, and the saved search input is replaced by the fresh empty model query. This concerns process death; ordinary configuration recreation retains the ViewModel.",
+      "evidence_type": "Code-confirmed; assistive-technology/device verification pending",
+      "recommendation": "Persist route identifiers, submitted query and catalog selection using SavedStateHandle, then reload their data when restoring the task.",
+      "acceptance_check": "Background and kill the app process while viewing details, an episode source list and search results, then restore the task from Recents. Each route and query returns with reloaded data and a usable Back path.",
+      "refs": [
+        {
+          "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/browse/BrowseViewModel.kt",
+          "line": 22
+        },
+        {
+          "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/ui/PhoneShell.kt",
+          "line": 65
+        },
+        {
+          "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/ui/PhoneShell.kt",
+          "line": 89
+        },
+        {
+          "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/browse/BrowseScreens.kt",
+          "line": 85
+        }
+      ]
+    },
+    {
+      "id": "A11Y-04",
+      "severity": "P2",
+      "title": "Repeated action labels omit the affected title or provider",
+      "impact": "Library and addon rows expose independent buttons named Details, Mark watched, Remove, Disable and Move up without item context. Users navigating controls without reading the preceding heading may have difficulty identifying which title or provider an action affects.",
+      "evidence_type": "Code-confirmed; assistive-technology/device verification pending",
+      "recommendation": "Include title/provider context in accessible action names, or expose contextual custom actions on a grouped item while preserving clear visible labels.",
+      "acceptance_check": "With multiple library titles and addons present, inspect accessibility nodes and navigate by controls using TalkBack. Every repeated action identifies its affected item without relying on the previously spoken heading.",
+      "refs": [
+        {
+          "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/browse/LibraryScreens.kt",
+          "line": 57
+        },
+        {
+          "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/addons/AddonScreens.kt",
+          "line": 196
+        }
+      ]
+    },
+    {
+      "id": "A11Y-05",
+      "severity": "P2",
+      "title": "Important asynchronous changes lack deliberate announcement semantics",
+      "impact": "Search, source loading, torrent import and playback status text updates have no live-region semantics or deliberate focus transition. Whether TalkBack announces each actual transition remains unverified; users may otherwise need to search the screen for completion or failure. Addons and persistence warnings already use polite live regions.",
+      "evidence_type": "Code-confirmed; assistive-technology/device verification pending",
+      "recommendation": "Use polite live regions or targeted announcements for result counts, meaningful completion states and actionable failures. Avoid announcing every playback-time update or transient buffering fluctuation.",
+      "acceptance_check": "Keep TalkBack focus on the initiating control during search, source lookup and torrent import, including empty/error responses. Completion and actionable failures are announced once without moving focus unexpectedly; playback time does not create repeated announcements.",
+      "refs": [
+        {
+          "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/browse/BrowseScreens.kt",
+          "line": 131
+        },
+        {
+          "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/browse/DetailScreens.kt",
+          "line": 107
+        },
+        {
+          "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/imports/ImportsScreen.kt",
+          "line": 53
+        },
+        {
+          "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/player/PlayerScreens.kt",
+          "line": 221
+        }
+      ]
+    },
+    {
+      "id": "A11Y-06",
+      "severity": "P2",
+      "title": "Detail-screen return focus remembers only some launch actions",
+      "impact": "Back and episode buttons update the saved focus key, while Resume and Choose source actions do not. On returning from the source picker, restoration requests the older Back/episode target instead of the launching action, potentially requiring repeated TV remote navigation.",
+      "evidence_type": "Code-confirmed; assistive-technology/device verification pending",
+      "recommendation": "Assign stable focus keys to all actions that launch another pane and restore the actual launching control, with a safe fallback if it no longer exists.",
+      "acceptance_check": "On TV, open sources from Choose a source, Choose source and an episode action, then press Back. Focus returns to the initiating control and that control is brought into view.",
+      "refs": [
+        {
+          "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/browse/DetailScreens.kt",
+          "line": 26
+        },
+        {
+          "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/browse/DetailScreens.kt",
+          "line": 53
+        },
+        {
+          "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/ui/Theme.kt",
+          "line": 78
+        }
+      ]
+    },
+    {
+      "id": "A11Y-07",
+      "severity": "P2",
+      "title": "Visible Back and system Back have different addon-preview behavior",
+      "impact": "While an addon preview is loading or displayed, system Back cancels that stage and remains in Addons. The visible Back button directly dismisses the screen. Equivalent navigation actions therefore lead to different destinations.",
+      "evidence_type": "Code-confirmed; assistive-technology/device verification pending",
+      "recommendation": "Route visible and system Back through the same hierarchical handler, retaining a separate explicit Cancel preview action.",
+      "acceptance_check": "During preview loading and with a completed preview, compare the visible Back button with system/remote Back. Both cancel the same stage and return to the same destination without installing anything.",
+      "refs": [
+        {
+          "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/addons/AddonScreens.kt",
+          "line": 119
+        },
+        {
+          "file": "/home/robert/Projects/Kleer/app/src/main/java/app/kleer/addons/AddonScreens.kt",
+          "line": 148
+        }
+      ]
+    }
+  ],
+  "strengths": [
+    "Shared CinemaAction and AddonAction controls enforce a 48 dp minimum height.",
+    "Shared screen headings expose heading semantics.",
+    "Phone navigation explicitly adapts when font scale reaches 1.5, and navigation layout tests cover 200% text.",
+    "The seek control exposes range information, state description and set-progress semantics.",
+    "Player auto-hide checks accessibility-service availability and preserves visible controls when enabled.",
+    "Addon messages and persistence warnings already use polite live-region semantics."
+  ],
+  "scope": "Current-source review only. No app edits, runtime operations or tests were performed by this reviewer; no accessibility compliance claim or global contrast failure is asserted."
+}
