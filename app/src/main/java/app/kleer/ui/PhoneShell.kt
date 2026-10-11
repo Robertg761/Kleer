@@ -20,6 +20,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.createSavedStateHandle
+import androidx.lifecycle.viewmodel.CreationExtras
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.kleer.addons.*
 import app.kleer.browse.*
@@ -41,7 +43,8 @@ import app.kleer.imports.*
 @Composable internal fun BrowseShell(core: CoreFacade, television: Boolean, incomingLink: String?, onLinkConsumed: () -> Unit,
     incomingImport: ImportInput? = null, onImportConsumed: () -> Unit = {}, openPlayerRequest: Int = 0, pictureInPicture: Boolean = false, onPictureInPicture: (() -> Unit)? = null) {
     val model: BrowseViewModel = viewModel(factory = remember(core) { object : ViewModelProvider.Factory {
-        @Suppress("UNCHECKED_CAST") override fun <T : ViewModel> create(modelClass: Class<T>): T = BrowseViewModel(core) as T
+        @Suppress("UNCHECKED_CAST") override fun <T : ViewModel> create(modelClass: Class<T>, extras: CreationExtras): T =
+            BrowseViewModel(core, extras.createSavedStateHandle()) as T
     } })
     val state by model.state.collectAsState()
     val quick: QuickPlayController = viewModel(factory = remember(core) { object : ViewModelProvider.Factory {
@@ -65,6 +68,7 @@ import app.kleer.imports.*
     var section by rememberSaveable { mutableStateOf("Home") }
     var pane by rememberSaveable { mutableStateOf("root") }
     var preparationBack by rememberSaveable { mutableStateOf("root") }
+    var addonReturnPane by rememberSaveable { mutableStateOf("root") }
     val holder = rememberSaveableStateHolder()
     val firstFocus = remember { FocusRequester() }
     fun returnImport() {
@@ -74,7 +78,9 @@ import app.kleer.imports.*
     LaunchedEffect(incomingLink) { if (incomingLink != null) {
         quick.cancel()
         if (imports.hasPlayback) returnImport() else player.stop()
-        imports.cancel(); imports.clearPlayback(); pane = "addons"
+        imports.cancel(); imports.clearPlayback()
+        if (pane != "addons") addonReturnPane = if (pane == "streams") "streams" else "root"
+        pane = "addons"
     } }
     LaunchedEffect(incomingImport) { incomingImport?.let { input ->
         quick.cancel()
@@ -92,7 +98,9 @@ import app.kleer.imports.*
         if (openPlayerRequest > 0 && player.state.value.phase !in setOf(PlaybackPhase.IDLE, PlaybackPhase.FAILED)) pane = "player"
     }
     LaunchedEffect(state.discovering) { if (state.discovering) section = "Search" }
-    LaunchedEffect(state.addons) { if (section == "Home") model.openHome() }
+    LaunchedEffect(state.addons, section, pane, state.discovering) {
+        if (pane == "root" && section == "Home" && !state.discovering) model.openHome()
+    }
     LaunchedEffect(quickState.result) {
         quickState.result?.let { result ->
             if (pane == "preparing" && quick.consume(result)) {
@@ -130,12 +138,24 @@ import app.kleer.imports.*
             player.stop(); pane = "root"
         }
     }
+    fun leaveAddons() {
+        pane = if (addonReturnPane == "streams" && state.metaId != null && state.videoId != null) {
+            model.retryStreams()
+            "streams"
+        } else "root"
+        addonReturnPane = "root"
+    }
+    fun openAddons(returnPane: String = "root") {
+        addonReturnPane = returnPane
+        pane = "addons"
+    }
     fun back() {
         quick.cancel()
         when (pane) {
             "preparing" -> pane = preparationBack
             "player" -> leavePlayer()
             "imports" -> { imports.cancel(); pane = "root" }
+            "addons" -> leaveAddons()
             "streams" -> { player.stop(); pane = "details" }
             else -> pane = "root"
         }
@@ -149,7 +169,7 @@ import app.kleer.imports.*
     fun streams(type: String, id: String) { quick.cancel(); model.openStreams(type, id); pane = "streams" }
     fun navigate(name: String) {
         quick.cancel()
-        if (name == "Addons") pane = "addons"
+        if (name == "Addons") openAddons()
         else { section = name; if (name == "Home") model.openHome() }
     }
     Column(Modifier.fillMaxSize().background(CinemaBackground).then(if (pictureInPicture) Modifier else Modifier.safeDrawingPadding())) {
@@ -176,14 +196,14 @@ import app.kleer.imports.*
                     CinemaAction("Cancel", onClick = ::back)
                 }
                 "imports" -> ImportsScreen(imports, ::back)
-                "addons" -> AddonScreen(core, addonController, television, incomingLink, onLinkConsumed) { pane = "root" }
+                "addons" -> AddonScreen(core, addonController, television, incomingLink, onLinkConsumed, ::leaveAddons)
                 "details" -> holder.SaveableStateProvider("details:${state.metaId}") { DetailScreen(state, model, ::back, onClearProgress = ::clearProgress, onQuickPlay = { type, video, over -> state.metaId?.let { beginQuick(type, it, video, over) } }, onStreams = ::streams) }
-                "streams" -> holder.SaveableStateProvider("streams:${state.videoId}") { StreamPickerScreen(state, model, ::back) { selection ->
+                "streams" -> holder.SaveableStateProvider("streams:${state.videoId}") { StreamPickerScreen(state, model, ::back, onSelect = { selection ->
                     quick.cancel()
                     selection.stream.addonKey.takeIf { it.matches(Regex("[0-9a-f]{64}")) }?.let { key ->
                         player.updatePreferences(player.state.value.preferences.copy(preferredAddonKey = key))
                     }
-                    imports.clearPlayback(); player.play(selection); pane = "player" } }
+                    imports.clearPlayback(); player.play(selection); pane = "player" }, onSetupProvider = { openAddons("streams") }) }
                 "player" -> PlayerScreen(player, onChooseSource = ::leavePlayer,
                     television = television, title = if (imports.hasPlayback) "" else buildString {
                         append(state.details?.name.orEmpty())
@@ -197,10 +217,10 @@ import app.kleer.imports.*
                         Crossfade(targetState = section, animationSpec = tween(180), label = "destination") { destination ->
                             holder.SaveableStateProvider(destination) {
                                 when (destination) {
-                                    "Home" -> HomeScreen(state, model, ::open, onResume = ::resume) { pane = "addons" }
-                                    "Search" -> SearchScreen(state, model, ::open)
+                                    "Home" -> HomeScreen(state, model, ::open, onResume = ::resume) { openAddons() }
+                                    "Search" -> SearchScreen(state, model, ::open, onAddons = { openAddons() })
                                     "Library" -> LibraryScreen(state, model, ::open, onResume = ::resume, onClearProgress = ::clearProgress)
-                                    else -> SettingsScreen(onAddons = { pane = "addons" }, onImports = { imports.refresh(); pane = "imports" })
+                                    else -> SettingsScreen(onAddons = { openAddons() }, onImports = { imports.refresh(); pane = "imports" })
                                 }
                             }
                         }
@@ -249,5 +269,7 @@ import app.kleer.imports.*
 
 /** Terminate playback while returning to the still-open episode source picker. */
 internal fun stopPlaybackForSourcePicker(player: PlaybackController, model: BrowseViewModel) {
+    val failed = player.state.value.phase == PlaybackPhase.FAILED
     model.resumeAt(player.stopForSourcePicker())
+    if (failed) model.retryStreams()
 }

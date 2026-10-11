@@ -1,0 +1,28 @@
+{
+  "appTestInvocations": 69,
+  "nativeCoreTestInvocations": 3,
+  "media3TestInvocations": 22,
+  "libraryUndoPhaseInvocations": 2,
+  "totalPassedInvocations": 96,
+  "failures": 0,
+  "appApkSha256": "44fa4891c26429ee454a7d874db71e307e3480920a8784a349d6dc18ed73d4ac",
+  "groups": [
+    {
+      "results": "ui-final-results.json",
+      "environment": "android-environment.json"
+    },
+    {
+      "results": "core-native-results.json",
+      "environment": "android-environment-initial.json"
+    },
+    {
+      "results": "media3-results.json",
+      "environment": "android-environment-initial.json"
+    },
+    {
+      "results": "undo-results.json",
+      "environment": "android-environment-third.json"
+    }
+  ],
+  "note": "Core and playback module test APKs have identical hashes across environments. Undo uses the final app APK; its test class is unchanged by the last addon-only test-helper rebuild. Manual retained-task check is additional, not counted."
+}

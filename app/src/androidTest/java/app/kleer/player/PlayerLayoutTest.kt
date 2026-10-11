@@ -4,7 +4,8 @@ import android.view.View
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -87,7 +88,8 @@ class PlayerLayoutTest {
         try {
             compose.setContent {
                 KleerTheme(false) {
-                    Box(Modifier.requiredSize(640.dp, 288.dp)) { PlayerScreen(controller, {}, pictureInPicture = pictureInPicture) }
+                    // Keep a short landscape viewport within the device's usable width.
+                    Box(Modifier.fillMaxWidth().height(288.dp)) { PlayerScreen(controller, {}, pictureInPicture = pictureInPicture) }
                 }
             }
             compose.waitForIdle()

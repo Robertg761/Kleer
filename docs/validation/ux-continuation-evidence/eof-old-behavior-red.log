@@ -1,0 +1,66 @@
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/8.9/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+
+> Configure project :app
+WARNING: The option setting 'android.aapt2FromMavenOverride=/home/robert/Projects/Kleer/.toolchains/bin/aapt2' is experimental.
+Warning: SDK processing. This version only understands SDK XML versions up to 3 but an SDK XML file of version 4 was encountered. This can happen if you use versions of Android Studio and the command-line tools that were released at different times.
+
+> Task :core-bridge:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :core-bridge:preBuild
+> Task :core-bridge:preDebugBuild
+> Task :core-bridge:generateDebugResValues UP-TO-DATE
+> Task :core-bridge:generateDebugResources UP-TO-DATE
+> Task :core-bridge:packageDebugResources UP-TO-DATE
+> Task :core-bridge:parseDebugLocalResources UP-TO-DATE
+> Task :core-bridge:generateDebugRFile UP-TO-DATE
+> Task :core-bridge:compileDebugKotlin UP-TO-DATE
+> Task :core-bridge:javaPreCompileDebug UP-TO-DATE
+> Task :core-bridge:compileDebugJavaWithJavac NO-SOURCE
+> Task :core-bridge:bundleLibRuntimeToJarDebug UP-TO-DATE
+> Task :core-bridge:processDebugJavaRes UP-TO-DATE
+> Task :core-bridge:bundleLibCompileToJarDebug UP-TO-DATE
+> Task :playback:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :playback:bundleTorrentFixtures UP-TO-DATE
+> Task :playback:bundleTorrentNotices UP-TO-DATE
+
+> Task :playback:verifyTorrentDependencies
+Verified libtorrent4j 2.1.0-39: Java, ARMv7, ARM64, x86_64 and native hashes
+
+> Task :playback:preBuild
+> Task :playback:preDebugBuild
+> Task :playback:generateDebugResValues UP-TO-DATE
+> Task :playback:generateDebugResources UP-TO-DATE
+> Task :playback:packageDebugResources UP-TO-DATE
+> Task :playback:parseDebugLocalResources UP-TO-DATE
+> Task :playback:generateDebugRFile UP-TO-DATE
+> Task :playback:compileDebugKotlin
+> Task :playback:javaPreCompileDebug UP-TO-DATE
+> Task :playback:compileDebugJavaWithJavac NO-SOURCE
+> Task :playback:bundleLibRuntimeToJarDebug
+> Task :playback:bundleLibCompileToJarDebug
+> Task :playback:preDebugUnitTestBuild
+> Task :playback:generateDebugUnitTestStubRFile UP-TO-DATE
+> Task :playback:compileDebugUnitTestKotlin UP-TO-DATE
+> Task :playback:javaPreCompileDebugUnitTest UP-TO-DATE
+> Task :playback:compileDebugUnitTestJavaWithJavac NO-SOURCE
+> Task :playback:processDebugJavaRes UP-TO-DATE
+> Task :playback:processDebugUnitTestJavaRes UP-TO-DATE
+
+> Task :playback:testDebugUnitTest FAILED
+
+PlaybackControllerTest > endedSourcePickerDiscardsFinalPositionWhileFailureKeepsRecoverablePosition FAILED
+    java.lang.AssertionError at PlaybackControllerTest.kt:197
+
+1 test completed, 1 failed
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':playback:testDebugUnitTest'.
+> There were failing tests. See the report at: file:///home/robert/Projects/Kleer/playback/build/reports/tests/testDebugUnitTest/index.html
+
+* Try:
+> Run with --scan to get full insights.
+
+BUILD FAILED in 20s
+28 actionable tasks: 5 executed, 23 up-to-date

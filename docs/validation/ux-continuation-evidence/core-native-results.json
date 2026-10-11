@@ -1,0 +1,16 @@
+[
+  {
+    "test": "app.kleer.core.NativeCoreSmokeTest",
+    "passed": true,
+    "tests": 2,
+    "seconds": 0.43,
+    "log": "core-native-app_kleer_core_NativeCoreSmokeTest.txt"
+  },
+  {
+    "test": "app.kleer.core.CoreStorageTest",
+    "passed": true,
+    "tests": 1,
+    "seconds": 0.25,
+    "log": "core-native-app_kleer_core_CoreStorageTest.txt"
+  }
+]

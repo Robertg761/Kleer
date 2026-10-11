@@ -1,0 +1,32 @@
+{
+  "uninstalled": [
+    {
+      "package": "app.kleer.test",
+      "exitCode": 0,
+      "output": "Success"
+    },
+    {
+      "package": "app.kleer",
+      "exitCode": 0,
+      "output": "Success"
+    },
+    {
+      "package": "app.kleer.core.test",
+      "exitCode": 0,
+      "output": "Success"
+    },
+    {
+      "package": "app.kleer.playback.test",
+      "exitCode": 0,
+      "output": "Success"
+    }
+  ],
+  "reverse18765Removed": true,
+  "emulatorStopRequested": true,
+  "fixtureServerPidsTerminated": [
+    4157843
+  ],
+  "scope": "Only this task's disposable AVD packages/mapping/server. Existing host SDK/toolchains retained.",
+  "emulatorStopped": true,
+  "fixturePortClosed": true
+}

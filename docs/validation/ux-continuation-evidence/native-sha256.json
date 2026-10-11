@@ -1,0 +1,26 @@
+[
+  {
+    "path": "core-bridge/build/generated/jniLibs/arm64-v8a/libstremio_core_kotlin.so",
+    "sha256": "c771b1102e77817a3ee39cccdedb5f55155bb3e41b520bd2211216e9f44c50ec"
+  },
+  {
+    "path": "core-bridge/build/generated/jniLibs/armeabi-v7a/libstremio_core_kotlin.so",
+    "sha256": "7bc8939de67f8cb34a5ea8b65051e78339d6544a0ad2ecd5c0edd8d763900fd6"
+  },
+  {
+    "path": "core-bridge/build/generated/jniLibs/x86_64/libstremio_core_kotlin.so",
+    "sha256": "b4c17d9dce4c2175cd30f57137e46684cc18be78bcf4f47321f878d656812724"
+  },
+  {
+    "path": "playback/build/generated/torrentJniLibs/arm64-v8a/libkleer_piececopy.so",
+    "sha256": "08ba7094523d618a01db85c3122837892cdb3db1eaf3e1a995e887585f917581"
+  },
+  {
+    "path": "playback/build/generated/torrentJniLibs/armeabi-v7a/libkleer_piececopy.so",
+    "sha256": "363e1cd7b0220873b21c66bc6a3917c3c734cf1fdf2049d2c0d9ed44357b2944"
+  },
+  {
+    "path": "playback/build/generated/torrentJniLibs/x86_64/libkleer_piececopy.so",
+    "sha256": "1344f71fd3c66bda7d152faa1dde5910a264fd34cfd060d6d1e63f4f39bd92f5"
+  }
+]

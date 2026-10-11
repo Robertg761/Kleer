@@ -55,18 +55,18 @@ import app.kleer.core.LibraryEntry
                 }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     CinemaAction(if (entry.canResume) "Continue watching" else "View title",
-                        restorationFocus(entry.id, focus) { focus = it }, primary = true) {
+                        restorationFocus("open:${entry.type}:${entry.id}", focus) { focus = it }.actionDescription(if (entry.canResume) "Continue watching ${entry.name}" else "View ${entry.name}"), primary = true) {
                         if (entry.canResume && onResume != null) onResume(entry) else onOpen(entry.type, entry.id)
                     }
-                    if (entry.canResume) CinemaAction("Details") { onOpen(entry.type, entry.id) }
-                    CinemaAction(if (entry.watched) "Mark unwatched" else "Mark watched") { model.setWatched(entry.type, entry.id, !entry.watched) }
+                    if (entry.canResume) CinemaAction("Details", restorationFocus("details:${entry.type}:${entry.id}", focus) { focus = it }.actionDescription("View details for ${entry.name}")) { onOpen(entry.type, entry.id) }
+                    CinemaAction(if (entry.watched) "Mark unwatched" else "Mark watched", Modifier.actionDescription(if (entry.watched) "Mark ${entry.name} unwatched" else "Mark ${entry.name} watched")) { model.setWatched(entry.type, entry.id, !entry.watched) }
                     var expanded by rememberSaveable(entry.id) { mutableStateOf(false) }
-                    CinemaAction(if (expanded) "Fewer actions" else "More actions") { expanded = !expanded }
+                    CinemaAction(if (expanded) "Fewer actions" else "More actions", Modifier.actionDescription(if (expanded) "Fewer actions for ${entry.name}" else "More actions for ${entry.name}")) { expanded = !expanded }
                     if (expanded) {
-                        if (entry.canResume) CinemaAction("Remove from Continue Watching") {
+                        if (entry.canResume) CinemaAction("Remove from Continue Watching", Modifier.actionDescription("Remove ${entry.name} from Continue Watching")) {
                             if (onClearProgress != null) onClearProgress(entry) else model.clearProgress(entry)
                         }
-                        CinemaAction("Remove from library") { model.setLibrary(entry.type, entry.id, false) }
+                        CinemaAction("Remove from library", Modifier.actionDescription("Remove ${entry.name} from library")) { model.setLibrary(entry.type, entry.id, false) }
                     }
                 }
             }

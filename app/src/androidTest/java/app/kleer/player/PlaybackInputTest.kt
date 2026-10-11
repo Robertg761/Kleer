@@ -15,6 +15,7 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.InputModeManager
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -23,6 +24,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.lifecycle.Lifecycle
+import androidx.test.platform.app.InstrumentationRegistry
 import app.kleer.core.*
 import app.kleer.playback.*
 import app.kleer.ui.KleerTheme
@@ -289,14 +291,14 @@ class PlaybackInputTest {
 
     @Test fun currentPlaybackOptionsAreSelectedAndReceiveInitialRemoteFocus() = withPlayer(television = true, keyboard = true) { f ->
         fun current(launcher: String, choice: String) {
-            settings().performScrollTo().performClick()
-            reveal(compose.onNodeWithText(launcher)).performClick()
+            activateRemote(settings().performScrollTo())
+            activateRemote(reveal(compose.onNodeWithText(launcher)))
             reveal(compose.onNodeWithText(choice))
                 .assert(SemanticsMatcher.expectValue(SemanticsProperties.Selected, true))
                 .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
                 .assertIsFocused()
-            reveal(compose.onNodeWithText("Back to settings")).performClick()
-            reveal(compose.onNodeWithText("Close")).performClick()
+            activateRemote(reveal(compose.onNodeWithText("Back to settings")))
+            activateRemote(reveal(compose.onNodeWithText("Close")))
         }
         current("Speed · 1×", "1×")
         current("Picture · Fit", "Fit")
@@ -334,9 +336,29 @@ class PlaybackInputTest {
         compose.onNodeWithText("Pause").performScrollTo().assertIsDisplayed()
     }
 
+    @Test fun tvBackClosesNestedMenuBeforeHidingOverlay() = withPlayer(television = true, keyboard = true) { f ->
+        activateRemote(settings().performScrollTo())
+        activateRemote(reveal(compose.onNodeWithText("Picture · Fit")))
+        compose.onNodeWithText("Crop").assertExists()
+        fun back() {
+            InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+            compose.waitForIdle()
+        }
+        back()
+        compose.onNodeWithText("Crop").assertDoesNotExist()
+        reveal(compose.onNodeWithText("Picture · Fit")).assertExists()
+        back()
+        compose.onNodeWithText("Close").assertDoesNotExist()
+        compose.onNodeWithText("Pause").performScrollTo().assertIsDisplayed()
+        assertEquals(PlaybackPhase.PLAYING, f.controller.state.value.phase)
+        back()
+        compose.onNodeWithContentDescription("Show controls").assertExists()
+        assertEquals(PlaybackPhase.PLAYING, f.controller.state.value.phase)
+    }
+
     @Test fun endedPlayerOffersReplayThatStartsAtTheBeginning() = withPlayer(television = true, keyboard = true) { f ->
         compose.runOnIdle { f.engine.positionMs = f.engine.durationMs; f.engine.listener(EngineEvent.Ended) }
-        reveal(compose.onNodeWithText("Replay from beginning")).performClick()
+        activateRemote(reveal(compose.onNodeWithText("Replay from beginning")))
         compose.waitUntil(5_000) { f.engines.size == 2 }
         assertEquals(0L, f.engine.request.resumeMs)
         assertEquals(PlaybackPhase.PLAYING, f.controller.state.value.phase)
@@ -481,6 +503,12 @@ class PlaybackInputTest {
         val ancestors = generateSequence(node.fetchSemanticsNode().parent) { it.parent }
         if (ancestors.any { it.config.contains(SemanticsActions.ScrollBy) }) node.performScrollTo()
         return node.assertIsDisplayed()
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    private fun activateRemote(node: SemanticsNodeInteraction) {
+        node.performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
+        node.performKeyInput { pressKey(Key.DirectionCenter) }
     }
 
     /** Match BrowseJourney's TV fixture: Activity key dispatch alone may retain touch mode. */

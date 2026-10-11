@@ -28,6 +28,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.kleer.playback.*
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 private val SeekTrackInset = 12.dp
 
@@ -223,7 +225,10 @@ internal fun rememberSeekInputOwner(controller: PlaybackController): SeekInputOw
     val expiry = owner.gesture.expiry
     LaunchedEffect(owner, expiry) {
         if (expiry != null) {
-            delay((expiry.uptimeMs - SystemClock.uptimeMillis()).coerceAtLeast(0))
+            // The reducer owns an uptime deadline, independent of Compose's frame clock.
+            withContext(Dispatchers.Default) {
+                delay((expiry.uptimeMs - SystemClock.uptimeMillis()).coerceAtLeast(0))
+            }
             owner.expire(expiry)
         }
     }

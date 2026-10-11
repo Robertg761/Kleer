@@ -1,0 +1,26 @@
+{
+  "beforePid": "4949",
+  "taskId": "377",
+  "afterKillPid": "",
+  "requestsBefore": 108,
+  "method": "HOME, wait STOPPED with mHaveState=true, am kill, reopen existing Recents card",
+  "afterPid": "5798",
+  "sameTask": true,
+  "sourceTitleEpisodeAndPlayableActionRestored": true,
+  "requestsAfterRestart": [
+    "/catalog-addon/catalog/movie/search/search=ux_restore_7.json",
+    "/catalog-addon/meta/series/kitsu%3A123.json",
+    "/comet/config-one/stream/series/kitsu%3A123%3A7.json",
+    "/__requests",
+    "/__requests"
+  ],
+  "searchQuery": "ux_restore_7",
+  "queryAndResultsRestoredAfterBack": true,
+  "detailsBackAndResumeActionRestored": true,
+  "fixtureSetupReturn": {
+    "title": "kitsu:123",
+    "episode": "kitsu:123:7",
+    "playableSources": 3,
+    "action": "Set up provider, install synthetic configured Comet manifest, Back returns and refreshes"
+  }
+}

@@ -1,10 +1,10 @@
 # Kleer — Android / Google TV
 
-**Current source status (2026-10-11):** This is an unfinished UX remediation checkpoint. The fresh app build fails on an unresolved `role` reference in PlayerScreens; browse regression tests also depend on unimplemented ViewModel/screen APIs. See the [handoff, implemented changes and remaining work](docs/handoffs/2026-10-11-ux-checkpoint.md). Previously validated APKs and test counts below refer to earlier snapshots.
+**Current source status (2026-10-11):** The UX remediation continuation is implemented and validated. Browse restoration/recovery, addon confirmation and labels, imports, playback behavior and accessibility changes are covered by the [23-finding acceptance map and validation record](docs/validation/ux-remediation.md). Physical Google TV, TalkBack speech and live configured Comet acceptance remain open.
 
 Kleer is an early native Android media app built around a maintained Stremio Rust core, Kotlin/Compose and Media3. It implements Stremio-compatible addon installation and management, catalog browsing, source selection, direct HTTP and native torrent playback, and local library/progress storage. Playback controls include saved speed, fit/crop/stretch, configurable progressive seeking, elapsed/remaining/finish-time displays, remembered audio/subtitle languages, and caption appearance. Focused player menus also offer a sleep timer, phone touch lock, and picture in picture on supported phones. Continue Watching can refresh and reuse the last chosen provider, with manual source recovery; series have explicit next-episode navigation. Library removal has Undo, and search keeps recent queries in session memory.
 
-The latest local development artifact is [kleer-playback-development-debug.apk](dist/kleer-playback-development-debug.apk), with [SHA-256](dist/kleer-playback-development-debug.apk.sha256) and [build evidence](dist/playback-development-build.json). Its changed modules passed 270 JVM tests and 27 scoped Android integration tests; see [playback validation](docs/validation/playback-controls.md). Android integration used an API 34 ARM64 virtual device; physical Google TV, rendered-video and live Comet acceptance remain open.
+The latest local development artifact is [kleer-foundation-debug.apk](dist/ux-remediation/kleer-foundation-debug.apk), with [SHA-256](dist/ux-remediation/kleer-foundation-debug.apk.sha256) and [build evidence](dist/ux-remediation/foundation-build.json). Verification passed 369 JVM tests and 96 Android test invocations, including both phases of a fresh-process Library Undo journey. Eighteen host-native prerequisite tests were skipped; Android JNI/storage checks passed separately. The selected Android batch used an API 36 x86_64 emulator. Earlier [playback validation](docs/validation/playback-controls.md) remains a historical record.
 
 **This is not full Stremio parity or the completed Comet install-and-watch milestone.** Accounts/sync, other engines, casting, profiles, downloads, Usenet and the remaining [parity checklist](docs/stremio-parity.md) are required future work. The [foundation](docs/validation/foundation.md) and [torrent](docs/validation/torrents.md) records retain their separate test results and outstanding journeys.
 
@@ -24,7 +24,7 @@ To sideload on an authorized device:
 ```sh
 source scripts/android-env.sh
 adb devices -l
-adb -s YOUR_DEVICE_SERIAL install dist/kleer-playback-development-debug.apk
+adb -s YOUR_DEVICE_SERIAL install dist/ux-remediation/kleer-foundation-debug.apk
 adb -s YOUR_DEVICE_SERIAL shell am start -n app.kleer/.MainActivity
 ```
 

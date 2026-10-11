@@ -1,0 +1,99 @@
+10-11 14:44:42.531  2539  2632 I TestRunner: started: televisionRemovalFocusesKeepAndRemoteBackCancelsWithoutRemoving(app.kleer.addons.AddonManagementTest)
+10-11 14:44:43.278   667  1603 I ImeTracker: system_server:d045d467: onRequestHide at ORIGIN_SERVER reason IME_REQUESTED_CHANGED_LISTENER fromUser false
+10-11 14:44:43.305   667   706 I ImeTracker: system_server:d045d467: onCancelled at PHASE_SERVER_SHOULD_HIDE
+10-11 14:44:43.320  2539  2539 D InsetsController: show(ime(), fromIme=false)
+10-11 14:44:43.321  2539  2539 I ImeTracker: app.kleer:12c6601c: onRequestShow at ORIGIN_CLIENT reason SHOW_SOFT_INPUT_BY_INSETS_API fromUser false
+--------- beginning of system
+10-11 14:44:43.321  2539  2539 D InsetsController: Setting requestedVisibleTypes to -1 (was -9)
+10-11 14:44:43.424  2539  2539 I ImeTracker: app.kleer:7a456621: onRequestShow at ORIGIN_CLIENT reason SHOW_SOFT_INPUT fromUser false
+10-11 14:44:43.424  2539  2539 D InsetsController: show(ime(), fromIme=false)
+10-11 14:44:43.424  2539  2539 I ImeTracker: app.kleer:7a456621: onCancelled at PHASE_CLIENT_REPORT_REQUESTED_VISIBLE_TYPES
+10-11 14:44:43.930  2539  2539 D InsetsController: hide(ime(), fromIme=false)
+10-11 14:44:43.930  2539  2539 I ImeTracker: app.kleer:d36fe710: onRequestHide at ORIGIN_CLIENT reason HIDE_SOFT_INPUT_BY_INSETS_API fromUser false
+10-11 14:44:43.934  2539  2539 D InsetsController: Setting requestedVisibleTypes to -9 (was -1)
+10-11 14:44:44.955   667   792 I ImeTracker: app.kleer:5de1011a: onRequestHide at ORIGIN_SERVER reason HIDE_UNSPECIFIED_WINDOW fromUser false
+10-11 14:44:45.098  2539  2539 D InsetsController: hide(ime(), fromIme=false)
+10-11 14:44:45.098  2539  2539 I ImeTracker: app.kleer:5de1011a: onCancelled at PHASE_CLIENT_ALREADY_HIDDEN
+10-11 14:44:45.287  1442  1442 I ImeTracker: com.google.android.inputmethod.latin:cd7d7cab: onRequestHide at ORIGIN_IME reason HIDE_SOFT_INPUT_BY_BACK_KEY fromUser true
+10-11 14:44:45.289  2539  2539 D InsetsController: hide(ime(), fromIme=false)
+10-11 14:44:45.289  2539  2539 I ImeTracker: com.google.android.inputmethod.latin:cd7d7cab: onCancelled at PHASE_CLIENT_ALREADY_HIDDEN
+10-11 14:44:45.289  2539  2539 D InsetsController: hide(ime(), fromIme=false)
+10-11 14:44:45.289  2539  2539 I ImeTracker: com.google.android.inputmethod.latin:cd7d7cab: onCancelled at PHASE_CLIENT_ALREADY_HIDDEN
+10-11 14:44:45.292   667  1823 I ImeTracker: com.google.android.inputmethod.latin:cd7d7cab: setFinished on previously finished token at PHASE_CLIENT_ALREADY_HIDDEN with STATUS_CANCEL
+10-11 14:44:45.330  1442  1442 I ImeTracker: app.kleer:d36fe710: onHidden
+10-11 14:44:45.385   667  1823 I ImeTracker: app.kleer:12c6601c: onFailed at PHASE_WM_ABORT_SHOW_IME_POST_LAYOUT
+10-11 14:44:45.404   667  1605 I ImeTracker: system_server:4b9d0a34: onRequestHide at ORIGIN_SERVER reason IME_REQUESTED_CHANGED_LISTENER fromUser false
+10-11 14:44:45.427   667   707 I ImeTracker: system_server:548fc7c: onRequestShow at ORIGIN_SERVER reason CONTROLS_CHANGED fromUser false
+10-11 14:44:45.428  2539  2539 I ImeTracker: system_server:548fc7c: onCancelled at PHASE_CLIENT_ON_CONTROLS_CHANGED
+10-11 14:44:45.442   667   706 I ImeTracker: system_server:4b9d0a34: onCancelled at PHASE_SERVER_SHOULD_HIDE
+10-11 14:44:45.676   667  1728 I ImeTracker: system_server:362a0f5d: onRequestHide at ORIGIN_SERVER reason IME_REQUESTED_CHANGED_LISTENER fromUser false
+10-11 14:44:45.680   667   706 I ImeTracker: system_server:362a0f5d: onCancelled at PHASE_SERVER_SHOULD_HIDE
+10-11 14:44:45.751   667   707 I ImeTracker: system_server:83115fe6: onRequestShow at ORIGIN_SERVER reason CONTROLS_CHANGED fromUser false
+10-11 14:44:45.795  2539  2632 E TestRunner: failed: televisionRemovalFocusesKeepAndRemoteBackCancelsWithoutRemoving(app.kleer.addons.AddonManagementTest)
+10-11 14:44:45.795  2539  2632 E TestRunner: ----- begin exception -----
+10-11 14:44:45.795  2539  2632 E TestRunner: java.lang.AssertionError: Failed: assertDoesNotExist.
+10-11 14:44:45.795  2539  2632 E TestRunner: Reason: Did not expect any node but found '1' node that satisfies: (Text + EditableText contains 'Remove Living room?' (ignoreCase: false))
+10-11 14:44:45.795  2539  2632 E TestRunner: Node found:
+10-11 14:44:45.795  2539  2632 E TestRunner: Node #97 at (l=63.0, t=63.0, r=664.0, b=136.0)px
+10-11 14:44:45.795  2539  2632 E TestRunner: Text = '[Remove Living room?]'
+10-11 14:44:45.795  2539  2632 E TestRunner: [Heading]
+10-11 14:44:45.795  2539  2632 E TestRunner: Actions = [SetTextSubstitution, ShowTextSubstitution, ClearTextSubstitution, GetTextLayoutResult]
+10-11 14:44:45.795  2539  2632 E TestRunner: Has 3 siblings
+10-11 14:44:45.795  2539  2632 E TestRunner: 
+10-11 14:44:45.795  2539  2632 E TestRunner: 	at androidx.compose.ui.test.SemanticsNodeInteraction.assertDoesNotExist(SemanticsNodeInteraction.kt:100)
+10-11 14:44:45.795  2539  2632 E TestRunner: 	at app.kleer.addons.AddonManagementTest.televisionRemovalFocusesKeepAndRemoteBackCancelsWithoutRemoving(AddonManagementTest.kt:114)
+10-11 14:44:45.795  2539  2632 E TestRunner: 	at java.lang.reflect.Method.invoke(Native Method)
+10-11 14:44:45.795  2539  2632 E TestRunner: 	at org.junit.runners.model.FrameworkMethod$1.runReflectiveCall(FrameworkMethod.java:59)
+10-11 14:44:45.795  2539  2632 E TestRunner: 	at org.junit.internal.runners.model.ReflectiveCallable.run(ReflectiveCallable.java:12)
+10-11 14:44:45.795  2539  2632 E TestRunner: 	at org.junit.runners.model.FrameworkMethod.invokeExplosively(FrameworkMethod.java:56)
+10-11 14:44:45.795  2539  2632 E TestRunner: 	at org.junit.internal.runners.statements.InvokeMethod.evaluate(InvokeMethod.java:17)
+10-11 14:44:45.795  2539  2632 E TestRunner: 	at org.junit.rules.ExternalResource$1.evaluate(ExternalResource.java:54)
+10-11 14:44:45.795  2539  2632 E TestRunner: 	at androidx.compose.ui.test.junit4.AndroidComposeTestRule$apply$1$evaluate$1.invoke(AndroidComposeTestRule.android.kt:272)
+10-11 14:44:45.795  2539  2632 E TestRunner: 	at androidx.compose.ui.test.junit4.AndroidComposeTestRule$apply$1$evaluate$1.invoke(AndroidComposeTestRule.android.kt:271)
+10-11 14:44:45.795  2539  2632 E TestRunner: 	at androidx.compose.ui.test.AndroidComposeUiTestEnvironment$AndroidComposeUiTestImpl.withDisposableContent(ComposeUiTest.android.kt:505)
+10-11 14:44:45.795  2539  2632 E TestRunner: 	at androidx.compose.ui.test.AndroidComposeUiTestEnvironment$runTest$1$1$1$1$1$1.invoke(ComposeUiTest.android.kt:333)
+10-11 14:44:45.795  2539  2632 E TestRunner: 	at androidx.compose.ui.test.AndroidComposeUiTestEnvironment.withComposeIdlingResource(ComposeUiTest.android.kt:385)
+10-11 14:44:45.795  2539  2632 E TestRunner: 	at androidx.compose.ui.test.AndroidComposeUiTestEnvironment.access$withComposeIdlingResource(ComposeUiTest.android.kt:219)
+10-11 14:44:45.795  2539  2632 E TestRunner: 	at androidx.compose.ui.test.AndroidComposeUiTestEnvironment$runTest$1$1$1$1$1.invoke(ComposeUiTest.android.kt:332)
+10-11 14:44:45.795  2539  2632 E TestRunner: 	at androidx.compose.ui.test.AndroidComposeUiTestEnvironment.withWindowRecomposer(ComposeUiTest.android.kt:359)
+10-11 14:44:45.795  2539  2632 E TestRunner: 	at androidx.compose.ui.test.AndroidComposeUiTestEnvironment.access$withWindowRecomposer(ComposeUiTest.android.kt:219)
+10-11 14:44:45.795  2539  2632 E TestRunner: 	at androidx.compose.ui.test.AndroidComposeUiTestEnvironment$runTest$1$1$1$1.invoke(ComposeUiTest.android.kt:331)
+10-11 14:44:45.795  2539  2632 E TestRunner: 	at androidx.compose.ui.test.AndroidComposeUiTestEnvironment.withTestCoroutines(ComposeUiTest.android.kt:372)
+10-11 14:44:45.795  2539  2632 E TestRunner: 	at androidx.compose.ui.test.AndroidComposeUiTestEnvironment.access$withTestCoroutines(ComposeUiTest.android.kt:219)
+10-11 14:44:45.795  2539  2632 E TestRunner: 	at androidx.compose.ui.test.AndroidComposeUiTestEnvironment$runTest$1$1$1.invoke(ComposeUiTest.android.kt:330)
+10-11 14:44:45.795  2539  2632 E TestRunner: 	at androidx.compose.ui.test.EspressoLink.withStrategy(EspressoLink.android.kt:66)
+10-11 14:44:45.795  2539  2632 E TestRunner: 	at androidx.compose.ui.test.AndroidComposeUiTestEnvironment$runTest$1$1.invoke(ComposeUiTest.android.kt:329)
+10-11 14:44:45.795  2539  2632 E TestRunner: 	at androidx.compose.ui.test.IdlingResourceRegistry.withRegistry(IdlingResourceRegistry.jvm.kt:155)
+10-11 14:44:45.795  2539  2632 E TestRunner: 	at androidx.compose.ui.test.AndroidComposeUiTestEnvironment$runTest$1.invoke(ComposeUiTest.android.kt:328)
+10-11 14:44:45.795  2539  2632 E TestRunner: 	at androidx.compose.ui.test.ComposeRootRegistry.withRegistry(ComposeRootRegistry.android.kt:146)
+10-11 14:44:45.795  2539  2632 E TestRunner: 	at androidx.compose.ui.test.AndroidComposeUiTestEnvironment.runTest(ComposeUiTest.android.kt:327)
+10-11 14:44:45.795  2539  2632 E TestRunner: 	at androidx.compose.ui.test.junit4.AndroidComposeTestRule$apply$1.evaluate(AndroidComposeTestRule.android.kt:271)
+10-11 14:44:45.795  2539  2632 E TestRunner: 	at org.junit.runners.ParentRunner$3.evaluate(ParentRunner.java:306)
+10-11 14:44:45.795  2539  2632 E TestRunner: 	at org.junit.runners.BlockJUnit4ClassRunner$1.evaluate(BlockJUnit4ClassRunner.java:100)
+10-11 14:44:45.795  2539  2632 E TestRunner: 	at org.junit.runners.ParentRunner.runLeaf(ParentRunner.java:366)
+10-11 14:44:45.795  2539  2632 E TestRunner: 	at org.junit.runners.BlockJUnit4ClassRunner.runChild(BlockJUnit4ClassRunner.java:103)
+10-11 14:44:45.795  2539  2632 E TestRunner: 	at org.junit.runners.BlockJUnit4ClassRunner.runChild(BlockJUnit4ClassRunner.java:63)
+10-11 14:44:45.795  2539  2632 E TestRunner: 	at org.junit.runners.ParentRunner$4.run(ParentRunner.java:331)
+10-11 14:44:45.795  2539  2632 E TestRunner: 	at org.junit.runners.ParentRunner$1.schedule(ParentRunner.java:79)
+10-11 14:44:45.795  2539  2632 E TestRunner: 	at org.junit.runners.ParentRunner.runChildren(ParentRunner.java:329)
+10-11 14:44:45.795  2539  2632 E TestRunner: 	at org.junit.runners.ParentRunner.access$100(ParentRunner.java:66)
+10-11 14:44:45.795  2539  2632 E TestRunner: 	at org.junit.runners.ParentRunner$2.evaluate(ParentRunner.java:293)
+10-11 14:44:45.795  2539  2632 E TestRunner: 	at org.junit.runners.ParentRunner$3.evaluate(ParentRunner.java:306)
+10-11 14:44:45.795  2539  2632 E TestRunner: 	at org.junit.runners.ParentRunner.run(ParentRunner.java:413)
+10-11 14:44:45.795  2539  2632 E TestRunner: 	at org.junit.runners.Suite.runChild(Suite.java:128)
+10-11 14:44:45.795  2539  2632 E TestRunner: 	at org.junit.runners.Suite.runChild(Suite.java:27)
+10-11 14:44:45.795  2539  2632 E TestRunner: 	at org.junit.runners.ParentRunner$4.run(ParentRunner.java:331)
+10-11 14:44:45.795  2539  2632 E TestRunner: 	at org.junit.runners.ParentRunner$1.schedule(ParentRunner.java:79)
+10-11 14:44:45.795  2539  2632 E TestRunner: 	at org.junit.runners.ParentRunner.runChildren(ParentRunner.java:329)
+10-11 14:44:45.795  2539  2632 E TestRunner: 	at org.junit.runners.ParentRunner.access$100(ParentRunner.java:66)
+10-11 14:44:45.795  2539  2632 E TestRunner: 	at org.junit.runners.ParentRunner$2.evaluate(ParentRunner.java:293)
+10-11 14:44:45.795  2539  2632 E TestRunner: 	at org.junit.runners.ParentRunner$3.evaluate(ParentRunner.java:306)
+10-11 14:44:45.795  2539  2632 E TestRunner: 	at org.junit.runners.ParentRunner.run(ParentRunner.java:413)
+10-11 14:44:45.795  2539  2632 E TestRunner: 	at org.junit.runner.JUnitCore.run(JUnitCore.java:137)
+10-11 14:44:45.795  2539  2632 E TestRunner: 	at org.junit.runner.JUnitCore.run(JUnitCore.java:115)
+10-11 14:44:45.795  2539  2632 E TestRunner: 	at androidx.test.internal.runner.TestExecutor.execute(TestExecutor.java:68)
+10-11 14:44:45.795  2539  2632 E TestRunner: 	at androidx.test.internal.runner.TestExecutor.execute(TestExecutor.java:59)
+10-11 14:44:45.795  2539  2632 E TestRunner: 	at androidx.test.runner.AndroidJUnitRunner.onStart(AndroidJUnitRunner.java:463)
+10-11 14:44:45.795  2539  2632 E TestRunner: 	at android.app.Instrumentation$InstrumentationThread.run(Instrumentation.java:2597)
+10-11 14:44:45.796  2539  2632 E TestRunner: ----- end exception -----
+10-11 14:44:45.796  2539  2632 I TestRunner: finished: televisionRemovalFocusesKeepAndRemoteBackCancelsWithoutRemoving(app.kleer.addons.AddonManagementTest)

@@ -1,0 +1,30 @@
+{
+  "api": "36",
+  "fingerprint": "google/sdk_gphone64_x86_64/emu64xa:16/BE2A.250530.026.F3/13894323:userdebug/dev-keys",
+  "abi": "x86_64",
+  "renderer": "SwiftShader",
+  "emulator": "kleer_ux_validation, emulator-5580, 2 cores/2048 MB, KVM",
+  "fixtureBase": "http://127.0.0.1:18765",
+  "settings": {
+    "animations": 0,
+    "immersive_mode_confirmations": "confirmed"
+  },
+  "apks": [
+    {
+      "path": "app/build/outputs/apk/debug/app-debug.apk",
+      "sha256": "236e96c0a84552cf39892e2f126369ca5c58c0d290f29ed59b4249cc76e2ce49"
+    },
+    {
+      "path": "app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk",
+      "sha256": "98abb92401785c24eebd6b9e7dcece372f7e840ab0c9686d7305829046059959"
+    },
+    {
+      "path": "core-bridge/build/outputs/apk/androidTest/debug/core-bridge-debug-androidTest.apk",
+      "sha256": "553110a65b8746c997972e1883ff2f36f51722bbd95e5f1dfe692137964606be"
+    },
+    {
+      "path": "playback/build/outputs/apk/androidTest/debug/playback-debug-androidTest.apk",
+      "sha256": "2294fbe3c3f20396d4ef2526d484441e1863908ac9a97cc7186219a2a4e36d35"
+    }
+  ]
+}

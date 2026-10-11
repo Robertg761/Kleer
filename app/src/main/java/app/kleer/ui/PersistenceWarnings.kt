@@ -7,7 +7,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import app.kleer.core.*
@@ -26,7 +26,8 @@ import app.kleer.player.PlaybackSettingsState
     val other = storage.any { it.requestKey !in setOf("runtime-profile", "addon-preferences", "runtime-library", "command") } ||
         (!profile && !library && storage.any { it.requestKey == "command" } && playback.progressFailure == null)
     val libraryAction = errors.firstOrNull { it.operation == CoreOperation.LIBRARY }
-    if (!profile && !library && !other && playback.progressFailure == null && libraryAction == null &&
+    var libraryActionDismissed by remember(libraryAction) { mutableStateOf(false) }
+    if (!profile && !library && !other && playback.progressFailure == null && (libraryAction == null || libraryActionDismissed) &&
         playbackSettings.readFailure == null && playbackSettings.saveFailure == null) return
     Column(Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite }.background(CinemaSurface).heightIn(max = 240.dp).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -51,6 +52,9 @@ import app.kleer.player.PlaybackSettingsState
             if (playback.canRetryProgress) CinemaAction("Retry saving progress", onClick = retryProgress)
         }
         if (other) CinemaText("Private storage is unavailable. Changes may not survive a restart.")
-        libraryAction?.let { CinemaText("Library change failed. ${it.message}") }
+        if (!libraryActionDismissed) libraryAction?.let {
+            CinemaText("Library change failed. ${it.message} Try the library action again.")
+            CinemaAction("Dismiss library error") { libraryActionDismissed = true }
+        }
     }
 }

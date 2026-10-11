@@ -1,0 +1,1 @@
+After seed force-stop, pidof app.kleer returned no process.

@@ -26,7 +26,7 @@ class BrowseViewModelTest {
     @Test fun paginationRetainsCatalogAndRequestsNextPage() {
         val h = Harness()
         h.model.openCatalog("a", "series", "featured", emptyMap())
-        h.source.value = CoreSnapshot(selectedCatalog = CatalogSelection("a", "series", "featured", emptyMap()))
+        h.source.value = CoreSnapshot(selectedCatalog = CatalogSelection("a", "series", "featured", emptyMap()), catalogHasNextPage = true)
         h.model.nextPage()
         assertTrue((h.commands.last() as CoreCommand.LoadCatalog).nextPage)
     }
@@ -191,6 +191,111 @@ class BrowseViewModelTest {
         assertEquals(2, commands.size)
         model.undoLibraryRemoval()
         assertEquals(3, commands.size)
+    }
+    @Test fun exhaustedCatalogDoesNotDispatchAnotherPage() {
+        val h = Harness()
+        h.model.openCatalog("a", "series", "featured", emptyMap())
+        h.source.value = CoreSnapshot(selectedCatalog = CatalogSelection("a", "series", "featured", emptyMap()), catalogHasNextPage = false)
+        val before = h.commands.size
+        h.model.nextPage()
+        assertEquals(before, h.commands.size)
+    }
+    @Test fun catalogOptionsRetainRepeatedValuesOnPaginationAndRejectOverLimit() {
+        val catalog = AddonCatalog("filtered", "series", "Filtered", listOf("genre", "skip"), listOf("genre"),
+            listOf(AddonExtra("genre", true, listOf("Drama", "Comedy", "Action"), 2)))
+        val source = MutableStateFlow(CoreSnapshot(addons = listOf(AddonInfo("a", "fixture", "Fixture", listOf("series"), listOf(catalog)))))
+        val commands = mutableListOf<CoreCommand>()
+        val model = BrowseViewModel(source, { commands += it }, CoroutineScope(SupervisorJob() + Dispatchers.Unconfined))
+        model.openCatalog("a", "series", "filtered", emptyMap(), mapOf("genre" to listOf("Drama", "Comedy", "Action")))
+        assertTrue(commands.isEmpty())
+        model.openCatalog("a", "series", "filtered", emptyMap(), mapOf("genre" to listOf("Drama", "Comedy")))
+        assertEquals(listOf("Drama", "Comedy"), (commands.single() as CoreCommand.LoadCatalog).extraSelections["genre"])
+        source.value = CoreSnapshot(selectedCatalog = model.state.value.selectedCatalog, catalogHasNextPage = true)
+        model.nextPage()
+        val page = commands.last() as CoreCommand.LoadCatalog
+        assertTrue(page.nextPage)
+        assertEquals(listOf("Drama", "Comedy"), page.extraSelections["genre"])
+    }
+    @Test fun restoredEpisodeWaitsForMetadataBeforeRequestingSources() {
+        val source = MutableStateFlow(CoreSnapshot())
+        val handle = SavedStateHandle(mapOf("browse.type" to "series", "browse.meta" to "kitsu:123", "browse.video" to "kitsu:123:7"))
+        val commands = mutableListOf<CoreCommand>()
+        val job = SupervisorJob()
+        try {
+            val model = BrowseViewModel(source, { commands += it }, CoroutineScope(job + Dispatchers.Unconfined), handle)
+            assertEquals(1, commands.size)
+            assertTrue(commands.single() is CoreCommand.LoadDetails)
+            source.value = CoreSnapshot(selectedMetaId = "other", details = media("other"))
+            assertEquals(1, commands.size)
+            source.value = CoreSnapshot(selectedMetaId = "kitsu:123", details = media("kitsu:123"))
+            assertEquals("kitsu:123:7", (commands.last() as CoreCommand.LoadStreams).videoId)
+            assertEquals("kitsu:123:7", model.state.value.videoId)
+        } finally { job.cancel() }
+    }
+    @Test fun refreshingSourcesRetainsStartOverPositionAndEpisode() {
+        val h = Harness()
+        h.model.openDetails("series", "kitsu:123")
+        h.source.value = CoreSnapshot(selectedMetaId = "kitsu:123", details = media("kitsu:123"))
+        h.model.openStreams("series", "kitsu:123:7")
+        val stream = StreamDescriptor("a", buildJsonObject { put("url", "https://example.test/video") })
+        h.source.value = CoreSnapshot(selectedMetaId = "kitsu:123", selectedVideoId = "kitsu:123:7", details = media("kitsu:123"),
+            library = listOf(LibraryEntry("kitsu:123", "series", "Fixture", null, true, false, "kitsu:123:7", 90_000, 125_000)),
+            streams = listOf(StreamGroup("a", "kitsu:123:7", "series", listOf(stream), false)))
+        h.model.resumeAt(0)
+        h.model.reloadStreams()
+        assertTrue((h.commands.last() as CoreCommand.LoadStreams).forceReload)
+        assertEquals("kitsu:123:7", (h.commands.last() as CoreCommand.LoadStreams).videoId)
+        assertEquals(0L, h.model.selectStream(stream)?.resumeMs)
+    }
+    @Test fun providerReturnRefreshWaitsForRestoredMetadata() {
+        val source = MutableStateFlow(CoreSnapshot())
+        val handle = SavedStateHandle(mapOf("browse.type" to "series", "browse.meta" to "kitsu:123", "browse.video" to "kitsu:123:7"))
+        val commands = mutableListOf<CoreCommand>()
+        val job = SupervisorJob()
+        try {
+            val model = BrowseViewModel(source, { commands += it }, CoroutineScope(job + Dispatchers.Unconfined), handle)
+            model.retryStreams()
+            assertTrue(commands.none { it is CoreCommand.LoadStreams })
+            source.value = CoreSnapshot(selectedMetaId = "kitsu:123", details = media("kitsu:123"))
+            assertTrue(commands.filterIsInstance<CoreCommand.LoadStreams>().any { it.forceReload && it.videoId == "kitsu:123:7" })
+        } finally { job.cancel() }
+    }
+    @Test fun restoredMetadataFailureEndsSourceLoadingAndRefreshRetriesMetadata() {
+        val source = MutableStateFlow(CoreSnapshot())
+        val handle = SavedStateHandle(mapOf("browse.type" to "series", "browse.meta" to "kitsu:123", "browse.video" to "kitsu:123:7"))
+        val commands = mutableListOf<CoreCommand>()
+        val job = SupervisorJob()
+        try {
+            val model = BrowseViewModel(source, { commands += it }, CoroutineScope(job + Dispatchers.Unconfined), handle)
+            source.value = CoreSnapshot(selectedMetaId = "kitsu:123", detailsLoading = false,
+                errors = listOf(CoreError(CoreOperation.DETAILS, "kitsu:123", CoreErrorCategory.NETWORK)))
+            assertFalse(model.state.value.streamsLoading)
+            assertEquals("kitsu:123:7", model.state.value.videoId)
+            assertTrue(commands.none { it is CoreCommand.LoadStreams })
+            model.retryStreams()
+            assertTrue(commands.filterIsInstance<CoreCommand.LoadDetails>().last().forceReload)
+            source.value = CoreSnapshot(selectedMetaId = "kitsu:123", details = media("kitsu:123"))
+            assertTrue(commands.filterIsInstance<CoreCommand.LoadStreams>().any { it.forceReload && it.videoId == "kitsu:123:7" })
+        } finally { job.cancel() }
+    }
+    @Test fun openingNewTitleDuringRestoredSearchPreventsStaleMetadataDispatch() {
+        val source = MutableStateFlow(CoreSnapshot())
+        val handle = SavedStateHandle(mapOf("browse.query" to "old query", "browse.type" to "series", "browse.meta" to "old"))
+        val commands = mutableListOf<CoreCommand>()
+        val blockedSearch = CompletableDeferred<Unit>()
+        val job = SupervisorJob()
+        try {
+            val model = BrowseViewModel(source, { command ->
+                commands += command
+                if (command is CoreCommand.Search) blockedSearch.await()
+            }, CoroutineScope(job + Dispatchers.Unconfined), handle)
+            model.openDetails("movie", "new")
+            blockedSearch.complete(Unit)
+            val details = commands.filterIsInstance<CoreCommand.LoadDetails>()
+            assertEquals(listOf("new"), details.map { it.id })
+            assertEquals(listOf("movie"), details.map { it.type })
+            assertEquals("new", model.state.value.metaId)
+        } finally { job.cancel() }
     }
     companion object {
         fun media(id: String) = MediaItem(id, "series", "Fixture", videos = listOf(VideoInfo("kitsu:123:7", "Episode 7", 1, 7, null)), payload = buildJsonObject { put("id", id) })

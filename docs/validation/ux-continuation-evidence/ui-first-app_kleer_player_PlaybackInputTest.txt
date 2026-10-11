@@ -1,0 +1,462 @@
+INSTRUMENTATION_STATUS: class=app.kleer.player.PlaybackInputTest
+INSTRUMENTATION_STATUS: current=1
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=21
+INSTRUMENTATION_STATUS: stream=
+app.kleer.player.PlaybackInputTest:
+INSTRUMENTATION_STATUS: test=audioSubtitleChoicesExposeSelectionAndPlaybackFailureIsAnnounced
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: class=app.kleer.player.PlaybackInputTest
+INSTRUMENTATION_STATUS: current=1
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=21
+INSTRUMENTATION_STATUS: stream=.
+INSTRUMENTATION_STATUS: test=audioSubtitleChoicesExposeSelectionAndPlaybackFailureIsAnnounced
+INSTRUMENTATION_STATUS_CODE: 0
+INSTRUMENTATION_STATUS: class=app.kleer.player.PlaybackInputTest
+INSTRUMENTATION_STATUS: current=2
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=21
+INSTRUMENTATION_STATUS: stream=
+INSTRUMENTATION_STATUS: test=duplicateInitialDownAfterPreferenceChangeBeforeEffectsCannotRestartThePress
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: class=app.kleer.player.PlaybackInputTest
+INSTRUMENTATION_STATUS: current=2
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=21
+INSTRUMENTATION_STATUS: stream=.
+INSTRUMENTATION_STATUS: test=duplicateInitialDownAfterPreferenceChangeBeforeEffectsCannotRestartThePress
+INSTRUMENTATION_STATUS_CODE: 0
+INSTRUMENTATION_STATUS: class=app.kleer.player.PlaybackInputTest
+INSTRUMENTATION_STATUS: current=3
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=21
+INSTRUMENTATION_STATUS: stream=
+INSTRUMENTATION_STATUS: test=currentPlaybackOptionsAreSelectedAndReceiveInitialRemoteFocus
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: class=app.kleer.player.PlaybackInputTest
+INSTRUMENTATION_STATUS: current=3
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=21
+INSTRUMENTATION_STATUS: stack=java.lang.AssertionError: Failed: assertExists.
+Reason: Expected exactly '1' node but could not find any node that satisfies: (Text + EditableText contains 'Speed · 1×' (ignoreCase: false))
+
+	at androidx.compose.ui.test.SemanticsNodeInteraction.fetchOneOrThrow(SemanticsNodeInteraction.kt:178)
+	at androidx.compose.ui.test.SemanticsNodeInteraction.fetchOneOrThrow$default(SemanticsNodeInteraction.kt:150)
+	at androidx.compose.ui.test.SemanticsNodeInteraction.fetchSemanticsNode(SemanticsNodeInteraction.kt:84)
+	at androidx.compose.ui.test.SemanticsNodeInteraction.fetchSemanticsNode$default(SemanticsNodeInteraction.kt:83)
+	at app.kleer.player.PlaybackInputTest.reveal(PlaybackInputTest.kt:502)
+	at app.kleer.player.PlaybackInputTest.currentPlaybackOptionsAreSelectedAndReceiveInitialRemoteFocus$lambda$56$current(PlaybackInputTest.kt:294)
+	at app.kleer.player.PlaybackInputTest.currentPlaybackOptionsAreSelectedAndReceiveInitialRemoteFocus$lambda$56(PlaybackInputTest.kt:302)
+	at app.kleer.player.PlaybackInputTest.$r8$lambda$RrRZaW0hYAho59HRWbGqGxV5omU(Unknown Source:0)
+	at app.kleer.player.PlaybackInputTest$$ExternalSyntheticLambda46.invoke(D8$$SyntheticClass:0)
+	at app.kleer.player.PlaybackInputTest.withPlayer(PlaybackInputTest.kt:568)
+	at app.kleer.player.PlaybackInputTest.withPlayer$default(PlaybackInputTest.kt:554)
+	at app.kleer.player.PlaybackInputTest.currentPlaybackOptionsAreSelectedAndReceiveInitialRemoteFocus(PlaybackInputTest.kt:291)
+
+INSTRUMENTATION_STATUS: stream=
+Error in currentPlaybackOptionsAreSelectedAndReceiveInitialRemoteFocus(app.kleer.player.PlaybackInputTest):
+java.lang.AssertionError: Failed: assertExists.
+Reason: Expected exactly '1' node but could not find any node that satisfies: (Text + EditableText contains 'Speed · 1×' (ignoreCase: false))
+
+	at androidx.compose.ui.test.SemanticsNodeInteraction.fetchOneOrThrow(SemanticsNodeInteraction.kt:178)
+	at androidx.compose.ui.test.SemanticsNodeInteraction.fetchOneOrThrow$default(SemanticsNodeInteraction.kt:150)
+	at androidx.compose.ui.test.SemanticsNodeInteraction.fetchSemanticsNode(SemanticsNodeInteraction.kt:84)
+	at androidx.compose.ui.test.SemanticsNodeInteraction.fetchSemanticsNode$default(SemanticsNodeInteraction.kt:83)
+	at app.kleer.player.PlaybackInputTest.reveal(PlaybackInputTest.kt:502)
+	at app.kleer.player.PlaybackInputTest.currentPlaybackOptionsAreSelectedAndReceiveInitialRemoteFocus$lambda$56$current(PlaybackInputTest.kt:294)
+	at app.kleer.player.PlaybackInputTest.currentPlaybackOptionsAreSelectedAndReceiveInitialRemoteFocus$lambda$56(PlaybackInputTest.kt:302)
+	at app.kleer.player.PlaybackInputTest.$r8$lambda$RrRZaW0hYAho59HRWbGqGxV5omU(Unknown Source:0)
+	at app.kleer.player.PlaybackInputTest$$ExternalSyntheticLambda46.invoke(D8$$SyntheticClass:0)
+	at app.kleer.player.PlaybackInputTest.withPlayer(PlaybackInputTest.kt:568)
+	at app.kleer.player.PlaybackInputTest.withPlayer$default(PlaybackInputTest.kt:554)
+	at app.kleer.player.PlaybackInputTest.currentPlaybackOptionsAreSelectedAndReceiveInitialRemoteFocus(PlaybackInputTest.kt:291)
+
+INSTRUMENTATION_STATUS: test=currentPlaybackOptionsAreSelectedAndReceiveInitialRemoteFocus
+INSTRUMENTATION_STATUS_CODE: -2
+INSTRUMENTATION_STATUS: class=app.kleer.player.PlaybackInputTest
+INSTRUMENTATION_STATUS: current=4
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=21
+INSTRUMENTATION_STATUS: stream=
+INSTRUMENTATION_STATUS: test=sourceSettingsCapabilityTerminalAndDisposalChangesDiscardPreview
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: class=app.kleer.player.PlaybackInputTest
+INSTRUMENTATION_STATUS: current=4
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=21
+INSTRUMENTATION_STATUS: stream=.
+INSTRUMENTATION_STATUS: test=sourceSettingsCapabilityTerminalAndDisposalChangesDiscardPreview
+INSTRUMENTATION_STATUS_CODE: 0
+INSTRUMENTATION_STATUS: class=app.kleer.player.PlaybackInputTest
+INSTRUMENTATION_STATUS: current=5
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=21
+INSTRUMENTATION_STATUS: stream=
+INSTRUMENTATION_STATUS: test=endedPlayerOffersReplayThatStartsAtTheBeginning
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: class=app.kleer.player.PlaybackInputTest
+INSTRUMENTATION_STATUS: current=5
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=21
+INSTRUMENTATION_STATUS: stack=androidx.compose.ui.test.ComposeTimeoutException: Condition still not satisfied after 5000 ms
+	at androidx.compose.ui.test.AndroidComposeUiTestEnvironment$AndroidComposeUiTestImpl.waitUntil(ComposeUiTest.android.kt:441)
+	at androidx.compose.ui.test.junit4.AndroidComposeTestRule.waitUntil(AndroidComposeTestRule.android.kt:306)
+	at app.kleer.player.PlaybackInputTest.endedPlayerOffersReplayThatStartsAtTheBeginning$lambda$65(PlaybackInputTest.kt:361)
+	at app.kleer.player.PlaybackInputTest.$r8$lambda$TnFoYJ5zomhS9I1e1ufrhdKuHsU(Unknown Source:0)
+	at app.kleer.player.PlaybackInputTest$$ExternalSyntheticLambda48.invoke(D8$$SyntheticClass:0)
+	at app.kleer.player.PlaybackInputTest.withPlayer(PlaybackInputTest.kt:568)
+	at app.kleer.player.PlaybackInputTest.withPlayer$default(PlaybackInputTest.kt:554)
+	at app.kleer.player.PlaybackInputTest.endedPlayerOffersReplayThatStartsAtTheBeginning(PlaybackInputTest.kt:358)
+
+INSTRUMENTATION_STATUS: stream=
+Error in endedPlayerOffersReplayThatStartsAtTheBeginning(app.kleer.player.PlaybackInputTest):
+androidx.compose.ui.test.ComposeTimeoutException: Condition still not satisfied after 5000 ms
+	at androidx.compose.ui.test.AndroidComposeUiTestEnvironment$AndroidComposeUiTestImpl.waitUntil(ComposeUiTest.android.kt:441)
+	at androidx.compose.ui.test.junit4.AndroidComposeTestRule.waitUntil(AndroidComposeTestRule.android.kt:306)
+	at app.kleer.player.PlaybackInputTest.endedPlayerOffersReplayThatStartsAtTheBeginning$lambda$65(PlaybackInputTest.kt:361)
+	at app.kleer.player.PlaybackInputTest.$r8$lambda$TnFoYJ5zomhS9I1e1ufrhdKuHsU(Unknown Source:0)
+	at app.kleer.player.PlaybackInputTest$$ExternalSyntheticLambda48.invoke(D8$$SyntheticClass:0)
+	at app.kleer.player.PlaybackInputTest.withPlayer(PlaybackInputTest.kt:568)
+	at app.kleer.player.PlaybackInputTest.withPlayer$default(PlaybackInputTest.kt:554)
+	at app.kleer.player.PlaybackInputTest.endedPlayerOffersReplayThatStartsAtTheBeginning(PlaybackInputTest.kt:358)
+
+INSTRUMENTATION_STATUS: test=endedPlayerOffersReplayThatStartsAtTheBeginning
+INSTRUMENTATION_STATUS_CODE: -2
+INSTRUMENTATION_STATUS: class=app.kleer.player.PlaybackInputTest
+INSTRUMENTATION_STATUS: current=6
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=21
+INSTRUMENTATION_STATUS: stream=
+INSTRUMENTATION_STATUS: test=clockLabelsUseActualSpeedAndRefreshWithoutSeeking
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: class=app.kleer.player.PlaybackInputTest
+INSTRUMENTATION_STATUS: current=6
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=21
+INSTRUMENTATION_STATUS: stream=.
+INSTRUMENTATION_STATUS: test=clockLabelsUseActualSpeedAndRefreshWithoutSeeking
+INSTRUMENTATION_STATUS_CODE: 0
+INSTRUMENTATION_STATUS: class=app.kleer.player.PlaybackInputTest
+INSTRUMENTATION_STATUS: current=7
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=21
+INSTRUMENTATION_STATUS: stream=
+INSTRUMENTATION_STATUS: test=draggingIntoTheSeekTrackPaddingClampsToStartAndEnd
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: class=app.kleer.player.PlaybackInputTest
+INSTRUMENTATION_STATUS: current=7
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=21
+INSTRUMENTATION_STATUS: stream=.
+INSTRUMENTATION_STATUS: test=draggingIntoTheSeekTrackPaddingClampsToStartAndEnd
+INSTRUMENTATION_STATUS_CODE: 0
+INSTRUMENTATION_STATUS: class=app.kleer.player.PlaybackInputTest
+INSTRUMENTATION_STATUS: current=8
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=21
+INSTRUMENTATION_STATUS: stream=
+INSTRUMENTATION_STATUS: test=focusWindowAndLifecycleLossCancelTheOwnedPress
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: class=app.kleer.player.PlaybackInputTest
+INSTRUMENTATION_STATUS: current=8
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=21
+INSTRUMENTATION_STATUS: stream=.
+INSTRUMENTATION_STATUS: test=focusWindowAndLifecycleLossCancelTheOwnedPress
+INSTRUMENTATION_STATUS_CODE: 0
+INSTRUMENTATION_STATUS: class=app.kleer.player.PlaybackInputTest
+INSTRUMENTATION_STATUS: current=9
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=21
+INSTRUMENTATION_STATUS: stream=
+INSTRUMENTATION_STATUS: test=tvControlsHideAfterInactivityAndCanBeRevealed
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: class=app.kleer.player.PlaybackInputTest
+INSTRUMENTATION_STATUS: current=9
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=21
+INSTRUMENTATION_STATUS: stream=.
+INSTRUMENTATION_STATUS: test=tvControlsHideAfterInactivityAndCanBeRevealed
+INSTRUMENTATION_STATUS_CODE: 0
+INSTRUMENTATION_STATUS: class=app.kleer.player.PlaybackInputTest
+INSTRUMENTATION_STATUS: current=10
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=21
+INSTRUMENTATION_STATUS: stream=
+INSTRUMENTATION_STATUS: test=touchingTheVisibleSeekTrackEndpointsReachesStartAndEnd
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: class=app.kleer.player.PlaybackInputTest
+INSTRUMENTATION_STATUS: current=10
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=21
+INSTRUMENTATION_STATUS: stream=.
+INSTRUMENTATION_STATUS: test=touchingTheVisibleSeekTrackEndpointsReachesStartAndEnd
+INSTRUMENTATION_STATUS_CODE: 0
+INSTRUMENTATION_STATUS: class=app.kleer.player.PlaybackInputTest
+INSTRUMENTATION_STATUS: current=11
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=21
+INSTRUMENTATION_STATUS: stream=
+INSTRUMENTATION_STATUS: test=timerAndTouchLockKeepSecondaryControlsOutOfTheVideo
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: class=app.kleer.player.PlaybackInputTest
+INSTRUMENTATION_STATUS: current=11
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=21
+INSTRUMENTATION_STATUS: stream=.
+INSTRUMENTATION_STATUS: test=timerAndTouchLockKeepSecondaryControlsOutOfTheVideo
+INSTRUMENTATION_STATUS_CODE: 0
+INSTRUMENTATION_STATUS: class=app.kleer.player.PlaybackInputTest
+INSTRUMENTATION_STATUS: current=12
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=21
+INSTRUMENTATION_STATUS: stream=
+INSTRUMENTATION_STATUS: test=selectorsExposeChoicesRetainCustomSpeedAndRestoreLaunchingFocus
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: class=app.kleer.player.PlaybackInputTest
+INSTRUMENTATION_STATUS: current=12
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=21
+INSTRUMENTATION_STATUS: stream=.
+INSTRUMENTATION_STATUS: test=selectorsExposeChoicesRetainCustomSpeedAndRestoreLaunchingFocus
+INSTRUMENTATION_STATUS_CODE: 0
+INSTRUMENTATION_STATUS: class=app.kleer.player.PlaybackInputTest
+INSTRUMENTATION_STATUS: current=13
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=21
+INSTRUMENTATION_STATUS: stream=
+INSTRUMENTATION_STATUS: test=ordinaryTvDpadNavigationAndButtonActivationDoNotSeek
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: class=app.kleer.player.PlaybackInputTest
+INSTRUMENTATION_STATUS: current=13
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=21
+INSTRUMENTATION_STATUS: stream=.
+INSTRUMENTATION_STATUS: test=ordinaryTvDpadNavigationAndButtonActivationDoNotSeek
+INSTRUMENTATION_STATUS_CODE: 0
+INSTRUMENTATION_STATUS: class=app.kleer.player.PlaybackInputTest
+INSTRUMENTATION_STATUS: current=14
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=21
+INSTRUMENTATION_STATUS: stream=
+INSTRUMENTATION_STATUS: test=tvBackClosesNestedMenuBeforeHidingOverlay
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: class=app.kleer.player.PlaybackInputTest
+INSTRUMENTATION_STATUS: current=14
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=21
+INSTRUMENTATION_STATUS: stack=java.lang.AssertionError: Failed: assertExists.
+Reason: Expected exactly '1' node but could not find any node that satisfies: (Text + EditableText contains 'Picture · Fit' (ignoreCase: false))
+
+	at androidx.compose.ui.test.SemanticsNodeInteraction.fetchOneOrThrow(SemanticsNodeInteraction.kt:178)
+	at androidx.compose.ui.test.SemanticsNodeInteraction.fetchOneOrThrow$default(SemanticsNodeInteraction.kt:150)
+	at androidx.compose.ui.test.SemanticsNodeInteraction.fetchSemanticsNode(SemanticsNodeInteraction.kt:84)
+	at androidx.compose.ui.test.SemanticsNodeInteraction.fetchSemanticsNode$default(SemanticsNodeInteraction.kt:83)
+	at app.kleer.player.PlaybackInputTest.reveal(PlaybackInputTest.kt:502)
+	at app.kleer.player.PlaybackInputTest.tvBackClosesNestedMenuBeforeHidingOverlay$lambda$62(PlaybackInputTest.kt:340)
+	at app.kleer.player.PlaybackInputTest.$r8$lambda$eMvKUVbDwak8h4zk5bWaaFLbwmI(Unknown Source:0)
+	at app.kleer.player.PlaybackInputTest$$ExternalSyntheticLambda7.invoke(D8$$SyntheticClass:0)
+	at app.kleer.player.PlaybackInputTest.withPlayer(PlaybackInputTest.kt:568)
+	at app.kleer.player.PlaybackInputTest.withPlayer$default(PlaybackInputTest.kt:554)
+	at app.kleer.player.PlaybackInputTest.tvBackClosesNestedMenuBeforeHidingOverlay(PlaybackInputTest.kt:338)
+
+INSTRUMENTATION_STATUS: stream=
+Error in tvBackClosesNestedMenuBeforeHidingOverlay(app.kleer.player.PlaybackInputTest):
+java.lang.AssertionError: Failed: assertExists.
+Reason: Expected exactly '1' node but could not find any node that satisfies: (Text + EditableText contains 'Picture · Fit' (ignoreCase: false))
+
+	at androidx.compose.ui.test.SemanticsNodeInteraction.fetchOneOrThrow(SemanticsNodeInteraction.kt:178)
+	at androidx.compose.ui.test.SemanticsNodeInteraction.fetchOneOrThrow$default(SemanticsNodeInteraction.kt:150)
+	at androidx.compose.ui.test.SemanticsNodeInteraction.fetchSemanticsNode(SemanticsNodeInteraction.kt:84)
+	at androidx.compose.ui.test.SemanticsNodeInteraction.fetchSemanticsNode$default(SemanticsNodeInteraction.kt:83)
+	at app.kleer.player.PlaybackInputTest.reveal(PlaybackInputTest.kt:502)
+	at app.kleer.player.PlaybackInputTest.tvBackClosesNestedMenuBeforeHidingOverlay$lambda$62(PlaybackInputTest.kt:340)
+	at app.kleer.player.PlaybackInputTest.$r8$lambda$eMvKUVbDwak8h4zk5bWaaFLbwmI(Unknown Source:0)
+	at app.kleer.player.PlaybackInputTest$$ExternalSyntheticLambda7.invoke(D8$$SyntheticClass:0)
+	at app.kleer.player.PlaybackInputTest.withPlayer(PlaybackInputTest.kt:568)
+	at app.kleer.player.PlaybackInputTest.withPlayer$default(PlaybackInputTest.kt:554)
+	at app.kleer.player.PlaybackInputTest.tvBackClosesNestedMenuBeforeHidingOverlay(PlaybackInputTest.kt:338)
+
+INSTRUMENTATION_STATUS: test=tvBackClosesNestedMenuBeforeHidingOverlay
+INSTRUMENTATION_STATUS_CODE: -2
+INSTRUMENTATION_STATUS: class=app.kleer.player.PlaybackInputTest
+INSTRUMENTATION_STATUS: current=15
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=21
+INSTRUMENTATION_STATUS: stream=
+INSTRUMENTATION_STATUS: test=touchCancelDiscardsPreviewAndSuccessfulDragCommitsOnce
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: class=app.kleer.player.PlaybackInputTest
+INSTRUMENTATION_STATUS: current=15
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=21
+INSTRUMENTATION_STATUS: stream=.
+INSTRUMENTATION_STATUS: test=touchCancelDiscardsPreviewAndSuccessfulDragCommitsOnce
+INSTRUMENTATION_STATUS_CODE: 0
+INSTRUMENTATION_STATUS: class=app.kleer.player.PlaybackInputTest
+INSTRUMENTATION_STATUS: current=16
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=21
+INSTRUMENTATION_STATUS: stream=
+INSTRUMENTATION_STATUS: test=accessibilityProgressCommitsWithoutAKeyOrPointerTerminal
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: class=app.kleer.player.PlaybackInputTest
+INSTRUMENTATION_STATUS: current=16
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=21
+INSTRUMENTATION_STATUS: stream=.
+INSTRUMENTATION_STATUS: test=accessibilityProgressCommitsWithoutAKeyOrPointerTerminal
+INSTRUMENTATION_STATUS_CODE: 0
+INSTRUMENTATION_STATUS: class=app.kleer.player.PlaybackInputTest
+INSTRUMENTATION_STATUS: current=17
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=21
+INSTRUMENTATION_STATUS: stream=
+INSTRUMENTATION_STATUS: test=speedCanBeChosenBeforePlayerCreationButKnownUnavailableCapabilitiesAreDisabled
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: class=app.kleer.player.PlaybackInputTest
+INSTRUMENTATION_STATUS: current=17
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=21
+INSTRUMENTATION_STATUS: stream=.
+INSTRUMENTATION_STATUS: test=speedCanBeChosenBeforePlayerCreationButKnownUnavailableCapabilitiesAreDisabled
+INSTRUMENTATION_STATUS_CODE: 0
+INSTRUMENTATION_STATUS: class=app.kleer.player.PlaybackInputTest
+INSTRUMENTATION_STATUS: current=18
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=21
+INSTRUMENTATION_STATUS: stream=
+INSTRUMENTATION_STATUS: test=settingsAndTrackMenusKeepCloseVisibleWithoutScrolling
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: class=app.kleer.player.PlaybackInputTest
+INSTRUMENTATION_STATUS: current=18
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=21
+INSTRUMENTATION_STATUS: stream=.
+INSTRUMENTATION_STATUS: test=settingsAndTrackMenusKeepCloseVisibleWithoutScrolling
+INSTRUMENTATION_STATUS_CODE: 0
+INSTRUMENTATION_STATUS: class=app.kleer.player.PlaybackInputTest
+INSTRUMENTATION_STATUS: current=19
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=21
+INSTRUMENTATION_STATUS: stream=
+INSTRUMENTATION_STATUS: test=firstTvBackHidesVisibleControlsWithoutLeavingPlayback
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: class=app.kleer.player.PlaybackInputTest
+INSTRUMENTATION_STATUS: current=19
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=21
+INSTRUMENTATION_STATUS: stream=.
+INSTRUMENTATION_STATUS: test=firstTvBackHidesVisibleControlsWithoutLeavingPlayback
+INSTRUMENTATION_STATUS_CODE: 0
+INSTRUMENTATION_STATUS: class=app.kleer.player.PlaybackInputTest
+INSTRUMENTATION_STATUS: current=20
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=21
+INSTRUMENTATION_STATUS: stream=
+INSTRUMENTATION_STATUS: test=duplicateInitialDownAfterWatchdogExpiryCannotRestartThePress
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: class=app.kleer.player.PlaybackInputTest
+INSTRUMENTATION_STATUS: current=20
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=21
+INSTRUMENTATION_STATUS: stack=androidx.compose.ui.test.ComposeTimeoutException: Condition still not satisfied after 5000 ms
+	at androidx.compose.ui.test.AndroidComposeUiTestEnvironment$AndroidComposeUiTestImpl.waitUntil(ComposeUiTest.android.kt:441)
+	at androidx.compose.ui.test.junit4.AndroidComposeTestRule.waitUntil(AndroidComposeTestRule.android.kt:306)
+	at app.kleer.player.PlaybackInputTest.duplicateInitialDownAfterWatchdogExpiryCannotRestartThePress$lambda$86(PlaybackInputTest.kt:447)
+	at app.kleer.player.PlaybackInputTest.$r8$lambda$YAGSpY6DbpqQDwHzjC1yb2_fhwg(Unknown Source:0)
+	at app.kleer.player.PlaybackInputTest$$ExternalSyntheticLambda70.invoke(D8$$SyntheticClass:0)
+	at app.kleer.player.PlaybackInputTest.withPlayer(PlaybackInputTest.kt:568)
+	at app.kleer.player.PlaybackInputTest.withPlayer$default(PlaybackInputTest.kt:554)
+	at app.kleer.player.PlaybackInputTest.duplicateInitialDownAfterWatchdogExpiryCannotRestartThePress(PlaybackInputTest.kt:444)
+
+INSTRUMENTATION_STATUS: stream=
+Error in duplicateInitialDownAfterWatchdogExpiryCannotRestartThePress(app.kleer.player.PlaybackInputTest):
+androidx.compose.ui.test.ComposeTimeoutException: Condition still not satisfied after 5000 ms
+	at androidx.compose.ui.test.AndroidComposeUiTestEnvironment$AndroidComposeUiTestImpl.waitUntil(ComposeUiTest.android.kt:441)
+	at androidx.compose.ui.test.junit4.AndroidComposeTestRule.waitUntil(AndroidComposeTestRule.android.kt:306)
+	at app.kleer.player.PlaybackInputTest.duplicateInitialDownAfterWatchdogExpiryCannotRestartThePress$lambda$86(PlaybackInputTest.kt:447)
+	at app.kleer.player.PlaybackInputTest.$r8$lambda$YAGSpY6DbpqQDwHzjC1yb2_fhwg(Unknown Source:0)
+	at app.kleer.player.PlaybackInputTest$$ExternalSyntheticLambda70.invoke(D8$$SyntheticClass:0)
+	at app.kleer.player.PlaybackInputTest.withPlayer(PlaybackInputTest.kt:568)
+	at app.kleer.player.PlaybackInputTest.withPlayer$default(PlaybackInputTest.kt:554)
+	at app.kleer.player.PlaybackInputTest.duplicateInitialDownAfterWatchdogExpiryCannotRestartThePress(PlaybackInputTest.kt:444)
+
+INSTRUMENTATION_STATUS: test=duplicateInitialDownAfterWatchdogExpiryCannotRestartThePress
+INSTRUMENTATION_STATUS_CODE: -2
+INSTRUMENTATION_STATUS: class=app.kleer.player.PlaybackInputTest
+INSTRUMENTATION_STATUS: current=21
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=21
+INSTRUMENTATION_STATUS: stream=
+INSTRUMENTATION_STATUS: test=nativeRepeatsPreviewAndMatchingUpSeeksAndReportsExactlyOnce
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: class=app.kleer.player.PlaybackInputTest
+INSTRUMENTATION_STATUS: current=21
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=21
+INSTRUMENTATION_STATUS: stream=.
+INSTRUMENTATION_STATUS: test=nativeRepeatsPreviewAndMatchingUpSeeksAndReportsExactlyOnce
+INSTRUMENTATION_STATUS_CODE: 0
+INSTRUMENTATION_RESULT: stream=
+
+Time: 32.874
+There were 4 failures:
+1) currentPlaybackOptionsAreSelectedAndReceiveInitialRemoteFocus(app.kleer.player.PlaybackInputTest)
+java.lang.AssertionError: Failed: assertExists.
+Reason: Expected exactly '1' node but could not find any node that satisfies: (Text + EditableText contains 'Speed · 1×' (ignoreCase: false))
+
+	at androidx.compose.ui.test.SemanticsNodeInteraction.fetchOneOrThrow(SemanticsNodeInteraction.kt:178)
+	at androidx.compose.ui.test.SemanticsNodeInteraction.fetchOneOrThrow$default(SemanticsNodeInteraction.kt:150)
+	at androidx.compose.ui.test.SemanticsNodeInteraction.fetchSemanticsNode(SemanticsNodeInteraction.kt:84)
+	at androidx.compose.ui.test.SemanticsNodeInteraction.fetchSemanticsNode$default(SemanticsNodeInteraction.kt:83)
+	at app.kleer.player.PlaybackInputTest.reveal(PlaybackInputTest.kt:502)
+	at app.kleer.player.PlaybackInputTest.currentPlaybackOptionsAreSelectedAndReceiveInitialRemoteFocus$lambda$56$current(PlaybackInputTest.kt:294)
+	at app.kleer.player.PlaybackInputTest.currentPlaybackOptionsAreSelectedAndReceiveInitialRemoteFocus$lambda$56(PlaybackInputTest.kt:302)
+	at app.kleer.player.PlaybackInputTest.$r8$lambda$RrRZaW0hYAho59HRWbGqGxV5omU(Unknown Source:0)
+	at app.kleer.player.PlaybackInputTest$$ExternalSyntheticLambda46.invoke(D8$$SyntheticClass:0)
+	at app.kleer.player.PlaybackInputTest.withPlayer(PlaybackInputTest.kt:568)
+	at app.kleer.player.PlaybackInputTest.withPlayer$default(PlaybackInputTest.kt:554)
+	at app.kleer.player.PlaybackInputTest.currentPlaybackOptionsAreSelectedAndReceiveInitialRemoteFocus(PlaybackInputTest.kt:291)
+2) endedPlayerOffersReplayThatStartsAtTheBeginning(app.kleer.player.PlaybackInputTest)
+androidx.compose.ui.test.ComposeTimeoutException: Condition still not satisfied after 5000 ms
+	at androidx.compose.ui.test.AndroidComposeUiTestEnvironment$AndroidComposeUiTestImpl.waitUntil(ComposeUiTest.android.kt:441)
+	at androidx.compose.ui.test.junit4.AndroidComposeTestRule.waitUntil(AndroidComposeTestRule.android.kt:306)
+	at app.kleer.player.PlaybackInputTest.endedPlayerOffersReplayThatStartsAtTheBeginning$lambda$65(PlaybackInputTest.kt:361)
+	at app.kleer.player.PlaybackInputTest.$r8$lambda$TnFoYJ5zomhS9I1e1ufrhdKuHsU(Unknown Source:0)
+	at app.kleer.player.PlaybackInputTest$$ExternalSyntheticLambda48.invoke(D8$$SyntheticClass:0)
+	at app.kleer.player.PlaybackInputTest.withPlayer(PlaybackInputTest.kt:568)
+	at app.kleer.player.PlaybackInputTest.withPlayer$default(PlaybackInputTest.kt:554)
+	at app.kleer.player.PlaybackInputTest.endedPlayerOffersReplayThatStartsAtTheBeginning(PlaybackInputTest.kt:358)
+3) tvBackClosesNestedMenuBeforeHidingOverlay(app.kleer.player.PlaybackInputTest)
+java.lang.AssertionError: Failed: assertExists.
+Reason: Expected exactly '1' node but could not find any node that satisfies: (Text + EditableText contains 'Picture · Fit' (ignoreCase: false))
+
+	at androidx.compose.ui.test.SemanticsNodeInteraction.fetchOneOrThrow(SemanticsNodeInteraction.kt:178)
+	at androidx.compose.ui.test.SemanticsNodeInteraction.fetchOneOrThrow$default(SemanticsNodeInteraction.kt:150)
+	at androidx.compose.ui.test.SemanticsNodeInteraction.fetchSemanticsNode(SemanticsNodeInteraction.kt:84)
+	at androidx.compose.ui.test.SemanticsNodeInteraction.fetchSemanticsNode$default(SemanticsNodeInteraction.kt:83)
+	at app.kleer.player.PlaybackInputTest.reveal(PlaybackInputTest.kt:502)
+	at app.kleer.player.PlaybackInputTest.tvBackClosesNestedMenuBeforeHidingOverlay$lambda$62(PlaybackInputTest.kt:340)
+	at app.kleer.player.PlaybackInputTest.$r8$lambda$eMvKUVbDwak8h4zk5bWaaFLbwmI(Unknown Source:0)
+	at app.kleer.player.PlaybackInputTest$$ExternalSyntheticLambda7.invoke(D8$$SyntheticClass:0)
+	at app.kleer.player.PlaybackInputTest.withPlayer(PlaybackInputTest.kt:568)
+	at app.kleer.player.PlaybackInputTest.withPlayer$default(PlaybackInputTest.kt:554)
+	at app.kleer.player.PlaybackInputTest.tvBackClosesNestedMenuBeforeHidingOverlay(PlaybackInputTest.kt:338)
+4) duplicateInitialDownAfterWatchdogExpiryCannotRestartThePress(app.kleer.player.PlaybackInputTest)
+androidx.compose.ui.test.ComposeTimeoutException: Condition still not satisfied after 5000 ms
+	at androidx.compose.ui.test.AndroidComposeUiTestEnvironment$AndroidComposeUiTestImpl.waitUntil(ComposeUiTest.android.kt:441)
+	at androidx.compose.ui.test.junit4.AndroidComposeTestRule.waitUntil(AndroidComposeTestRule.android.kt:306)
+	at app.kleer.player.PlaybackInputTest.duplicateInitialDownAfterWatchdogExpiryCannotRestartThePress$lambda$86(PlaybackInputTest.kt:447)
+	at app.kleer.player.PlaybackInputTest.$r8$lambda$YAGSpY6DbpqQDwHzjC1yb2_fhwg(Unknown Source:0)
+	at app.kleer.player.PlaybackInputTest$$ExternalSyntheticLambda70.invoke(D8$$SyntheticClass:0)
+	at app.kleer.player.PlaybackInputTest.withPlayer(PlaybackInputTest.kt:568)
+	at app.kleer.player.PlaybackInputTest.withPlayer$default(PlaybackInputTest.kt:554)
+	at app.kleer.player.PlaybackInputTest.duplicateInitialDownAfterWatchdogExpiryCannotRestartThePress(PlaybackInputTest.kt:444)
+
+FAILURES!!!
+Tests run: 21,  Failures: 4
+
+
+INSTRUMENTATION_CODE: -1

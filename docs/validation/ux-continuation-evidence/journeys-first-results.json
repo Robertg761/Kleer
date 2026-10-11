@@ -1,0 +1,30 @@
+[
+  {
+    "test": "app.kleer.browse.BrowseJourneyTest",
+    "passed": true,
+    "tests": 2,
+    "seconds": 6.4,
+    "log": "journeys-first-app_kleer_browse_BrowseJourneyTest.txt"
+  },
+  {
+    "test": "app.kleer.browse.QuickResumeJourneyTest",
+    "passed": true,
+    "tests": 1,
+    "seconds": 2.22,
+    "log": "journeys-first-app_kleer_browse_QuickResumeJourneyTest.txt"
+  },
+  {
+    "test": "app.kleer.addons.AddonInstallTest",
+    "passed": true,
+    "tests": 4,
+    "seconds": 3.91,
+    "log": "journeys-first-app_kleer_addons_AddonInstallTest.txt"
+  },
+  {
+    "test": "app.kleer.addons.AddonTvInputTest",
+    "passed": true,
+    "tests": 1,
+    "seconds": 1.51,
+    "log": "journeys-first-app_kleer_addons_AddonTvInputTest.txt"
+  }
+]

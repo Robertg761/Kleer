@@ -263,14 +263,17 @@ class CoreFacade internal constructor(private val driver: CoreDriver,
                 require(id.matches(Regex("kleer-import:[0-9a-f]{64}")))
                 refresh()
                 require(raw.obj("player").obj("selected").obj("localMeta").str("id") != id)
-                (imports ?: throw CoreStorageException()).remove(id)
-                // Idempotent native cleanup lets a retry finish after a partial failure.
+                val registry = imports ?: throw CoreStorageException()
+                // Keep the saved reference until native cleanup succeeds so retries remain
+                // available after leaving Imports or restarting the process.
                 val item = raw.obj("ctx").obj("library").obj("items")[id]
                     ?: raw.obj("library").obj("items")[id]
                 if (item != null) {
                     send("Ctx", "Ctx", "RewindLibraryItem", JsonPrimitive(id))
                     send("Ctx", "Ctx", "RemoveFromLibrary", JsonPrimitive(id))
                 }
+                // A failed registry write also retains the reference; native cleanup is idempotent.
+                registry.remove(id)
                 importPersistenceError = null
                 lastSource = null; refresh()
                 CoreCommandResult.Success

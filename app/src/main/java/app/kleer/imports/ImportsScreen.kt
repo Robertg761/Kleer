@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -30,18 +31,35 @@ import kotlinx.coroutines.launch
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     var pickerUnavailable by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { controller.refresh(); focus.requestFocus() }
+    var initialFocusPending by remember { mutableStateOf(true) }
+    var inputFocusPending by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { controller.refresh() }
     val document = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let { controller.pending(ImportInput.Document(it.toString())) }
     }
     val busy = state.phase == ImportPhase.RESOLVING || state.phase == ImportPhase.SAVING || state.phase == ImportPhase.REMOVING
+    LaunchedEffect(inputFocusPending, busy) {
+        if (inputFocusPending && !busy) listState.scrollToItem(2)
+    }
     LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        item { CinemaAction("Back", Modifier.focusRequester(focus), onClick = onBack) }
+        item { CinemaAction("Back", Modifier.focusRequester(focus).onGloballyPositioned {
+            // Lazy items attach during layout, after the screen's initial effects can run.
+            if (initialFocusPending) {
+                focus.requestFocus()
+                initialFocusPending = false
+            }
+        }, onClick = onBack) }
         item { CinemaText("Open torrent", heading = true); CinemaText("Paste a magnet link or choose a torrent file.", muted = true) }
         item {
             OutlinedTextField(value = (state.input as? ImportInput.Magnet)?.value.orEmpty(),
                 onValueChange = { controller.pending(ImportInput.Magnet(it)) }, enabled = !busy,
-                label = { Text("Magnet link") }, modifier = Modifier.fillMaxWidth().focusRequester(inputFocus), maxLines = 3,
+                label = { Text("Magnet link") }, modifier = Modifier.fillMaxWidth().focusRequester(inputFocus)
+                    .onGloballyPositioned {
+                        if (inputFocusPending && !busy) {
+                            inputFocus.requestFocus()
+                            inputFocusPending = false
+                        }
+                    }, maxLines = 3,
                 colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White,
                     disabledTextColor = Color.LightGray, cursorColor = CinemaMint, focusedLabelColor = CinemaMint,
                     unfocusedLabelColor = Color.LightGray, focusedBorderColor = CinemaMint, unfocusedBorderColor = Color.Gray))
@@ -72,7 +90,7 @@ import kotlinx.coroutines.launch
                     CinemaText("Peers may be unavailable. You can retry discovery or change the input.", muted = true)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                         CinemaAction("Retry finding files") { controller.open() }
-                        CinemaAction("Change input") { controller.cancel(); inputFocus.requestFocus() }
+                        CinemaAction("Change input") { controller.cancel(); inputFocusPending = true }
                     }
                 }
             }

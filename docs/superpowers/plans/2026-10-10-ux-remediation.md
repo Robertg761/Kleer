@@ -1,6 +1,8 @@
 # Kleer UX audit remediation
 
-**2026-10-11 checkpoint:** The user subsequently requested that the current work be pushed to `main`, including unfinished implementation and a handoff. That request supersedes the original no-commit/publication constraint below. See [checkpoint status and remaining work](../../handoffs/2026-10-11-ux-checkpoint.md). Do not treat this plan as completed.
+**Continuation status:** Implementation and selected verification are complete. See the [validation and remaining device/service limits](../../validation/ux-remediation.md). No continuation commit or push was performed. The checkpoint note below records the earlier state.
+
+**2026-10-11 checkpoint:** The user subsequently requested that the current work be pushed to `main`, including unfinished implementation and a handoff. That request supersedes the original no-commit/publication constraint below. See [checkpoint status and remaining work](../../handoffs/2026-10-11-ux-checkpoint.md). At that checkpoint this plan was not completed.
 
 User authorization: “do all that” on the 23-finding audit in docs/audits/2026-10-10-ux-review/audit-data.json. Implement all recommendations within existing phone/TV architecture and charcoal/mint design. Preserve prior working-tree changes; no commit, publication or new provider/service entitlements. Existing flows and audit recommendations are the accepted design.
 

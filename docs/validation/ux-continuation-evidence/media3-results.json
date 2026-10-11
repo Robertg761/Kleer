@@ -1,0 +1,23 @@
+[
+  {
+    "test": "app.kleer.playback.Media3PlaybackControlsTest",
+    "passed": true,
+    "tests": 10,
+    "seconds": 6.32,
+    "log": "media3-app_kleer_playback_Media3PlaybackControlsTest.txt"
+  },
+  {
+    "test": "app.kleer.playback.Media3LanguagePreferencesTest",
+    "passed": true,
+    "tests": 7,
+    "seconds": 2.27,
+    "log": "media3-app_kleer_playback_Media3LanguagePreferencesTest.txt"
+  },
+  {
+    "test": "app.kleer.playback.PlaybackVideoAttachmentTest",
+    "passed": true,
+    "tests": 5,
+    "seconds": 0.59,
+    "log": "media3-app_kleer_playback_PlaybackVideoAttachmentTest.txt"
+  }
+]

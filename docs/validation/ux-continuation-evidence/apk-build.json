@@ -1,0 +1,48 @@
+{
+  "createdUtc": "2026-10-11T17:14:27.791362+00:00",
+  "artifact": "kleer-foundation-debug.apk",
+  "sha256": "44fa4891c26429ee454a7d874db71e307e3480920a8784a349d6dc18ed73d4ac",
+  "bytes": 143308287,
+  "sourceCommit": "0f5282f1398b296f538240b3822a20f7d1ba4bec",
+  "workingTreeDirty": true,
+  "sourcePins": {
+    "stremio-core-kotlin": "2a8083f1026603e7c49f104473340d110902a72c",
+    "stremio-core": "9a827fdd6f319ba3c22a96436c5f61292cb24ff1"
+  },
+  "abis": [
+    "arm64-v8a",
+    "armeabi-v7a",
+    "x86_64"
+  ],
+  "bundledNotices": [
+    "THIRD_PARTY_NOTICES.md",
+    "STREMIO_CORE_LICENSE.md",
+    "STREMIO_BRIDGE_LICENSE.md",
+    "STREMIO_PROTOBUF_LICENSE.md",
+    "APACHE-2.0.txt",
+    "torrent/README.md",
+    "torrent/boost-1.90.0-BSL.txt",
+    "torrent/libdatachannel-MPL-2.0.txt",
+    "torrent/libdatachannel-source-notices.txt",
+    "torrent/libjuice-MPL-2.0.txt",
+    "torrent/libjuice-source-notices.txt",
+    "torrent/libtorrent-BSD-and-bundled.txt",
+    "torrent/libtorrent-COPYING.txt",
+    "torrent/libtorrent-puff.hpp",
+    "torrent/libtorrent-source-notices.txt",
+    "torrent/libtorrent4j-MIT.txt",
+    "torrent/ndk-r29-NOTICE",
+    "torrent/ndk-r29-NOTICE-llvm",
+    "torrent/ndk-r29-NOTICE.toolchain",
+    "torrent/ndk-r29-provenance.json",
+    "torrent/ndk-r29-source.properties",
+    "torrent/openssl-3.5.5-Apache-2.0.txt",
+    "torrent/plog-MIT.txt",
+    "torrent/source-notice-provenance.json",
+    "torrent/usrsctp-BSD.txt",
+    "torrent/usrsctp-source-notices.txt",
+    "torrent/SHA256SUMS"
+  ],
+  "inspection": "Manifest phone/TV launchers, API 28/35, required core/torrent/copier ABIs, 64-bit ELF LOAD/RELRO 16 KiB, ARMv7 LOAD 4 KiB and all-ABI APK ZIP 16 KiB alignment passed",
+  "runtime": "Not established by assembly; see separate device report with matching APK SHA-256"
+}

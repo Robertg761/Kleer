@@ -1,0 +1,9 @@
+[
+  {
+    "test": "app.kleer.imports.ImportActivityJourneyTest",
+    "passed": true,
+    "tests": 3,
+    "seconds": 30.98,
+    "log": "imports-native-app_kleer_imports_ImportActivityJourneyTest.txt"
+  }
+]

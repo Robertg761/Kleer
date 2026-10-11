@@ -1,0 +1,151 @@
+INSTRUMENTATION_STATUS: class=app.kleer.player.PlayerLayoutTest
+INSTRUMENTATION_STATUS: current=1
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=8
+INSTRUMENTATION_STATUS: stream=
+app.kleer.player.PlayerLayoutTest:
+INSTRUMENTATION_STATUS: test=systemStopRevealsRecoveryAndReleasesScreenAwake
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: class=app.kleer.player.PlayerLayoutTest
+INSTRUMENTATION_STATUS: current=1
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=8
+INSTRUMENTATION_STATUS: stream=.
+INSTRUMENTATION_STATUS: test=systemStopRevealsRecoveryAndReleasesScreenAwake
+INSTRUMENTATION_STATUS_CODE: 0
+INSTRUMENTATION_STATUS: class=app.kleer.player.PlayerLayoutTest
+INSTRUMENTATION_STATUS: current=2
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=8
+INSTRUMENTATION_STATUS: stream=
+INSTRUMENTATION_STATUS: test=failureRevealsHiddenControls
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: class=app.kleer.player.PlayerLayoutTest
+INSTRUMENTATION_STATUS: current=2
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=8
+INSTRUMENTATION_STATUS: stream=.
+INSTRUMENTATION_STATUS: test=failureRevealsHiddenControls
+INSTRUMENTATION_STATUS_CODE: 0
+INSTRUMENTATION_STATUS: class=app.kleer.player.PlayerLayoutTest
+INSTRUMENTATION_STATUS: current=3
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=8
+INSTRUMENTATION_STATUS: stream=
+INSTRUMENTATION_STATUS: test=visibleActiveVideoKeepsScreenAwake
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: class=app.kleer.player.PlayerLayoutTest
+INSTRUMENTATION_STATUS: current=3
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=8
+INSTRUMENTATION_STATUS: stream=.
+INSTRUMENTATION_STATUS: test=visibleActiveVideoKeepsScreenAwake
+INSTRUMENTATION_STATUS_CODE: 0
+INSTRUMENTATION_STATUS: class=app.kleer.player.PlayerLayoutTest
+INSTRUMENTATION_STATUS: current=4
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=8
+INSTRUMENTATION_STATUS: stream=
+INSTRUMENTATION_STATUS: test=expiredSleepTimerReleasesScreenAwakeOwnership
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: class=app.kleer.player.PlayerLayoutTest
+INSTRUMENTATION_STATUS: current=4
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=8
+INSTRUMENTATION_STATUS: stream=.
+INSTRUMENTATION_STATUS: test=expiredSleepTimerReleasesScreenAwakeOwnership
+INSTRUMENTATION_STATUS_CODE: 0
+INSTRUMENTATION_STATUS: class=app.kleer.player.PlayerLayoutTest
+INSTRUMENTATION_STATUS: current=5
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=8
+INSTRUMENTATION_STATUS: stream=
+INSTRUMENTATION_STATUS: test=pictureInPictureHasAnUnobstructedFullVideoViewport
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: class=app.kleer.player.PlayerLayoutTest
+INSTRUMENTATION_STATUS: current=5
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=8
+INSTRUMENTATION_STATUS: stream=.
+INSTRUMENTATION_STATUS: test=pictureInPictureHasAnUnobstructedFullVideoViewport
+INSTRUMENTATION_STATUS_CODE: 0
+INSTRUMENTATION_STATUS: class=app.kleer.player.PlayerLayoutTest
+INSTRUMENTATION_STATUS: current=6
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=8
+INSTRUMENTATION_STATUS: stream=
+INSTRUMENTATION_STATUS: test=pausingFromOutsideThePlayerRevealsControls
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: class=app.kleer.player.PlayerLayoutTest
+INSTRUMENTATION_STATUS: current=6
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=8
+INSTRUMENTATION_STATUS: stack=java.lang.AssertionError: Assert failed: The component is not displayed!
+	at androidx.compose.ui.test.AssertionsKt.assertIsDisplayed(Assertions.kt:34)
+	at app.kleer.player.PlayerLayoutTest.pausingFromOutsideThePlayerRevealsControls$lambda$9(PlayerLayoutTest.kt:55)
+	at app.kleer.player.PlayerLayoutTest.$r8$lambda$GSUshmtRgSRJPFuZBomRyE4ZWdc(Unknown Source:0)
+	at app.kleer.player.PlayerLayoutTest$$ExternalSyntheticLambda6.invoke(D8$$SyntheticClass:0)
+	at app.kleer.player.PlayerLayoutTest.withPlayer(PlayerLayoutTest.kt:94)
+	at app.kleer.player.PlayerLayoutTest.withPlayer$default(PlayerLayoutTest.kt:78)
+	at app.kleer.player.PlayerLayoutTest.pausingFromOutsideThePlayerRevealsControls(PlayerLayoutTest.kt:51)
+
+INSTRUMENTATION_STATUS: stream=
+Error in pausingFromOutsideThePlayerRevealsControls(app.kleer.player.PlayerLayoutTest):
+java.lang.AssertionError: Assert failed: The component is not displayed!
+	at androidx.compose.ui.test.AssertionsKt.assertIsDisplayed(Assertions.kt:34)
+	at app.kleer.player.PlayerLayoutTest.pausingFromOutsideThePlayerRevealsControls$lambda$9(PlayerLayoutTest.kt:55)
+	at app.kleer.player.PlayerLayoutTest.$r8$lambda$GSUshmtRgSRJPFuZBomRyE4ZWdc(Unknown Source:0)
+	at app.kleer.player.PlayerLayoutTest$$ExternalSyntheticLambda6.invoke(D8$$SyntheticClass:0)
+	at app.kleer.player.PlayerLayoutTest.withPlayer(PlayerLayoutTest.kt:94)
+	at app.kleer.player.PlayerLayoutTest.withPlayer$default(PlayerLayoutTest.kt:78)
+	at app.kleer.player.PlayerLayoutTest.pausingFromOutsideThePlayerRevealsControls(PlayerLayoutTest.kt:51)
+
+INSTRUMENTATION_STATUS: test=pausingFromOutsideThePlayerRevealsControls
+INSTRUMENTATION_STATUS_CODE: -2
+INSTRUMENTATION_STATUS: class=app.kleer.player.PlayerLayoutTest
+INSTRUMENTATION_STATUS: current=7
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=8
+INSTRUMENTATION_STATUS: stream=
+INSTRUMENTATION_STATUS: test=hiddenControlsCanBeRevealed
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: class=app.kleer.player.PlayerLayoutTest
+INSTRUMENTATION_STATUS: current=7
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=8
+INSTRUMENTATION_STATUS: stream=.
+INSTRUMENTATION_STATUS: test=hiddenControlsCanBeRevealed
+INSTRUMENTATION_STATUS_CODE: 0
+INSTRUMENTATION_STATUS: class=app.kleer.player.PlayerLayoutTest
+INSTRUMENTATION_STATUS: current=8
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=8
+INSTRUMENTATION_STATUS: stream=
+INSTRUMENTATION_STATUS: test=landscapeControlsDoNotConsumeVideoViewport
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: class=app.kleer.player.PlayerLayoutTest
+INSTRUMENTATION_STATUS: current=8
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=8
+INSTRUMENTATION_STATUS: stream=.
+INSTRUMENTATION_STATUS: test=landscapeControlsDoNotConsumeVideoViewport
+INSTRUMENTATION_STATUS_CODE: 0
+INSTRUMENTATION_RESULT: stream=
+
+Time: 4.518
+There was 1 failure:
+1) pausingFromOutsideThePlayerRevealsControls(app.kleer.player.PlayerLayoutTest)
+java.lang.AssertionError: Assert failed: The component is not displayed!
+	at androidx.compose.ui.test.AssertionsKt.assertIsDisplayed(Assertions.kt:34)
+	at app.kleer.player.PlayerLayoutTest.pausingFromOutsideThePlayerRevealsControls$lambda$9(PlayerLayoutTest.kt:55)
+	at app.kleer.player.PlayerLayoutTest.$r8$lambda$GSUshmtRgSRJPFuZBomRyE4ZWdc(Unknown Source:0)
+	at app.kleer.player.PlayerLayoutTest$$ExternalSyntheticLambda6.invoke(D8$$SyntheticClass:0)
+	at app.kleer.player.PlayerLayoutTest.withPlayer(PlayerLayoutTest.kt:94)
+	at app.kleer.player.PlayerLayoutTest.withPlayer$default(PlayerLayoutTest.kt:78)
+	at app.kleer.player.PlayerLayoutTest.pausingFromOutsideThePlayerRevealsControls(PlayerLayoutTest.kt:51)
+
+FAILURES!!!
+Tests run: 8,  Failures: 1
+
+
+INSTRUMENTATION_CODE: -1

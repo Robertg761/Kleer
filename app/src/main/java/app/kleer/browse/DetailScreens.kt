@@ -13,6 +13,9 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.*
 import app.kleer.core.*
 import app.kleer.playback.PlaybackSourceKind
 import app.kleer.playback.classifyStream
@@ -23,19 +26,43 @@ import kotlinx.serialization.json.*
 @Composable fun DetailScreen(state: BrowseUiState, model: BrowseViewModel, onBack: () -> Unit,
     onClearProgress: ((LibraryEntry) -> Unit)? = null, onQuickPlay: ((String, String, Boolean) -> Unit)? = null, onStreams: (String, String) -> Unit) {
     val media = state.details
-    var focus by rememberSaveable { mutableStateOf("back") }
+    var focus by rememberSaveable(state.metaId) { mutableStateOf("back") }
     var season by rememberSaveable(media?.id) { mutableStateOf<Int?>(null) }
     var expanded by rememberSaveable(media?.id) { mutableStateOf(false) }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    val entry = media?.let { item -> state.library.firstOrNull { it.id == item.id && it.type == item.type } }
+    val listState = rememberLazyListState()
+    val focusToRestore = focus
+    LaunchedEffect(media?.id, entry?.canResume, season) {
+        if (media != null) {
+            val visibleVideos = media.videos.filter { season == null || it.season == season }
+            val valid = buildSet {
+                add("back")
+                if (entry?.canResume == true) addAll(listOf("resume", "start-over", "choose-source"))
+                else if (media.videos.isEmpty()) add("choose-source")
+                addAll(visibleVideos.map { "episode:${it.id}" })
+            }
+            val target = focusToRestore.takeIf { it in valid } ?: "back"
+            val videoIndex = visibleVideos.indexOfFirst { "episode:${it.id}" == target }
+            val seasonsRow = media.videos.any { it.season != null }
+            val itemIndex = when {
+                target == "back" -> 0
+                videoIndex >= 0 -> 3 + (if (seasonsRow) 1 else 0) + videoIndex
+                else -> 1
+            }
+            // A lazy item must be composed before its focus requester can restore the launch action.
+            listState.scrollToItem(itemIndex)
+            focus = target
+        }
+    }
+    LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         item { CinemaAction("Back", restorationFocus("back", focus) { focus = it }, onClick = onBack) }
         if (media == null) item {
-            CinemaText(if (state.loading) "Loading details…" else "Metadata is unavailable.", heading = true)
-            state.message?.let { CinemaText(it, muted = true) }
-            state.errors.filter { it.operation == CoreOperation.DETAILS }.forEach { CinemaText(it.message) }
+            CinemaText(if (state.detailsLoading) "Loading details…" else "Metadata is unavailable.", Modifier.browseStatus(), heading = true)
+            state.message?.let { CinemaText(it, Modifier.browseStatus(), muted = true) }
+            state.errors.filter { it.operation == CoreOperation.DETAILS }.forEach { CinemaText(it.message, Modifier.browseStatus()) }
             CinemaAction("Retry details") { model.retryDetails() }
         } else {
             item {
-                val entry = state.library.firstOrNull { it.id == media.id && it.type == media.type }
                 Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
                     media.background?.let { Artwork(it, media.name, Modifier.fillMaxWidth().height(if (LocalTelevision.current) 240.dp else 160.dp)) }
                     Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
@@ -50,25 +77,31 @@ import kotlinx.serialization.json.*
                     }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (entry?.canResume == true) {
-                            CinemaAction("Resume · ${entry.positionMs / 60000} min", primary = true) {
+                            CinemaAction("Resume · ${entry.positionMs / 60000} min", restorationFocus("resume", focus) { focus = it }.actionDescription("Resume ${media.name}"), primary = true) {
                                 if (onQuickPlay != null) onQuickPlay(media.type, entry.videoId ?: media.id, false)
                                 else onStreams(media.type, entry.videoId ?: media.id)
                             }
-                            CinemaAction("Start over") {
+                            CinemaAction("Start over", restorationFocus("start-over", focus) { focus = it }.actionDescription("Start ${media.name} over")) {
                                 if (onQuickPlay != null) onQuickPlay(media.type, entry.videoId ?: media.id, true)
                                 else { onStreams(media.type, entry.videoId ?: media.id); model.resumeAt(0) }
                             }
-                            CinemaAction("Choose source") { onStreams(media.type, entry.videoId ?: media.id) }
-                            CinemaAction("Remove from Continue Watching") { (onClearProgress ?: model::clearProgress)(entry) }
+                            CinemaAction("Choose source", restorationFocus("choose-source", focus) { focus = it }.actionDescription("Choose source for ${media.name}")) { onStreams(media.type, entry.videoId ?: media.id) }
+                            CinemaAction("Remove from Continue Watching", Modifier.actionDescription("Remove ${media.name} from Continue Watching")) { (onClearProgress ?: model::clearProgress)(entry) }
                         } else if (media.videos.isEmpty()) {
-                            CinemaAction("Choose a source", primary = true) { onStreams(media.type, media.id) }
+                            CinemaAction("Choose a source", restorationFocus("choose-source", focus) { focus = it }.actionDescription("Choose source for ${media.name}"), primary = true) { onStreams(media.type, media.id) }
                         }
-                        CinemaAction(if (entry?.inLibrary == true) "Remove from library" else "Save to library") { model.setLibrary(media.type, media.id, entry?.inLibrary != true) }
-                        CinemaAction(if (entry?.watched == true) "Mark unwatched" else "Mark watched") { model.setWatched(media.type, media.id, entry?.watched != true) }
+                        CinemaAction(if (entry?.inLibrary == true) "Remove from library" else "Save to library", Modifier.actionDescription(if (entry?.inLibrary == true) "Remove ${media.name} from library" else "Save ${media.name} to library")) { model.setLibrary(media.type, media.id, entry?.inLibrary != true) }
+                        CinemaAction(if (entry?.watched == true) "Mark unwatched" else "Mark watched", Modifier.actionDescription(if (entry?.watched == true) "Mark ${media.name} unwatched" else "Mark ${media.name} watched")) { model.setWatched(media.type, media.id, entry?.watched != true) }
                     }
                     media.description?.takeIf { it.isNotBlank() }?.let {
-                        CinemaText(it, muted = true, maxLines = if (expanded) Int.MAX_VALUE else 4)
-                        if (it.length > 180) CinemaAction(if (expanded) "Show less" else "Read more") { expanded = !expanded }
+                        var overflows by remember(it) { mutableStateOf(false) }
+                        val size = if (LocalTelevision.current) 18.sp else 16.sp
+                        androidx.compose.material3.Text(SafeDiagnostics.displayText(it), color = CinemaMuted,
+                            fontSize = size, lineHeight = size * 1.35f,
+                            maxLines = if (expanded) Int.MAX_VALUE else 4, overflow = TextOverflow.Ellipsis,
+                            onTextLayout = { layout -> if (!expanded) overflows = layout.hasVisualOverflow })
+                        if (expanded || overflows) CinemaAction(if (expanded) "Show less" else "Read more",
+                            Modifier.actionDescription(if (expanded) "Show less synopsis for ${media.name}" else "Read full synopsis for ${media.name}")) { expanded = !expanded }
                     }
                 }
             }
@@ -83,7 +116,7 @@ import kotlinx.serialization.json.*
                 }
                 items(media.videos.filter { season == null || it.season == season }, key = { it.id }) { video ->
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        CinemaAction(episodeLabel(video), restorationFocus(video.id, focus) { focus = it }.fillMaxWidth()) { onStreams(media.type, video.id) }
+                        CinemaAction(episodeLabel(video), restorationFocus("episode:${video.id}", focus) { focus = it }.actionDescription("Choose source for ${media.name}, ${episodeLabel(video)}").fillMaxWidth()) { onStreams(media.type, video.id) }
                         state.library.firstOrNull { it.id == media.id && it.type == media.type && it.videoId == video.id && it.canResume }?.let {
                             CinemaText("In progress · ${it.positionMs / 60000} min", muted = true)
                         }
@@ -94,26 +127,45 @@ import kotlinx.serialization.json.*
     }
 }
 
-@Composable fun StreamPickerScreen(state: BrowseUiState, model: BrowseViewModel, onBack: () -> Unit, onSelect: (SelectedStream) -> Unit) {
+@Composable fun StreamPickerScreen(state: BrowseUiState, model: BrowseViewModel, onBack: () -> Unit,
+    onSelect: (SelectedStream) -> Unit) = StreamPickerScreen(state, model, onBack, onSelect, {})
+
+@Composable fun StreamPickerScreen(state: BrowseUiState, model: BrowseViewModel, onBack: () -> Unit,
+    onSelect: (SelectedStream) -> Unit, onSetupProvider: () -> Unit) {
     var focus by rememberSaveable(state.videoId) { mutableStateOf("back") }
+    var expandedGroups by rememberSaveable(state.videoId) { mutableStateOf(listOf<String>()) }
+    val playableCount = state.streams.sumOf { group -> group.streams.count { describeStream(it).playable } }
+    val title = state.details?.name.orEmpty()
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item { CinemaAction("Back to details", restorationFocus("back", focus) { focus = it }, onClick = onBack) }
         item {
             CinemaText("Choose your source", heading = true)
-            CinemaText(state.details?.name.orEmpty(), muted = true)
+            CinemaText(title, muted = true)
             state.details?.videos?.firstOrNull { it.id == state.videoId }?.let { CinemaText(episodeLabel(it), muted = true) }
-            state.message?.let { CinemaText(it, muted = true) }
+            state.message?.let { CinemaText(it, Modifier.browseStatus(), muted = true) }
+            if (state.details == null && !state.detailsLoading) state.errors.filter { it.operation == CoreOperation.DETAILS }
+                .forEach { CinemaText(it.message, Modifier.browseStatus(), muted = true) }
+            CinemaText(if (state.streamsLoading) "Finding sources…" else if (playableCount == 0)
+                "No playable sources returned. Set up a compatible stream provider or refresh sources."
+                else "$playableCount playable sources available.", Modifier.browseStatus(), muted = true)
+            CinemaAction("Refresh sources", Modifier.actionDescription("Refresh sources for $title"), enabled = !state.streamsLoading) { model.reloadStreams() }
+            CinemaAction("Set up a stream provider", onClick = onSetupProvider)
         }
-        if (state.streams.isEmpty()) item { CinemaText(if (state.loading) "Finding sources…" else "No sources returned. Install a compatible stream addon or try again.", muted = true); CinemaAction("Retry sources") { model.retryStreams() } }
-        state.streams.forEach { group ->
-            val addon = state.addons.firstOrNull { it.key == group.addonKey }?.name ?: "Metadata provider"
+        prioritizeStreamGroups(state.streams).forEach { group ->
+            val addon = state.addons.firstOrNull { it.key == group.addonKey }?.displayName ?: "Metadata provider"
+            val hasPlayable = group.streams.any { describeStream(it).playable }
+            val expanded = hasPlayable || group.key in expandedGroups
             item(key = "provider:${group.key}") {
                 CinemaText(addon, heading = true)
-                if (group.loading) CinemaText("Finding sources…", muted = true)
-                group.error?.let { CinemaText(it.message, muted = true); CinemaAction("Refresh sources") { model.retryStreams() } }
-                if (!group.loading && group.error == null && group.streams.isEmpty()) CinemaText("No sources for this episode.", muted = true)
+                if (group.loading) CinemaText("Finding sources from $addon…", Modifier.browseStatus(), muted = true)
+                group.error?.let { CinemaText("$addon: ${it.message}", Modifier.browseStatus(), muted = true) }
+                if (!hasPlayable) CinemaAction(if (expanded) "Hide unavailable sources" else "Show unavailable sources",
+                    Modifier.actionDescription(if (expanded) "Hide unavailable sources from $addon" else "Show unavailable sources from $addon")) {
+                    expandedGroups = if (expanded) expandedGroups - group.key else expandedGroups + group.key
+                }
+                if (expanded && !group.loading && group.error == null && group.streams.isEmpty()) CinemaText("No sources for this episode.", muted = true)
             }
-            itemsIndexed(group.streams, key = { index, _ -> "${group.key}:$index" }) { index, stream ->
+            if (expanded) itemsIndexed(group.streams, key = { index, _ -> "${group.key}:$index" }) { index, stream ->
                 val display = describeStream(stream)
                 var focused by remember { mutableStateOf(false) }
                 val noticeFocus = if (display.playable) Modifier else restorationFocus("${group.key}:$index", focus) { focus = it }.onFocusChanged { focused = it.isFocused }.focusable()
@@ -121,7 +173,8 @@ import kotlinx.serialization.json.*
                     CinemaText(display.title)
                     if (display.description.isNotBlank()) CinemaText(display.description, muted = true)
                     CinemaText(display.kind, muted = true)
-                    if (display.playable) CinemaAction("Select ${display.title}", restorationFocus("${group.key}:$index", focus) { focus = it }) {
+                    if (display.playable) CinemaAction("Select ${display.title}", restorationFocus("${group.key}:$index", focus) { focus = it }
+                        .actionDescription("Select ${display.title} from $addon for $title")) {
                         model.selectStream(stream)?.let(onSelect)
                     }
                 }
@@ -129,6 +182,12 @@ import kotlinx.serialization.json.*
         }
     }
 }
+
+internal fun Modifier.actionDescription(label: String) = semantics { contentDescription = SafeDiagnostics.displayText(label) }
+internal fun Modifier.browseStatus() = semantics { liveRegion = LiveRegionMode.Polite }
+fun prioritizeStreamGroups(groups: List<StreamGroup>): List<StreamGroup> =
+    groups.filter { group -> group.streams.any { describeStream(it).playable } } +
+        groups.filterNot { group -> group.streams.any { describeStream(it).playable } }
 
 data class StreamDisplay(val title: String, val description: String, val kind: String, val playable: Boolean)
 fun describeStream(stream: StreamDescriptor): StreamDisplay {

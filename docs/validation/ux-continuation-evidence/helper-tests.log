@@ -1,0 +1,8 @@
+......................................llvm-readelf: warning: '/tmp/tmpmgsfohl8/aarch64-linux-android28-clang.dbg': no valid dynamic table was found
+llvm-readelf: warning: '/tmp/tmpmgsfohl8/armv7a-linux-androideabi28-clang.dbg': no valid dynamic table was found
+llvm-readelf: warning: '/tmp/tmpmgsfohl8/x86_64-linux-android28-clang.dbg': no valid dynamic table was found
+..s......sss.........
+----------------------------------------------------------------------
+Ran 59 tests in 10.511s
+
+OK (skipped=4)

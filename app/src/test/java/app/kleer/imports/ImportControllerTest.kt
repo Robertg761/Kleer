@@ -30,8 +30,12 @@ class ImportControllerTest {
         var savedEntries = emptyList<ImportEntry>()
         var removals = mutableListOf<String>(); var failRemoval = false
         var entriesGate: CompletableDeferred<Unit>? = null
+        var openGate: CompletableDeferred<Unit>? = null
         override suspend fun readDocument(uri: String): ImportedSource = throw IllegalArgumentException()
-        override suspend fun open(source: ImportedSource): ImportSession = Session().also { it.ignoreReadyCancellation = ignoreReadyCancellation; sessions += it }
+        override suspend fun open(source: ImportedSource): ImportSession {
+            openGate?.await()
+            return Session().also { it.ignoreReadyCancellation = ignoreReadyCancellation; sessions += it }
+        }
         override suspend fun entries(): List<ImportEntry> { entriesGate?.let { withContext(NonCancellable) { it.await() } }; return savedEntries }
         override suspend fun register(source: ImportedSource, result: ImportResolution, file: ImportFile): SelectedStream? {
             registers++; registrationGate?.let { withContext(NonCancellable) { it.await() } }
@@ -178,6 +182,10 @@ class ImportControllerTest {
             assertEquals(listOf(saved.id), services.removals)
             assertTrue(controller.state.value.entries.isEmpty())
             assertNull(controller.state.value.removalCandidate)
+            assertEquals(ImportPhase.CHOOSING, controller.state.value.phase)
+            assertEquals(1, controller.state.value.selectedIndex)
+            services.failCapacity = false; controller.play(); yield()
+            assertSame(services.savedSelection, controller.state.value.launch)
         } finally { scope.cancel() }
     }
     @Test fun failedRemovalRetainsImportAndAllowsConfirmationRetry() = runBlocking<Unit> {
@@ -213,6 +221,42 @@ class ImportControllerTest {
             controller.open()
             assertEquals(2, services.sessions.size)
             assertEquals(ImportPhase.RESOLVING, controller.state.value.phase)
+        } finally { scope.cancel() }
+    }
+    @Test fun sessionStartupIsBoundedByMetadataTimeoutAndRetryUsesFreshSession() = runBlocking<Unit> {
+        val services = Services(); val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            services.openGate = CompletableDeferred()
+            services.ignoreReadyCancellation = false
+            val controller = ImportController(scope, services, metadataTimeoutMs = 50, metadataTickMs = 5)
+            controller.pending(input()); controller.open()
+            delay(100)
+            assertEquals(ImportPhase.FAILED, controller.state.value.phase)
+            assertNotNull(controller.state.value.message)
+            assertTrue(services.sessions.isEmpty())
+            services.openGate = null
+            controller.open()
+            services.sessions.single().result.complete(resolved()); yield()
+            assertEquals(ImportPhase.CHOOSING, controller.state.value.phase)
+            assertNull(controller.state.value.message)
+        } finally { scope.cancel() }
+    }
+    @Test fun partialRemovalFailureRetainsConfirmationSoRetryFinishesHistoryCleanup() = runBlocking<Unit> {
+        val services = Services(); val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val saved = ImportEntry("kleer-import:saved", "Saved video")
+            services.savedEntries = listOf(saved)
+            val controller = ImportController(scope, services); controller.refresh(); yield()
+            controller.requestRemoval(saved)
+            // A facade failure can happen after the registry write has removed provenance.
+            services.savedEntries = emptyList(); services.failRemoval = true
+            controller.confirmRemoval(); yield()
+            assertEquals(saved.id, controller.state.value.removalCandidate?.id)
+            assertEquals(saved.id, controller.state.value.entries.single().id)
+            services.failRemoval = false; controller.confirmRemoval(); yield()
+            assertEquals(listOf(saved.id, saved.id), services.removals)
+            assertNull(controller.state.value.removalCandidate)
+            assertTrue(controller.state.value.entries.isEmpty())
         } finally { scope.cancel() }
     }
 }

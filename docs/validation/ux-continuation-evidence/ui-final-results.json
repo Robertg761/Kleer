@@ -1,0 +1,100 @@
+[
+  {
+    "test": "app.kleer.addons.AddonManagementTest",
+    "passed": true,
+    "tests": 9,
+    "seconds": 22.55,
+    "log": "ui-final-app_kleer_addons_AddonManagementTest.txt"
+  },
+  {
+    "test": "app.kleer.browse.BrowseAccessibilityTest",
+    "passed": true,
+    "tests": 11,
+    "seconds": 8.7,
+    "log": "ui-final-app_kleer_browse_BrowseAccessibilityTest.txt"
+  },
+  {
+    "test": "app.kleer.ui.SourceSetupJourneyTest",
+    "passed": true,
+    "tests": 1,
+    "seconds": 2.29,
+    "log": "ui-final-app_kleer_ui_SourceSetupJourneyTest.txt"
+  },
+  {
+    "test": "app.kleer.ui.PersistenceSurfaceTest",
+    "passed": true,
+    "tests": 2,
+    "seconds": 3.76,
+    "log": "ui-final-app_kleer_ui_PersistenceSurfaceTest.txt"
+  },
+  {
+    "test": "app.kleer.imports.ImportsScreenTest",
+    "passed": true,
+    "tests": 3,
+    "seconds": 6.35,
+    "log": "ui-final-app_kleer_imports_ImportsScreenTest.txt"
+  },
+  {
+    "test": "app.kleer.player.PlaybackInputTest",
+    "passed": true,
+    "tests": 21,
+    "seconds": 26.3,
+    "log": "ui-final-app_kleer_player_PlaybackInputTest.txt"
+  },
+  {
+    "test": "app.kleer.player.PlayerLayoutTest",
+    "passed": true,
+    "tests": 8,
+    "seconds": 5.26,
+    "log": "ui-final-app_kleer_player_PlayerLayoutTest.txt"
+  },
+  {
+    "test": "app.kleer.ui.PhoneNavigationLayoutTest",
+    "passed": true,
+    "tests": 2,
+    "seconds": 1.88,
+    "log": "ui-final-app_kleer_ui_PhoneNavigationLayoutTest.txt"
+  },
+  {
+    "test": "app.kleer.addons.ConfigurationQrLayoutTest",
+    "passed": true,
+    "tests": 1,
+    "seconds": 1.75,
+    "log": "ui-final-app_kleer_addons_ConfigurationQrLayoutTest.txt"
+  },
+  {
+    "test": "app.kleer.browse.BrowseJourneyTest",
+    "passed": true,
+    "tests": 2,
+    "seconds": 4.72,
+    "log": "ui-final-app_kleer_browse_BrowseJourneyTest.txt"
+  },
+  {
+    "test": "app.kleer.browse.QuickResumeJourneyTest",
+    "passed": true,
+    "tests": 1,
+    "seconds": 1.17,
+    "log": "ui-final-app_kleer_browse_QuickResumeJourneyTest.txt"
+  },
+  {
+    "test": "app.kleer.addons.AddonInstallTest",
+    "passed": true,
+    "tests": 4,
+    "seconds": 1.92,
+    "log": "ui-final-app_kleer_addons_AddonInstallTest.txt"
+  },
+  {
+    "test": "app.kleer.addons.AddonTvInputTest",
+    "passed": true,
+    "tests": 1,
+    "seconds": 1.58,
+    "log": "ui-final-app_kleer_addons_AddonTvInputTest.txt"
+  },
+  {
+    "test": "app.kleer.imports.ImportActivityJourneyTest",
+    "passed": true,
+    "tests": 3,
+    "seconds": 30.59,
+    "log": "ui-final-app_kleer_imports_ImportActivityJourneyTest.txt"
+  }
+]

@@ -81,16 +81,6 @@ class ImportController(private val scope: CoroutineScope, private val services: 
             var captured: ImportSession? = null
             var timer: Job? = null
             try {
-                val owned = when (input) {
-                    is ImportInput.Magnet -> ImportedSource.magnet(input.value.trim())
-                    is ImportInput.Document -> services.readDocument(input.uri)
-                }
-                ensureActive()
-                if (generation != token) return@launch
-                val opened = services.open(owned)
-                captured = opened
-                if (generation == token) session = opened
-                ensureActive()
                 val started = clockMillis()
                 timer = scope.launch {
                     while (isActive && generation == token && state.value.phase == ImportPhase.RESOLVING) {
@@ -98,12 +88,24 @@ class ImportController(private val scope: CoroutineScope, private val services: 
                         if (generation != token || state.value.phase != ImportPhase.RESOLVING) break
                         val elapsedMs = (clockMillis() - started).coerceAtLeast(0)
                         val seconds = (elapsedMs / 1_000).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
-                        val waiting = elapsedMs >= metadataWaitMs || opened.isStalled()
+                        val waiting = elapsedMs >= metadataWaitMs || captured?.isStalled() == true
                         if (state.value.metadataElapsedSeconds != seconds || state.value.metadataWaiting != waiting)
                             mutableState.value = state.value.copy(metadataElapsedSeconds = seconds, metadataWaiting = waiting)
                     }
                 }
-                val resolved = withTimeout(metadataTimeoutMs) { opened.ready() }
+                val (owned, opened, resolved) = withTimeout(metadataTimeoutMs) {
+                    val owned = when (input) {
+                        is ImportInput.Magnet -> ImportedSource.magnet(input.value.trim())
+                        is ImportInput.Document -> services.readDocument(input.uri)
+                    }
+                    ensureActive()
+                    if (generation != token) throw CancellationException()
+                    val opened = services.open(owned)
+                    captured = opened
+                    if (generation == token) session = opened
+                    ensureActive()
+                    Triple(owned, opened, opened.ready())
+                }
                 ensureActive()
                 // Metadata ownership must be released before file choices can start a new player session.
                 opened.cancel()

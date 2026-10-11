@@ -51,6 +51,8 @@ class AddonInstallTest {
             val expectedKeys = (listOf("/comet/config-one", "/comet/config-two") + extraPrefixes)
                 .map { InstallLinkParser().parse("$base$it/manifest.json").identity }.toSet()
             assertEquals(expectedKeys, installed.map { it.key }.toSet())
+            core.dispatch(CoreCommand.SetAddonLabel(installed[0].key, "Fixture living room"))
+            core.dispatch(CoreCommand.SetAddonLabel(installed[1].key, "Fixture bedroom"))
             core.dispatch(CoreCommand.SetAddonEnabled(installed[0].key, false))
             val order = core.state.value.addons.map { it.key }.reversed()
             core.dispatch(CoreCommand.ReorderAddons(order))
@@ -58,6 +60,8 @@ class AddonInstallTest {
             core = CoreFacade.open(context)
             assertEquals(order, core.state.value.addons.map { it.key })
             assertFalse(core.state.value.addons.first { it.key == installed[0].key }.enabled)
+            assertEquals("Fixture living room", core.state.value.addons.first { it.key == installed[0].key }.displayName)
+            assertEquals("Fixture bedroom", core.state.value.addons.first { it.key == installed[1].key }.displayName)
             assertEquals(expectedKeys, core.state.value.addons.filter { it.manifestId == "org.kleer.fixture.comet" }.map { it.key }.toSet())
             extraPrefixes.forEach { prefix ->
                 val key = InstallLinkParser().parse("$base$prefix/manifest.json").identity

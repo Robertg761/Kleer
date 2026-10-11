@@ -14,7 +14,11 @@ class PlaybackBackTest {
         override var positionMs = 0L
         override val durationMs = 180_000L
         var released = false
-        override fun prepare(request: PlaybackRequest, listener: (EngineEvent) -> Unit) { positionMs = request.resumeMs }
+        var listener: (EngineEvent) -> Unit = {}
+        override fun prepare(request: PlaybackRequest, listener: (EngineEvent) -> Unit) {
+            positionMs = request.resumeMs
+            this.listener = listener
+        }
         override fun play() { }
         override fun pause() { }
         override fun seekTo(positionMs: Long) { this.positionMs = positionMs }
@@ -22,6 +26,33 @@ class PlaybackBackTest {
         override fun selectSubtitle(trackId: String?) { }
         override fun addSubtitles(tracks: List<ExternalSubtitle>) { }
         override fun release() { released = true }
+    }
+    @Test fun failedPlaybackRefreshesSameEpisodeAndPreservesResumePosition() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val commands = mutableListOf<CoreCommand>()
+            val source = MutableStateFlow(CoreSnapshot())
+            val model = BrowseViewModel(source, { commands += it }, scope)
+            val media = MediaItem("series", "series", "Fixture", payload = buildJsonObject { put("id", "series") })
+            val stream = StreamDescriptor("a", buildJsonObject { put("url", "https://example.test/video") })
+            model.openDetails("series", "series")
+            source.value = CoreSnapshot(details = media, selectedMetaId = "series")
+            model.openStreams("series", "series:7")
+            source.value = CoreSnapshot(details = media, selectedMetaId = "series", selectedVideoId = "series:7",
+                streams = listOf(StreamGroup("a", "series:7", "series", listOf(stream), false)))
+            val engine = Engine()
+            val player = PlaybackController(scope, { engine }, { CoreCommandResult.Success })
+            player.play(model.selectStream(stream)!!)
+            engine.positionMs = 60_000
+            engine.listener(EngineEvent.Failed(PlaybackFailure.EXPIRED))
+            commands.clear()
+            stopPlaybackForSourcePicker(player, model)
+            val refresh = commands.filterIsInstance<CoreCommand.LoadStreams>().single()
+            assertEquals("series", refresh.metaId)
+            assertEquals("series:7", refresh.videoId)
+            assertTrue(refresh.forceReload)
+            assertEquals(60_000L, model.selectStream(stream)!!.resumeMs)
+        } finally { scope.cancel() }
     }
     @Test fun backAfterReplacementCapturesCurrentPositionBeforeReleasingPlayer() {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)

@@ -1,0 +1,1 @@
+Root force-stopped only app.kleer after the waiting test logged AppNotIdleException for the fixture-only 10ms Handler timer. The next capacity test was blocked on the same setup. This class run is failed/incomplete; corrected rerun is required.

@@ -19,6 +19,18 @@ import org.junit.Test
  * Real JNI tests separately establish native storage failure/retry/ack semantics. */
 class PersistenceSurfaceTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+    @Test fun dismissingLibraryActionFailureKeepsPersistentStorageWarning() {
+        compose.setContent { KleerTheme(false) {
+            PersistenceWarnings(listOf(
+                CoreError(CoreOperation.LIBRARY, "command", CoreErrorCategory.UNAVAILABLE),
+                CoreError(CoreOperation.STORAGE, "runtime-library", CoreErrorCategory.STORAGE)),
+                app.kleer.playback.PlaybackState(), {}, {}, {})
+        } }
+        compose.onNodeWithText("Library change failed.", substring = true).assertExists()
+        compose.onNodeWithText("Dismiss library error").performClick()
+        compose.onNodeWithText("Library change failed.", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("Library and playback history could not be saved.").assertIsDisplayed()
+    }
     @Test fun errorsAndRecoveryRemainVisibleAcrossAddonsLibraryDetailsAndSourcePicker() {
         val driver = Driver()
         val core = CoreFacade(driver)

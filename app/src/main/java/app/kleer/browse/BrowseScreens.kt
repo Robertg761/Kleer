@@ -50,43 +50,57 @@ import androidx.compose.ui.platform.LocalContext
                 items(continuing, key = { it.type + it.id }) { entry ->
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         MediaCard(entry.name, entry.poster, "Resume · ${entry.positionMs / 60000} min",
-                            restorationFocus("resume:${entry.id}", focus) { focus = it },
+                            restorationFocus("resume:${entry.type}:${entry.id}", focus) { focus = it },
                             progress = if (entry.durationMs > 0) entry.positionMs.toFloat() / entry.durationMs else null) {
                             if (onResume != null) onResume(entry) else onOpen(entry.type, entry.id)
                         }
-                        CinemaAction("Details") { onOpen(entry.type, entry.id) }
+                        CinemaAction("Details", restorationFocus("details:${entry.type}:${entry.id}", focus) { focus = it }.actionDescription("View details for ${entry.name}")) { onOpen(entry.type, entry.id) }
                     }
                 }
             }
         }
-        if (featured != null) item { FeaturedTitle(featured) { onOpen(featured.type, featured.id) } }
+        if (featured != null) item { FeaturedTitle(featured, restorationFocus("featured:${featured.type}:${featured.id}", focus) { focus = it }) { onOpen(featured.type, featured.id) } }
         else item { CinemaText("Your next good watch", heading = true); CinemaText("A home for the stories you love.", muted = true) }
         if (state.catalogRows.isEmpty()) item {
-            CinemaText(if (state.loading) "Loading catalogs…" else "No catalogs to show yet.", muted = true)
+            CinemaText(if (state.catalogLoading) "Loading catalogs…" else "No catalogs to show yet.", Modifier.browseStatus(), muted = true)
             CinemaText("Install a catalog addon to browse. Stream addons provide sources after you choose a title.", muted = true)
             CinemaAction("Manage addons", primary = true, onClick = onAddons)
         }
         items(state.catalogRows, key = { it.key }) { row ->
-            CatalogShelf(row, state.addons.firstOrNull { it.key == row.addonKey }?.name.orEmpty(), focus, { focus = it }, onOpen,
+            CatalogShelf(row, state.addons.firstOrNull { it.key == row.addonKey }?.displayName.orEmpty(), focus, { focus = it }, onOpen,
                 onMore = { model.openCatalog(row.addonKey, row.type, row.catalogId, emptyMap()) },
                 onRetry = { model.retryCatalog(row) })
         }
     }
 }
 
+@Composable fun SearchScreen(state: BrowseUiState, model: BrowseViewModel, onOpen: (String, String) -> Unit) =
+    SearchScreen(state, model, onOpen, {})
+
 @OptIn(ExperimentalLayoutApi::class)
-@Composable fun SearchScreen(state: BrowseUiState, model: BrowseViewModel, onOpen: (String, String) -> Unit) {
+@Composable fun SearchScreen(state: BrowseUiState, model: BrowseViewModel, onOpen: (String, String) -> Unit, onAddons: () -> Unit) {
     var query by rememberSaveable { mutableStateOf(state.query) }
     val keyboard = LocalSoftwareKeyboardController.current
     fun search() { model.search(query); keyboard?.hide() }
     var focus by rememberSaveable { mutableStateOf("") }
-    var showCatalogs by rememberSaveable { mutableStateOf(false) }
+    var showCatalogs by rememberSaveable { mutableStateOf(state.discovering) }
     var resultType by rememberSaveable { mutableStateOf("All") }
     LaunchedEffect(state.query) { query = state.query }
-    var selectedAddon by rememberSaveable { mutableStateOf("") }
-    var selectedCatalog by rememberSaveable { mutableStateOf("") }
-    var selectedType by rememberSaveable { mutableStateOf("") }
-    var extraValues by rememberSaveable { mutableStateOf(hashMapOf<String, String>()) }
+    var selectedAddon by rememberSaveable { mutableStateOf(state.selectedCatalog?.addonKey.orEmpty()) }
+    var selectedCatalog by rememberSaveable { mutableStateOf(state.selectedCatalog?.catalogId.orEmpty()) }
+    var selectedType by rememberSaveable { mutableStateOf(state.selectedCatalog?.type.orEmpty()) }
+    var extraValues by rememberSaveable { mutableStateOf(HashMap(state.selectedCatalog?.extras.orEmpty())) }
+    var extraSelections by rememberSaveable { mutableStateOf(HashMap(state.selectedCatalog?.extraSelections.orEmpty().mapValues { (_, values) -> ArrayList(values) })) }
+    LaunchedEffect(state.selectedCatalog) {
+        state.selectedCatalog?.let { active ->
+            selectedAddon = active.addonKey
+            selectedCatalog = active.catalogId
+            selectedType = active.type
+            extraValues = HashMap(active.extras)
+            extraSelections = HashMap(active.extraSelections.mapValues { (_, values) -> ArrayList(values) })
+            showCatalogs = true
+        }
+    }
     val catalog = state.addons.firstOrNull { it.key == selectedAddon }?.catalogs?.firstOrNull { it.id == selectedCatalog && it.type == selectedType }
     LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(18.dp), contentPadding = PaddingValues(20.dp)) {
         item { CinemaText("Find something worth watching", heading = true) }
@@ -110,8 +124,8 @@ import androidx.compose.ui.platform.LocalContext
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 state.addons.filter { it.enabled }.forEach { addon ->
                     items(addon.catalogs, key = { addon.key + it.type + it.id }) { item ->
-                        CinemaAction("${addon.name} · ${item.name} · ${item.type}", selected = selectedAddon == addon.key && selectedCatalog == item.id && selectedType == item.type) {
-                            selectedAddon = addon.key; selectedCatalog = item.id; selectedType = item.type; extraValues = hashMapOf()
+                        CinemaAction("${addon.displayName} · ${item.name} · ${item.type}", selected = selectedAddon == addon.key && selectedCatalog == item.id && selectedType == item.type) {
+                            selectedAddon = addon.key; selectedCatalog = item.id; selectedType = item.type; extraValues = hashMapOf(); extraSelections = hashMapOf()
                             if (item.requiredExtras.isEmpty()) model.openCatalog(addon.key, item.type, item.id, emptyMap())
                         }
                     }
@@ -120,29 +134,75 @@ import androidx.compose.ui.platform.LocalContext
         }
         if (showCatalogs && catalog != null) item {
             CinemaText("${catalog.name} · ${catalog.type}")
-            catalog.extraNames.filter { it != "skip" }.forEach { name ->
-                QueryField(name.replaceFirstChar { it.uppercase() } + if (name in catalog.requiredExtras) " · required" else " · optional",
-                    extraValues[name].orEmpty(), { value -> extraValues = HashMap(extraValues).apply { put(name, value) } }, {})
+            val declared = (catalog.extra + catalog.extraNames.filter { name -> catalog.extra.none { it.name == name } }
+                .map { name -> AddonExtra(name, name in catalog.requiredExtras) }).filter { it.name != "skip" }
+            declared.forEach { extra ->
+                val label = extra.name.replaceFirstChar { it.uppercase() } + if (extra.required || extra.name in catalog.requiredExtras) " · required" else " · optional"
+                if (extra.options.isEmpty()) QueryField(label, extraValues[extra.name].orEmpty(), { value ->
+                    extraValues = HashMap(extraValues).apply { put(extra.name, value) }
+                }, {}) else {
+                    val chosen = extraSelections[extra.name].orEmpty()
+                    val limit = extra.optionsLimit.coerceAtLeast(1)
+                    CinemaText("$label · choose up to $limit", muted = true)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        extra.options.forEach { option ->
+                            CinemaAction(option, Modifier.actionDescription("${extra.name}: $option"), selected = option in chosen,
+                                enabled = option in chosen || limit == 1 || chosen.size < limit) {
+                                val updated = if (option in chosen) chosen - option else if (limit == 1) listOf(option) else chosen + option
+                                extraSelections = HashMap(extraSelections).apply { put(extra.name, ArrayList(updated)) }
+                            }
+                        }
+                    }
+                }
             }
             CinemaAction("Open catalog", primary = true) {
-                model.openCatalog(selectedAddon, selectedType, selectedCatalog, extraValues.filterValues { it.isNotBlank() })
+                model.openCatalog(selectedAddon, selectedType, selectedCatalog, extraValues.filterValues { it.isNotBlank() }, extraSelections)
             }
         }
-        state.message?.let { message -> item { CinemaText(message, muted = true) } }
+        state.message?.let { message -> item { CinemaText(message, Modifier.browseStatus(), muted = true) } }
         if (state.query.isNotEmpty() && !state.discovering) item { CinemaText("Results for “${state.query}”", heading = true) }
         if (state.query.isNotEmpty() && !state.discovering) item {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(listOf("All", "Movies", "Series")) { type -> CinemaAction(type, selected = resultType == type) { resultType = type } }
             }
         }
-        val rows = (if (state.discovering) state.catalogRows else state.searchRows).filter {
+        val allRows = if (state.discovering) state.catalogRows else state.searchRows
+        val rows = allRows.filter {
             state.discovering || resultType == "All" || it.type == if (resultType == "Movies") "movie" else "series"
         }
-        if (rows.isEmpty()) item { CinemaText(if (state.loading) "Loading…" else "Search a title or browse catalog filters.", muted = true) }
-        items(rows, key = { it.key }) { row -> CatalogShelf(row, state.addons.firstOrNull { it.key == row.addonKey }?.name.orEmpty(), focus, { focus = it }, onOpen,
+        val loading = if (state.discovering) state.catalogLoading else state.searchLoading
+        val count = rows.sumOf { it.items.size }
+        val providers = state.addons.any { it.enabled && it.catalogs.any { catalog ->
+            "search" in catalog.extraNames || catalog.extra.any { extra -> extra.name == "search" }
+        } }
+        if (loading) item { CinemaText(if (state.discovering) "Loading catalog…" else "Searching…", Modifier.browseStatus(), muted = true) }
+        else if (state.query.isBlank() && !state.discovering) item {
+            CinemaText("Search a title or browse catalog filters.", muted = true)
+        } else if (count == 0) item {
+            CinemaText(when {
+                state.discovering -> "No titles match these catalog filters."
+                !providers -> "No enabled search providers are available."
+                resultType != "All" && allRows.any { it.items.isNotEmpty() } -> "No results match the $resultType filter."
+                allRows.any { it.error != null } -> "Search providers could not return results. Try refreshing."
+                else -> "No results for “${state.query}”. Try another title."
+            }, Modifier.browseStatus(), muted = true)
+            if (!state.discovering && resultType != "All") CinemaAction("Clear result filter") { resultType = "All" }
+            if (state.discovering) CinemaAction("Clear catalog filters") {
+                extraValues = hashMapOf(); extraSelections = hashMapOf()
+                state.selectedCatalog?.let { active ->
+                    model.openCatalog(active.addonKey, active.type, active.catalogId, emptyMap())
+                }
+            }
+            if (!state.discovering && !providers) CinemaAction("Manage addons", onClick = onAddons)
+        } else if (!state.discovering) item { CinemaText("$count results available.", Modifier.browseStatus(), muted = true) }
+        items(rows, key = { it.key }) { row -> CatalogShelf(row, state.addons.firstOrNull { it.key == row.addonKey }?.displayName.orEmpty(), focus, { focus = it }, onOpen,
             onMore = null, onRetry = { if (state.discovering) model.retryCatalog(row) else model.retrySearch() },
             retryLabel = if (state.discovering) "Retry catalog" else "Refresh search results") }
-        if (state.discovering && state.selectedCatalog?.let { selected -> state.addons.firstOrNull { it.key == selected.addonKey }?.catalogs?.any { it.id == selected.catalogId && it.type == selected.type && "skip" in it.extraNames } } == true) item { CinemaAction("Load more", enabled = !state.loading) { model.nextPage() } }
+        if (state.discovering && state.catalogHasNextPage) item {
+            CinemaAction("Load more", enabled = !state.catalogLoading) { model.nextPage() }
+        } else if (state.discovering && !state.catalogLoading && count > 0) item {
+            CinemaText("End of catalog.", Modifier.browseStatus(), muted = true)
+        }
     }
 }
 
@@ -163,18 +223,18 @@ import androidx.compose.ui.platform.LocalContext
         CinemaText(row.name, heading = true)
         CinemaText(addonName, muted = true)
         if (row.loading) {
-            CinemaText("Loading…", muted = true)
+            CinemaText("Loading ${row.name} from $addonName…", Modifier.browseStatus(), muted = true)
             if (row.items.isEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 repeat(3) { Box(Modifier.width(if (LocalTelevision.current) 156.dp else 124.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(12.dp)).background(CinemaSurface)) }
             }
         }
-        row.error?.let { CinemaText(it.message, muted = true); CinemaAction(retryLabel, onClick = onRetry) }
+        row.error?.let { CinemaText("$addonName: ${it.message}", Modifier.browseStatus(), muted = true); CinemaAction(retryLabel, Modifier.actionDescription("$retryLabel for ${row.name} from $addonName"), onClick = onRetry) }
         if (!row.loading && row.error == null && row.items.isEmpty()) CinemaText("No results in this catalog.", muted = true)
         LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             items(row.items, key = { it.type + it.id }) { media ->
                 MediaCard(media.name, media.poster, media.type.replaceFirstChar { it.uppercase() }, restorationFocus("${row.key}:${media.id}", focus, onFocus)) { onOpen(media.type, media.id) }
             }
-            if (onMore != null && row.items.isNotEmpty()) item { CinemaAction("Explore catalog", onClick = onMore) }
+            if (onMore != null && row.items.isNotEmpty()) item { CinemaAction("Explore catalog", Modifier.actionDescription("Explore ${row.name} from $addonName"), onClick = onMore) }
         }
     }
 }
@@ -191,7 +251,7 @@ import androidx.compose.ui.platform.LocalContext
     }
 }
 
-@Composable private fun FeaturedTitle(media: MediaItem, onClick: () -> Unit) {
+@Composable private fun FeaturedTitle(media: MediaItem, modifier: Modifier = Modifier, onClick: () -> Unit) {
     BoxWithConstraints(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(CinemaSurface)) {
         val wide = maxWidth > 560.dp
         val art = media.background ?: media.poster
@@ -211,7 +271,7 @@ import androidx.compose.ui.platform.LocalContext
                 "movie" -> "Settle in for a good story."
                 else -> "Discover something new."
             }, muted = true, maxLines = 2)
-            CinemaAction("Explore title", primary = true, onClick = onClick)
+            CinemaAction("Explore title", modifier.actionDescription("Explore ${media.name}"), primary = true, onClick = onClick)
         }
     }
 }
@@ -221,7 +281,7 @@ import androidx.compose.ui.platform.LocalContext
     var focused by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(if (focused) 1.035f else 1f, tween(140), label = "poster focus")
     val width = if (LocalTelevision.current) 164.dp else 138.dp
-    Column(modifier.semantics { contentDescription = name }.width(width).onFocusChanged { focused = it.isFocused }
+    Column(modifier.semantics { contentDescription = SafeDiagnostics.displayText(name) }.width(width).onFocusChanged { focused = it.isFocused }
         .graphicsLayer { scaleX = scale; scaleY = scale }
         .border(if (focused) 2.dp else 0.dp, if (focused) CinemaMint else Color.Transparent, RoundedCornerShape(14.dp))
         .clip(RoundedCornerShape(14.dp)).clickable(onClick = onClick).padding(4.dp),
