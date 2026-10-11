@@ -1,5 +1,6 @@
 package app.kleer.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -40,14 +41,14 @@ val LocalTelevision = staticCompositionLocalOf { false }
 }
 
 @Composable fun CinemaText(text: String, modifier: Modifier = Modifier, heading: Boolean = false,
-    muted: Boolean = false, maxLines: Int = Int.MAX_VALUE) {
+    muted: Boolean = false, maxLines: Int = Int.MAX_VALUE, minLines: Int = 1) {
     val safe = SafeDiagnostics.displayText(text)
     val size = if (heading) if (LocalTelevision.current) 26.sp else 23.sp else if (LocalTelevision.current) 18.sp else 16.sp
     val treatment = if (heading) modifier.semantics { heading() } else modifier
     val color = if (muted) CinemaMuted else CinemaForeground
     androidx.compose.material3.Text(safe, treatment, color = color, fontSize = size,
         lineHeight = size * 1.35f, fontWeight = if (heading) FontWeight.SemiBold else FontWeight.Normal,
-        maxLines = maxLines, overflow = TextOverflow.Ellipsis)
+        minLines = minLines, maxLines = maxLines, overflow = TextOverflow.Ellipsis)
 }
 
 @Composable fun CinemaAction(label: String, modifier: Modifier = Modifier, enabled: Boolean = true,
@@ -56,16 +57,22 @@ val LocalTelevision = staticCompositionLocalOf { false }
     val shape = RoundedCornerShape(12.dp)
     val treatment = modifier.heightIn(min = 48.dp).onFocusChanged { focused = it.isFocused }
         .semantics { if (selected != null) this.selected = selected }
-        .border(if (focused) 2.dp else 0.dp, if (focused) CinemaMint else Color.Transparent, shape)
     val emphasized = primary || selected == true
     val container = if (emphasized) CinemaMint else CinemaSurface
     val foreground = if (emphasized) CinemaBackground else CinemaForeground
     if (LocalTelevision.current) androidx.tv.material3.Button(onClick, treatment, enabled = enabled,
         colors = androidx.tv.material3.ButtonDefaults.colors(containerColor = container, contentColor = foreground,
-            focusedContainerColor = CinemaMint, focusedContentColor = CinemaBackground),
+            focusedContainerColor = CinemaForeground, focusedContentColor = CinemaBackground,
+            pressedContainerColor = CinemaForeground, pressedContentColor = CinemaBackground),
+        shape = androidx.tv.material3.ButtonDefaults.shape(shape = shape),
+        border = androidx.tv.material3.ButtonDefaults.border(
+            focusedBorder = androidx.tv.material3.Border(BorderStroke(3.dp, CinemaForeground), shape = shape),
+            focusedDisabledBorder = androidx.tv.material3.Border(BorderStroke(3.dp, CinemaForeground), shape = shape)),
         scale = androidx.tv.material3.ButtonDefaults.scale(focusedScale = 1.03f)) {
         androidx.tv.material3.Text(SafeDiagnostics.displayText(label), fontSize = 17.sp)
-    } else androidx.compose.material3.Button(onClick, treatment, enabled = enabled, shape = shape,
+    } else androidx.compose.material3.Button(onClick,
+        treatment.border(if (focused) 2.dp else 0.dp, if (focused) CinemaMint else Color.Transparent, shape),
+        enabled = enabled, shape = shape,
         colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = container, contentColor = foreground),
         contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp)) {
         androidx.compose.material3.Text(SafeDiagnostics.displayText(label), fontWeight = FontWeight.Medium)

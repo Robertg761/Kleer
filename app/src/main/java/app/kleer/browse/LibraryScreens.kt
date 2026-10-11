@@ -16,7 +16,8 @@ import app.kleer.core.LibraryEntry
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable fun LibraryScreen(state: BrowseUiState, model: BrowseViewModel, onOpen: (String, String) -> Unit,
-    onResume: ((LibraryEntry) -> Unit)? = null, onClearProgress: ((LibraryEntry) -> Unit)? = null) {
+    onResume: ((LibraryEntry) -> Unit)? = null, onClearProgress: ((LibraryEntry) -> Unit)? = null,
+    onBrowseHome: (() -> Unit)? = null) {
     var focus by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf("All") }
     val saved = state.library.filter { it.inLibrary }
@@ -29,7 +30,8 @@ import app.kleer.core.LibraryEntry
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
         item { CinemaText("Your library", heading = true); CinemaText("${saved.size} saved · Ready when you are", muted = true) }
         item {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = if (LocalTelevision.current) PaddingValues(8.dp) else PaddingValues(0.dp)) {
                 items(listOf("All", "Movies", "Series", "In progress")) { label ->
                     CinemaAction(label, selected = filter == label) { filter = label }
                 }
@@ -38,6 +40,7 @@ import app.kleer.core.LibraryEntry
         if (visible.isEmpty()) item {
             CinemaText(if (saved.isEmpty()) "Your next favorite belongs here." else "No titles in this view.", heading = true)
             CinemaText(if (saved.isEmpty()) "Save a title from its details and come back whenever you’re ready." else "Choose another filter to see your saved titles.", muted = true)
+            if (saved.isEmpty() && onBrowseHome != null) CinemaAction("Browse Home", primary = true, onClick = onBrowseHome)
         }
         items(visible, key = { it.type + it.id }) { entry ->
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(CinemaSurface).padding(16.dp),

@@ -2,11 +2,15 @@ package app.kleer.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.material3.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.text.font.FontWeight
@@ -15,7 +19,16 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
@@ -39,7 +52,7 @@ import app.kleer.imports.*
     incomingImport: ImportInput? = null, onImportConsumed: () -> Unit = {}, openPlayerRequest: Int = 0,
     pictureInPicture: Boolean = false, onPictureInPicture: (() -> Unit)? = null) = BrowseShell(core, false, incomingLink, onLinkConsumed, incomingImport, onImportConsumed, openPlayerRequest, pictureInPicture, onPictureInPicture)
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalComposeUiApi::class)
 @Composable internal fun BrowseShell(core: CoreFacade, television: Boolean, incomingLink: String?, onLinkConsumed: () -> Unit,
     incomingImport: ImportInput? = null, onImportConsumed: () -> Unit = {}, openPlayerRequest: Int = 0, pictureInPicture: Boolean = false, onPictureInPicture: (() -> Unit)? = null) {
     val model: BrowseViewModel = viewModel(factory = remember(core) { object : ViewModelProvider.Factory {
@@ -70,7 +83,12 @@ import app.kleer.imports.*
     var preparationBack by rememberSaveable { mutableStateOf("root") }
     var addonReturnPane by rememberSaveable { mutableStateOf("root") }
     val holder = rememberSaveableStateHolder()
-    val firstFocus = remember { FocusRequester() }
+    val railItems = remember { listOf("Home", "Search", "Library", "Addons", "Settings") }
+    val railFocus = remember { railItems.associateWith { FocusRequester() } }
+    var railHasFocus by remember { mutableStateOf(true) }
+    var homeRailRequested by remember { mutableStateOf(false) }
+    var searchEntryRequested by remember { mutableStateOf(false) }
+    var restoreManageAddons by rememberSaveable { mutableStateOf(false) }
     fun returnImport() {
         if (player.state.value.phase !in setOf(PlaybackPhase.IDLE, PlaybackPhase.FAILED, PlaybackPhase.ENDED)) player.stop()
         imports.returned()
@@ -160,11 +178,34 @@ import app.kleer.imports.*
             else -> pane = "root"
         }
     }
-    BackHandler(pane != "root", ::back)
+    BackHandler(pane != "root" || television && (section != "Home" || !railHasFocus)) {
+        if (pane != "root") back()
+        else {
+            if (section != "Home") { section = "Home"; model.openHome() }
+            homeRailRequested = true
+        }
+    }
+    LaunchedEffect(homeRailRequested, section, pane) {
+        if (homeRailRequested) {
+            if (pane == "root" && section == "Home") {
+                // Home clears its saved card focus for this explicit rail return. Wait for
+                // that update before consuming the request, including when rows load later.
+                withFrameNanos { }
+                railFocus.getValue("Home").requestFocus()
+            }
+            homeRailRequested = false
+        }
+    }
     fun open(type: String, id: String) {
         quick.cancel()
         if (type == "other" && id.startsWith("kleer-import:")) { pane = "imports"; imports.reopen(id) }
-        else { model.openDetails(type, id); pane = "details" }
+        else {
+            // A new TV visit starts with the primary action. Sources return through back(),
+            // retaining the episode and scroll state from the current visit.
+            if (television) holder.removeState("details:$id")
+            model.openDetails(type, id)
+            pane = "details"
+        }
     }
     fun streams(type: String, id: String) { quick.cancel(); model.openStreams(type, id); pane = "streams" }
     fun navigate(name: String) {
@@ -188,7 +229,18 @@ import app.kleer.imports.*
             }
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            when (pane) {
+            // Video owns its composition independently of navigation fades. A route change must
+            // never retain another PlayerScreen or recreate its surface for an animation.
+            if (pane == "player") PlayerScreen(player, onChooseSource = ::leavePlayer,
+                television = television, title = if (imports.hasPlayback) "" else buildString {
+                    append(state.details?.name.orEmpty())
+                    state.details?.videos?.firstOrNull { it.id == state.videoId }?.let { append(" · "); append(episodeLabel(it)) }
+                }, nextEpisodeLabel = if (imports.hasPlayback) null else nextEpisode(state.details, state.videoId)?.let(::episodeLabel),
+                onNextEpisode = { nextEpisode(state.details, state.videoId)?.let { video ->
+                    state.details?.let { beginQuick(it.type, it.id, video.id, startOver = true) }
+                } }, pictureInPicture = pictureInPicture, onPictureInPicture = onPictureInPicture)
+            else PaneEntrance(pane, animate = pane == "details" || pane == "streams") {
+              when (pane) {
                 "preparing" -> Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center) {
                     CinemaText("Getting your video ready", heading = true)
                     CinemaText("Refreshing sources from your last provider…", muted = true)
@@ -204,37 +256,47 @@ import app.kleer.imports.*
                         player.updatePreferences(player.state.value.preferences.copy(preferredAddonKey = key))
                     }
                     imports.clearPlayback(); player.play(selection); pane = "player" }, onSetupProvider = { openAddons("streams") }) }
-                "player" -> PlayerScreen(player, onChooseSource = ::leavePlayer,
-                    television = television, title = if (imports.hasPlayback) "" else buildString {
-                        append(state.details?.name.orEmpty())
-                        state.details?.videos?.firstOrNull { it.id == state.videoId }?.let { append(" · "); append(episodeLabel(it)) }
-                    }, nextEpisodeLabel = if (imports.hasPlayback) null else nextEpisode(state.details, state.videoId)?.let(::episodeLabel),
-                    onNextEpisode = { nextEpisode(state.details, state.videoId)?.let { video ->
-                        state.details?.let { beginQuick(it.type, it.id, video.id, startOver = true) }
-                    } }, pictureInPicture = pictureInPicture, onPictureInPicture = onPictureInPicture)
                 else -> {
                     val content: @Composable () -> Unit = {
-                        Crossfade(targetState = section, animationSpec = tween(180), label = "destination") { destination ->
-                            holder.SaveableStateProvider(destination) {
-                                when (destination) {
-                                    "Home" -> HomeScreen(state, model, ::open, onResume = ::resume) { openAddons() }
-                                    "Search" -> SearchScreen(state, model, ::open, onAddons = { openAddons() })
-                                    "Library" -> LibraryScreen(state, model, ::open, onResume = ::resume, onClearProgress = ::clearProgress)
-                                    else -> SettingsScreen(onAddons = { openAddons() }, onImports = { imports.refresh(); pane = "imports" })
+                        PaneEntrance(section) {
+                            holder.SaveableStateProvider(section) {
+                                when (section) {
+                                    "Home" -> HomeScreen(state, model, ::open, onResume = ::resume,
+                                        resetFocus = homeRailRequested) { openAddons() }
+                                    "Search" -> SearchScreen(state, model, ::open, onAddons = { openAddons() },
+                                        entryFocusRequest = searchEntryRequested, onEntryFocusHandled = { searchEntryRequested = false })
+                                    "Library" -> LibraryScreen(state, model, ::open, onResume = ::resume, onClearProgress = ::clearProgress,
+                                        onBrowseHome = { navigate("Home"); if (television) homeRailRequested = true })
+                                    else -> SettingsScreen(onAddons = { restoreManageAddons = television; openAddons() },
+                                        onImports = { imports.refresh(); pane = "imports" }, restoreManageAddons = restoreManageAddons,
+                                        onFocusRestored = { restoreManageAddons = false })
                                 }
                             }
                         }
                     }
                     if (television) Row(Modifier.fillMaxSize().padding(28.dp), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                        Column(Modifier.width(156.dp).fillMaxHeight().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                        Column(Modifier.width(156.dp).fillMaxHeight().onFocusChanged { railHasFocus = it.hasFocus }
+                            .focusGroup().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                             Text("KLEER", color = CinemaMint, fontSize = 25.sp, fontWeight = FontWeight.Bold, letterSpacing = 3.sp)
                             Spacer(Modifier.height(12.dp))
-                            listOf("Home", "Search", "Library", "Addons", "Settings").forEach { name ->
-                                CinemaAction(name, if (section == name) Modifier.fillMaxWidth().focusRequester(firstFocus) else Modifier.fillMaxWidth(), selected = section == name) { navigate(name) }
+                            railItems.forEach { name ->
+                                CinemaAction(name, Modifier.fillMaxWidth().focusRequester(railFocus.getValue(name))
+                                    .onPreviewKeyEvent { event ->
+                                        if (name == "Search" && section == "Search" && event.key == Key.DirectionRight) {
+                                            if (event.type == KeyEventType.KeyDown) searchEntryRequested = true
+                                            true
+                                        } else false
+                                    }, selected = section == name) { navigate(name) }
                             }
-                            LaunchedEffect(Unit) { firstFocus.requestFocus() }
+                            LaunchedEffect(Unit) {
+                                if (section != "Settings" || !restoreManageAddons) railFocus.getValue(section).requestFocus()
+                            }
                         }
-                        Box(Modifier.weight(1f).fillMaxHeight()) { content() }
+                        Box(Modifier.weight(1f).fillMaxHeight().focusProperties {
+                            exit = { direction ->
+                                if (direction == FocusDirection.Left) railFocus.getValue(section) else FocusRequester.Default
+                            }
+                        }.focusGroup()) { content() }
                     } else BoxWithConstraints(Modifier.fillMaxSize()) {
                         val compactHeight = maxHeight < 480.dp && maxWidth > 540.dp
                         Row(Modifier.fillMaxSize()) {
@@ -251,18 +313,39 @@ import app.kleer.imports.*
                         }
                     }
                 }
+              }
             }
         }
     }
 }
 
-@Composable private fun SettingsScreen(onAddons: () -> Unit, onImports: () -> Unit) {
-    androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(24.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+/** Keep only the active destination composed, so outgoing focus and media cannot survive a fade. */
+@Composable private fun PaneEntrance(destination: String, animate: Boolean = true, content: @Composable () -> Unit) {
+    key(destination) {
+        val opacity = remember { Animatable(if (animate) 0f else 1f) }
+        LaunchedEffect(Unit) { if (animate) opacity.animateTo(1f, tween(160)) }
+        Box(Modifier.fillMaxSize().graphicsLayer { alpha = opacity.value }) { content() }
+    }
+}
+
+@Composable private fun SettingsScreen(onAddons: () -> Unit, onImports: () -> Unit,
+    restoreManageAddons: Boolean = false, onFocusRestored: () -> Unit = {}) {
+    val listState = rememberLazyListState()
+    val addonsFocus = remember { FocusRequester() }
+    LaunchedEffect(restoreManageAddons) {
+        if (restoreManageAddons) {
+            listState.scrollToItem(4)
+            withFrameNanos { }
+            addonsFocus.requestFocus()
+            onFocusRestored()
+        }
+    }
+    LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(24.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
         item { CinemaText("Settings & about", heading = true) }
         item { CinemaText("Private, on this device", heading = true); CinemaText("Your addons, saved titles and playback progress are stored locally. Account sync is not available in this build.", muted = true) }
         item { CinemaText("Playback", heading = true); CinemaText("Direct HTTP(S) and torrent video use the device player. Audio and subtitle tracks are selected during playback. External-player and casting support are not available in this build.", muted = true) }
         item { CinemaText("Your files", heading = true); CinemaAction("Open torrent", onClick = onImports) }
-        item { CinemaText("Addons", heading = true); CinemaText("Manage catalog and source providers, their order and configuration.", muted = true); CinemaAction("Manage addons", onClick = onAddons) }
+        item { CinemaText("Addons", heading = true); CinemaText("Manage catalog and source providers, their order and configuration.", muted = true); CinemaAction("Manage addons", Modifier.focusRequester(addonsFocus), onClick = onAddons) }
         item { CinemaText("Kleer · 0.1.0", muted = true) }
     }
 }
