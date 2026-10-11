@@ -113,6 +113,8 @@ internal fun AddonContent(snapshot: CoreSnapshot, controller: AddonController, t
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val input = installer.input
+    val backFocus = remember { FocusRequester() }
+    var initialBackFocusPending by remember(television) { mutableStateOf(television) }
     var message by remember { mutableStateOf<String?>(null) }
     var qr by remember { mutableStateOf<Bitmap?>(null) }
     var configurationLoading by remember { mutableStateOf(false) }
@@ -189,7 +191,15 @@ internal fun AddonContent(snapshot: CoreSnapshot, controller: AddonController, t
     }
     LazyColumn(Modifier.fillMaxSize().background(background),
         verticalArrangement = Arrangement.spacedBy(20.dp), contentPadding = PaddingValues(if (television) 40.dp else 20.dp)) {
-        item { AddonAction("Back", television, action = ::back) }
+        item {
+            AddonAction("Back", television, modifier = if (television) Modifier.focusRequester(backFocus)
+                .onGloballyPositioned {
+                    if (initialBackFocusPending) {
+                        backFocus.requestFocus()
+                        initialBackFocusPending = false
+                    }
+                } else Modifier, action = ::back)
+        }
         item {
             AddonText("Addons", television, heading = true)
             Spacer(Modifier.height(8.dp))
@@ -391,16 +401,14 @@ internal fun AddonManifestInput(value: String, onValueChange: (String) -> Unit, 
     val label = "Paste or type an addon manifest link"
     if (television) {
         var focused by remember { mutableStateOf(false) }
-        val requester = remember { FocusRequester() }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             androidx.tv.material3.Text(label, color = Color.LightGray)
             BasicTextField(value, onValueChange, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
-                .testTag("addon-manifest-input").semantics { contentDescription = label }.focusRequester(requester).onFocusChanged { focused = it.isFocused }
+                .testTag("addon-manifest-input").semantics { contentDescription = label }.onFocusChanged { focused = it.isFocused }
                 .border(if (focused) 3.dp else 1.dp, if (focused) mint else Color.Gray, RoundedCornerShape(12.dp)).padding(16.dp),
                 singleLine = true, enabled = enabled, visualTransformation = PasswordVisualTransformation(),
                 textStyle = TextStyle(color = Color.White, fontSize = 18.sp), cursorBrush = SolidColor(mint))
         }
-        LaunchedEffect(Unit) { requester.requestFocus() }
     } else {
         OutlinedTextField(value, onValueChange, modifier = Modifier.fillMaxWidth().testTag("addon-manifest-input"),
             label = { Text(label) }, enabled = enabled, singleLine = true, visualTransformation = PasswordVisualTransformation(),

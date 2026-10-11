@@ -8,13 +8,19 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.lifecycle.ViewModelProvider
+import app.kleer.addons.AddonController
 import app.kleer.core.CoreDriver
 import app.kleer.core.CoreFacade
 import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Rule
 import org.junit.Test
 
@@ -80,6 +86,18 @@ class TvShellNavigationTest {
         action("Manage addons").assertIsDisplayed().assertIsFocused()
     }
 
+    @Test fun addonRailEntryKeepsKeyboardClosedUntilManifestFieldIsEntered() = shell {
+        activate("Addons")
+        assertSafeAddonEntryThenEnterManifest()
+    }
+
+    @Test fun settingsAddonEntryKeepsKeyboardClosedUntilManifestFieldIsEntered() = shell {
+        activate("Settings")
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Manage addons"))
+        activate("Manage addons")
+        assertSafeAddonEntryThenEnterManifest()
+    }
+
     @Test fun rightFromSearchRailEntersQueryRatherThanDisabledSearchAction() = shell {
         activate("Search")
         action("Search").performKeyInput { pressKey(Key.DirectionRight) }
@@ -135,6 +153,31 @@ class TvShellNavigationTest {
             androidx.compose.ui.semantics.SemanticsProperties.VerticalScrollAxisRange))
             .performScrollToNode(hasText("S1 · E7 · Episode 7"))
         focus("S1 · E7 · Episode 7")
+    }
+
+    private fun assertSafeAddonEntryThenEnterManifest() {
+        action("Back").assertIsDisplayed().assertIsFocused()
+        assertFalse("Opening addon management must not focus its manifest editor",
+            compose.onAllNodesWithTag("addon-manifest-input").fetchSemanticsNodes().any { node ->
+                node.config.contains(SemanticsProperties.Focused) && node.config[SemanticsProperties.Focused]
+            })
+        compose.runOnIdle {
+            val insets = requireNotNull(ViewCompat.getRootWindowInsets(compose.activity.window.decorView))
+            assertFalse("Opening addon management must not show the keyboard", insets.isVisible(WindowInsetsCompat.Type.ime()))
+        }
+
+        // Composing a previously offscreen field must not steal focus either.
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("addon-manifest-input"))
+        val field = compose.onNodeWithTag("addon-manifest-input")
+        field.assertIsDisplayed().assertIsNotFocused()
+        field.performSemanticsAction(SemanticsActions.RequestFocus)
+        field.assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        val manifest = "https://example.test/comet/s/synthetic/config%2Fvalue%3D/manifest.json"
+        field.performTextInput(manifest)
+        field.assert(SemanticsMatcher.expectValue(SemanticsProperties.Password, Unit))
+        compose.runOnIdle {
+            assertEquals(manifest, ViewModelProvider(compose.activity)[AddonController::class.java].state.value.input)
+        }
     }
 
     private fun action(label: String) = compose.onNode(hasText(label) and hasClickAction() and isEnabled())
