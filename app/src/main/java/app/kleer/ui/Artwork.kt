@@ -1,0 +1,108 @@
+package app.kleer.ui
+
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import coil.decode.DataSource
+import coil.request.CachePolicy
+import coil.request.ImageRequest
+import kotlin.math.absoluteValue
+
+/** Skeleton sweep. Animated value is read only in the draw phase; reduced motion shows a static tone. */
+fun Modifier.shimmer(shape: Shape = CinemaShapes.Card): Modifier = composed {
+    val reduced = LocalMotion.current.reduced
+    val phase = if (reduced) null else rememberInfiniteTransition(label = "shimmer")
+        .animateFloat(-1f, 2f, infiniteRepeatable(tween(1500, easing = LinearEasing), RepeatMode.Restart), label = "sweep")
+    clip(shape).drawBehind {
+        drawRect(CinemaColors.Surface1)
+        val p = phase?.value ?: return@drawBehind
+        val x = p * size.width
+        drawRect(Brush.linearGradient(listOf(Color.Transparent, CinemaColors.Surface3.copy(alpha = .9f), Color.Transparent),
+            start = Offset(x - size.width * .5f, 0f), end = Offset(x + size.width * .5f, size.height * .35f)))
+    }
+}
+
+private enum class ArtState { Loading, Ready, Failed }
+
+/** Deterministic, calm tint per title for the no-artwork card so a shelf of fallbacks is not a gray wall. */
+private fun fallbackBrush(name: String): Brush {
+    val hues = listOf(Color(0xFF16323A), Color(0xFF2A2440), Color(0xFF3A2622), Color(0xFF1D3326), Color(0xFF2C2F45), Color(0xFF3B2A35))
+    val base = hues[name.hashCode().absoluteValue % hues.size]
+    return Brush.linearGradient(listOf(base, CinemaColors.Surface1))
+}
+
+/**
+ * The image primitive. Loading = shimmer, success = image revealed with a short fade (instant when the bitmap
+ * comes from memory), failure/missing = tinted gradient with the full title. Never a letter flash.
+ * Artwork remains in memory only: configured addon addresses can carry credentials.
+ */
+@Composable fun CinemaArtwork(url: String?, name: String, modifier: Modifier = Modifier, shape: Shape = CinemaShapes.Card,
+    contentScale: ContentScale = ContentScale.Crop, alignment: Alignment = Alignment.Center, showName: Boolean = true,
+    fit: Boolean = false, onReady: () -> Unit = {}) {
+    var state by remember(url) { mutableStateOf(if (url.isNullOrBlank()) ArtState.Failed else ArtState.Loading) }
+    val reveal = remember(url) { Animatable(0f) }
+    var instant by remember(url) { mutableStateOf(false) }
+    val motion = LocalMotion.current
+    Box(modifier.clip(shape).then(if (state == ArtState.Loading) Modifier.shimmer(shape) else Modifier), contentAlignment = Alignment.Center) {
+        if (state == ArtState.Failed) {
+            Box(Modifier.matchParentSize().background(fallbackBrush(name)))
+            if (showName) CinemaText(name.trim().ifEmpty { "Untitled" }, Modifier.padding(12.dp), style = CinemaStyle.TitleS,
+                color = CinemaColors.TextPrimary.copy(alpha = .86f), textAlign = TextAlign.Center, maxLines = 4)
+        }
+        if (!url.isNullOrBlank()) AsyncImage(ImageRequest.Builder(LocalContext.current).data(url)
+            .diskCachePolicy(CachePolicy.DISABLED).build(), null,
+            Modifier.matchParentSize().graphicsLayer { alpha = if (instant) 1f else reveal.value }, contentScale = if (fit) ContentScale.Fit else contentScale,
+            alignment = alignment,
+            onSuccess = { result ->
+                state = ArtState.Ready
+                onReady()
+                // Already decoded: show it on this frame rather than replaying a reveal.
+                if (result.result.dataSource == DataSource.MEMORY_CACHE || motion.reduced) instant = true
+            }, onError = { state = ArtState.Failed })
+        LaunchedEffect(state) {
+            if (state == ArtState.Ready && !instant) reveal.animateTo(1f, motion.tween(Motion.Medium, easing = Motion.Decelerate))
+        }
+    }
+}
+
+/** Legacy shape kept for callers that only pass a URL and a name. */
+@Composable fun ArtworkBox(poster: String?, name: String, modifier: Modifier = Modifier) = CinemaArtwork(poster, name, modifier)
+
+@Composable fun PosterSkeleton(modifier: Modifier = Modifier) {
+    Box(modifier.width(cinemaMetrics().posterWidth).aspectRatio(2f / 3f).shimmer())
+}
+
+@Composable fun BackdropSkeleton(modifier: Modifier = Modifier) {
+    Box(modifier.width(cinemaMetrics().backdropWidth).aspectRatio(16f / 9f).shimmer())
+}
+
+@Composable fun TextSkeleton(modifier: Modifier = Modifier, lines: Int = 2, lineHeight: androidx.compose.ui.unit.Dp = 14.dp) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        repeat(lines) { index ->
+            Box(Modifier.fillMaxWidth(if (index == lines - 1 && lines > 1) .6f else 1f).height(lineHeight).shimmer(RoundedCornerShape(4.dp)))
+        }
+    }
+}

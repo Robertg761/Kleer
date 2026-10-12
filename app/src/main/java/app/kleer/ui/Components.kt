@@ -1,0 +1,380 @@
+package app.kleer.ui
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.Icon
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import app.kleer.core.SafeDiagnostics
+
+/**
+ * Artwork focus: spring lift, accent ring and an accent glow. Rows must pad by [CinemaMetrics.focusBleed] so the
+ * lift and ring are never clipped. The ring stays brand mint: device tests sample it by color.
+ */
+@Composable fun Modifier.artworkFocus(focused: Boolean, shape: androidx.compose.ui.graphics.Shape = CinemaShapes.Card,
+    scale: Float = cinemaMetrics().focusScale): Modifier {
+    val motion = LocalMotion.current
+    val lift by animateFloatAsState(if (focused) 1f else 0f, motion.spring(if (focused) Motion.FocusIn else Motion.FocusOut), label = "lift")
+    val tv = LocalTelevision.current
+    return this
+        .graphicsLayer {
+            val s = 1f + (scale - 1f) * lift
+            scaleX = s; scaleY = s
+        }
+        .then(if (focused && tv) Modifier.shadow(CinemaElevation.FocusGlow, shape, clip = false,
+            ambientColor = CinemaColors.Accent, spotColor = CinemaColors.Accent) else Modifier)
+        .drawBehind {
+            // A halo ring just outside the artwork edge, so it never covers the image.
+            if (lift > 0.01f) {
+                val stroke = 3.dp.toPx()
+                val gap = 3.dp.toPx()
+                drawRoundRect(CinemaColors.FocusRing.copy(alpha = lift.coerceIn(0f, 1f)),
+                    topLeft = androidx.compose.ui.geometry.Offset(-gap, -gap),
+                    size = androidx.compose.ui.geometry.Size(size.width + gap * 2, size.height + gap * 2),
+                    cornerRadius = CornerRadius(12.dp.toPx() + gap), style = androidx.compose.ui.graphics.drawscope.Stroke(stroke))
+            }
+        }
+}
+
+/** Thin progress bar drawn inside the bottom of artwork. */
+@Composable fun ArtworkProgress(progress: Float, modifier: Modifier = Modifier, height: Dp = 4.dp) {
+    Box(modifier.fillMaxWidth().height(height).clip(RoundedCornerShape(50)).background(CinemaColors.ProgressTrack)) {
+        Box(Modifier.fillMaxWidth(progress.coerceIn(0f, 1f)).fillMaxHeight().clip(RoundedCornerShape(50)).background(CinemaColors.Accent))
+    }
+}
+
+/**
+ * 2:3 poster. The card is the art: no box beneath it. [showTitle] renders a one-line title and caption under
+ * the art (search, library); shelves on TV leave titles to the focused-title header instead.
+ * Semantics: the whole card is one button named by its title.
+ */
+@Composable fun PosterCard(title: String, art: String?, onClick: () -> Unit, modifier: Modifier = Modifier,
+    width: Dp = cinemaMetrics().posterWidth, caption: String? = null, progress: Float? = null, watched: Boolean = false,
+    badge: String? = null, showTitle: Boolean = !LocalTelevision.current, onFocus: (Boolean) -> Unit = {}) {
+    val tv = LocalTelevision.current
+    val name = title.trim().ifEmpty { "Untitled" }
+    var focused by remember { mutableStateOf(false) }
+    val interaction = remember { MutableInteractionSource() }
+    val bleed = cinemaMetrics().focusBleed
+    Column(modifier.width(width + bleed * 2)
+        .onFocusChanged { focused = it.isFocused; onFocus(it.isFocused) }
+        .semantics(mergeDescendants = true) { contentDescription = SafeDiagnostics.displayText(name) }
+        // The click target includes the bleed so bring-into-view keeps the scaled ring visible.
+        .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
+        .padding(horizontal = bleed, vertical = bleed),
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).artworkFocus(focused)
+            .then(if (tv) Modifier else Modifier.clip(CinemaShapes.Card).indication(interaction, LocalIndication.current))) {
+            CinemaArtwork(art, name, Modifier.matchParentSize())
+            if (badge != null) CinemaBadge(badge, Modifier.align(Alignment.TopStart).padding(8.dp), BadgeTone.Scrim)
+            if (watched) Box(Modifier.align(Alignment.TopEnd).padding(8.dp).size(24.dp).clip(CinemaShapes.Circle)
+                .background(Color.Black.copy(alpha = .6f)), contentAlignment = Alignment.Center) {
+                Icon(Icons.Default.Check, null, Modifier.size(16.dp), tint = CinemaColors.Accent)
+            }
+            if (progress != null) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                .background(CinemaScrims.cardBottom).padding(start = 8.dp, end = 8.dp, top = 18.dp, bottom = 8.dp)) {
+                ArtworkProgress(progress)
+            }
+        }
+        if (showTitle) Column(Modifier.clearAndSetSemantics { }) {
+            CinemaText(name, style = CinemaStyle.TitleS, maxLines = 1)
+            if (caption != null) CinemaText(caption, style = CinemaStyle.Caption, color = CinemaColors.TextTertiary, maxLines = 1)
+        }
+    }
+}
+
+/**
+ * 16:9 card for Continue Watching, episodes and landscape results. Title and supporting line sit on a scrim
+ * inside the art; remaining time and progress run along the bottom edge.
+ */
+@Composable fun BackdropCard(title: String, art: String?, onClick: () -> Unit, modifier: Modifier = Modifier,
+    width: Dp = cinemaMetrics().backdropWidth, supporting: String? = null, remaining: String? = null,
+    progress: Float? = null, playGlyph: Boolean = false, description: String = title, onFocus: (Boolean) -> Unit = {},
+    artAlignment: Alignment = Alignment.Center) {
+    val tv = LocalTelevision.current
+    var focused by remember { mutableStateOf(false) }
+    val interaction = remember { MutableInteractionSource() }
+    val bleed = cinemaMetrics().focusBleed
+    Box(modifier.width(width + bleed * 2)
+        .onFocusChanged { focused = it.isFocused; onFocus(it.isFocused) }
+        .semantics(mergeDescendants = true) { contentDescription = SafeDiagnostics.displayText(description) }
+        .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
+        .padding(bleed)) {
+        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).artworkFocus(focused, scale = if (tv) 1.06f else 1f)
+            .clip(CinemaShapes.Card).then(if (tv) Modifier else Modifier.indication(interaction, LocalIndication.current))) {
+            CinemaArtwork(art, title, Modifier.matchParentSize(), showName = false, alignment = artAlignment)
+            Box(Modifier.matchParentSize().background(CinemaScrims.cardBottom))
+            if (playGlyph) Box(Modifier.align(Alignment.Center).size(if (tv) 46.dp else 42.dp).clip(CinemaShapes.Circle)
+                .background(if (focused && tv) CinemaColors.FocusFill else Color.Black.copy(alpha = .5f))
+                .border(1.5.dp, Color.White.copy(alpha = .7f), CinemaShapes.Circle), contentAlignment = Alignment.Center) {
+                Icon(Icons.Default.PlayArrow, null, Modifier.size(26.dp), tint = if (focused && tv) CinemaColors.OnLight else Color.White)
+            }
+            Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Column(Modifier.weight(1f)) {
+                        CinemaText(title, style = CinemaStyle.TitleS, maxLines = 1)
+                        if (supporting != null) CinemaText(supporting, style = CinemaStyle.Caption, color = CinemaColors.TextSecondary, maxLines = 1)
+                    }
+                    if (remaining != null) CinemaText(remaining, Modifier.padding(start = 8.dp), style = CinemaStyle.Caption,
+                        color = CinemaColors.TextSecondary, maxLines = 1, tabular = true)
+                }
+                if (progress != null) ArtworkProgress(progress, Modifier.padding(top = 6.dp), height = 3.dp)
+            }
+        }
+    }
+}
+
+/** Shelf header: title, optional quiet provider tag and a phone "See all" affordance. */
+@Composable fun SectionHeader(title: String, modifier: Modifier = Modifier, supporting: String? = null,
+    actionLabel: String? = null, actionDescription: String? = null, onAction: (() -> Unit)? = null) {
+    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.weight(1f), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            CinemaText(title, style = CinemaStyle.TitleL, maxLines = 1, semanticHeading = true)
+            if (supporting != null) CinemaText(supporting, Modifier.padding(bottom = 2.dp), style = CinemaStyle.Caption,
+                color = CinemaColors.TextTertiary, maxLines = 1)
+        }
+        if (actionLabel != null && onAction != null) {
+            val state = rememberControlState()
+            Row(Modifier.cinemaControl(state, CinemaShapes.Pill, Color.Transparent, null, true, Role.Button, null, onAction, glow = false)
+                .then(if (actionDescription != null) Modifier.semantics { contentDescription = actionDescription } else Modifier)
+                .heightIn(min = 40.dp).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                CinemaText(actionLabel, style = CinemaStyle.LabelM, color = CinemaColors.Accent)
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(18.dp), tint = CinemaColors.Accent)
+            }
+        }
+    }
+}
+
+/** Structured facts for a title. Parsed by callers from MediaItem accessors. */
+@Immutable data class MetaFacts(val year: String? = null, val runtime: String? = null, val rating: Float? = null,
+    val genres: List<String> = emptyList(), val kind: String? = null, val badges: List<String> = emptyList())
+
+/** Rating · year · runtime · badges · genres, separated by drawn dots; one merged spoken description. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable fun MetadataLine(facts: MetaFacts, modifier: Modifier = Modifier, maxGenres: Int = 3,
+    style: CinemaStyle = CinemaStyle.LabelM, color: Color = CinemaColors.TextSecondary) {
+    val parts = buildList<@Composable () -> Unit> {
+        facts.rating?.let { score -> add {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Icon(Icons.Default.Star, null, Modifier.size(16.dp), tint = CinemaColors.Imdb)
+                CinemaText(String.format(java.util.Locale.US, "%.1f", score), style = style, color = CinemaColors.TextPrimary, tabular = true)
+            }
+        } }
+        facts.kind?.let { add { CinemaText(it, style = style, color = color, maxLines = 1) } }
+        facts.year?.let { add { CinemaText(it, style = style, color = color, maxLines = 1, tabular = true) } }
+        facts.runtime?.let { add { CinemaText(it, style = style, color = color, maxLines = 1) } }
+        facts.badges.forEach { badge -> add { CinemaBadge(badge) } }
+        facts.genres.take(maxGenres).takeIf { it.isNotEmpty() }?.let { add { CinemaText(it.joinToString(", "), style = style, color = color, maxLines = 1) } }
+    }
+    val spoken = listOfNotNull(facts.rating?.let { "Rated %.1f out of 10".format(java.util.Locale.US, it) }, facts.kind, facts.year,
+        facts.runtime, *facts.badges.toTypedArray(), facts.genres.take(maxGenres).joinToString(", ").ifEmpty { null }).joinToString(", ")
+    FlowRow(modifier.clearAndSetSemantics { contentDescription = SafeDiagnostics.displayText(spoken) },
+        horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        parts.forEachIndexed { index, part ->
+            if (index > 0) Box(Modifier.align(Alignment.CenterVertically).size(4.dp).clip(CinemaShapes.Circle).background(CinemaColors.TextTertiary))
+            Box(Modifier.align(Alignment.CenterVertically)) { part() }
+        }
+    }
+}
+
+/** "2h 15m" from "135 min", "2h 15min", "45m". Unknown formats pass through. */
+fun formatRuntime(raw: String?): String? {
+    val text = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    Regex("""^(\d+)\s*min""", RegexOption.IGNORE_CASE).find(text)?.let { match ->
+        val minutes = match.groupValues[1].toInt()
+        return if (minutes >= 60) "${minutes / 60}h ${(minutes % 60).toString().padStart(2, '0')}m" else "${minutes}m"
+    }
+    return text
+}
+
+/** "42m left" style remaining time, or null when unknown. */
+fun remainingLabel(positionMs: Long, durationMs: Long): String? {
+    if (durationMs <= 0 || positionMs <= 0) return null
+    val minutes = ((durationMs - positionMs).coerceAtLeast(0) + 59_999) / 60_000
+    return if (minutes >= 60) "${minutes / 60}h ${minutes % 60}m left" else "${minutes}m left"
+}
+
+/** Centered empty state with an icon medallion. */
+@Composable fun EmptyState(title: String, message: String, modifier: Modifier = Modifier, icon: ImageVector? = null,
+    actions: @Composable RowScope.() -> Unit = {}) {
+    Column(modifier.fillMaxWidth().padding(vertical = 32.dp, horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (icon != null) Box(Modifier.size(84.dp).clip(CinemaShapes.Circle).background(CinemaColors.Surface2)
+            .border(1.dp, CinemaColors.Outline, CinemaShapes.Circle), contentAlignment = Alignment.Center) {
+            Icon(icon, null, Modifier.size(38.dp), tint = CinemaColors.Accent)
+        }
+        CinemaText(title, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = CinemaStyle.TitleL, textAlign = TextAlign.Center, semanticHeading = true)
+        CinemaText(message, Modifier.widthIn(max = 460.dp), style = CinemaStyle.BodyM, color = CinemaColors.TextSecondary, textAlign = TextAlign.Center)
+        Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically, content = actions)
+    }
+}
+
+enum class FeedbackTone { Neutral, Success, Warning, Error, Info }
+
+private fun FeedbackTone.colors(): Triple<Color, Color, ImageVector> = when (this) {
+    FeedbackTone.Neutral -> Triple(CinemaColors.Surface3, CinemaColors.TextSecondary, Icons.Default.Info)
+    FeedbackTone.Success -> Triple(CinemaColors.Surface3, CinemaColors.Accent, Icons.Default.CheckCircle)
+    FeedbackTone.Warning -> Triple(CinemaColors.WarningContainer, CinemaColors.Warning, Icons.Default.Warning)
+    FeedbackTone.Error -> Triple(CinemaColors.ErrorContainer, CinemaColors.Error, Icons.Default.Warning)
+    FeedbackTone.Info -> Triple(CinemaColors.InfoContainer, CinemaColors.Info, Icons.Default.Info)
+}
+
+/** Persistent inline notice: tinted container, tone icon, message and trailing actions. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable fun InlineBanner(message: String, modifier: Modifier = Modifier, tone: FeedbackTone = FeedbackTone.Warning,
+    actions: @Composable RowScope.() -> Unit = {}) {
+    val (fill, accent, icon) = tone.colors()
+    FlowRow(modifier.fillMaxWidth().clip(CinemaShapes.L).background(fill).padding(horizontal = 16.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.align(Alignment.CenterVertically).widthIn(max = 640.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Icon(icon, null, Modifier.size(20.dp), tint = accent)
+            CinemaText(message, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = CinemaStyle.BodyM)
+        }
+        Row(Modifier.align(Alignment.CenterVertically), horizontalArrangement = Arrangement.spacedBy(8.dp), content = actions)
+    }
+}
+
+/** Floating toast that slides up from the bottom. Never steals focus; actions are reachable by D-pad. */
+@Composable fun CinemaToast(visible: Boolean, message: String, modifier: Modifier = Modifier, tone: FeedbackTone = FeedbackTone.Neutral,
+    actions: @Composable RowScope.() -> Unit = {}) {
+    val motion = LocalMotion.current
+    val held = rememberHeld(message.takeIf { visible })
+    AnimatedVisibility(visible, modifier,
+        enter = fadeIn(motion.tween(Motion.Medium)) + slideInVertically(motion.tween(Motion.Long, easing = Motion.Decelerate)) { it / 2 },
+        exit = fadeOut(motion.tween(Motion.Short)) + slideOutVertically(motion.tween(Motion.Short, easing = Motion.Accelerate)) { it / 2 }) {
+        val (_, accent, icon) = tone.colors()
+        Row(Modifier.widthIn(max = 640.dp).shadow(CinemaElevation.Overlay, CinemaShapes.L).clip(CinemaShapes.L)
+            .background(CinemaColors.Surface3).border(1.dp, CinemaColors.Outline, CinemaShapes.L)
+            .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Icon(icon, null, Modifier.size(20.dp), tint = accent)
+            CinemaText(held.orEmpty(), Modifier.weight(1f, fill = false).semantics { liveRegion = LiveRegionMode.Polite },
+                style = CinemaStyle.BodyM, maxLines = 2)
+            actions()
+        }
+    }
+}
+
+/**
+ * Row used for settings, sources, files and menus. Whole row is the control; [trailing] defaults to a chevron
+ * when clickable, a check when [selected].
+ */
+@Composable fun CinemaListRow(title: String, modifier: Modifier = Modifier, supporting: String? = null,
+    icon: ImageVector? = null, leading: (@Composable () -> Unit)? = null, trailing: (@Composable () -> Unit)? = null,
+    selected: Boolean? = null, enabled: Boolean = true, role: Role = Role.Button, chevron: Boolean = selected == null,
+    onClick: (() -> Unit)? = null) {
+    val tv = LocalTelevision.current
+    val state = rememberControlState()
+    val focusedTv = state.focused && tv
+    val content = when { !enabled -> CinemaColors.TextDisabled; focusedTv -> CinemaColors.OnLight; else -> CinemaColors.TextPrimary }
+    val secondary = when { !enabled -> CinemaColors.TextDisabled; focusedTv -> CinemaColors.OnLight.copy(alpha = .72f); else -> CinemaColors.TextSecondary }
+    val interactive = if (onClick != null) Modifier.cinemaControl(state, CinemaShapes.M,
+        if (focusedTv) CinemaColors.FocusFill else if (selected == true) CinemaColors.AccentContainer.copy(alpha = .55f) else Color.Transparent,
+        null, enabled, role, selected, onClick, focusScale = 1.02f, glow = false) else Modifier
+    Row(modifier.fillMaxWidth().heightIn(min = if (tv) 60.dp else 56.dp).then(interactive).padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        if (leading != null) leading()
+        else if (icon != null) Box(Modifier.size(36.dp).clip(CinemaShapes.S).background(if (focusedTv) CinemaColors.OnLight.copy(alpha = .08f) else CinemaColors.Surface3),
+            contentAlignment = Alignment.Center) { Icon(icon, null, Modifier.size(20.dp), tint = if (focusedTv) CinemaColors.OnLight else CinemaColors.Accent) }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            CinemaText(title, style = CinemaStyle.TitleS, color = content, maxLines = 2)
+            if (supporting != null) CinemaText(supporting, style = CinemaStyle.BodyS, color = secondary, maxLines = 3)
+        }
+        when {
+            trailing != null -> trailing()
+            selected == true -> Icon(Icons.Default.Check, null, Modifier.size(22.dp), tint = if (focusedTv) CinemaColors.OnLight else CinemaColors.Accent)
+            onClick != null && chevron -> Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(22.dp), tint = secondary)
+        }
+    }
+}
+
+/** Grouped panel with an optional caption heading; rows inside are separated by hairlines. */
+@Composable fun SettingsGroup(title: String? = null, modifier: Modifier = Modifier, footer: String? = null,
+    content: @Composable ColumnScope.() -> Unit) {
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (title != null) CinemaText(title.uppercase(), Modifier.padding(start = 4.dp), style = CinemaStyle.LabelS,
+            color = CinemaColors.TextTertiary, semanticHeading = true)
+        Column(Modifier.fillMaxWidth().clip(CinemaShapes.L).background(CinemaColors.Surface1)
+            .border(1.dp, CinemaColors.Outline, CinemaShapes.L).padding(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp), content = content)
+        if (footer != null) CinemaText(footer, Modifier.padding(horizontal = 4.dp), style = CinemaStyle.BodyS, color = CinemaColors.TextTertiary)
+    }
+}
+
+/**
+ * BasicTextField keeps leanback keyboards working on TV. The label renders as text above the field (tests and
+ * TalkBack both read it); leading icon, inline clear button and an accent focus ring.
+ */
+@Composable fun CinemaTextField(value: String, onValueChange: (String) -> Unit, label: String, modifier: Modifier = Modifier,
+    fieldModifier: Modifier = Modifier, placeholder: String? = null, leadingIcon: ImageVector? = null, onClear: (() -> Unit)? = null,
+    enabled: Boolean = true, singleLine: Boolean = true, imeAction: ImeAction = ImeAction.Search, onImeAction: () -> Unit = {},
+    visualTransformation: VisualTransformation = VisualTransformation.None, showLabel: Boolean = true) {
+    var focused by remember { mutableStateOf(false) }
+    val type = LocalCinemaType.current
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (showLabel) CinemaText(label, style = CinemaStyle.LabelM, color = CinemaColors.TextSecondary)
+        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(CinemaShapes.M)
+            .background(if (focused) CinemaColors.Surface3 else CinemaColors.Surface2)
+            .border(if (focused) 2.dp else 1.dp, if (focused) CinemaColors.Accent else CinemaColors.Outline, CinemaShapes.M)
+            .padding(start = 16.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            leadingIcon?.let { Icon(it, null, Modifier.size(22.dp), tint = if (focused) CinemaColors.Accent else CinemaColors.TextTertiary) }
+            Box(Modifier.weight(1f).padding(vertical = 14.dp)) {
+                if (value.isEmpty() && placeholder != null) CinemaText(placeholder, style = CinemaStyle.BodyL, color = CinemaColors.TextTertiary, maxLines = 1)
+                BasicTextField(value, onValueChange, fieldModifier.fillMaxWidth().semantics { contentDescription = label }
+                    .onFocusChanged { focused = it.isFocused }, enabled = enabled, singleLine = singleLine,
+                    textStyle = type.bodyL.copy(color = CinemaColors.TextPrimary), cursorBrush = SolidColor(CinemaColors.Accent),
+                    visualTransformation = visualTransformation,
+                    keyboardOptions = KeyboardOptions(imeAction = imeAction),
+                    keyboardActions = KeyboardActions(onAny = { onImeAction() }))
+            }
+            if (onClear != null && value.isNotEmpty()) CinemaIconButton(Icons.Default.Close, "Clear $label", onClear,
+                variant = ButtonVariant.Ghost, size = ButtonSize.Compact)
+        }
+    }
+}

@@ -1,5 +1,6 @@
 package app.kleer.core
 
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -84,9 +85,23 @@ class MediaItem(val id: String, val type: String, val name: String, val poster: 
         (payload["imdbRating"] as? JsonPrimitive)?.contentOrNull?.toFloatOrNull()?.takeIf { it in 0f..10f }?.let { "$it IMDb" }
     ).joinToString(" · ")
     val background: String? get() = (payload["background"] as? JsonPrimitive)?.contentOrNull
+    /** Title treatment artwork (transparent PNG); shown in place of the plain title when it loads. */
+    val logo: String? get() = (payload["logo"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+    val releaseInfo: String? get() = displayField("releaseInfo")
+    val runtime: String? get() = displayField("runtime")
+    val rating: Float? get() = (payload["imdbRating"] as? JsonPrimitive)?.contentOrNull?.toFloatOrNull()?.takeIf { it in 0f..10f && it > 0f }
+    val genres: List<String> get() = displayList("genres").ifEmpty { displayList("genre") }
+    val cast: List<String> get() = displayList("cast")
+    val directors: List<String> get() = displayList("director")
+    private fun displayField(key: String): String? =
+        (payload[key] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }?.let(SafeDiagnostics::displayText)
+    private fun displayList(key: String): List<String> = (payload[key] as? JsonArray).orEmpty()
+        .mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf(String::isNotEmpty) }
+        .map(SafeDiagnostics::displayText).distinct()
     override fun toString() = "MediaItem([private])"
 }
-data class VideoInfo(val id: String, val title: String, val season: Int?, val episode: Int?, val released: String?) { override fun toString() = "VideoInfo([private])" }
+data class VideoInfo(val id: String, val title: String, val season: Int?, val episode: Int?, val released: String?,
+    val thumbnail: String? = null, val overview: String? = null) { override fun toString() = "VideoInfo([private])" }
 data class CatalogRow(val key: String, val addonKey: String, val type: String, val catalogId: String,
     val name: String, val items: List<MediaItem>, val loading: Boolean, val error: CoreError? = null) { override fun toString() = "CatalogRow([private])" }
 enum class StreamOrigin { FETCHED, EMBEDDED }

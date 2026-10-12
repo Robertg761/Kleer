@@ -1,0 +1,186 @@
+package app.kleer.ui
+
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material3.Icon
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import app.kleer.core.SafeDiagnostics
+
+enum class ButtonVariant { Primary, Secondary, Glass, Ghost, Danger }
+enum class ButtonSize { Compact, Regular, Large }
+
+private class ButtonColors(val container: Color, val content: Color, val border: Color?)
+
+private fun buttonColors(variant: ButtonVariant, selected: Boolean, focusedTv: Boolean, pressed: Boolean, enabled: Boolean): ButtonColors {
+    if (!enabled) return when (variant) {
+        ButtonVariant.Ghost -> ButtonColors(Color.Transparent, CinemaColors.TextDisabled, null)
+        else -> ButtonColors(CinemaColors.Surface2.copy(alpha = .7f), CinemaColors.TextDisabled, null)
+    }
+    if (focusedTv) return ButtonColors(if (pressed) CinemaColors.TextSecondary else CinemaColors.FocusFill, CinemaColors.OnLight, null)
+    if (selected) return ButtonColors(CinemaColors.AccentContainer, CinemaColors.Accent, CinemaColors.Accent.copy(alpha = .55f))
+    return when (variant) {
+        ButtonVariant.Primary -> ButtonColors(if (pressed) CinemaColors.AccentBright else CinemaColors.Accent, CinemaColors.OnAccent, null)
+        ButtonVariant.Secondary -> ButtonColors(if (pressed) CinemaColors.Surface4 else CinemaColors.Surface3, CinemaColors.TextPrimary, null)
+        ButtonVariant.Glass -> ButtonColors(if (pressed) CinemaColors.GlassStrong else CinemaColors.Glass, Color.White, null)
+        ButtonVariant.Ghost -> ButtonColors(if (pressed) CinemaColors.Surface3 else Color.Transparent, CinemaColors.TextSecondary, null)
+        ButtonVariant.Danger -> ButtonColors(CinemaColors.ErrorContainer, CinemaColors.Error, null)
+    }
+}
+
+private fun ButtonSize.height(tv: Boolean): Dp = when (this) {
+    ButtonSize.Compact -> if (tv) 40.dp else 40.dp
+    ButtonSize.Regular -> if (tv) 46.dp else 48.dp
+    ButtonSize.Large -> if (tv) 54.dp else 52.dp
+}
+private fun ButtonSize.padding(tv: Boolean): Dp = when (this) {
+    ButtonSize.Compact -> if (tv) 16.dp else 14.dp
+    ButtonSize.Regular -> if (tv) 22.dp else 20.dp
+    ButtonSize.Large -> if (tv) 28.dp else 24.dp
+}
+private fun ButtonSize.icon(tv: Boolean): Dp = when (this) {
+    ButtonSize.Compact -> 18.dp
+    ButtonSize.Regular -> if (tv) 22.dp else 20.dp
+    ButtonSize.Large -> if (tv) 26.dp else 24.dp
+}
+
+/** Focus and press state for a control, hoisted so colors can be resolved before the modifier chain. */
+@Stable class ControlState {
+    var focused by mutableStateOf(false)
+    val interaction = MutableInteractionSource()
+}
+
+@Composable fun rememberControlState(): ControlState = remember { ControlState() }
+
+/**
+ * Shared interaction shell for buttons, chips and rows: one focusable clickable node, TV focus inverts the
+ * fill to near-white and lifts with a spring; phone keyboard focus draws an accent ring; press darkens.
+ */
+@Composable fun Modifier.cinemaControl(state: ControlState, shape: Shape, container: Color, border: Color?,
+    enabled: Boolean, role: Role, selected: Boolean?, onClick: () -> Unit, focusScale: Float = 1.05f,
+    glow: Boolean = true): Modifier {
+    val tv = LocalTelevision.current
+    val motion = LocalMotion.current
+    val pressed by state.interaction.collectIsPressedAsState()
+    val fill by animateColorAsState(container, motion.tween(Motion.Short), label = "control fill")
+    val scale by animateFloatAsState(if (state.focused && tv) (if (pressed) focusScale - .03f else focusScale) else 1f,
+        motion.spring(if (state.focused) Motion.FocusIn else Motion.FocusOut), label = "control scale")
+    return this
+        .onFocusChanged { state.focused = it.isFocused }
+        .graphicsLayer { scaleX = scale; scaleY = scale }
+        .then(if (state.focused && tv && glow) Modifier.shadow(12.dp, shape, clip = false, ambientColor = Color.Black, spotColor = Color.Black) else Modifier)
+        .then(if (state.focused && !tv) Modifier.border(2.dp, CinemaColors.Accent, shape) else Modifier)
+        .clip(shape)
+        .drawBehind { drawRect(fill) }
+        .then(border?.let { Modifier.border(1.dp, it, shape) } ?: Modifier)
+        .semantics { if (selected != null) this.selected = selected }
+        .clickable(interactionSource = state.interaction, indication = if (tv) null else LocalIndication.current,
+            enabled = enabled, role = role, onClick = onClick)
+}
+
+@Composable fun CinemaButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier,
+    variant: ButtonVariant = ButtonVariant.Secondary, size: ButtonSize = ButtonSize.Regular,
+    icon: ImageVector? = null, trailingIcon: ImageVector? = null, enabled: Boolean = true,
+    selected: Boolean? = null, role: Role = Role.Button) {
+    val tv = LocalTelevision.current
+    val state = rememberControlState()
+    val pressed by state.interaction.collectIsPressedAsState()
+    val colors = buttonColors(variant, selected == true, state.focused && tv, pressed, enabled)
+    val large = LocalDensity.current.fontScale >= 1.5f
+    val shape = if (large) CinemaShapes.L else CinemaShapes.Pill
+    Row(modifier.heightIn(min = size.height(tv))
+        .cinemaControl(state, shape, colors.container, colors.border, enabled, role, selected, onClick)
+        .padding(horizontal = size.padding(tv), vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically) {
+        val glyph = if (selected == true) Icons.Default.Check else icon
+        glyph?.let { Icon(it, null, Modifier.size(size.icon(tv)), tint = colors.content) }
+        CinemaText(label, style = if (size == ButtonSize.Compact) CinemaStyle.LabelM else CinemaStyle.LabelL,
+            color = colors.content, maxLines = if (large) 2 else 1)
+        trailingIcon?.let { Icon(it, null, Modifier.size(size.icon(tv)), tint = colors.content) }
+    }
+}
+
+/** Icon-only circular button. Always provide [contentDescription]; tests and TalkBack rely on it. */
+@Composable fun CinemaIconButton(icon: ImageVector, contentDescription: String, onClick: () -> Unit,
+    modifier: Modifier = Modifier, variant: ButtonVariant = ButtonVariant.Glass, size: ButtonSize = ButtonSize.Regular,
+    enabled: Boolean = true, iconScale: Float = 1f) {
+    val tv = LocalTelevision.current
+    val state = rememberControlState()
+    val pressed by state.interaction.collectIsPressedAsState()
+    val colors = buttonColors(variant, false, state.focused && tv, pressed, enabled)
+    Box(modifier.size(size.height(tv))
+        .cinemaControl(state, CinemaShapes.Circle, colors.container, colors.border, enabled, Role.Button, null, onClick, focusScale = 1.1f)
+        .semantics { this.contentDescription = SafeDiagnostics.displayText(contentDescription) },
+        contentAlignment = Alignment.Center) {
+        Icon(icon, null, Modifier.size(size.icon(tv) * iconScale), tint = colors.content)
+    }
+}
+
+/** Filter pill. Selected state: accent container, check glyph, `selected` semantics. */
+@Composable fun CinemaChip(label: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier,
+    icon: ImageVector? = null, enabled: Boolean = true, role: Role = Role.Button) {
+    val tv = LocalTelevision.current
+    val state = rememberControlState()
+    val pressed by state.interaction.collectIsPressedAsState()
+    val c = when {
+        !enabled -> ButtonColors(Color.Transparent, CinemaColors.TextDisabled, CinemaColors.Outline)
+        state.focused && tv -> ButtonColors(CinemaColors.FocusFill, CinemaColors.OnLight, null)
+        selected -> ButtonColors(CinemaColors.AccentContainer, CinemaColors.Accent, CinemaColors.Accent.copy(alpha = .5f))
+        else -> ButtonColors(if (pressed) CinemaColors.Surface3 else CinemaColors.Surface1, CinemaColors.TextSecondary, CinemaColors.Outline)
+    }
+    Row(modifier.heightIn(min = if (tv) 40.dp else 36.dp)
+        .cinemaControl(state, CinemaShapes.Pill, c.container, c.border, enabled, role, selected, onClick, focusScale = 1.06f)
+        .padding(horizontal = if (tv) 16.dp else 14.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        val glyph = if (selected) Icons.Default.Check else icon
+        glyph?.let { Icon(it, null, Modifier.size(16.dp), tint = c.content) }
+        CinemaText(label, style = CinemaStyle.LabelM, color = c.content, maxLines = 1,
+            weight = if (selected) FontWeight.SemiBold else null)
+    }
+}
+
+/** Small uppercase badge for qualities, certification, states. */
+enum class BadgeTone { Neutral, Accent, Outline, Warning, Scrim }
+
+@Composable fun CinemaBadge(text: String, modifier: Modifier = Modifier, tone: BadgeTone = BadgeTone.Outline) {
+    val (fill, fg, line) = when (tone) {
+        BadgeTone.Neutral -> Triple(CinemaColors.Surface4, CinemaColors.TextPrimary, null)
+        BadgeTone.Accent -> Triple(CinemaColors.AccentContainer, CinemaColors.Accent, null)
+        BadgeTone.Outline -> Triple(Color.Transparent, CinemaColors.TextSecondary, CinemaColors.OutlineStrong)
+        BadgeTone.Warning -> Triple(CinemaColors.WarningContainer, CinemaColors.Warning, null)
+        BadgeTone.Scrim -> Triple(Color.Black.copy(alpha = .62f), Color.White, null)
+    }
+    Box(modifier.clip(RoundedCornerShape(5.dp)).background(fill)
+        .then(line?.let { Modifier.border(1.dp, it, RoundedCornerShape(5.dp)) } ?: Modifier)
+        .padding(horizontal = 6.dp, vertical = 2.dp)) {
+        CinemaText(text.uppercase(), style = CinemaStyle.LabelS, color = fg, maxLines = 1)
+    }
+}

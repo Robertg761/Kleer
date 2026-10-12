@@ -1,83 +1,77 @@
 package app.kleer.ui
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.*
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import app.kleer.core.SafeDiagnostics
 
-val CinemaBackground = Color(0xFF090D12)
-val CinemaSurface = Color(0xFF17212C)
-val CinemaMint = Color(0xFF77E2BB)
-val CinemaForeground = Color(0xFFF1F6FA)
-val CinemaMuted = Color(0xFFADBCCB)
 val LocalTelevision = staticCompositionLocalOf { false }
 
 /** Both libraries have independent content-color locals; provide both deliberately. */
 @Composable fun KleerTheme(television: Boolean, content: @Composable () -> Unit) {
-    androidx.compose.material3.MaterialTheme(colorScheme = androidx.compose.material3.darkColorScheme(
-        primary = CinemaMint, onPrimary = CinemaBackground, background = CinemaBackground,
-        onBackground = CinemaForeground, surface = CinemaSurface, onSurface = CinemaForeground,
-        surfaceVariant = CinemaSurface, onSurfaceVariant = CinemaMuted)) {
+    val type = if (television) TvTypography else PhoneTypography
+    val m3Type = androidx.compose.material3.Typography(
+        displayLarge = type.display, displayMedium = type.display, displaySmall = type.headline,
+        headlineLarge = type.headline, headlineMedium = type.headline, headlineSmall = type.titleL,
+        titleLarge = type.titleL, titleMedium = type.titleM, titleSmall = type.titleS,
+        bodyLarge = type.bodyL, bodyMedium = type.bodyM, bodySmall = type.bodyS,
+        labelLarge = type.labelL, labelMedium = type.labelM, labelSmall = type.labelS)
+    val colors = androidx.compose.material3.darkColorScheme(
+        primary = CinemaColors.Accent, onPrimary = CinemaColors.OnAccent,
+        primaryContainer = CinemaColors.AccentContainer, onPrimaryContainer = CinemaColors.Accent,
+        secondary = CinemaColors.Accent, onSecondary = CinemaColors.OnAccent,
+        secondaryContainer = CinemaColors.AccentContainer, onSecondaryContainer = CinemaColors.TextPrimary,
+        background = CinemaColors.Canvas, onBackground = CinemaColors.TextPrimary,
+        surface = CinemaColors.Surface2, onSurface = CinemaColors.TextPrimary,
+        surfaceVariant = CinemaColors.Surface2, onSurfaceVariant = CinemaColors.TextSecondary,
+        surfaceContainerLowest = CinemaColors.Ink, surfaceContainerLow = CinemaColors.Surface1,
+        surfaceContainer = CinemaColors.Surface2, surfaceContainerHigh = CinemaColors.Surface3,
+        surfaceContainerHighest = CinemaColors.Surface4,
+        outline = CinemaColors.OutlineStrong, outlineVariant = CinemaColors.Outline,
+        error = CinemaColors.Error, errorContainer = CinemaColors.ErrorContainer, onError = CinemaColors.OnLight,
+        scrim = Color.Black)
+    val motion = rememberMotionSpec()
+    androidx.compose.material3.MaterialTheme(colorScheme = colors, typography = m3Type) {
         androidx.tv.material3.MaterialTheme(colorScheme = androidx.tv.material3.darkColorScheme(
-            primary = CinemaMint, onPrimary = CinemaBackground, background = CinemaBackground,
-            onBackground = CinemaForeground, surface = CinemaSurface, onSurface = CinemaForeground)) {
-            CompositionLocalProvider(LocalTelevision provides television,
-                androidx.compose.material3.LocalContentColor provides CinemaForeground,
-                androidx.tv.material3.LocalContentColor provides CinemaForeground, content = content)
+            primary = CinemaColors.Accent, onPrimary = CinemaColors.OnAccent, background = CinemaColors.Canvas,
+            onBackground = CinemaColors.TextPrimary, surface = CinemaColors.Surface2, onSurface = CinemaColors.TextPrimary)) {
+            CompositionLocalProvider(LocalTelevision provides television, LocalCinemaType provides type, LocalMotion provides motion,
+                androidx.compose.material3.LocalContentColor provides CinemaColors.TextPrimary,
+                androidx.tv.material3.LocalContentColor provides CinemaColors.TextPrimary,
+                androidx.compose.material3.LocalTextStyle provides type.bodyL, content = content)
         }
     }
 }
 
+/**
+ * The one text primitive. [heading] keeps its historical meaning (a section heading with heading semantics,
+ * TitleL) and [muted] selects secondary color; [style] and [color] override both for the full type ramp.
+ */
 @Composable fun CinemaText(text: String, modifier: Modifier = Modifier, heading: Boolean = false,
-    muted: Boolean = false, maxLines: Int = Int.MAX_VALUE, minLines: Int = 1) {
+    muted: Boolean = false, maxLines: Int = Int.MAX_VALUE, minLines: Int = 1,
+    style: CinemaStyle? = null, color: Color? = null, textAlign: TextAlign? = null,
+    weight: FontWeight? = null, tabular: Boolean = false, semanticHeading: Boolean = heading) {
     val safe = SafeDiagnostics.displayText(text)
-    val size = if (heading) if (LocalTelevision.current) 26.sp else 23.sp else if (LocalTelevision.current) 18.sp else 16.sp
-    val treatment = if (heading) modifier.semantics { heading() } else modifier
-    val color = if (muted) CinemaMuted else CinemaForeground
-    androidx.compose.material3.Text(safe, treatment, color = color, fontSize = size,
-        lineHeight = size * 1.35f, fontWeight = if (heading) FontWeight.SemiBold else FontWeight.Normal,
-        minLines = minLines, maxLines = maxLines, overflow = TextOverflow.Ellipsis)
+    val type = LocalCinemaType.current
+    var resolved = type.of(style ?: if (heading) CinemaStyle.TitleL else CinemaStyle.BodyL)
+    if (weight != null) resolved = resolved.copy(fontWeight = weight)
+    if (tabular) resolved = resolved.copy(fontFeatureSettings = "tnum")
+    val treatment = if (semanticHeading) modifier.semantics { heading() } else modifier
+    androidx.compose.material3.Text(safe, treatment, color = color ?: if (muted) CinemaColors.TextSecondary else CinemaColors.TextPrimary,
+        style = resolved, textAlign = textAlign, minLines = minLines, maxLines = maxLines, overflow = TextOverflow.Ellipsis)
 }
 
+/** Source-compatible action: a pill [CinemaButton]. */
 @Composable fun CinemaAction(label: String, modifier: Modifier = Modifier, enabled: Boolean = true,
-    primary: Boolean = false, selected: Boolean? = null, onClick: () -> Unit) {
-    var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(12.dp)
-    val treatment = modifier.heightIn(min = 48.dp).onFocusChanged { focused = it.isFocused }
-        .semantics { if (selected != null) this.selected = selected }
-    val emphasized = primary || selected == true
-    val container = if (emphasized) CinemaMint else CinemaSurface
-    val foreground = if (emphasized) CinemaBackground else CinemaForeground
-    if (LocalTelevision.current) androidx.tv.material3.Button(onClick, treatment, enabled = enabled,
-        colors = androidx.tv.material3.ButtonDefaults.colors(containerColor = container, contentColor = foreground,
-            focusedContainerColor = CinemaForeground, focusedContentColor = CinemaBackground,
-            pressedContainerColor = CinemaForeground, pressedContentColor = CinemaBackground),
-        shape = androidx.tv.material3.ButtonDefaults.shape(shape = shape),
-        border = androidx.tv.material3.ButtonDefaults.border(
-            focusedBorder = androidx.tv.material3.Border(BorderStroke(3.dp, CinemaForeground), shape = shape),
-            focusedDisabledBorder = androidx.tv.material3.Border(BorderStroke(3.dp, CinemaForeground), shape = shape)),
-        scale = androidx.tv.material3.ButtonDefaults.scale(focusedScale = 1.03f)) {
-        androidx.tv.material3.Text(SafeDiagnostics.displayText(label), fontSize = 17.sp)
-    } else androidx.compose.material3.Button(onClick,
-        treatment.border(if (focused) 2.dp else 0.dp, if (focused) CinemaMint else Color.Transparent, shape),
-        enabled = enabled, shape = shape,
-        colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = container, contentColor = foreground),
-        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp)) {
-        androidx.compose.material3.Text(SafeDiagnostics.displayText(label), fontWeight = FontWeight.Medium)
-    }
-}
+    primary: Boolean = false, selected: Boolean? = null, onClick: () -> Unit) =
+    CinemaButton(label, onClick, modifier, if (primary) ButtonVariant.Primary else ButtonVariant.Secondary,
+        enabled = enabled, selected = selected)
 
 /** Screen-local remembered key is saved with scroll state by the navigation holder. */
 @Composable fun restorationFocus(key: String, selected: String, onFocused: (String) -> Unit): Modifier {

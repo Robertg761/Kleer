@@ -121,6 +121,7 @@ internal object CoreProjection {
     internal fun media(value: JsonObject): MediaItem = MediaItem(value.str("id").orEmpty(), value.str("type").orEmpty(), text(value, "name"), value.str("poster"),
         value.str("description")?.let(SafeDiagnostics::displayText), value.arr("videos").mapNotNull { it as? JsonObject }.map {
             VideoInfo(it.str("id").orEmpty(), text(it, "title"), (it["season"] as? JsonPrimitive)?.intOrNull,
-                (it["episode"] as? JsonPrimitive)?.intOrNull, it.str("released"))
+                (it["episode"] as? JsonPrimitive)?.intOrNull, it.str("released"), it.str("thumbnail")?.takeIf(String::isNotBlank),
+                (it.str("overview") ?: it.str("description"))?.takeIf(String::isNotBlank)?.let(SafeDiagnostics::displayText))
         }, value)
 }
