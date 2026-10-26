@@ -1,0 +1,194 @@
+package app.kleer.browse
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.Icon
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
+import app.kleer.core.StreamDescriptor
+import app.kleer.core.StreamGroup
+import app.kleer.ui.*
+
+/** Quality signals scraped from a stream's name, description and title. Everything is optional. */
+@Immutable data class StreamQuality(
+    val resolution: Int? = null, val hdr: Boolean = false, val dolbyVision: Boolean = false,
+    val hevc: Boolean = false, val av1: Boolean = false, val size: String? = null,
+    val seeders: Int? = null, val instant: Boolean = false) {
+    val resolutionLabel: String? get() = resolution?.let { if (it >= 2160) "4K" else "${it}p" }
+    /** 0 unknown, 1 SD, 2 720p, 3 1080p, 4 1440p, 5 4K. */
+    val resolutionRank: Int get() = when {
+        resolution == null -> 0; resolution >= 2160 -> 5; resolution >= 1440 -> 4
+        resolution >= 1080 -> 3; resolution >= 720 -> 2; else -> 1
+    }
+}
+
+private val resolutionPattern = Regex("""\b(2160p|4k|uhd|1440p|1080p|720p|576p|480p)\b""", RegexOption.IGNORE_CASE)
+private val hdrPattern = Regex("""\bHDR(?:10\+?)?\b""", RegexOption.IGNORE_CASE)
+private val dolbyPattern = Regex("""\b(?:DV|DoVi|Dolby[\s._-]*Vision)\b""", RegexOption.IGNORE_CASE)
+private val hevcPattern = Regex("""\b(?:HEVC|x265|h[\s._-]?265)\b""", RegexOption.IGNORE_CASE)
+private val av1Pattern = Regex("""\bAV1\b""", RegexOption.IGNORE_CASE)
+private val sizePattern = Regex("""(\d+(?:[.,]\d+)?)\s*(TB|GB|GiB|MB|MiB)\b""", RegexOption.IGNORE_CASE)
+private val seedersPattern = Regex("""(?:👤|\bseeders?\b|\bseeds?\b)\s*[:=]?\s*(\d+)""", RegexOption.IGNORE_CASE)
+private val seedersSuffixPattern = Regex("""\b(\d+)\s*(?:seeders?|seeds?)\b""", RegexOption.IGNORE_CASE)
+private val instantPattern = Regex("""⚡|\[[A-Za-z]{1,4}\+]|\b(?:cached|instant)\b""", RegexOption.IGNORE_CASE)
+
+internal fun parseStreamQuality(text: String): StreamQuality {
+    if (text.isBlank()) return StreamQuality()
+    val resolution = resolutionPattern.findAll(text).mapNotNull { match ->
+        when (match.value.lowercase()) {
+            "2160p", "4k", "uhd" -> 2160; "1440p" -> 1440; "1080p" -> 1080; "720p" -> 720; "576p" -> 576; "480p" -> 480; else -> null
+        }
+    }.maxOrNull()
+    val size = sizePattern.find(text)?.let { match ->
+        val unit = match.groupValues[2].uppercase().replace("IB", "B")
+        "${match.groupValues[1].replace(',', '.')} $unit"
+    }
+    val seeders = (seedersPattern.find(text) ?: seedersSuffixPattern.find(text))?.groupValues?.get(1)?.toIntOrNull()
+    return StreamQuality(resolution = resolution, hdr = hdrPattern.containsMatchIn(text),
+        dolbyVision = dolbyPattern.containsMatchIn(text), hevc = hevcPattern.containsMatchIn(text),
+        av1 = av1Pattern.containsMatchIn(text), size = size, seeders = seeders, instant = instantPattern.containsMatchIn(text))
+}
+
+/** A playable stream with the provider it came from; [key] is stable across result updates. */
+internal class RankedSource(val group: StreamGroup, val index: Int, val stream: StreamDescriptor, val display: StreamDisplay) {
+    val key: String get() = "${group.key}:$index"
+}
+
+internal fun sourceScore(display: StreamDisplay): Int {
+    val q = display.quality
+    var score = q.resolutionRank * 10
+    if (q.instant) score += 40 else if (display.kind == "Direct video") score += 25
+    if (q.hdr || q.dolbyVision) score += 2
+    if (q.hevc || q.av1) score += 1
+    val seeders = q.seeders
+    if (seeders != null && display.kind == "Torrent") score += when {
+        seeders >= 100 -> 3; seeders >= 20 -> 2; seeders >= 1 -> 1; else -> -30
+    }
+    return score
+}
+
+/** Every playable stream of every provider in one list, best first. Ties keep provider and arrival order. */
+internal fun rankedSources(groups: List<StreamGroup>): List<RankedSource> =
+    groups.flatMap { group ->
+        group.streams.mapIndexedNotNull { index, stream ->
+            describeStream(stream).takeIf { it.playable }?.let { RankedSource(group, index, stream, it) }
+        }
+    }.sortedByDescending { sourceScore(it.display) }
+
+private class BadgeSpec(val text: String, val tone: BadgeTone, val icon: ImageVector? = null)
+
+private fun badgeSpecs(display: StreamDisplay): List<BadgeSpec> = buildList {
+    val q = display.quality
+    if (q.instant) add(BadgeSpec("Instant", BadgeTone.Accent, KleerIcons.Bolt))
+    q.resolutionLabel?.let { add(BadgeSpec(it, BadgeTone.Neutral)) }
+    if (q.dolbyVision) add(BadgeSpec("Dolby Vision", BadgeTone.Outline))
+    if (q.hdr) add(BadgeSpec("HDR", BadgeTone.Outline))
+    if (q.hevc) add(BadgeSpec("HEVC", BadgeTone.Outline))
+    if (q.av1) add(BadgeSpec("AV1", BadgeTone.Outline))
+    q.size?.let { add(BadgeSpec(it, BadgeTone.Outline)) }
+    q.seeders?.let { add(BadgeSpec(if (it == 1) "1 seed" else "$it seeds", BadgeTone.Outline)) }
+    when (display.kind) {
+        "Torrent" -> add(BadgeSpec("Torrent", BadgeTone.Outline))
+        "Direct video" -> add(BadgeSpec("Direct", BadgeTone.Outline))
+    }
+}
+
+/** Badge that stays legible on the white focus fill of a TV row ([onLight]). */
+@Composable private fun SourceBadge(spec: BadgeSpec, onLight: Boolean) {
+    if (!onLight && spec.icon == null) { CinemaBadge(spec.text, tone = spec.tone); return }
+    val (fill, fg, line) = when {
+        onLight -> Triple(Color.Transparent, CinemaColors.OnLight, CinemaColors.OnLight.copy(alpha = .35f))
+        spec.tone == BadgeTone.Accent -> Triple(CinemaColors.AccentContainer, CinemaColors.Accent, null)
+        else -> Triple(Color.Transparent, CinemaColors.TextSecondary, CinemaColors.OutlineStrong)
+    }
+    Row(Modifier.clip(RoundedCornerShape(5.dp)).background(fill)
+        .then(line?.let { Modifier.border(1.dp, it, RoundedCornerShape(5.dp)) } ?: Modifier)
+        .padding(horizontal = 6.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+        spec.icon?.let { Icon(it, null, Modifier.size(11.dp), tint = fg) }
+        CinemaText(spec.text.uppercase(), style = CinemaStyle.LabelS, color = fg, maxLines = 1)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable internal fun SourceBadges(display: StreamDisplay, modifier: Modifier = Modifier, onLight: Boolean = false) {
+    val specs = badgeSpecs(display)
+    if (specs.isEmpty()) return
+    FlowRow(modifier, horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        specs.forEach { SourceBadge(it, onLight) }
+    }
+}
+
+/**
+ * Spoken name of a source. It starts with the pinned "Select X from provider for title" and then adds what a
+ * listener needs to tell identical names apart: the release headline, resolution, size, seeders and type.
+ */
+internal fun sourceDescription(display: StreamDisplay, provider: String, contextTitle: String, best: Boolean = false): String {
+    val q = display.quality
+    val facts = listOfNotNull(
+        if (best) "best match" else null,
+        display.headline.takeIf { it.isNotBlank() && it != display.title },
+        q.resolutionLabel, if (q.hdr) "HDR" else null, if (q.dolbyVision) "Dolby Vision" else null, q.size,
+        q.seeders?.let { if (it == 1) "1 seed" else "$it seeds" }, if (q.instant) "instant" else null,
+        display.kind.takeIf { display.playable })
+    return "Select ${display.title} from $provider for $contextTitle" + if (facts.isEmpty()) "" else ", " + facts.joinToString(", ")
+}
+
+/**
+ * One ranked source. The whole row is the control. Its spoken name is [sourceDescription] and its merged text
+ * includes "Select X" so existing lookups keep working.
+ */
+@Composable internal fun SourceRow(source: RankedSource, provider: String, contextTitle: String, onClick: () -> Unit,
+    modifier: Modifier = Modifier) {
+    val tv = LocalTelevision.current
+    val display = source.display
+    val state = rememberControlState()
+    val focusedTv = state.focused && tv
+    val primary = if (focusedTv) CinemaColors.OnLight else CinemaColors.TextPrimary
+    val secondary = if (focusedTv) CinemaColors.OnLight.copy(alpha = .7f) else CinemaColors.TextTertiary
+    Row(modifier.fillMaxWidth().actionDescription(sourceDescription(display, provider, contextTitle))
+        .lookupText("Select ${display.title}")
+        .cinemaControl(state, CinemaShapes.L, if (focusedTv) CinemaColors.FocusFill else CinemaColors.Surface1.copy(alpha = .86f),
+            null, true, Role.Button, null, onClick, focusScale = 1.02f, glow = false)
+        .padding(horizontal = 16.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            CinemaText(display.headline, style = CinemaStyle.TitleS, color = primary, maxLines = 2)
+            SourceBadges(display, onLight = focusedTv)
+            CinemaText(provider, style = CinemaStyle.Caption, color = secondary, maxLines = 1)
+        }
+        Icon(Icons.Default.PlayArrow, null, Modifier.size(26.dp), tint = if (focusedTv) CinemaColors.OnLight else CinemaColors.TextSecondary)
+    }
+}
+
+/** The recommended source: a featured card with the one primary action of the picker. */
+@Composable internal fun BestMatchCard(source: RankedSource, provider: String, contextTitle: String, onClick: () -> Unit,
+    modifier: Modifier = Modifier, buttonModifier: Modifier = Modifier) {
+    val display = source.display
+    Column(modifier.fillMaxWidth().clip(CinemaShapes.L).background(CinemaColors.Surface2.copy(alpha = .92f))
+        .border(1.dp, CinemaColors.Accent.copy(alpha = .45f), CinemaShapes.L).padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        CinemaBadge("Best match", tone = BadgeTone.Accent)
+        CinemaText(display.headline, style = CinemaStyle.TitleM, maxLines = 2)
+        SourceBadges(display)
+        CinemaText(provider, style = CinemaStyle.Caption, color = CinemaColors.TextTertiary, maxLines = 1)
+        CinemaButton("Play best match", onClick,
+            buttonModifier.padding(top = 4.dp).actionDescription(sourceDescription(display, provider, contextTitle, best = true))
+                .lookupText("Select ${display.title}"),
+            variant = ButtonVariant.Primary, size = ButtonSize.Large, icon = Icons.Default.PlayArrow)
+    }
+}
+
+@Composable internal fun SourceRowSkeleton(modifier: Modifier = Modifier) {
+    Box(modifier.fillMaxWidth().height(84.dp).shimmer(CinemaShapes.L))
+}

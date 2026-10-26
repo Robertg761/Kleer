@@ -1,32 +1,81 @@
 package app.kleer.browse
 
-import androidx.compose.foundation.layout.*
+import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.background
-import androidx.compose.ui.draw.clip
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.border
-import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.unit.dp
 import app.kleer.core.*
 import app.kleer.playback.PlaybackSourceKind
 import app.kleer.playback.classifyStream
 import app.kleer.ui.*
-import kotlinx.serialization.json.*
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.*
+
+private sealed interface DetailRow {
+    val key: String
+    data object Hero : DetailRow { override val key = "hero" }
+    data object EpisodesHeader : DetailRow { override val key = "episodes-header" }
+    data object Seasons : DetailRow { override val key = "seasons" }
+    data class Episode(val video: VideoInfo) : DetailRow { override val key = "episode:${video.id}" }
+    data object About : DetailRow { override val key = "about" }
+    data object More : DetailRow { override val key = "more" }
+}
+
+/** Specials (season 0) never interleave with the regular run; everything else keeps provider order. */
+private fun visibleEpisodes(media: MediaItem, season: Int?): List<VideoInfo> {
+    val (regular, specials) = media.videos.filter { season == null || it.season == season }.distinctBy { it.id }
+        .partition { (it.season ?: 1) > 0 }
+    return regular + specials
+}
+
+private fun detailRows(media: MediaItem?, season: Int?, about: Boolean = false, more: Boolean = false): List<DetailRow> = buildList {
+    add(DetailRow.Hero)
+    if (media != null && media.videos.isNotEmpty()) {
+        add(DetailRow.EpisodesHeader)
+        if (media.videos.any { it.season != null }) add(DetailRow.Seasons)
+        visibleEpisodes(media, season).forEach { add(DetailRow.Episode(it)) }
+    }
+    if (about) add(DetailRow.About)
+    if (more) add(DetailRow.More)
+}
+
+/** Which lazy row owns a focus key. Index lookups go through row keys so layout changes cannot break restoration. */
+private fun rowKeyFor(focusKey: String): String = when {
+    focusKey.startsWith("season:") -> DetailRow.Seasons.key
+    focusKey.startsWith("episode:") -> focusKey
+    focusKey.startsWith("more:") -> DetailRow.More.key
+    else -> DetailRow.Hero.key
+}
+
+private val MarkWatchedUndoMs = 6_000L
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable fun DetailScreen(state: BrowseUiState, model: BrowseViewModel, onBack: () -> Unit,
-    onClearProgress: ((LibraryEntry) -> Unit)? = null, onQuickPlay: ((String, String, Boolean) -> Unit)? = null, onStreams: (String, String) -> Unit) {
+    onClearProgress: ((LibraryEntry) -> Unit)? = null, onQuickPlay: ((String, String, Boolean) -> Unit)? = null,
+    onOpenTitle: (String, String) -> Unit = { _, _ -> }, onStreams: (String, String) -> Unit) {
     val media = state.details
     val television = LocalTelevision.current
     val entry = media?.let { item -> state.library.firstOrNull { it.id == item.id && it.type == item.type } }
@@ -40,18 +89,36 @@ import kotlinx.coroutines.launch
     var initializedFocus by rememberSaveable(state.metaId) { mutableStateOf(false) }
     var season by rememberSaveable(media?.id) { mutableStateOf<Int?>(null) }
     var expanded by rememberSaveable(media?.id) { mutableStateOf(false) }
+    var watchedUndo by remember(media?.id) { mutableStateOf(false) }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val focusToRestore = focus
+    val similar = remember(media, state.catalogRows) { media?.let { similarTitles(it, state.catalogRows) }.orEmpty() }
+    val about = media != null && hasAboutContent(media)
+    val rows = remember(media, season, about, similar.isNotEmpty()) { detailRows(media, season, about, similar.isNotEmpty()) }
+
+    // A settled load with no title is held as a skeleton until the core reports a failure or a grace period passes,
+    // so the one or two frames between "loading ended" and "title arrived" never flash an error.
+    val settledEmpty = media == null && !state.detailsLoading
+    val explicitError = state.errors.any { it.operation == CoreOperation.DETAILS }
+    var graceElapsed by remember(state.metaId) { mutableStateOf(false) }
+    LaunchedEffect(state.metaId, settledEmpty) {
+        graceElapsed = false
+        if (settledEmpty) { delay(DetailsFailureGraceMs); graceElapsed = true }
+    }
+    val failed = showDetailsFailure(media != null, state.detailsLoading, explicitError, graceElapsed)
+
+    var previousSeason by remember { mutableStateOf(season) }
+    val similarNow by rememberUpdatedState(similar)
     LaunchedEffect(media?.id, entry?.canResume, season) {
         if (media != null) {
-            val visibleVideos = media.videos.filter { season == null || it.season == season }
-            val seasons = media.videos.mapNotNull { it.season }.distinct().sorted()
+            val visibleVideos = visibleEpisodes(media, season)
+            val seasons = orderedSeasons(media.videos)
             val valid = buildSet {
                 add("back")
                 if (entry?.canResume == true) addAll(listOf("resume", "start-over", "choose-source"))
                 else if (media.videos.isEmpty()) add("choose-source")
-                else if (television) add("episodes")
+                else if (television) addAll(listOf("episodes", "play-first"))
                 if (television) {
                     addAll(listOf("library", "watched"))
                     if (entry?.canResume == true) add("clear-progress")
@@ -61,224 +128,374 @@ import kotlinx.coroutines.launch
                     addAll(seasons.map { "season:$it" })
                 }
                 addAll(visibleVideos.map { "episode:${it.id}" })
+                if (television) addAll(similarNow.map(::similarFocusKey))
             }
             val target = if (!initializedFocus) primaryFocus else focusToRestore.takeIf { it in valid } ?: primaryFocus
-            val videoIndex = visibleVideos.indexOfFirst { "episode:${it.id}" == target }
-            val seasonsRow = media.videos.any { it.season != null }
-            val itemIndex = when {
-                television && target.startsWith("season:") -> 3
-                target == "back" || (television && videoIndex < 0) -> 0
-                videoIndex >= 0 -> 3 + (if (seasonsRow) 1 else 0) + videoIndex
-                else -> 1
-            }
+            val current = detailRows(media, season, about, similarNow.isNotEmpty())
+            val itemIndex = current.indexOfFirst { it.key == rowKeyFor(target) }.coerceAtLeast(0)
+            // Switching season on a phone keeps the reading position; only TV needs the chip scrolled back into view.
+            val seasonOnly = initializedFocus && season != previousSeason
+            previousSeason = season
             // A lazy item must be composed before its focus requester can restore the launch action.
-            listState.scrollToItem(itemIndex)
+            if (television || !seasonOnly) listState.scrollToItem(itemIndex)
             focus = target
             initializedFocus = true
         }
     }
-    LazyColumn(Modifier.fillMaxSize(), state = listState,
-        contentPadding = PaddingValues(if (television) 20.dp else 24.dp),
-        verticalArrangement = Arrangement.spacedBy(if (television) 12.dp else 16.dp)) {
-        item { CinemaAction("Back", restorationFocus("back", focus) { focus = it }, onClick = onBack) }
-        if (media == null) item {
-            CinemaText(if (state.detailsLoading) "Loading details…" else "Metadata is unavailable.", Modifier.browseStatus(), heading = true)
-            state.message?.let { CinemaText(it, Modifier.browseStatus(), muted = true) }
-            state.errors.filter { it.operation == CoreOperation.DETAILS }.forEach { CinemaText(it.message, Modifier.browseStatus()) }
-            CinemaAction("Retry details") { model.retryDetails() }
-        } else {
-            item {
-                val actions: @Composable () -> Unit = {
-                    DetailActions(media, entry, model, focus, { focus = it }, onClearProgress, onQuickPlay, onStreams,
-                        onChooseEpisodes = if (television) ({
-                            val videos = media.videos.filter { season == null || it.season == season }
-                            videos.firstOrNull()?.let { first ->
-                                scope.launch {
-                                    listState.scrollToItem(3 + if (media.videos.any { it.season != null }) 1 else 0)
-                                    focus = "episode:${first.id}"
-                                }
-                            }
-                        }) else null)
-                }
-                Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
-                    if (television) {
-                        Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(CinemaSurface)) {
-                            media.background?.let {
-                                Artwork(it, media.name, Modifier.matchParentSize())
-                                Box(Modifier.matchParentSize().background(Brush.horizontalGradient(listOf(
-                                    CinemaBackground.copy(alpha = .80f), CinemaBackground.copy(alpha = .94f)))))
-                            }
-                            Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                                Artwork(media.poster, media.name, Modifier.width(140.dp).aspectRatio(2f / 3f))
-                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                                    DetailMetadata(media, entry, compact = true)
-                                    actions()
-                                }
-                            }
-                        }
-                    } else {
-                        media.background?.let { Artwork(it, media.name, Modifier.fillMaxWidth().height(160.dp)) }
-                        Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                            Artwork(media.poster, media.name, Modifier.width(104.dp).aspectRatio(2f / 3f))
-                            Column(Modifier.weight(1f)) { DetailMetadata(media, entry, compact = false) }
-                        }
-                        actions()
-                    }
-                    media.description?.takeIf { it.isNotBlank() }?.let {
-                        var overflows by remember(it) { mutableStateOf(false) }
-                        val size = if (LocalTelevision.current) 18.sp else 16.sp
-                        androidx.compose.material3.Text(SafeDiagnostics.displayText(it), color = CinemaMuted,
-                            fontSize = size, lineHeight = size * 1.35f,
-                            maxLines = if (expanded) Int.MAX_VALUE else 4, overflow = TextOverflow.Ellipsis,
-                            onTextLayout = { layout -> if (!expanded) overflows = layout.hasVisualOverflow })
-                        if (expanded || overflows) CinemaAction(if (expanded) "Show less" else "Read more",
-                            Modifier.actionDescription(if (expanded) "Show less synopsis for ${media.name}" else "Read full synopsis for ${media.name}")) { expanded = !expanded }
-                    }
-                }
+    LaunchedEffect(watchedUndo) { if (watchedUndo) { delay(MarkWatchedUndoMs); watchedUndo = false } }
+    val hPad = if (television) 48.dp else 20.dp
+    BoxWithConstraints(Modifier.fillMaxSize().background(CinemaColors.Canvas)) {
+        val landscape = !television && maxWidth > maxHeight && maxWidth >= 520.dp
+        val heroFraction = when {
+            landscape -> .8f
+            television -> if (media?.videos?.isEmpty() == false) .72f else .64f
+            else -> .6f
+        }
+        val artPane = maxWidth * .42f
+        val loading = media == null && !failed
+        if (landscape) {
+            Box(Modifier.fillMaxHeight().width(artPane)) {
+                DetailBackdrop(media?.background ?: media?.poster, media?.name.orEmpty(), loading, null, 1f)
+                Box(Modifier.matchParentSize().background(Brush.horizontalGradient(
+                    .55f to Color.Transparent, 1f to CinemaColors.Canvas)))
             }
-            if (media.videos.isNotEmpty()) {
-                item { CinemaText("Episodes", heading = true) }
-                val seasons = media.videos.mapNotNull { it.season }.distinct().sorted()
-                if (seasons.isNotEmpty()) item {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        contentPadding = PaddingValues(if (television) 8.dp else 0.dp)) {
-                        item {
-                            CinemaAction("All seasons", if (television) restorationFocus("season:all", focus) { focus = it } else Modifier,
-                                selected = season == null) { season = null }
+        } else DetailBackdrop(media?.background ?: media?.poster, media?.name.orEmpty(), loading, listState,
+            heightFraction = if (television) .92f else heroFraction + .12f)
+        val shown = rememberHeld(media)
+        val startPad = if (landscape) artPane + 8.dp else hPad
+        LazyColumn(Modifier.fillMaxSize(), state = listState,
+            contentPadding = PaddingValues(start = startPad, end = hPad, top = if (television) 27.dp else 12.dp, bottom = if (television) 40.dp else 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            items(rows, key = { it.key }) { row ->
+                when (row) {
+                    DetailRow.Hero -> Box(Modifier.fillMaxWidth().heightIn(min = maxHeight * heroFraction)) {
+                        val phase = when { media != null -> 0; failed -> 2; else -> 1 }
+                        Crossfade(phase, Modifier.align(Alignment.BottomStart).fillMaxWidth(),
+                            animationSpec = LocalMotion.current.tween(Motion.Medium), label = "details reveal") { current ->
+                            val item = shown
+                            if (current == 0 && item != null) HeroContent(item, entry, model, focus, { focus = it }, onClearProgress, onQuickPlay,
+                                onStreams, expanded, { expanded = !expanded }, onChooseEpisodes = if (television) ({
+                                    val first = visibleEpisodes(item, season).firstOrNull()
+                                    val header = detailRows(item, season, about, similar.isNotEmpty()).indexOfFirst { it is DetailRow.EpisodesHeader }
+                                    if (first != null && header >= 0) scope.launch {
+                                        listState.scrollToItem(header)
+                                        focus = "episode:${first.id}"
+                                    }
+                                }) else null, onMarkedWatched = { watchedUndo = true })
+                            else if (current == 2) Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Spacer(Modifier.height(56.dp))
+                                CinemaText("Metadata is unavailable.", Modifier.browseStatus(), style = CinemaStyle.Headline, semanticHeading = true)
+                                state.message?.let { CinemaText(it, Modifier.browseStatus(), muted = true) }
+                                state.errors.filter { it.operation == CoreOperation.DETAILS }.forEach { InlineBanner(it.message) }
+                                CinemaButton("Retry details", { model.retryDetails() }, variant = ButtonVariant.Primary,
+                                    size = ButtonSize.Large, icon = Icons.Default.Refresh)
+                            } else Column {
+                                Spacer(Modifier.height(56.dp))
+                                HeroSkeleton("Loading details…")
+                            }
                         }
-                        items(seasons) { number ->
-                            CinemaAction("Season $number", if (television) restorationFocus("season:$number", focus) { focus = it } else Modifier,
-                                selected = season == number) { season = number }
+                        if (!landscape) BackPill("Back", onBack, Modifier.align(Alignment.TopStart).then(restorationFocus("back", focus) { focus = it }))
+                    }
+                    DetailRow.EpisodesHeader -> SectionHeader("Episodes", Modifier.padding(top = 8.dp).animateItem(),
+                        supporting = media?.videos?.size?.let { if (it == 1) "1 episode" else "$it episodes" })
+                    DetailRow.Seasons -> {
+                        val seasons = media?.let { orderedSeasons(it.videos) }.orEmpty()
+                        LazyRow(Modifier.animateItem(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            contentPadding = PaddingValues(horizontal = if (television) 8.dp else 0.dp, vertical = if (television) 6.dp else 0.dp)) {
+                            item(key = "season:all") {
+                                CinemaChip("All seasons", season == null, { season = null },
+                                    if (television) restorationFocus("season:all", focus) { focus = it } else Modifier)
+                            }
+                            items(seasons, key = { "season:$it" }) { number ->
+                                CinemaChip(seasonLabel(number), season == number, { season = number },
+                                    if (television) restorationFocus("season:$number", focus) { focus = it } else Modifier)
+                            }
                         }
                     }
-                }
-                items(media.videos.filter { season == null || it.season == season }, key = { it.id }) { video ->
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        CinemaAction(episodeLabel(video), restorationFocus("episode:${video.id}", focus) { focus = it }.actionDescription("Choose source for ${media.name}, ${episodeLabel(video)}").fillMaxWidth()) { onStreams(media.type, video.id) }
-                        state.library.firstOrNull { it.id == media.id && it.type == media.type && it.videoId == video.id && it.canResume }?.let {
-                            CinemaText("In progress · ${it.positionMs / 60000} min", muted = true)
-                        }
+                    is DetailRow.Episode -> {
+                        val item = media ?: return@items
+                        val video = row.video
+                        val label = episodeLabel(video)
+                        val resume = entry?.takeIf { it.canResume && it.videoId == video.id }
+                        val multiSeason = season == null && orderedSeasons(item.videos).size > 1
+                        val shortLabel = buildList {
+                            if (multiSeason) video.season?.let { add(if (it <= 0) "Special" else "S$it") }
+                            video.episode?.let { add("E$it") }
+                            add(video.title)
+                        }.joinToString(" · ")
+                        val progress = resume?.takeIf { it.durationMs > 0 }?.let { it.positionMs.toFloat() / it.durationMs }
+                        EpisodeCard(shortLabel, label, video.thumbnail ?: item.background ?: item.poster,
+                            formatAirDate(video.released), video.overview,
+                            progress = progress,
+                            resumeMinutes = resume?.let { (it.positionMs / 60000).toInt() },
+                            onClick = { onStreams(item.type, video.id) },
+                            modifier = Modifier.animateItem().then(restorationFocus("episode:${video.id}", focus) { focus = it })
+                                .actionDescription("Choose source for ${item.name}, $label"),
+                            runtime = formatRuntime(item.runtime))
                     }
+                    DetailRow.About -> media?.let { AboutSection(it, Modifier.padding(top = 12.dp).animateItem()) }
+                    DetailRow.More -> MoreLikeThis(similar, focus, { focus = it }, onOpenTitle, hPad,
+                        Modifier.padding(top = 12.dp).animateItem())
                 }
             }
         }
-    }
-}
-
-@Composable private fun DetailMetadata(media: MediaItem, entry: LibraryEntry?, compact: Boolean) {
-    Column(verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 10.dp)) {
-        CinemaText(media.type.uppercase(), muted = true)
-        CinemaText(media.name, heading = true, maxLines = if (compact) 2 else Int.MAX_VALUE)
-        if (media.summary.isNotEmpty()) CinemaText(media.summary, muted = true, maxLines = if (compact) 1 else Int.MAX_VALUE)
-        if (compact) {
-            val status = listOfNotNull(
-                "Previously watched".takeIf { entry?.watched == true },
-                "${media.videos.size} episodes".takeIf { media.videos.isNotEmpty() }
-            ).joinToString(" · ")
-            if (status.isNotEmpty()) CinemaText(status, muted = true, maxLines = 1)
-        } else {
-            if (entry?.watched == true) CinemaText("Previously watched", muted = true)
-            if (media.videos.isNotEmpty()) CinemaText("${media.videos.size} episodes", muted = true)
+        if (landscape) BackPill("Back", onBack, Modifier.align(Alignment.TopStart).padding(start = hPad, top = 12.dp)
+            .then(restorationFocus("back", focus) { focus = it }))
+        CinemaToast(watchedUndo, "Marked as watched", Modifier.align(Alignment.BottomCenter)
+            .padding(start = hPad, end = hPad, bottom = if (television) 32.dp else 24.dp).inert(!watchedUndo)) {
+            media?.let { item ->
+                CinemaButton("Undo", { watchedUndo = false; model.setWatched(item.type, item.id, false) },
+                    Modifier.actionDescription("Undo marking ${item.name} watched"), variant = ButtonVariant.Ghost, size = ButtonSize.Compact)
+            }
         }
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
+@Composable private fun HeroContent(media: MediaItem, entry: LibraryEntry?, model: BrowseViewModel, focus: String,
+    onFocused: (String) -> Unit, onClearProgress: ((LibraryEntry) -> Unit)?, onQuickPlay: ((String, String, Boolean) -> Unit)?,
+    onStreams: (String, String) -> Unit, expanded: Boolean, onToggleExpanded: () -> Unit, onChooseEpisodes: (() -> Unit)?,
+    onMarkedWatched: () -> Unit) {
+    val television = LocalTelevision.current
+    val readable = Modifier.fillMaxWidth(if (television) .62f else 1f)
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Spacer(Modifier.height(56.dp))
+        Column(readable, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            TitleBlock(media.name, media.logo)
+            MetadataLine(metaFacts(media))
+            val seasonCount = media.videos.mapNotNull { it.season }.filter { it > 0 }.distinct().size
+            if (media.videos.isNotEmpty()) CinemaText(buildString {
+                append(media.videos.size).append(if (media.videos.size == 1) " episode" else " episodes")
+                if (seasonCount > 1) append(" · ").append(seasonCount).append(" seasons")
+            }, style = CinemaStyle.Caption, color = CinemaColors.TextTertiary)
+        }
+        DetailActions(media, entry, model, focus, onFocused, onClearProgress, onQuickPlay, onStreams, onChooseEpisodes, onMarkedWatched)
+        media.description?.takeIf { it.isNotBlank() }?.let { Synopsis(it, media.name, expanded, onToggleExpanded, readable) }
+    }
+}
+
+/**
+ * Primary action plus quiet secondaries. TV keeps every action inline as a labelled pill; phones get one wide
+ * primary, three icon buttons and an overflow sheet for the rare actions. Toggle labels and icons live in fixed
+ * slots, so saving or marking watched never moves the row.
+ */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable private fun DetailActions(media: MediaItem, entry: LibraryEntry?, model: BrowseViewModel,
     focus: String, onFocused: (String) -> Unit, onClearProgress: ((LibraryEntry) -> Unit)?,
     onQuickPlay: ((String, String, Boolean) -> Unit)?, onStreams: (String, String) -> Unit,
-    onChooseEpisodes: (() -> Unit)?) {
+    onChooseEpisodes: (() -> Unit)?, onMarkedWatched: () -> Unit) {
     val television = LocalTelevision.current
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (entry?.canResume == true) {
-            CinemaAction("Resume · ${entry.positionMs / 60000} min", restorationFocus("resume", focus, onFocused)
-                .actionDescription("Resume ${media.name}"), primary = true) {
-                if (onQuickPlay != null) onQuickPlay(media.type, entry.videoId ?: media.id, false)
-                else onStreams(media.type, entry.videoId ?: media.id)
+    val glass = ButtonVariant.Glass
+    val saved = entry?.inLibrary == true
+    val watched = entry?.watched == true
+    val resuming = entry?.canResume == true
+    val first = remember(media) { firstEpisode(media) }
+    val toggleLibrary = { model.setLibrary(media.type, media.id, !saved) }
+    val toggleWatched = { model.setWatched(media.type, media.id, !watched); if (!watched) onMarkedWatched() }
+    val resumeAction = {
+        val video = entry?.videoId ?: media.id
+        if (onQuickPlay != null) onQuickPlay(media.type, video, false) else onStreams(media.type, video)
+    }
+    val startOver = {
+        val video = entry?.videoId ?: media.id
+        if (onQuickPlay != null) onQuickPlay(media.type, video, true) else { onStreams(media.type, video); model.resumeAt(0) }
+    }
+    val chooseSource = { onStreams(media.type, entry?.videoId ?: media.id) }
+    val clearProgress = { entry?.let { (onClearProgress ?: model::clearProgress)(it) }; Unit }
+
+    if (television) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            val center = Modifier.align(Alignment.CenterVertically)
+            if (resuming) {
+                CinemaButton("Resume · ${entry.positionMs / 60000} min", resumeAction,
+                    center.then(restorationFocus("resume", focus, onFocused)).actionDescription("Resume ${media.name}"),
+                    variant = ButtonVariant.Primary, size = ButtonSize.Large, icon = Icons.Default.PlayArrow)
+                CinemaButton("Start over", startOver, center.then(restorationFocus("start-over", focus, onFocused))
+                    .actionDescription("Start ${media.name} over"), variant = glass, icon = KleerIcons.Replay)
+                CinemaButton("Choose source", chooseSource, center.then(restorationFocus("choose-source", focus, onFocused))
+                    .actionDescription("Choose source for ${media.name}"), variant = glass, icon = KleerIcons.Tune)
+            } else if (media.videos.isEmpty()) {
+                // Play opens the source list, where the best match is one press away; the pinned text/description stay.
+                CinemaButton("Play", { onStreams(media.type, media.id) },
+                    center.then(restorationFocus("choose-source", focus, onFocused)).lookupText("Choose a source")
+                        .actionDescription("Choose source for ${media.name}"),
+                    variant = ButtonVariant.Primary, size = ButtonSize.Large, icon = Icons.Default.PlayArrow)
+            } else if (onChooseEpisodes != null) {
+                CinemaButton("Choose an episode", onChooseEpisodes,
+                    center.then(restorationFocus("episodes", focus, onFocused)).actionDescription("Choose an episode of ${media.name}"),
+                    variant = ButtonVariant.Primary, size = ButtonSize.Large, icon = Icons.Default.PlayArrow)
+                if (first != null) CinemaButton(playEpisodeLabel(first), { onStreams(media.type, first.id) },
+                    center.then(restorationFocus("play-first", focus, onFocused))
+                        .actionDescription("${playEpisodeLabel(first)} of ${media.name}"), variant = glass, icon = Icons.Default.PlayArrow)
             }
-            CinemaAction("Start over", restorationFocus("start-over", focus, onFocused)
-                .actionDescription("Start ${media.name} over")) {
-                if (onQuickPlay != null) onQuickPlay(media.type, entry.videoId ?: media.id, true)
-                else { onStreams(media.type, entry.videoId ?: media.id); model.resumeAt(0) }
-            }
-            CinemaAction("Choose source", restorationFocus("choose-source", focus, onFocused)
-                .actionDescription("Choose source for ${media.name}")) { onStreams(media.type, entry.videoId ?: media.id) }
-            CinemaAction("Remove from Continue Watching",
-                (if (television) restorationFocus("clear-progress", focus, onFocused) else Modifier)
-                    .actionDescription("Remove ${media.name} from Continue Watching")) {
-                (onClearProgress ?: model::clearProgress)(entry)
-            }
-        } else if (media.videos.isEmpty()) {
-            CinemaAction("Choose a source", restorationFocus("choose-source", focus, onFocused)
-                .actionDescription("Choose source for ${media.name}"), primary = true) { onStreams(media.type, media.id) }
-        } else if (onChooseEpisodes != null) {
-            CinemaAction("Choose an episode", restorationFocus("episodes", focus, onFocused)
-                .actionDescription("Choose an episode of ${media.name}"), primary = true, onClick = onChooseEpisodes)
+            CinemaButton(if (saved) "Saved" else "Save", toggleLibrary,
+                center.then(restorationFocus("library", focus, onFocused)).width(132.dp)
+                    .actionDescription(if (saved) "Remove ${media.name} from library" else "Save ${media.name} to library"),
+                variant = glass, icon = if (saved) Icons.Default.Check else Icons.Default.Add)
+            CinemaButton(if (watched) "Watched" else "Mark watched", toggleWatched,
+                center.then(restorationFocus("watched", focus, onFocused)).width(196.dp)
+                    .actionDescription(if (watched) "Mark ${media.name} unwatched" else "Mark ${media.name} watched"),
+                variant = glass, icon = if (watched) Icons.Default.Check else KleerIcons.Visibility)
+            if (resuming) CinemaButton("Remove from Continue Watching", clearProgress,
+                center.then(restorationFocus("clear-progress", focus, onFocused))
+                    .actionDescription("Remove ${media.name} from Continue Watching"),
+                variant = ButtonVariant.Ghost, icon = Icons.Default.Delete)
         }
-        CinemaAction(if (entry?.inLibrary == true) "Remove from library" else "Save to library",
-            (if (television) restorationFocus("library", focus, onFocused) else Modifier)
-                .actionDescription(if (entry?.inLibrary == true) "Remove ${media.name} from library" else "Save ${media.name} to library")) {
-            model.setLibrary(media.type, media.id, entry?.inLibrary != true)
-        }
-        CinemaAction(if (entry?.watched == true) "Mark unwatched" else "Mark watched",
-            (if (television) restorationFocus("watched", focus, onFocused) else Modifier)
-                .actionDescription(if (entry?.watched == true) "Mark ${media.name} unwatched" else "Mark ${media.name} watched")) {
-            model.setWatched(media.type, media.id, entry?.watched != true)
-        }
+        return
+    }
+
+    var moreOpen by remember { mutableStateOf(false) }
+    val needsMore = resuming
+    val primaryLabel = when {
+        resuming -> "Resume · ${entry.positionMs / 60000} min"
+        media.videos.isEmpty() -> "Play"
+        else -> playEpisodeLabel(first)
+    }
+    val primaryClick: () -> Unit = when {
+        resuming -> resumeAction
+        media.videos.isEmpty() -> ({ onStreams(media.type, media.id) })
+        else -> ({ first?.let { onStreams(media.type, it.id) } })
+    }
+    val primaryDescription = when {
+        resuming -> "Resume ${media.name}"
+        media.videos.isEmpty() -> "Choose source for ${media.name}"
+        else -> "$primaryLabel of ${media.name}"
+    }
+    Row(Modifier.widthIn(max = 460.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        CinemaButton(primaryLabel, primaryClick, Modifier.weight(1f).then(
+            if (!resuming && media.videos.isEmpty()) Modifier.lookupText("Choose a source") else Modifier)
+            .actionDescription(primaryDescription), variant = ButtonVariant.Primary, size = ButtonSize.Large, icon = Icons.Default.PlayArrow)
+        CinemaIconButton(if (saved) Icons.Default.Check else Icons.Default.Add,
+            if (saved) "Remove ${media.name} from library" else "Save ${media.name} to library", toggleLibrary,
+            variant = if (saved) ButtonVariant.Secondary else glass)
+        CinemaIconButton(if (watched) Icons.Default.Check else KleerIcons.Visibility,
+            if (watched) "Mark ${media.name} unwatched" else "Mark ${media.name} watched", toggleWatched,
+            variant = if (watched) ButtonVariant.Secondary else glass)
+        if (needsMore) CinemaIconButton(Icons.Default.MoreVert, "More actions for ${media.name}", { moreOpen = true })
+    }
+    if (moreOpen && entry != null) DetailMoreSheet({ moreOpen = false }, media.name) { dismiss ->
+        SheetRow("Start over", { dismiss(); startOver() }, description = "Start ${media.name} over", icon = KleerIcons.Replay)
+        SheetRow("Choose source", { dismiss(); chooseSource() }, description = "Choose source for ${media.name}", icon = KleerIcons.Tune)
+        SheetRow("Remove from Continue Watching", { dismiss(); clearProgress() },
+            description = "Remove ${media.name} from Continue Watching", icon = Icons.Default.Delete)
     }
 }
 
 @Composable fun StreamPickerScreen(state: BrowseUiState, model: BrowseViewModel, onBack: () -> Unit,
     onSelect: (SelectedStream) -> Unit) = StreamPickerScreen(state, model, onBack, onSelect, {})
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable fun StreamPickerScreen(state: BrowseUiState, model: BrowseViewModel, onBack: () -> Unit,
     onSelect: (SelectedStream) -> Unit, onSetupProvider: () -> Unit) {
-    var focus by rememberSaveable(state.videoId) { mutableStateOf("back") }
-    var expandedGroups by rememberSaveable(state.videoId) { mutableStateOf(listOf<String>()) }
-    val playableCount = state.streams.sumOf { group -> group.streams.count { describeStream(it).playable } }
+    val television = LocalTelevision.current
+    val ranked = remember(state.streams) { rankedSources(state.streams) }
+    // The best match owns first focus whenever one exists, so one press of OK plays; Back is the fallback.
+    var focus by rememberSaveable(state.videoId) { mutableStateOf(if (ranked.isNotEmpty()) "best" else "back") }
+    var autoFocused by rememberSaveable(state.videoId) { mutableStateOf(ranked.isNotEmpty()) }
+    LaunchedEffect(ranked.isNotEmpty()) {
+        if (ranked.isNotEmpty() && !autoFocused) { autoFocused = true; if (focus == "back") focus = "best" }
+    }
+    var unavailableOpen by rememberSaveable(state.videoId) { mutableStateOf(false) }
     val title = state.details?.name.orEmpty()
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        item { CinemaAction("Back to details", restorationFocus("back", focus) { focus = it }, onClick = onBack) }
-        item {
-            CinemaText("Choose your source", heading = true)
-            CinemaText(title, muted = true)
-            state.details?.videos?.firstOrNull { it.id == state.videoId }?.let { CinemaText(episodeLabel(it), muted = true) }
-            state.message?.let { CinemaText(it, Modifier.browseStatus(), muted = true) }
-            if (state.details == null && !state.detailsLoading) state.errors.filter { it.operation == CoreOperation.DETAILS }
-                .forEach { CinemaText(it.message, Modifier.browseStatus(), muted = true) }
-            CinemaText(if (state.streamsLoading) "Finding sources…" else if (playableCount == 0)
-                "No playable sources returned. Set up a compatible stream provider or refresh sources."
-                else "$playableCount playable sources available.", Modifier.browseStatus(), muted = true)
-            CinemaAction("Refresh sources", Modifier.actionDescription("Refresh sources for $title"), enabled = !state.streamsLoading) { model.reloadStreams() }
-            CinemaAction("Set up a stream provider", onClick = onSetupProvider)
-        }
-        prioritizeStreamGroups(state.streams).forEach { group ->
-            val addon = state.addons.firstOrNull { it.key == group.addonKey }?.displayName ?: "Metadata provider"
-            val hasPlayable = group.streams.any { describeStream(it).playable }
-            val expanded = hasPlayable || group.key in expandedGroups
-            item(key = "provider:${group.key}") {
-                CinemaText(addon, heading = true)
-                if (group.loading) CinemaText("Finding sources from $addon…", Modifier.browseStatus(), muted = true)
-                group.error?.let { CinemaText("$addon: ${it.message}", Modifier.browseStatus(), muted = true) }
-                if (!hasPlayable) CinemaAction(if (expanded) "Hide unavailable sources" else "Show unavailable sources",
-                    Modifier.actionDescription(if (expanded) "Hide unavailable sources from $addon" else "Show unavailable sources from $addon")) {
-                    expandedGroups = if (expanded) expandedGroups - group.key else expandedGroups + group.key
+    val unavailable = remember(state.streams) {
+        prioritizeStreamGroups(state.streams).filter { group -> !group.loading && group.streams.none { describeStream(it).playable } }
+    }
+    fun provider(group: StreamGroup) = state.addons.firstOrNull { it.key == group.addonKey }?.displayName ?: "Unknown addon"
+    val episode = state.details?.videos?.firstOrNull { it.id == state.videoId }
+    val hPad = if (television) 48.dp else 20.dp
+    Box(Modifier.fillMaxSize().background(CinemaColors.Canvas)) {
+        DetailBackdrop(state.details?.background ?: state.details?.poster, title, false, null, .6f,
+            Modifier.graphicsLayer { alpha = .5f })
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = hPad, end = hPad,
+            top = if (television) 27.dp else 12.dp, bottom = 40.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            item(key = "toolbar") {
+                // Back and Refresh share one row on every form factor; provider setup moves into the empty state.
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    BackPill("Back to details", onBack, restorationFocus("back", focus) { focus = it })
+                    Spacer(Modifier.weight(1f))
+                    CinemaButton("Refresh sources", { model.reloadStreams() }, Modifier.actionDescription("Refresh sources for $title"),
+                        variant = ButtonVariant.Glass, size = ButtonSize.Compact, icon = Icons.Default.Refresh, enabled = !state.streamsLoading)
                 }
-                if (expanded && !group.loading && group.error == null && group.streams.isEmpty()) CinemaText("No sources for this episode.", muted = true)
             }
-            if (expanded) itemsIndexed(group.streams, key = { index, _ -> "${group.key}:$index" }) { index, stream ->
-                val display = describeStream(stream)
-                var focused by remember { mutableStateOf(false) }
-                val noticeFocus = if (display.playable) Modifier else restorationFocus("${group.key}:$index", focus) { focus = it }.onFocusChanged { focused = it.isFocused }.focusable()
-                Column(noticeFocus.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(CinemaSurface).border(if (focused) 3.dp else 0.dp, if (focused) CinemaMint else Color.Transparent, RoundedCornerShape(16.dp)).padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    CinemaText(display.title)
-                    if (display.description.isNotBlank()) CinemaText(display.description, muted = true)
-                    CinemaText(display.kind, muted = true)
-                    if (display.playable) CinemaAction("Select ${display.title}", restorationFocus("${group.key}:$index", focus) { focus = it }
-                        .actionDescription("Select ${display.title} from $addon for $title")) {
-                        model.selectStream(stream)?.let(onSelect)
+            item(key = "heading") {
+                Column(Modifier.padding(top = 8.dp).animateItem(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    CinemaText("Choose your source", style = CinemaStyle.Headline, semanticHeading = true)
+                    if (title.isNotEmpty()) CinemaText(title, style = CinemaStyle.TitleM, color = CinemaColors.TextSecondary, maxLines = 2)
+                    episode?.let { CinemaText(episodeLabel(it), style = CinemaStyle.BodyM, color = CinemaColors.TextTertiary, maxLines = 2) }
+                    state.message?.let { CinemaText(it, Modifier.browseStatus(), style = CinemaStyle.BodyS, color = CinemaColors.TextTertiary) }
+                    if (state.details == null && !state.detailsLoading) state.errors.filter { it.operation == CoreOperation.DETAILS }
+                        .forEach { CinemaText(it.message, Modifier.browseStatus(), style = CinemaStyle.BodyS, color = CinemaColors.TextTertiary) }
+                    Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (state.streamsLoading) CircularProgressIndicator(Modifier.size(16.dp), color = CinemaColors.Accent, strokeWidth = 2.dp)
+                        CinemaText(when {
+                            state.streamsLoading -> "Finding sources…"
+                            ranked.isEmpty() -> "No playable sources returned. Set up a compatible stream addon or refresh sources."
+                            ranked.size == 1 -> "1 source available"
+                            else -> "${ranked.size} sources available"
+                        }, Modifier.browseStatus(), style = CinemaStyle.BodyS, color = CinemaColors.TextTertiary)
                     }
+                    // Hidden once anything is playable; still the way out of an empty list.
+                    if (ranked.isEmpty()) CinemaButton("Add a source addon", onSetupProvider, Modifier.padding(top = 6.dp),
+                        variant = ButtonVariant.Glass, size = ButtonSize.Compact, icon = KleerIcons.Extension)
                 }
+            }
+            ranked.firstOrNull()?.let { best ->
+                item(key = "best") {
+                    BestMatchCard(best, provider(best.group), title, { model.selectStream(best.stream)?.let(onSelect) },
+                        Modifier.animateItem(), restorationFocus("best", focus) { focus = it })
+                }
+            }
+            if (ranked.size > 1) item(key = "others") {
+                SectionHeader("Other sources", Modifier.padding(top = 8.dp).animateItem(), supporting = "${ranked.size - 1}")
+            }
+            items(ranked.drop(1), key = { it.key }) { source ->
+                SourceRow(source, provider(source.group), title, { model.selectStream(source.stream)?.let(onSelect) },
+                    Modifier.animateItem().then(restorationFocus(source.key, focus) { focus = it }))
+            }
+            if (state.streamsLoading) items(if (ranked.isEmpty()) 3 else 1, key = { "loading-$it" }) { SourceRowSkeleton(Modifier.animateItem()) }
+            if (unavailable.isNotEmpty()) item(key = "unavailable") {
+                val count = unavailable.size
+                Row(Modifier.fillMaxWidth().padding(top = 8.dp).animateItem(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Icon(Icons.Default.Info, null, Modifier.size(18.dp), tint = CinemaColors.TextTertiary)
+                    CinemaText(if (count == 1) "1 addon unavailable" else "$count addons unavailable",
+                        Modifier.weight(1f), style = CinemaStyle.BodyS, color = CinemaColors.TextTertiary)
+                    CinemaButton(if (unavailableOpen) "Hide unavailable sources" else "Show unavailable sources",
+                        { unavailableOpen = !unavailableOpen },
+                        Modifier.actionDescription(if (unavailableOpen) "Hide unavailable sources" else "Show unavailable sources"),
+                        variant = ButtonVariant.Ghost, size = ButtonSize.Compact)
+                }
+            }
+            if (unavailableOpen) items(unavailable, key = { "unavailable:${it.key}" }) { group ->
+                UnavailableGroup(provider(group), group, Modifier.animateItem()
+                    .then(restorationFocus("unavailable:${group.key}", focus) { focus = it }))
+            }
+        }
+    }
+}
+
+/** A quiet card for an addon that returned nothing playable: its name, then one calm line per entry saying why. */
+@Composable private fun UnavailableGroup(name: String, group: StreamGroup, modifier: Modifier = Modifier) {
+    var focused by remember { mutableStateOf(false) }
+    Column(modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }.focusable()
+        .background(CinemaColors.Surface1.copy(alpha = .8f), CinemaShapes.M)
+        .border(if (focused) 2.dp else 1.dp, if (focused) CinemaColors.Accent else CinemaColors.Outline, CinemaShapes.M)
+        .padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Icon(Icons.Default.Info, null, Modifier.size(16.dp), tint = CinemaColors.TextTertiary)
+            CinemaText(name, style = CinemaStyle.TitleS, color = CinemaColors.TextSecondary, maxLines = 1)
+        }
+        group.error?.let { CinemaText(it.message, Modifier.browseStatus(), style = CinemaStyle.BodyS, color = CinemaColors.TextTertiary) }
+        if (group.error == null && group.streams.isEmpty()) CinemaText("No sources for this title.",
+            style = CinemaStyle.BodyS, color = CinemaColors.TextTertiary)
+        group.streams.forEach { stream ->
+            val display = describeStream(stream)
+            Column(Modifier.padding(start = 24.dp), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                CinemaText(display.title, style = CinemaStyle.BodyM, color = CinemaColors.TextSecondary, maxLines = 2)
+                if (display.description.isNotBlank()) CinemaText(display.description, style = CinemaStyle.BodyS,
+                    color = CinemaColors.TextTertiary, maxLines = 2)
+                CinemaText(display.kind, style = CinemaStyle.Caption, color = CinemaColors.TextTertiary)
             }
         }
     }
@@ -290,20 +507,34 @@ fun prioritizeStreamGroups(groups: List<StreamGroup>): List<StreamGroup> =
     groups.filter { group -> group.streams.any { describeStream(it).playable } } +
         groups.filterNot { group -> group.streams.any { describeStream(it).playable } }
 
-data class StreamDisplay(val title: String, val description: String, val kind: String, val playable: Boolean)
+/**
+ * [title] and [description] keep their historical meaning (the addon's own name and detail text); [headline] is the
+ * clearer release name for display and [quality] holds parsed resolution, HDR, size and seeder signals.
+ */
+data class StreamDisplay(val title: String, val description: String, val kind: String, val playable: Boolean,
+    val headline: String = title, val quality: StreamQuality = StreamQuality())
+
+private fun meaningfulLine(text: String): String? = text.lines().map { it.trim() }
+    .firstOrNull { line -> line.isNotEmpty() && (line.first().isLetterOrDigit() || line.first() in "[(") }
+
 fun describeStream(stream: StreamDescriptor): StreamDisplay {
     fun field(key: String) = (stream.payload[key] as? JsonPrimitive)?.contentOrNull.orEmpty()
     val name = field("name").ifBlank { "Source" }
     val description = field("description").ifBlank { field("title") }
     val status = Regex("(?:^|.*[\\s:_-])status(?: video)?$", RegexOption.IGNORE_CASE).matches(name.trim())
     val source = classifyStream(stream)
-    val kind = if (status) "Addon status video · not the requested title" else when (source) {
+    val kind = if (status) "Status message from the addon" else when (source) {
         PlaybackSourceKind.TORRENT -> "Torrent"
         PlaybackSourceKind.DIRECT -> "Direct video"
-        PlaybackSourceKind.USENET -> "Usenet · playback unavailable in this build"
+        PlaybackSourceKind.USENET -> "Usenet isn't supported"
         PlaybackSourceKind.EXTERNAL -> "Unsupported source type"
         PlaybackSourceKind.NOTICE -> "Addon notice"
     }
+    val nameLines = name.lines().map { it.trim() }.filter { it.isNotEmpty() }
+    val release = meaningfulLine(field("description")) ?: meaningfulLine(field("title"))
+    // Providers like "Torrentio\n4k HDR" put the provider and quality in the name and the release in the description.
+    val headline = if (nameLines.size > 1 || name == "Source") release ?: nameLines.joinToString(" ") else name.trim()
+    val quality = parseStreamQuality(listOf(field("name"), field("description"), field("title")).joinToString("\n"))
     return StreamDisplay(name, description, kind,
-        !status && source in setOf(PlaybackSourceKind.DIRECT, PlaybackSourceKind.TORRENT))
+        !status && source in setOf(PlaybackSourceKind.DIRECT, PlaybackSourceKind.TORRENT), headline, quality)
 }

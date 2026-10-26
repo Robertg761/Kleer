@@ -220,10 +220,13 @@ class AddonManagementTest {
         node.assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
     }
 
+    /** Row actions are icon buttons named by contentDescription; setup actions are text buttons. */
+    private fun named(label: String) = hasText(label) or hasContentDescription(label)
+
     private fun scrollToAction(label: String): SemanticsNodeInteraction {
         // Lazy rows outside the viewport have no semantics node until the list composes them.
-        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(label))
-        return compose.onNodeWithText(label).assertIsDisplayed()
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(named(label))
+        return compose.onNode(named(label)).assertIsDisplayed()
     }
 
     private fun render(addons: List<AddonInfo>, television: Boolean = false, onBack: () -> Unit = {},

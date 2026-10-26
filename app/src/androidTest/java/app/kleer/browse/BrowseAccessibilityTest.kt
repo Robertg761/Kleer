@@ -63,8 +63,10 @@ class BrowseAccessibilityTest {
                 LibraryScreen(BrowseUiState(library = listOf(entry)), model, { _, _ -> })
             }
         }
-        compose.onNodeWithContentDescription("Mark The Film watched").assertExists()
+        // The grid shows posters; every per-title action lives behind the overflow button.
         compose.onNodeWithContentDescription("More actions for The Film").performClick()
+        compose.onNodeWithContentDescription("Mark The Film watched").assertExists()
+        compose.onNodeWithContentDescription("View The Film").assertExists()
         compose.onNodeWithContentDescription("Remove The Film from library").assertExists()
     }
 
@@ -78,7 +80,7 @@ class BrowseAccessibilityTest {
                     streamsLoading = false), model, {}, {}, onSetupProvider = { setup = true })
             }
         }
-        compose.onNodeWithText("Set up a stream provider").performClick()
+        compose.onNodeWithText("Add a source addon").performClick()
         assertTrue(setup)
         compose.onNodeWithText("Refresh sources").assertExists()
     }
@@ -106,7 +108,7 @@ class BrowseAccessibilityTest {
         val model = BrowseViewModel(source, { commands += it }, CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate))
         compose.setContent { KleerTheme(false) { SearchScreen(BrowseUiState(addons = listOf(addon)), model, { _, _ -> }) } }
         compose.onNodeWithText("Browse catalog filters").performClick()
-        compose.onNodeWithText("Fixture · Filtered · movie").performClick()
+        compose.onNodeWithText("Filtered Movies").performClick()
         compose.onNodeWithContentDescription("genre: Drama").performScrollTo().performClick()
         compose.onNodeWithContentDescription("genre: Comedy").performScrollTo().performClick()
         compose.onNodeWithContentDescription("genre: Action").assertIsNotEnabled()
@@ -166,8 +168,10 @@ class BrowseAccessibilityTest {
             assertTrue(request.extras.isEmpty())
             assertTrue(request.extraSelections.isEmpty())
         }
-        compose.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToNode(hasText("Fixture · New · series"))
-        compose.onNodeWithText("Fixture · New · series").assertIsSelected()
+        // The catalog page keeps the full catalog chooser behind its "All catalogs" disclosure.
+        compose.onNodeWithText("All catalogs").performClick()
+        compose.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToNode(hasText("New Series"))
+        compose.onNode(hasText("New Series") and hasClickAction()).assertIsSelected()
     }
 
     @Test fun exhaustedCatalogShowsCompletionAndHidesPagination() {

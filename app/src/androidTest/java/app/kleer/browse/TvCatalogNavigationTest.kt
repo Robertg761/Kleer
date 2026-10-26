@@ -89,8 +89,8 @@ class TvCatalogNavigationTest {
                 }
             }
         }
-        val first = compose.onNodeWithContentDescription("Explore First · Movies from Fixture")
-        val second = compose.onNodeWithContentDescription("Explore Second · Series from Fixture")
+        val first = compose.onNodeWithContentDescription("Explore First Movies from Fixture")
+        val second = compose.onNodeWithContentDescription("Explore Second Series from Fixture")
         first.performSemanticsAction(SemanticsActions.RequestFocus)
         first.assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
         second.assertIsFocused().assertIsDisplayed().performKeyInput { pressKey(Key.DirectionUp) }
@@ -183,8 +183,8 @@ class TvCatalogNavigationTest {
                 }
             }
         }
-        compose.onNodeWithText("Popular · Movies").assertIsDisplayed()
-        compose.onNodeWithText("Popular · Series").assertIsDisplayed()
+        compose.onNodeWithText("Popular Movies").assertIsDisplayed()
+        compose.onNodeWithText("Popular Series").assertIsDisplayed()
     }
 
     @Test fun blankPosterTitleStillHasAnAccessibleName() {
@@ -212,9 +212,10 @@ class TvCatalogNavigationTest {
             compose.onNode(hasScrollToNodeAction() and
                 SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange))
                 .performScrollToNode(hasContentDescription("Deep result 11"))
-            compose.onNode(hasSetTextAction()).assertDoesNotExist()
+            // The query is pinned above the results, so it stays on screen but must not hold focus.
+            compose.onNodeWithTag("search-field").assertIsDisplayed().assertIsNotFocused()
             compose.runOnIdle { requested = true }
-            compose.onNode(hasSetTextAction()).assertIsDisplayed().assertIsFocused()
+            compose.onNodeWithTag("search-field").assertIsDisplayed().assertIsFocused()
             compose.runOnIdle { assertTrue("Search must consume the explicit rail entry request", consumed && !requested) }
         } finally {
             scope.cancel()

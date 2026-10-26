@@ -39,8 +39,8 @@ class SourceSetupJourneyTest {
             compose.waitForIdle()
             assertFalse("An addon update must not navigate Home in the background of the source picker",
                 actions.any { it["args"]?.jsonObject?.get("model")?.jsonPrimitive?.content == "CatalogsWithExtra" })
-            compose.onNodeWithText("Set up a stream provider").performScrollTo().performClick()
-            compose.onNodeWithText("Add a provider").assertExists()
+            compose.onNodeWithText("Add a source addon").performScrollTo().performClick()
+            compose.onNodeWithText("Add an addon").assertExists()
             actions.clear()
             compose.onNodeWithText("Back").performScrollTo().performClick()
             compose.onNodeWithText("Choose your source").assertExists()

@@ -1,0 +1,180 @@
+package app.kleer.browse
+
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.Icon
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.lazy.LazyListState
+import app.kleer.core.MediaItem
+import app.kleer.core.SafeDiagnostics
+import app.kleer.core.VideoInfo
+import app.kleer.ui.*
+
+/** Merged text for tests and screen readers that look a control up by its visible name. */
+internal fun Modifier.lookupText(label: String) = semantics { text = AnnotatedString(SafeDiagnostics.displayText(label)) }
+
+/**
+ * Full-bleed title artwork behind the lazy list. It reads the list scroll offset in the layer block only, so
+ * parallax never recomposes: the art drifts at 40 percent of content speed and fades as the header leaves.
+ */
+@Composable internal fun DetailBackdrop(url: String?, name: String, loading: Boolean, listState: LazyListState?,
+    heightFraction: Float, modifier: Modifier = Modifier) {
+    val tv = LocalTelevision.current
+    val reduced = LocalMotion.current.reduced
+    Box(modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxWidth().fillMaxHeight(heightFraction).graphicsLayer {
+            val offset = when {
+                listState == null -> 0f
+                listState.firstVisibleItemIndex == 0 -> listState.firstVisibleItemScrollOffset.toFloat()
+                else -> size.height
+            }
+            if (!reduced) translationY = -offset * 0.4f
+            alpha = (1f - offset / (size.height * 0.9f)).coerceIn(0f, 1f)
+        }) {
+            if (loading) Box(Modifier.matchParentSize().shimmer(RectangleShape))
+            else CinemaArtwork(url, name, Modifier.matchParentSize(), shape = RectangleShape, showName = false,
+                alignment = Alignment.TopCenter)
+            if (tv) Box(Modifier.matchParentSize().background(CinemaScrims.detailStart))
+            Box(Modifier.matchParentSize().background(CinemaScrims.detailBottom))
+            if (!tv) Box(Modifier.matchParentSize().background(CinemaScrims.topBar))
+        }
+    }
+}
+
+/** Compact glass pill with an arrow. The visible text stays "Back" (or a caller label) for tests and focus lookups. */
+@Composable internal fun BackPill(label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    CinemaButton(label, onClick, modifier, variant = ButtonVariant.Glass, size = ButtonSize.Compact,
+        icon = Icons.AutoMirrored.Filled.ArrowBack)
+}
+
+/**
+ * Title treatment: the logo when it loads, otherwise the headline. Both stay composed so the layout does not
+ * jump and the title text remains in the accessibility tree.
+ */
+@Composable internal fun TitleBlock(name: String, logo: String?, modifier: Modifier = Modifier) {
+    val tv = LocalTelevision.current
+    var logoReady by remember(logo) { mutableStateOf(false) }
+    Box(modifier.fillMaxWidth()) {
+        CinemaText(name, Modifier.graphicsLayer { alpha = if (logoReady) 0f else 1f }, style = CinemaStyle.Headline,
+            maxLines = 2, semanticHeading = true)
+        if (logo != null) CinemaArtwork(logo, name, Modifier.fillMaxWidth().height(if (tv) 72.dp else 64.dp)
+            .graphicsLayer { alpha = if (logoReady) 1f else 0f }, shape = RectangleShape, showName = false,
+            alignment = Alignment.CenterStart, fit = true, onReady = { logoReady = true })
+    }
+}
+
+/** Facts for [MetadataLine] straight from the title payload. */
+internal fun metaFacts(media: MediaItem): MetaFacts = MetaFacts(
+    year = media.releaseInfo, runtime = formatRuntime(media.runtime), rating = media.rating,
+    genres = media.genres,
+    kind = when (media.type.lowercase()) {
+        "series" -> "Series"; "movie" -> "Movie"
+        else -> media.type.replaceFirstChar { it.uppercase() }.takeIf { it.isNotBlank() }
+    })
+
+@Composable internal fun Synopsis(text: String, title: String, expanded: Boolean, onToggle: () -> Unit, modifier: Modifier = Modifier) {
+    var overflows by remember(text) { mutableStateOf(false) }
+    val type = LocalCinemaType.current
+    val motion = LocalMotion.current
+    Column(modifier.animateContentSize(motion.spring(spring<IntSize>(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow))), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        androidx.compose.material3.Text(SafeDiagnostics.displayText(text), color = CinemaColors.TextSecondary, style = type.bodyL,
+            maxLines = if (expanded) Int.MAX_VALUE else 3, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            onTextLayout = { layout -> if (!expanded) overflows = layout.hasVisualOverflow })
+        if (expanded || overflows) CinemaButton(if (expanded) "Show less" else "Read more", onToggle,
+            Modifier.actionDescription(if (expanded) "Show less synopsis for $title" else "Read full synopsis for $title"),
+            variant = ButtonVariant.Ghost, size = ButtonSize.Compact,
+            trailingIcon = if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown)
+    }
+}
+
+/** "Starring A, B, C" and "Director X" in quiet text. */
+@Composable internal fun CreditsLine(media: MediaItem, modifier: Modifier = Modifier) {
+    val cast = media.cast.take(4)
+    val directors = media.directors.take(2)
+    if (cast.isEmpty() && directors.isEmpty()) return
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (cast.isNotEmpty()) CinemaText("Starring ${cast.joinToString(", ")}", style = CinemaStyle.BodyS,
+            color = CinemaColors.TextTertiary, maxLines = 2)
+        if (directors.isNotEmpty()) CinemaText("Director ${directors.joinToString(", ")}", style = CinemaStyle.BodyS,
+            color = CinemaColors.TextTertiary, maxLines = 1)
+    }
+}
+
+/** Skeleton of the real hero: title, metadata, actions and synopsis, with the status caption kept as live text. */
+@Composable internal fun HeroSkeleton(status: String?, modifier: Modifier = Modifier) {
+    val tv = LocalTelevision.current
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Box(Modifier.fillMaxWidth(if (tv) .38f else .7f).height(if (tv) 40.dp else 34.dp).shimmer(CinemaShapes.S))
+        Box(Modifier.fillMaxWidth(if (tv) .26f else .5f).height(18.dp).shimmer(CinemaShapes.Xs))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Box(Modifier.width(if (tv) 190.dp else 170.dp).height(if (tv) 54.dp else 52.dp).shimmer(CinemaShapes.Pill))
+            Box(Modifier.width(120.dp).height(if (tv) 46.dp else 48.dp).shimmer(CinemaShapes.Pill))
+        }
+        TextSkeleton(Modifier.fillMaxWidth(if (tv) .6f else 1f), lines = 3, lineHeight = 16.dp)
+        if (status != null) CinemaText(status, Modifier.browseStatus(), style = CinemaStyle.Caption, color = CinemaColors.TextTertiary)
+    }
+}
+
+/** Compact primary-style play glyph used on thumbnails. */
+@Composable private fun PlayDisc(modifier: Modifier = Modifier) {
+    Box(modifier.size(36.dp).clip(CinemaShapes.Circle).background(Color.Black.copy(alpha = .55f)), contentAlignment = Alignment.Center) {
+        Icon(Icons.Default.PlayArrow, null, Modifier.size(22.dp), tint = Color.White)
+    }
+}
+
+/**
+ * One focusable episode card: 16:9 still, "E3 · Title", air date and runtime, a two-line overview and a progress
+ * bar when partly watched. Focus is a lifted Surface3 card with an accent ring (no white slab), so the still and
+ * the text keep their colors. [lookupLabel] is merged as text so the long episode label stays findable.
+ */
+@Composable internal fun EpisodeCard(title: String, lookupLabel: String, art: String?, airDate: String?, overview: String?,
+    progress: Float?, resumeMinutes: Int?, onClick: () -> Unit, modifier: Modifier = Modifier, runtime: String? = null) {
+    val tv = LocalTelevision.current
+    val state = rememberControlState()
+    val focusedTv = state.focused && tv
+    val thumbWidth: Dp = if (tv) 208.dp else 124.dp
+    Row(modifier.fillMaxWidth().lookupText(lookupLabel)
+        .cinemaControl(state, CinemaShapes.L, if (focusedTv) CinemaColors.Surface3 else CinemaColors.Surface1.copy(alpha = .82f),
+            null, true, Role.Button, null, onClick, focusScale = 1.02f, glow = false)
+        .then(if (focusedTv) Modifier.border(2.dp, CinemaColors.Accent, CinemaShapes.L) else Modifier)
+        .padding(if (tv) 10.dp else 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (tv) 16.dp else 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.width(thumbWidth).aspectRatio(16f / 9f).clip(CinemaShapes.M)) {
+            CinemaArtwork(art, title, Modifier.matchParentSize(), showName = false, contentScale = ContentScale.Crop)
+            if (focusedTv) PlayDisc(Modifier.align(Alignment.Center))
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            CinemaText(title, style = CinemaStyle.TitleS, color = CinemaColors.TextPrimary, maxLines = 2)
+            val facts = listOfNotNull(airDate, runtime, resumeMinutes?.let { "In progress · $it min" })
+            if (facts.isNotEmpty()) CinemaText(facts.joinToString("  ·  "), style = CinemaStyle.Caption,
+                color = if (resumeMinutes != null) CinemaColors.Accent else CinemaColors.TextSecondary, maxLines = 1)
+            if (!overview.isNullOrBlank()) CinemaText(overview, style = CinemaStyle.BodyS, color = CinemaColors.TextSecondary,
+                maxLines = if (tv) 3 else 2)
+            if (progress != null) ArtworkProgress(progress, Modifier.padding(top = 4.dp), height = 3.dp)
+        }
+    }
+}

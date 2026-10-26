@@ -1,54 +1,86 @@
 package app.kleer.addons
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.ContextWrapper
-import android.view.WindowManager
-import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
+import android.view.WindowManager
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.border
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.unit.sp
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
+import app.kleer.core.AddonInfo
 import app.kleer.core.CoreCommand
 import app.kleer.core.CoreCommandResult
 import app.kleer.core.CoreFacade
 import app.kleer.core.CoreSnapshot
-import app.kleer.core.AddonInfo
+import app.kleer.ui.*
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
 import kotlinx.coroutines.Dispatchers
@@ -56,42 +88,27 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private val background = Color(0xFF090D12)
-private val surface = Color(0xFF17212C)
-private val mint = Color(0xFF77E2BB)
-
+/** Addon screens share the app theme; this symbol is kept for tests and callers that predate the design system. */
 @Composable
-fun KleerAddonTheme(television: Boolean, content: @Composable () -> Unit) {
-    if (television) androidx.tv.material3.MaterialTheme(
-        colorScheme = androidx.tv.material3.darkColorScheme(primary = mint, background = background), content = content)
-    else MaterialTheme(colorScheme = darkColorScheme(primary = mint, background = background), content = content)
-}
+fun KleerAddonTheme(television: Boolean, content: @Composable () -> Unit) = KleerTheme(television, content)
 
 @Composable
 fun AddonAction(label: String, television: Boolean, enabled: Boolean = true, primary: Boolean = false,
-    modifier: Modifier = Modifier, action: () -> Unit) {
-    val treatment = modifier.heightIn(min = 48.dp)
-    if (television) androidx.tv.material3.Button(onClick = action, modifier = treatment, enabled = enabled,
-        colors = androidx.tv.material3.ButtonDefaults.colors(
-            containerColor = if (primary) mint else surface, contentColor = if (primary) background else Color.White,
-            focusedContainerColor = mint, focusedContentColor = background)) {
-            androidx.tv.material3.Text(safeAddonText(label))
-        }
-    else if (primary) Button(onClick = action, modifier = treatment, enabled = enabled) { Text(safeAddonText(label)) }
-    else OutlinedButton(onClick = action, modifier = treatment, enabled = enabled) { Text(safeAddonText(label)) }
-}
+    modifier: Modifier = Modifier, variant: ButtonVariant? = null, icon: ImageVector? = null, action: () -> Unit) =
+    CinemaButton(safeAddonText(label), action, modifier, variant ?: if (primary) ButtonVariant.Primary else ButtonVariant.Secondary,
+        enabled = enabled, icon = icon)
 
 @Composable
 private fun AddonText(text: String, television: Boolean, heading: Boolean = false,
-    modifier: Modifier = Modifier, muted: Boolean = false) {
+    modifier: Modifier = Modifier, muted: Boolean = false, style: CinemaStyle? = null, maxLines: Int = Int.MAX_VALUE) {
     // Addon-provided text may contain URLs. Only input and an explicitly requested QR expose credentials.
-    val safe = safeAddonText(text)
-    val treatment = modifier.then(if (heading) Modifier.semantics { heading() } else Modifier)
-    val color = if (muted) Color(0xFFADBCCB) else Color(0xFFF1F6FA)
-    if (television) androidx.tv.material3.Text(safe, modifier = treatment, color = color,
-        style = if (heading) androidx.tv.material3.MaterialTheme.typography.headlineSmall else androidx.tv.material3.MaterialTheme.typography.bodyLarge)
-    else Text(safe, modifier = treatment, color = color, style = if (heading) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.bodyLarge)
+    CinemaText(safeAddonText(text), modifier, heading = heading, muted = muted, style = style, maxLines = maxLines)
 }
+
+/** Maximum reading width of every pane; wide TV and tablet canvases stay calm instead of stretching rows. */
+private val PaneWidth = 760.dp
+
+private val PaneModifier = Modifier.widthIn(max = PaneWidth).fillMaxWidth()
 
 /** URL state is deliberately transient: it must never enter saved state, a database, or a log. */
 @Composable
@@ -112,6 +129,7 @@ internal fun AddonContent(snapshot: CoreSnapshot, controller: AddonController, t
     val installer by controller.state.collectAsState()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val motion = LocalMotion.current
     val input = installer.input
     val backFocus = remember { FocusRequester() }
     var initialBackFocusPending by remember(television) { mutableStateOf(television) }
@@ -124,12 +142,27 @@ internal fun AddonContent(snapshot: CoreSnapshot, controller: AddonController, t
     var editing by remember { mutableStateOf<AddonInfo?>(null) }
     var managementBusy by remember { mutableStateOf(false) }
     var managementMessage by remember { mutableStateOf<String?>(null) }
+    var guideOpen by remember { mutableStateOf(false) }
+    var everLoaded by remember { mutableStateOf(false) }
+    var showSuccessBanner by remember { mutableStateOf(false) }
+    var successJob by remember { mutableStateOf<Job?>(null) }
     val privateMaterialVisible = input.isNotBlank() || qr != null || configurationLoading
     DisposableEffect(privateMaterialVisible) {
         val window = context.activity()?.window
         val alreadySecure = window?.attributes?.flags?.and(WindowManager.LayoutParams.FLAG_SECURE) != 0
         if (privateMaterialVisible) window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         onDispose { if (privateMaterialVisible && !alreadySecure) window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE) }
+    }
+    LaunchedEffect(installer.loading) { if (installer.loading) everLoaded = true }
+    LaunchedEffect(installer.message) {
+        if (installer.message == "Installation request sent.") {
+            showSuccessBanner = true
+            successJob?.cancel()
+            successJob = scope.launch {
+                kotlinx.coroutines.delay(4000)
+                showSuccessBanner = false
+            }
+        }
     }
     fun cancelConfiguration() {
         configurationGeneration++
@@ -157,7 +190,7 @@ internal fun AddonContent(snapshot: CoreSnapshot, controller: AddonController, t
             else -> { cancelConfiguration(); controller.dismiss(); onBack() }
         }
     }
-    BackHandler(onBack = ::back)
+    BackHandler(enabled = !app.kleer.ui.LocalPaneExiting.current, onBack = ::back)
     LaunchedEffect(snapshot.addons) {
         if (removal?.key?.let { key -> snapshot.addons.none { it.key == key } } == true) removal = null
         if (editing?.key?.let { key -> snapshot.addons.none { it.key == key } } == true) editing = null
@@ -189,91 +222,150 @@ internal fun AddonContent(snapshot: CoreSnapshot, controller: AddonController, t
             }
         }
     }
-    LazyColumn(Modifier.fillMaxSize().background(background),
-        verticalArrangement = Arrangement.spacedBy(20.dp), contentPadding = PaddingValues(if (television) 40.dp else 20.dp)) {
-        item {
-            AddonAction("Back", television, modifier = if (television) Modifier.focusRequester(backFocus)
-                .onGloballyPositioned {
-                    if (initialBackFocusPending) {
-                        backFocus.requestFocus()
-                        initialBackFocusPending = false
-                    }
-                } else Modifier, action = ::back)
-        }
-        item {
-            AddonText("Addons", television, heading = true)
-            Spacer(Modifier.height(8.dp))
-            AddonText("Your catalogs. Your sources.", television, muted = true)
-        }
-        item {
-            Column(Modifier.fillMaxWidth().background(surface, RoundedCornerShape(20.dp)).padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                AddonText("Add a provider", television, heading = true)
-                AddonText("Use a catalog to discover titles and a stream addon such as Comet to find sources.", television, muted = true)
-                AddonText("Open your provider's setup page in a browser and complete its configuration. Copy or share the configured manifest link, then paste it here to preview and install.", television, muted = true)
-                AddonText("For an installed provider, use Configure in browser or scan its configuration QR on another device. Return here with the configured manifest link. Keep private links out of local labels.", television, muted = true)
-                AddonManifestInput(input, controller::updateInput, television, enabled = !installer.loading)
-                AddonAction("Preview addon", television, !installer.loading && input.isNotBlank(), primary = true) { preview(input) }
+    val itemFade = motion.tween<Float>(Motion.Medium)
+    val itemMove = if (motion.reduced) null else spring<IntOffset>(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow, IntOffset.VisibilityThreshold)
+    val pane = PaneModifier
+    LazyColumn(Modifier.fillMaxSize().background(CinemaColors.Canvas), horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+        contentPadding = PaddingValues(horizontal = if (television) 48.dp else 20.dp, vertical = if (television) 27.dp else 16.dp)) {
+        item(key = "header") {
+            Row(pane, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                CinemaButton("Back", ::back, if (television) Modifier.focusRequester(backFocus)
+                    .onGloballyPositioned {
+                        if (initialBackFocusPending) {
+                            backFocus.requestFocus()
+                            initialBackFocusPending = false
+                        }
+                    } else Modifier, variant = ButtonVariant.Glass, size = ButtonSize.Compact, icon = Icons.AutoMirrored.Filled.ArrowBack)
+                Column(Modifier.weight(1f)) {
+                    AddonText("Addons", television, heading = true, style = CinemaStyle.Headline)
+                    AddonText("Browse catalogs, play from sources.", television, muted = true, style = CinemaStyle.BodyM)
+                }
             }
         }
-        if (installer.loading) item {
-            AddonText("Working…", television, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-            AddonAction("Cancel", television) { controller.cancelPreview() }
+        item(key = "add") {
+            AddonCard(pane.animateItem(fadeInSpec = itemFade, placementSpec = itemMove, fadeOutSpec = itemFade)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Box(Modifier.size(44.dp).clip(CinemaShapes.Circle).background(CinemaColors.AccentContainer), contentAlignment = Alignment.Center) {
+                        Icon(KleerIcons.Extension, null, Modifier.size(22.dp), tint = CinemaColors.Accent)
+                    }
+                    Column(Modifier.weight(1f)) {
+                        AddonText("Add an addon", television, heading = true)
+                        AddonText("Paste the setup link from your addon's configuration page.", television, muted = true, style = CinemaStyle.BodyM)
+                    }
+                }
+                AddonManifestInput(input, controller::updateInput, television, enabled = !installer.loading,
+                    onSubmit = { if (input.isNotBlank() && !installer.loading) preview(input) })
+                if (installer.loading) {
+                    val cancelFocus = rememberFocusOnAppear(television)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Spinner()
+                        AddonText("Working…", television, modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
+                            muted = true, style = CinemaStyle.BodyM)
+                        CinemaButton("Cancel", { controller.cancelPreview() }, cancelFocus, variant = ButtonVariant.Ghost, size = ButtonSize.Compact)
+                    }
+                } else {
+                    val previewFocus = rememberFocusOnAppear(television && everLoaded && installer.preview == null)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        AddonAction("Preview addon", television, input.isNotBlank(), primary = true, modifier = previewFocus,
+                            icon = KleerIcons.Visibility) { preview(input) }
+                        CinemaButton("Setup guide", { guideOpen = !guideOpen }, variant = ButtonVariant.Ghost,
+                            trailingIcon = if (guideOpen) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown)
+                    }
+                }
+                AnimatedVisibility(guideOpen, enter = expandVertically(motion.tween(Motion.Medium)) + fadeIn(motion.tween(Motion.Medium)),
+                    exit = shrinkVertically(motion.tween(Motion.Short)) + fadeOut(motion.tween(Motion.Short))) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("Open your addon's configuration page in a browser and finish setup.",
+                            "Copy or share the setup link, then paste it here to preview and install.",
+                            "For an installed addon, use its settings or QR button to configure it on another device, then return here with the new link. Keep private links out of local labels.")
+                            .forEach { AddonText(it, television, muted = true, style = CinemaStyle.BodyS) }
+                    }
+                }
+            }
         }
-        (message ?: installer.message)?.let { item { AddonText(it, television, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) } }
-        if (configurationLoading) item { AddonText("Opening addon configuration…", television, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+        if (showSuccessBanner && installer.message == "Installation request sent.") {
+            item(key = "message") {
+                InlineBanner("Addon installed successfully.", pane.animateItem(fadeInSpec = itemFade, placementSpec = itemMove, fadeOutSpec = itemFade),
+                    tone = FeedbackTone.Success)
+            }
+        } else {
+            message?.let { text ->
+                item(key = "message") {
+                    InlineBanner(safeAddonText(text), pane.animateItem(fadeInSpec = itemFade, placementSpec = itemMove, fadeOutSpec = itemFade),
+                        tone = FeedbackTone.Warning)
+                }
+            }
+        }
+        if (configurationLoading) item(key = "configuring") {
+            Row(pane, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Spinner()
+                AddonText("Opening addon configuration…", television, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    muted = true, style = CinemaStyle.BodyM)
+            }
+        }
         installer.preview?.let { reviewed ->
             val name = safeAddonText(reviewed.name).ifBlank { "addon" }.take(60)
-            item {
-                Column(Modifier.fillMaxWidth().background(surface, RoundedCornerShape(20.dp)).border(1.dp, mint.copy(alpha = .35f), RoundedCornerShape(20.dp)).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    AddonText("READY TO REVIEW", television, muted = true)
-                    AddonText(reviewed.name, television, heading = true)
-                    if (reviewed.description.isNotBlank()) AddonText(reviewed.description, television)
-                    AddonText("Resources: ${reviewed.resources.joinToString().ifBlank { "None declared" }}", television)
-                    AddonText("Types: ${reviewed.types.joinToString().ifBlank { "None declared" }}", television)
-                    if (reviewed.resources.none { it == "catalog" }) AddonText("This addon supplies no browse catalog. Keep a catalog addon installed to discover titles.", television)
-                    if (reviewed.requiresConfiguration) AddonText("This addon requires configuration. Install your configured manifest link before browsing.", television)
-                    AddonAction("Install $name", television, !reviewed.requiresConfiguration, primary = true) { controller.submitInstall(reviewed) }
-                    if (reviewed.supportsConfiguration) {
-                        AddonAction("Configure $name in browser", television, !configurationLoading) { configure(reviewed.configure, false) }
-                        AddonAction("Show configuration QR for $name", television, !configurationLoading) { configure(reviewed.configure, true) }
+            item(key = "review") {
+                AddonCard(pane.animateItem(fadeInSpec = itemFade, placementSpec = itemMove, fadeOutSpec = itemFade), accent = true) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        AddonTile(reviewed.name, 56.dp)
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            CinemaBadge("Ready to review", tone = BadgeTone.Accent)
+                            AddonText(reviewed.name, television, style = CinemaStyle.TitleL, maxLines = 2)
+                        }
                     }
-                    AddonAction("Cancel preview of $name", television) { cancelConfiguration(); controller.cancelPreview() }
+                    if (reviewed.description.isNotBlank()) AddonText(reviewed.description, television, muted = true,
+                        style = CinemaStyle.BodyM, maxLines = 4)
+                    if (reviewed.resources.isEmpty()) AddonText("No resources declared", television, muted = true, style = CinemaStyle.BodyM)
+                    else BadgeGroup("Provides", reviewed.resources.map(::resourceLabel).distinct(), BadgeTone.Accent)
+                    if (reviewed.types.isNotEmpty()) BadgeGroup("For", reviewed.types.map(::typeLabel).distinct(), BadgeTone.Outline)
+                    if (reviewed.resources.none { it == "catalog" })
+                        InlineBanner("This addon has no browse catalog. Install a browse addon to discover titles.", tone = FeedbackTone.Info)
+                    if (reviewed.requiresConfiguration)
+                        InlineBanner("This addon requires setup. Install the configuration link before browsing.", tone = FeedbackTone.Warning)
+                    val installFocus = rememberFocusOnAppear(television)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        AddonAction("Install $name", television, !reviewed.requiresConfiguration, primary = true, modifier = installFocus,
+                            icon = Icons.Default.Check) { controller.submitInstall(reviewed) }
+                        if (reviewed.supportsConfiguration) {
+                            AddonAction("Configure $name in browser", television, !configurationLoading, icon = Icons.Default.Settings) { configure(reviewed.configure, false) }
+                            AddonAction("Show configuration QR for $name", television, !configurationLoading, icon = KleerIcons.QrCode) { configure(reviewed.configure, true) }
+                        }
+                        AddonAction("Cancel preview of $name", television, variant = ButtonVariant.Ghost) { cancelConfiguration(); controller.cancelPreview() }
+                    }
                 }
             }
         }
-        if (snapshot.addons.isNotEmpty()) item { AddonText("Installed · ${snapshot.addons.size}", television, heading = true) }
-        if (snapshot.addons.isEmpty()) item { AddonText("No addons installed. Add a catalog manifest link above to begin.", television) }
+        if (snapshot.addons.isNotEmpty()) item(key = "installed") {
+            val count = snapshot.addons.size
+            SectionHeader("Installed", pane, supporting = "$count ${if (count == 1) "addon" else "addons"}")
+        }
+        if (snapshot.addons.isEmpty()) item(key = "empty") {
+            EmptyState("No addons installed", "Add a catalog manifest link above to begin.", pane, icon = KleerIcons.Extension)
+        }
         itemsIndexed(snapshot.addons, key = { _, addon -> addon.key }) { index, addon ->
             val name = safeAddonText(addon.displayName).ifBlank { "addon" }.take(60)
-            Column(Modifier.fillMaxWidth().background(surface, RoundedCornerShape(20.dp)).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                AddonText("${index + 1}. ${addon.displayName}", television, heading = true)
-                if (addon.localLabel != null) AddonText("Provider: ${addon.name}", television, muted = true)
-                AddonText("${if (addon.enabled) "Enabled" else "Disabled"} · ${addon.catalogs.size} catalogs · ${addon.types.joinToString()}", television, muted = true)
-                // Distinct configured installations remain distinct rows, including matching manifest IDs.
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                AddonAction("${if (addon.enabled) "Disable" else "Enable"} $name", television) { scope.launch { dispatch(CoreCommand.SetAddonEnabled(addon.key, !addon.enabled)) } }
-                AddonAction("Edit label for $name", television) { cancelConfiguration(); editing = addon; managementMessage = null }
-                if (addon.supportsConfiguration) {
-                    AddonAction("Configure $name in browser", television, !configurationLoading) { configure({ configurationUrl(addon.key) }, false) }
-                    AddonAction("Show configuration QR for $name", television, !configurationLoading) { configure({ configurationUrl(addon.key) }, true) }
-                }
-                AddonAction("Move $name up", television, index > 0) {
+            InstalledAddonRow(addon, name, television, pane.animateItem(fadeInSpec = itemFade, placementSpec = itemMove, fadeOutSpec = itemFade),
+                canMoveUp = index > 0, canMoveDown = index < snapshot.addons.lastIndex, configurationBusy = configurationLoading,
+                onToggle = { scope.launch { dispatch(CoreCommand.SetAddonEnabled(addon.key, !addon.enabled)) } },
+                onEdit = { cancelConfiguration(); editing = addon; managementMessage = null },
+                onConfigure = { configure({ configurationUrl(addon.key) }, false) },
+                onQr = { configure({ configurationUrl(addon.key) }, true) },
+                onMoveUp = {
                     val order = snapshot.addons.map { it.key }.toMutableList()
                     java.util.Collections.swap(order, index, index - 1)
                     scope.launch { dispatch(CoreCommand.ReorderAddons(order)) }
-                }
-                AddonAction("Move $name down", television, index < snapshot.addons.lastIndex) {
+                },
+                onMoveDown = {
                     val order = snapshot.addons.map { it.key }.toMutableList()
                     java.util.Collections.swap(order, index, index + 1)
                     scope.launch { dispatch(CoreCommand.ReorderAddons(order)) }
-                }
-                AddonAction("Remove $name", television) { cancelConfiguration(); removal = addon; managementMessage = null }
-                }
-            }
+                },
+                onRemove = { cancelConfiguration(); removal = addon; managementMessage = null })
         }
         snapshot.errors.lastOrNull { it.operation == app.kleer.core.CoreOperation.ADDONS || it.operation == app.kleer.core.CoreOperation.INSTALL }?.let {
-            item { AddonText(it.message, television, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+            item(key = "error") { InlineBanner(safeAddonText(it.message), pane, tone = FeedbackTone.Error) }
         }
     }
     qr?.let { bitmap ->
@@ -284,26 +376,30 @@ internal fun AddonContent(snapshot: CoreSnapshot, controller: AddonController, t
         val keepFocus = remember(addon.key) { FocusRequester() }
         var initialKeepFocusPending by remember(addon.key) { mutableStateOf(true) }
         AddonManagementDialog("Remove $name?", television, ::back) {
-            AddonText("Its catalogs and sources will no longer be available. You can install it again using your configured manifest link.", television)
-            managementMessage?.let { AddonText(it, television, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
-            AddonAction("Keep $name", television, !managementBusy, primary = true,
-                modifier = Modifier.focusRequester(keepFocus).onGloballyPositioned {
-                    // Dialog content attaches after effects in the parent composition.
-                    if (initialKeepFocusPending) {
-                        keepFocus.requestFocus()
-                        initialKeepFocusPending = false
-                    }
-                }, action = ::back)
-            AddonAction("Confirm removal of $name", television, !managementBusy) {
-                managementBusy = true
-                scope.launch {
-                    try {
-                        val result = dispatch(CoreCommand.RemoveAddon(addon.key))
-                        if (removal?.key == addon.key) {
-                            if (result == CoreCommandResult.Success) removal = null
-                            else managementMessage = "Could not remove $name. Try again."
+            AddonText("Its catalogs and sources will no longer be available. You can install it again using your setup link.",
+                television, muted = true, style = CinemaStyle.BodyM)
+            managementMessage?.let { InlineBanner(it, tone = FeedbackTone.Error) }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                AddonAction("Keep $name", television, !managementBusy, primary = true,
+                    modifier = Modifier.fillMaxWidth().focusRequester(keepFocus).onGloballyPositioned {
+                        // Dialog content attaches after effects in the parent composition.
+                        if (initialKeepFocusPending) {
+                            keepFocus.requestFocus()
+                            initialKeepFocusPending = false
                         }
-                    } finally { managementBusy = false }
+                    }, action = ::back)
+                AddonAction("Confirm removal of $name", television, !managementBusy, variant = ButtonVariant.Danger,
+                    modifier = Modifier.fillMaxWidth(), icon = Icons.Default.Delete) {
+                    managementBusy = true
+                    scope.launch {
+                        try {
+                            val result = dispatch(CoreCommand.RemoveAddon(addon.key))
+                            if (removal?.key == addon.key) {
+                                if (result == CoreCommandResult.Success) removal = null
+                                else managementMessage = "Could not remove $name. Try again."
+                            }
+                        } finally { managementBusy = false }
+                    }
                 }
             }
         }
@@ -312,22 +408,141 @@ internal fun AddonContent(snapshot: CoreSnapshot, controller: AddonController, t
         val name = safeAddonText(addon.displayName).ifBlank { "addon" }.take(60)
         var label by remember(addon.key) { mutableStateOf(safeAddonLabelInput(addon.localLabel.orEmpty())) }
         AddonManagementDialog("Local label for $name", television, ::back) {
-            AddonText("Choose a short name to distinguish this configuration, such as Living room. The label stays on this device. Leave it blank to use the provider name.", television)
+            AddonText("Choose a short name to distinguish this configuration, such as Living room. The label stays on this device. Leave it blank to use the addon name.",
+                television, muted = true, style = CinemaStyle.BodyM)
             AddonLabelInput(label, { label = safeAddonLabelInput(it) }, television, enabled = !managementBusy)
-            managementMessage?.let { AddonText(it, television, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
-            AddonAction("Save label for $name", television, !managementBusy, primary = true) {
-                managementBusy = true
-                scope.launch {
-                    try {
-                        val result = dispatch(CoreCommand.SetAddonLabel(addon.key, label))
-                        if (editing?.key == addon.key) {
-                            if (result == CoreCommandResult.Success) editing = null
-                            else managementMessage = "Could not save this label. Your previous label is unchanged. Try again."
-                        }
-                    } finally { managementBusy = false }
+            managementMessage?.let { InlineBanner(it, tone = FeedbackTone.Error) }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                AddonAction("Save label for $name", television, !managementBusy, primary = true, modifier = Modifier.fillMaxWidth()) {
+                    managementBusy = true
+                    scope.launch {
+                        try {
+                            val result = dispatch(CoreCommand.SetAddonLabel(addon.key, label))
+                            if (editing?.key == addon.key) {
+                                if (result == CoreCommandResult.Success) editing = null
+                                else managementMessage = "Could not save this label. Your previous label is unchanged. Try again."
+                            }
+                        } finally { managementBusy = false }
+                    }
+                }
+                AddonAction("Cancel label edit for $name", television, !managementBusy, variant = ButtonVariant.Ghost,
+                    modifier = Modifier.fillMaxWidth(), action = ::back)
+            }
+        }
+    }
+}
+
+@Composable
+private fun Spinner() {
+    CircularProgressIndicator(Modifier.size(20.dp), color = CinemaColors.Accent, strokeWidth = 2.dp, trackColor = Color.Transparent)
+}
+
+@Composable
+private fun AddonCard(modifier: Modifier = Modifier, accent: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+    Column(modifier.clip(CinemaShapes.L).background(CinemaColors.Surface1)
+        .border(1.dp, if (accent) CinemaColors.Accent.copy(alpha = .4f) else CinemaColors.Outline, CinemaShapes.L).padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp), content = content)
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun BadgeGroup(title: String, labels: List<String>, tone: BadgeTone) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        CinemaText(title.uppercase(), style = CinemaStyle.LabelS, color = CinemaColors.TextTertiary)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            labels.forEach { CinemaBadge(it, tone = tone) }
+        }
+    }
+}
+
+/** Deterministic monogram tile. Addons expose no logo to the app, so the provider name picks a stable tint. */
+@Composable
+private fun AddonTile(name: String, size: Dp, dimmed: Boolean = false) {
+    val hue = addonHue(name)
+    val alpha = if (dimmed) .55f else 1f
+    Box(Modifier.size(size).clip(if (size >= 56.dp) CinemaShapes.L else CinemaShapes.M)
+        .background(Brush.linearGradient(listOf(Color.hsv(hue, .50f, .40f).copy(alpha = alpha), Color.hsv((hue + 28f) % 360f, .58f, .24f).copy(alpha = alpha)),
+            Offset.Zero, Offset(size.value * 2f, size.value * 2f)))
+        .border(1.dp, Color.hsv(hue, .45f, .70f).copy(alpha = .35f * alpha), if (size >= 56.dp) CinemaShapes.L else CinemaShapes.M),
+        contentAlignment = Alignment.Center) {
+        CinemaText(addonInitial(name), style = CinemaStyle.TitleL, color = Color.hsv(hue, .26f, .98f).copy(alpha = alpha), weight = FontWeight.Bold)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun InstalledAddonRow(addon: AddonInfo, name: String, television: Boolean, modifier: Modifier,
+    canMoveUp: Boolean, canMoveDown: Boolean, configurationBusy: Boolean, onToggle: () -> Unit, onEdit: () -> Unit,
+    onConfigure: () -> Unit, onQr: () -> Unit, onMoveUp: () -> Unit, onMoveDown: () -> Unit, onRemove: () -> Unit) {
+    var hint by remember { mutableStateOf<String?>(null) }
+    val focusHint: (String, Boolean) -> Unit = { text, focused -> if (focused) hint = text else if (hint == text) hint = null }
+    val motion = LocalMotion.current
+    Column(modifier.clip(CinemaShapes.L).background(CinemaColors.Surface1).border(1.dp, CinemaColors.Outline, CinemaShapes.L)
+        .padding(start = 16.dp, end = 12.dp, top = 14.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            AddonTile(addon.name, 48.dp, dimmed = !addon.enabled)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                AddonText(addon.displayName, television, style = CinemaStyle.TitleM, maxLines = 1,
+                    modifier = Modifier)
+                if (addon.localLabel != null) AddonText("${addon.name}", television, muted = true,
+                    style = CinemaStyle.Caption, maxLines = 1)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    val center = Modifier.align(Alignment.CenterVertically)
+                    CinemaBadge(if (addon.enabled) "Enabled" else "Disabled", center, tone = if (addon.enabled) BadgeTone.Accent else BadgeTone.Neutral)
+                    CinemaText(catalogSummary(addon.catalogs.size), center, style = CinemaStyle.Caption, color = CinemaColors.TextTertiary,
+                        maxLines = 1, tabular = true)
+                    addon.types.map(::typeLabel).distinct().forEach { CinemaBadge(it, center) }
                 }
             }
-            AddonAction("Cancel label edit for $name", television, !managementBusy, action = ::back)
+            AddonSwitch(addon.enabled, "${if (addon.enabled) "Disable" else "Enable"} $name", onToggle)
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            RowAction(Icons.Default.Edit, "Edit label for $name", "Edit label", focusHint, onClick = onEdit)
+            if (addon.supportsConfiguration) {
+                RowAction(Icons.Default.Settings, "Configure $name in browser", "Configure in browser", focusHint,
+                    enabled = !configurationBusy, onClick = onConfigure)
+                RowAction(KleerIcons.QrCode, "Show configuration QR for $name", "Configuration QR", focusHint,
+                    enabled = !configurationBusy, onClick = onQr)
+            }
+            RowAction(KleerIcons.ArrowUpward, "Move $name up", "Move up", focusHint, enabled = canMoveUp, onClick = onMoveUp)
+            RowAction(KleerIcons.ArrowDownward, "Move $name down", "Move down", focusHint, enabled = canMoveDown, onClick = onMoveDown)
+            if (addon.manifestId != "com.linvo.cinemeta") {
+                RowAction(Icons.Default.Delete, "Remove $name", "Remove", focusHint, isDangerous = true, onClick = onRemove)
+            }
+            if (television) Crossfade(hint, Modifier.weight(1f).padding(start = 12.dp), animationSpec = motion.tween(Motion.Short), label = "action hint") { text ->
+                if (text != null) CinemaText(text, style = CinemaStyle.Caption, color = CinemaColors.TextTertiary, maxLines = 1)
+            }
+        }
+    }
+}
+
+@Composable
+private fun RowAction(icon: ImageVector, description: String, hint: String, onFocusHint: (String, Boolean) -> Unit,
+    enabled: Boolean = true, variant: ButtonVariant = ButtonVariant.Ghost, isDangerous: Boolean = false, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    Box(Modifier.onFocusChanged { focused = it.hasFocus; onFocusHint(hint, it.hasFocus) }) {
+        CinemaIconButton(icon, description, onClick, variant = if (isDangerous && focused) ButtonVariant.Danger else variant,
+            size = ButtonSize.Compact, enabled = enabled)
+    }
+}
+
+/** Enable/disable switch whose spoken name is the action ("Disable Living room"). */
+@Composable
+private fun AddonSwitch(checked: Boolean, description: String, onToggle: () -> Unit) {
+    val tv = LocalTelevision.current
+    val motion = LocalMotion.current
+    val state = rememberControlState()
+    val focusedTv = state.focused && tv
+    val thumb by animateDpAsState(if (checked) 20.dp else 0.dp, motion.tween(Motion.Short), label = "switch thumb")
+    val track by animateColorAsState(if (checked) CinemaColors.Accent else CinemaColors.Surface4, motion.tween(Motion.Short), label = "switch track")
+    Box(Modifier.size(width = 64.dp, height = if (tv) 40.dp else 48.dp)
+        .cinemaControl(state, CinemaShapes.Pill, if (focusedTv) CinemaColors.FocusFill else Color.Transparent, null, true, Role.Switch, null, onToggle, focusScale = 1.08f)
+        .semantics { contentDescription = description; stateDescription = if (checked) "On" else "Off" },
+        contentAlignment = Alignment.Center) {
+        Box(Modifier.size(width = 46.dp, height = 26.dp).clip(CinemaShapes.Pill).background(track)
+            .border(1.dp, if (checked) Color.Transparent else CinemaColors.OutlineStrong, CinemaShapes.Pill).padding(3.dp)) {
+            Box(Modifier.offset(x = thumb).size(20.dp).clip(CinemaShapes.Circle)
+                .background(if (checked) CinemaColors.OnAccent else CinemaColors.TextSecondary))
         }
     }
 }
@@ -336,7 +551,13 @@ internal fun AddonContent(snapshot: CoreSnapshot, controller: AddonController, t
 private fun AddonManagementDialog(title: String, television: Boolean, onDismiss: () -> Unit,
     content: @Composable ColumnScope.() -> Unit) {
     Dialog(onDismissRequest = onDismiss) {
-        Column(Modifier.fillMaxWidth().background(surface, RoundedCornerShape(24.dp)).padding(24.dp)
+        Column(Modifier.fillMaxWidth()
+            // Compose 1.7 spends an unhandled Back on a focus Exit from the focused field; Back must dismiss the dialog.
+            .onKeyEvent { event ->
+                if (event.key != Key.Back) false else { if (event.type == KeyEventType.KeyUp) onDismiss(); true }
+            }
+            .shadow(CinemaElevation.Overlay, CinemaShapes.Xl).clip(CinemaShapes.Xl)
+            .background(CinemaColors.Surface3).border(1.dp, CinemaColors.Outline, CinemaShapes.Xl).padding(24.dp)
             .verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             AddonText(title, television, heading = true)
             content()
@@ -347,18 +568,9 @@ private fun AddonManagementDialog(title: String, television: Boolean, onDismiss:
 @Composable
 private fun AddonLabelInput(value: String, onValueChange: (String) -> Unit, television: Boolean, enabled: Boolean) {
     val requester = remember { FocusRequester() }
-    val modifier = Modifier.fillMaxWidth().testTag("addon-label-input").focusRequester(requester)
-    if (television) {
-        var focused by remember { mutableStateOf(false) }
-        AddonText("Local label, up to 60 characters", true)
-        BasicTextField(value, onValueChange, singleLine = true, enabled = enabled,
-            modifier = modifier.heightIn(min = 56.dp).semantics { contentDescription = "Local addon label" }
-                .onFocusChanged { focused = it.isFocused }
-                .border(if (focused) 3.dp else 1.dp, if (focused) mint else Color.Gray, RoundedCornerShape(12.dp)).padding(16.dp),
-            textStyle = TextStyle(color = Color.White, fontSize = 18.sp), cursorBrush = SolidColor(mint))
-    } else {
-        OutlinedTextField(value, onValueChange, singleLine = true, enabled = enabled, modifier = modifier,
-            label = { Text("Local label, up to 60 characters") })
+    CompositionLocalProvider(LocalTelevision provides television) {
+        TvSafeTextField(value, onValueChange, "Local label", Modifier, Modifier.testTag("addon-label-input"), requester,
+            placeholder = "Up to 60 characters", enabled = enabled)
     }
     LaunchedEffect(Unit) { requester.requestFocus() }
 }
@@ -367,15 +579,18 @@ private fun AddonLabelInput(value: String, onValueChange: (String) -> Unit, tele
 internal fun ConfigurationQrDialog(bitmap: Bitmap, television: Boolean, onDismiss: () -> Unit) {
     val closeFocus = remember { FocusRequester() }
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn)) {
-        Column(Modifier.fillMaxWidth().background(surface, RoundedCornerShape(24.dp)).padding(24.dp),
+        Column(Modifier.fillMaxWidth().shadow(CinemaElevation.Overlay, CinemaShapes.Xl).clip(CinemaShapes.Xl)
+            .background(CinemaColors.Surface3).border(1.dp, CinemaColors.Outline, CinemaShapes.Xl).padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
             // The unweighted close action is measured first and always retains its height.
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                AddonText("Scan to configure this addon", television, heading = true)
-                AddonText("This QR contains your private addon configuration link. Close it when finished.", television, muted = true)
-                Image(bitmap.asImageBitmap(), contentDescription = "Private addon configuration QR",
-                    modifier = Modifier.widthIn(max = 300.dp).fillMaxWidth().aspectRatio(1f))
+                verticalArrangement = Arrangement.spacedBy(14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                AddonText("Setup QR code", television, heading = true)
+                AddonText("Scan this QR with another device to configure the addon. Close when finished.", television,
+                    muted = true, style = CinemaStyle.BodyM)
+                Box(Modifier.widthIn(max = 300.dp).fillMaxWidth().aspectRatio(1f).clip(CinemaShapes.L).background(Color.White).padding(12.dp)) {
+                    Image(bitmap.asImageBitmap(), contentDescription = "Addon configuration QR code", modifier = Modifier.fillMaxSize())
+                }
             }
             AddonAction("Close QR", television, primary = true, modifier = Modifier.fillMaxWidth().focusRequester(closeFocus), action = onDismiss)
         }
@@ -395,24 +610,15 @@ internal fun safeAddonText(text: String): String = text.replace(Regex("(?i)(?:ht
 
 private tailrec fun Context.activity(): Activity? = when (this) { is Activity -> this; is ContextWrapper -> baseContext.activity(); else -> null }
 
-/** The TV subtree has no phone Material controls; the raw value remains transient and masked. */
+/** The raw value remains transient and masked. On a remote the field waits for OK before opening the keyboard. */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
-internal fun AddonManifestInput(value: String, onValueChange: (String) -> Unit, television: Boolean, enabled: Boolean = true) {
-    val label = "Paste or type an addon manifest link"
-    if (television) {
-        var focused by remember { mutableStateOf(false) }
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            androidx.tv.material3.Text(label, color = Color.LightGray)
-            BasicTextField(value, onValueChange, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
-                .testTag("addon-manifest-input").semantics { contentDescription = label }.onFocusChanged { focused = it.isFocused }
-                .border(if (focused) 3.dp else 1.dp, if (focused) mint else Color.Gray, RoundedCornerShape(12.dp)).padding(16.dp),
-                singleLine = true, enabled = enabled, visualTransformation = PasswordVisualTransformation(),
-                textStyle = TextStyle(color = Color.White, fontSize = 18.sp), cursorBrush = SolidColor(mint))
-        }
-    } else {
-        OutlinedTextField(value, onValueChange, modifier = Modifier.fillMaxWidth().testTag("addon-manifest-input"),
-            label = { Text(label) }, enabled = enabled, singleLine = true, visualTransformation = PasswordVisualTransformation(),
-            colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White,
-                focusedBorderColor = mint, unfocusedBorderColor = Color.Gray, focusedLabelColor = mint, unfocusedLabelColor = Color.LightGray))
+internal fun AddonManifestInput(value: String, onValueChange: (String) -> Unit, television: Boolean, enabled: Boolean = true,
+    onSubmit: () -> Unit = {}) {
+    CompositionLocalProvider(LocalTelevision provides television) {
+        TvSafeTextField(value, onValueChange, "Manifest link", Modifier, Modifier.testTag("addon-manifest-input"),
+            placeholder = "Paste or type a link", leadingIcon = KleerIcons.Link, onClear = { onValueChange("") },
+            enabled = enabled, imeAction = ImeAction.Go, onImeAction = onSubmit,
+            visualTransformation = PasswordVisualTransformation())
     }
 }

@@ -1,67 +1,110 @@
 package app.kleer.browse
 
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.Alignment
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.foundation.background
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Warning
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.LocalIndication
-import androidx.compose.foundation.indication
+import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.*
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridItemScope
+import androidx.compose.foundation.lazy.grid.LazyGridScope
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.Icon
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.contentDescription
 import app.kleer.core.*
 import app.kleer.ui.*
-import coil.compose.AsyncImage
-import coil.request.ImageRequest
-import coil.request.CachePolicy
-import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.flow.filter
 
 @Composable fun SearchScreen(state: BrowseUiState, model: BrowseViewModel, onOpen: (String, String) -> Unit) =
     SearchScreen(state, model, onOpen, {})
 
+private val ResultTypes = listOf("All", "Movies", "Series")
+
+/** "Popular Movies": the catalog name with its media type, never the manifest id or provider. */
+internal fun catalogChipLabel(name: String, type: String): String {
+    val base = name.trim().ifEmpty { "Catalog" }
+    val word = mediaTypePlural(type)
+    return if (base.contains(word, ignoreCase = true) || base.contains(type, ignoreCase = true)) base else "$base $word"
+}
+
+internal class GenreSource(val addonKey: String, val type: String, val catalogId: String, val genres: List<String>)
+
+/** Genres come from the first enabled catalog that declares a `genre` extra with options. */
+internal fun genreSource(addons: List<AddonInfo>): GenreSource? = addons.asSequence().filter { it.enabled }.flatMap { addon ->
+    addon.catalogs.asSequence().mapNotNull { catalog ->
+        val genre = catalog.extra.firstOrNull { it.name == "genre" && it.options.isNotEmpty() } ?: return@mapNotNull null
+        GenreSource(addon.key, catalog.type, catalog.id, genre.options.distinct())
+    }
+}.firstOrNull()
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable fun SearchScreen(state: BrowseUiState, model: BrowseViewModel, onOpen: (String, String) -> Unit,
     onAddons: () -> Unit, entryFocusRequest: Boolean = false, onEntryFocusHandled: () -> Unit = {}) {
+    val tv = LocalTelevision.current
+    val metrics = cinemaMetrics()
     var query by rememberSaveable { mutableStateOf(state.query) }
     val keyboard = LocalSoftwareKeyboardController.current
-    fun search() { model.search(query); keyboard?.hide() }
     var focus by rememberSaveable { mutableStateOf("") }
-    var showCatalogs by rememberSaveable { mutableStateOf(state.discovering) }
+    // The full catalog chooser is a disclosure: closed by default on the search page and on the catalog page.
+    var showCatalogs by rememberSaveable { mutableStateOf(false) }
     var resultType by rememberSaveable { mutableStateOf("All") }
-    val listState = rememberLazyListState()
+    var dismissedWarningFor by rememberSaveable { mutableStateOf<String?>(null) }
+    var picker by rememberSaveable { mutableStateOf<String?>(null) }
+    val gridState = rememberLazyGridState()
+    val scope = rememberCoroutineScope()
     val queryFocus = remember { FocusRequester() }
+    val firstResultFocus = remember { FocusRequester() }
+    // TV: after the keyboard's Search key, focus should land on the first result instead of staying in the field.
+    var pendingResultFocus by remember { mutableStateOf<String?>(null) }
+    fun search() {
+        model.search(query)
+        keyboard?.hide()
+        if (tv && query.isNotBlank()) pendingResultFocus = query.trim()
+    }
+    val discovering = state.discovering
     LaunchedEffect(entryFocusRequest) {
         if (entryFocusRequest) {
-            // The query may have left composition after browsing a long result list.
-            listState.scrollToItem(1)
             withFrameNanos { }
-            queryFocus.requestFocus()
+            runCatching { if (discovering) firstResultFocus.requestFocus() else queryFocus.requestFocus() }
             onEntryFocusHandled()
         }
     }
@@ -78,126 +121,377 @@ import androidx.compose.ui.platform.LocalContext
             selectedType = active.type
             extraValues = HashMap(active.extras)
             extraSelections = HashMap(active.extraSelections.mapValues { (_, values) -> ArrayList(values) })
-            showCatalogs = true
         }
     }
     val catalog = state.addons.firstOrNull { it.key == selectedAddon }?.catalogs?.firstOrNull { it.id == selectedCatalog && it.type == selectedType }
-    LazyColumn(Modifier.fillMaxSize(), state = listState, verticalArrangement = Arrangement.spacedBy(18.dp), contentPadding = PaddingValues(20.dp)) {
-        item { CinemaText("Find something worth watching", heading = true) }
-        item {
-            QueryField("Search movies and series", query, { query = it }, ::search, Modifier.focusRequester(queryFocus))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                CinemaAction("Search", enabled = query.isNotBlank(), primary = true, onClick = ::search)
-                if (query.isNotEmpty()) CinemaAction("Clear") { query = ""; model.search(""); keyboard?.hide() }
-            }
+    val active = state.selectedCatalog
+    val activeCatalog = active?.let { sel ->
+        state.addons.firstOrNull { it.key == sel.addonKey }?.catalogs?.firstOrNull { it.id == sel.catalogId && it.type == sel.type }
+    }
+
+    val hasQuery = state.query.isNotBlank()
+    val allRows = if (discovering) state.catalogRows else state.searchRows
+    val rows = allRows.filter {
+        discovering || resultType == "All" || it.type == if (resultType == "Movies") "movie" else "series"
+    }
+    val merged = rows.flatMap { it.items }.distinctBy { it.type + ":" + it.id }
+    val items = remember(merged, state.query, discovering) { if (discovering) merged else rankSearchResults(merged, state.query) }
+    val loading = if (discovering) state.catalogLoading else state.searchLoading
+    val count = items.size
+    val providers = state.addons.any { it.enabled && it.catalogs.any { catalog ->
+        "search" in catalog.extraNames || catalog.extra.any { extra -> extra.name == "search" }
+    } }
+    // An empty answer from one catalog arrives as an "unavailable" error; only real failures warrant a warning.
+    val failedRows = allRows.filter { row -> row.error?.let { it.category != app.kleer.core.CoreErrorCategory.UNAVAILABLE } == true }
+    val genres = remember(state.addons) { genreSource(state.addons) }
+    val genreArt = remember(state.catalogRows, genres) { genres?.let { genreArtwork(state.catalogRows, it.genres) }.orEmpty() }
+    val trending = if (!discovering && !hasQuery) state.catalogRows.firstOrNull { it.items.isNotEmpty() } else null
+    val chooserVisible = showCatalogs && (discovering || !hasQuery)
+
+    LaunchedEffect(pendingResultFocus, state.query, count, loading) {
+        val pending = pendingResultFocus ?: return@LaunchedEffect
+        if (state.query != pending) return@LaunchedEffect
+        if (count > 0) {
+            withFrameNanos { }
+            runCatching { firstResultFocus.requestFocus() }
+            pendingResultFocus = null
+        } else if (!loading) {
+            // Nothing to land on: stay with the query so the next keystroke is a new search.
+            pendingResultFocus = null
+            runCatching { queryFocus.requestFocus() }
         }
-        if (state.recentSearches.isNotEmpty() && state.query.isBlank() && !state.discovering) item {
-            CinemaText("Recent searches", heading = true)
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = if (LocalTelevision.current) PaddingValues(8.dp) else PaddingValues(0.dp)) {
-                items(state.recentSearches, key = { it }) { recent -> CinemaAction(recent) { query = recent; search() } }
-            }
-            CinemaAction("Clear recent searches") { model.clearRecentSearches() }
+    }
+    // TV: arriving on a catalog page (from Home's See all) puts focus on its first poster, once.
+    var landedOnCatalog by remember { mutableStateOf(false) }
+    LaunchedEffect(tv, discovering, count > 0) {
+        if (!discovering) landedOnCatalog = false
+        else if (tv && !landedOnCatalog && count > 0) {
+            withFrameNanos { }
+            landedOnCatalog = runCatching { firstResultFocus.requestFocus() }.isSuccess
         }
-        item { CinemaAction(if (showCatalogs) "Hide catalog filters" else "Browse catalog filters") { showCatalogs = !showCatalogs } }
-        if (showCatalogs) item {
-            CinemaText("Discover catalogs", heading = true)
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = if (LocalTelevision.current) PaddingValues(8.dp) else PaddingValues(0.dp)) {
-                state.addons.filter { it.enabled }.forEach { addon ->
-                    items(addon.catalogs, key = { addon.key + it.type + it.id }) { item ->
-                        CinemaAction("${addon.displayName} · ${item.name} · ${item.type}", selected = selectedAddon == addon.key && selectedCatalog == item.id && selectedType == item.type) {
-                            selectedAddon = addon.key; selectedCatalog = item.id; selectedType = item.type; extraValues = hashMapOf(); extraSelections = hashMapOf()
-                            if (item.requiredExtras.isEmpty()) model.openCatalog(addon.key, item.type, item.id, emptyMap())
+    }
+    // A new query or catalog starts at the top; a restored screen keeps its saved scroll.
+    val contentKey = if (discovering) "d:${state.selectedCatalog.hashCode()}" else "q:${state.query}"
+    var lastContentKey by rememberSaveable { mutableStateOf(contentKey) }
+    LaunchedEffect(contentKey) {
+        if (contentKey != lastContentKey) { lastContentKey = contentKey; gridState.scrollToItem(0) }
+    }
+    // Discover pages in automatically as the end of the grid comes into view; "Load more" stays as a fallback.
+    val latest by rememberUpdatedState(state)
+    LaunchedEffect(discovering, state.catalogHasNextPage, state.catalogLoading) {
+        if (!discovering || !state.catalogHasNextPage || state.catalogLoading) return@LaunchedEffect
+        snapshotFlow {
+            val info = gridState.layoutInfo
+            (info.visibleItemsInfo.lastOrNull()?.index ?: -1) >= info.totalItemsCount - 8
+        }.filter { it }.collect { if (!latest.catalogLoading) model.nextPage() }
+    }
+
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val spec = posterGridSpec(maxWidth)
+        val screenWidth = maxWidth
+        Column(Modifier.fillMaxSize()) {
+            // Search keeps only the field and its type chips pinned; everything else scrolls with the results.
+            if (!discovering) Column(Modifier.fillMaxWidth().padding(horizontal = metrics.gutter, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                QueryField("Search movies and series", query, { query = it }, ::search, Modifier.focusRequester(queryFocus),
+                    leadingIcon = Icons.Default.Search, placeholder = "Search movies and series", showLabel = false,
+                    onClear = if (query.isNotEmpty()) ({
+                        query = ""; model.search(""); keyboard?.hide()
+                        if (tv) runCatching { queryFocus.requestFocus() }
+                    }) else null, testTag = "search-field")
+                if (hasQuery) FlowRow(Modifier.onPreviewKeyEvent { event ->
+                        // DOWN from the chips always lands on the first result, never on a neighbour by geometry.
+                        if (tv && count > 0 && event.type == KeyEventType.KeyDown && event.key == Key.DirectionDown) {
+                            scope.launch {
+                                gridState.scrollToItem(0)
+                                withFrameNanos { }
+                                runCatching { firstResultFocus.requestFocus() }
+                            }
+                            true
+                        } else false
+                    }, horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ResultTypes.forEach { type -> CinemaChip(type, resultType == type, { resultType = type }) }
+                    if (!loading && count > 0) CinemaText(if (count == 1) "1 result" else "$count results",
+                        Modifier.align(Alignment.CenterVertically).padding(start = 4.dp).statusRegion(),
+                        style = CinemaStyle.Caption, color = CinemaColors.TextTertiary, tabular = true)
+                } else CinemaButton(if (showCatalogs) "Hide catalog filters" else "Browse catalog filters", { showCatalogs = !showCatalogs },
+                    variant = ButtonVariant.Secondary, size = ButtonSize.Compact, icon = KleerIcons.Tune)
+            }
+            LazyVerticalGrid(GridCells.Fixed(spec.columns), Modifier.fillMaxWidth().weight(1f), state = gridState,
+                contentPadding = PaddingValues(start = spec.padding, end = spec.padding, top = 8.dp, bottom = 32.dp),
+                verticalArrangement = Arrangement.spacedBy(spec.rowGap),
+                horizontalArrangement = Arrangement.spacedBy(spec.columnGap)) {
+                fun full(key: Any, content: @Composable LazyGridItemScope.() -> Unit) =
+                    item(key = key, span = { GridItemSpan(maxLineSpan) }) {
+                        Box(Modifier.fillMaxWidth().padding(horizontal = spec.bleed)) { content() }
+                    }
+
+                if (discovering) full("discover-header") {
+                    DiscoverHeader(state, active, activeCatalog, model, chooserOpen = showCatalogs,
+                        onToggleChooser = { showCatalogs = !showCatalogs }, onPicker = { picker = it },
+                        onSearch = { model.search("") }, padTop = metrics.gutter / 2)
+                }
+                if (chooserVisible) full("catalogs") {
+                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        CinemaText(if (discovering) "All catalogs" else "Browse catalogs", style = CinemaStyle.TitleM, semanticHeading = true)
+                        val labelled = state.addons.filter { it.enabled }.flatMap { addon ->
+                            addon.catalogs.map { Triple(addon, it, catalogChipLabel(it.name, it.type)) }
+                        }
+                        val ambiguous = labelled.groupingBy { it.third }.eachCount().filterValues { it > 1 }.keys
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            labelled.forEach { (addon, item, label) ->
+                                key(addon.key + item.type + item.id) {
+                                    CinemaChip(if (label in ambiguous) "$label · ${addon.displayName}" else label,
+                                        selectedAddon == addon.key && selectedCatalog == item.id && selectedType == item.type, {
+                                            selectedAddon = addon.key; selectedCatalog = item.id; selectedType = item.type
+                                            extraValues = hashMapOf(); extraSelections = hashMapOf()
+                                            if (item.requiredExtras.isEmpty()) model.openCatalog(addon.key, item.type, item.id, emptyMap())
+                                        })
+                                }
+                            }
+                        }
+                        if (catalog != null) {
+                            val declared = (catalog.extra + catalog.extraNames.filter { name -> catalog.extra.none { it.name == name } }
+                                .map { name -> AddonExtra(name, name in catalog.requiredExtras) }).filter { it.name != "skip" }
+                            declared.forEach { extra ->
+                                val required = extra.required || extra.name in catalog.requiredExtras
+                                val title = extra.name.replaceFirstChar { it.uppercase() }
+                                if (extra.options.isEmpty()) QueryField(if (required) "$title (required)" else title,
+                                    extraValues[extra.name].orEmpty(), { value ->
+                                        extraValues = HashMap(extraValues).apply { put(extra.name, value) }
+                                    }, {}) else {
+                                    val chosen = extraSelections[extra.name].orEmpty()
+                                    val limit = extra.optionsLimit.coerceAtLeast(1)
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Bottom) {
+                                            CinemaText(title, style = CinemaStyle.TitleS)
+                                            CinemaText(buildString {
+                                                append(if (required) "Required" else "Optional")
+                                                if (limit > 1) append(" · pick up to $limit")
+                                            }, Modifier.padding(bottom = 1.dp), style = CinemaStyle.Caption, color = CinemaColors.TextTertiary)
+                                        }
+                                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            extra.options.forEach { option ->
+                                                CinemaChip(option, option in chosen, {
+                                                    val updated = if (option in chosen) chosen - option else if (limit == 1) listOf(option) else chosen + option
+                                                    extraSelections = HashMap(extraSelections).apply { put(extra.name, ArrayList(updated)) }
+                                                }, Modifier.describedAs("${extra.name}: $option"),
+                                                    enabled = option in chosen || limit == 1 || chosen.size < limit)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            CinemaButton("Open catalog", {
+                                model.openCatalog(selectedAddon, selectedType, selectedCatalog, extraValues.filterValues { it.isNotBlank() }, extraSelections)
+                            }, variant = ButtonVariant.Primary)
                         }
                     }
                 }
-            }
-        }
-        if (showCatalogs && catalog != null) item {
-            CinemaText("${catalog.name} · ${catalog.type}")
-            val declared = (catalog.extra + catalog.extraNames.filter { name -> catalog.extra.none { it.name == name } }
-                .map { name -> AddonExtra(name, name in catalog.requiredExtras) }).filter { it.name != "skip" }
-            declared.forEach { extra ->
-                val label = extra.name.replaceFirstChar { it.uppercase() } + if (extra.required || extra.name in catalog.requiredExtras) " · required" else " · optional"
-                if (extra.options.isEmpty()) QueryField(label, extraValues[extra.name].orEmpty(), { value ->
-                    extraValues = HashMap(extraValues).apply { put(extra.name, value) }
-                }, {}) else {
-                    val chosen = extraSelections[extra.name].orEmpty()
-                    val limit = extra.optionsLimit.coerceAtLeast(1)
-                    CinemaText("$label · choose up to $limit", muted = true)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        extra.options.forEach { option ->
-                            CinemaAction(option, Modifier.actionDescription("${extra.name}: $option"), selected = option in chosen,
-                                enabled = option in chosen || limit == 1 || chosen.size < limit) {
-                                val updated = if (option in chosen) chosen - option else if (limit == 1) listOf(option) else chosen + option
-                                extraSelections = HashMap(extraSelections).apply { put(extra.name, ArrayList(updated)) }
+                state.message?.let { message -> full("message") {
+                    InlineBanner(message, Modifier.statusRegion(), tone = FeedbackTone.Warning)
+                } }
+
+                // Empty query: recent searches, genre tiles and a trending row replace the blank page.
+                if (!hasQuery && !discovering && !chooserVisible) {
+                    if (state.recentSearches.isNotEmpty()) full("recent") {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            SectionHeader("Recent searches")
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                state.recentSearches.forEach { recent ->
+                                    key(recent) { CinemaChip(recent, false, { query = recent; search() }, icon = KleerIcons.History) }
+                                }
+                            }
+                            CinemaButton("Clear recent searches", { model.clearRecentSearches() },
+                                variant = ButtonVariant.Ghost, size = ButtonSize.Compact)
+                        }
+                    }
+                    if (genres != null) {
+                        full("genre-header") { SectionHeader("Browse by genre") }
+                        val perRow = (screenWidth / 190.dp).toInt().coerceIn(2, 5)
+                        genres.genres.chunked(perRow).forEachIndexed { index, chunk ->
+                            full("genre-row-$index") {
+                                Row(Modifier.fillMaxWidth().padding(vertical = if (tv) 4.dp else 0.dp), horizontalArrangement = Arrangement.spacedBy(if (tv) 12.dp else 10.dp)) {
+                                    chunk.forEach { genre ->
+                                        GenreTile(genre, genreArt[genre], { model.openCatalog(genres.addonKey, genres.type, genres.catalogId, emptyMap(), mapOf("genre" to listOf(genre))) },
+                                            Modifier.weight(1f))
+                                    }
+                                    repeat(perRow - chunk.size) { Spacer(Modifier.weight(1f)) }
+                                }
                             }
                         }
                     }
+                    if (trending != null) {
+                        full("trending-header") { SectionHeader("Trending now") }
+                        resultCells(trending.items.take(spec.columns * 2), "trending:", spec, tv, focus, { focus = it }, onOpen, firstResultFocus = null)
+                    } else if (genres == null && state.recentSearches.isEmpty()) full("idle") {
+                        EmptyState("Find something to watch", "Search a title, or browse catalog filters to explore what your addons offer.",
+                            icon = Icons.Default.Search)
+                    }
+                }
+
+                if (loading) full("loading") {
+                    CinemaText(if (discovering) "Loading catalog…" else "Searching…", Modifier.statusRegion(),
+                        style = CinemaStyle.BodyM, color = CinemaColors.TextSecondary)
+                }
+                if (failedRows.isNotEmpty() && count > 0 && dismissedWarningFor != state.query + "|" + discovering) full("provider-errors") {
+                    SourceWarning(onRetry = { if (discovering) failedRows.first().let(model::retryCatalog) else model.retrySearch() },
+                        onDismiss = { dismissedWarningFor = state.query + "|" + discovering })
+                }
+                if (!loading && (hasQuery || discovering) && count == 0) full("empty") {
+                    val filtered = !discovering && resultType != "All" && allRows.any { it.items.isNotEmpty() }
+                    when {
+                        discovering -> EmptyState("Nothing here yet",
+                            if (failedRows.isNotEmpty()) "This catalog isn’t responding. Refresh to try again." else "No titles match these catalog filters.",
+                            icon = KleerIcons.Tune) {
+                            if (failedRows.isNotEmpty()) CinemaButton("Retry catalog", { failedRows.first().let(model::retryCatalog) },
+                                variant = ButtonVariant.Secondary)
+                            CinemaButton("Clear catalog filters", {
+                                extraValues = hashMapOf(); extraSelections = hashMapOf()
+                                state.selectedCatalog?.let { active ->
+                                    model.openCatalog(active.addonKey, active.type, active.catalogId, emptyMap())
+                                }
+                            }, variant = ButtonVariant.Primary)
+                        }
+                        !providers -> EmptyState("No search addons", "None of your enabled addons can search.",
+                            icon = Icons.Default.Search) {
+                            CinemaButton("Manage addons", onAddons, variant = ButtonVariant.Primary)
+                        }
+                        filtered -> EmptyState("No $resultType results", "No results match the $resultType filter.",
+                            icon = Icons.Default.Search) {
+                            CinemaButton("Clear result filter", { resultType = "All" }, variant = ButtonVariant.Primary)
+                        }
+                        failedRows.isNotEmpty() -> EmptyState("Couldn’t load results",
+                            "Some sources aren’t responding. Refresh to try again.", icon = Icons.Default.Search) {
+                            CinemaButton("Refresh search results", { model.retrySearch() }, variant = ButtonVariant.Primary,
+                                icon = Icons.Default.Refresh)
+                        }
+                        else -> EmptyState("No results for “${state.query}”", "Try another title or a different spelling.",
+                            icon = Icons.Default.Search)
+                    }
+                }
+                if (loading && count == 0 && (hasQuery || discovering)) {
+                    items(spec.columns * 2, key = { "skeleton-$it" }) { PosterSkeleton(Modifier.padding(spec.bleed).width(spec.posterWidth)) }
+                }
+
+                if (hasQuery || discovering) {
+                    resultCells(items, "", spec, tv, focus, { focus = it }, onOpen, firstResultFocus)
+                }
+
+                if (discovering && state.catalogHasNextPage) full("load-more") {
+                    CinemaButton("Load more", { model.nextPage() }, enabled = !state.catalogLoading, variant = ButtonVariant.Secondary)
+                } else if (discovering && !state.catalogLoading && count > 0) full("catalog-end") {
+                    CinemaText("End of catalog.", Modifier.statusRegion(), style = CinemaStyle.Caption, color = CinemaColors.TextTertiary)
                 }
             }
-            CinemaAction("Open catalog", primary = true) {
-                model.openCatalog(selectedAddon, selectedType, selectedCatalog, extraValues.filterValues { it.isNotBlank() }, extraSelections)
-            }
         }
-        state.message?.let { message -> item { CinemaText(message, Modifier.browseStatus(), muted = true) } }
-        if (state.query.isNotEmpty() && !state.discovering) item { CinemaText("Results for “${state.query}”", heading = true) }
-        if (state.query.isNotEmpty() && !state.discovering) item {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = if (LocalTelevision.current) PaddingValues(8.dp) else PaddingValues(0.dp)) {
-                items(listOf("All", "Movies", "Series")) { type -> CinemaAction(type, selected = resultType == type) { resultType = type } }
-            }
+    }
+
+    val pickerExtra = picker?.let { name -> activeCatalog?.extra?.firstOrNull { it.name == name } }
+    if (pickerExtra != null && active != null && activeCatalog != null) {
+        val required = pickerExtra.required || pickerExtra.name in activeCatalog.requiredExtras
+        val current = active.extraSelections[pickerExtra.name]?.firstOrNull() ?: active.extras[pickerExtra.name].orEmpty()
+        val anyLabel = if (extraPickerLabel(pickerExtra.name) == "Sort") "Default" else "All"
+        val options = (if (required) emptyList() else listOf(anyLabel to "")) + pickerExtra.options.distinct().map { it to it }
+        ChoiceSheet(extraPickerLabel(pickerExtra.name), options, current, { value ->
+            val selections = HashMap(active.extraSelections.mapValues { (_, values) -> ArrayList(values) })
+            if (value.isEmpty()) selections.remove(pickerExtra.name) else selections[pickerExtra.name] = arrayListOf(value)
+            model.openCatalog(active.addonKey, active.type, active.catalogId, active.extras - pickerExtra.name, selections)
+        }, onDismiss = { picker = null })
+    }
+}
+
+/** Catalog page header: friendly title, then one compact row of Type, Genre/Sort pickers and the catalog chooser. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable private fun DiscoverHeader(state: BrowseUiState, active: CatalogSelection?, catalog: AddonCatalog?, model: BrowseViewModel,
+    chooserOpen: Boolean, onToggleChooser: () -> Unit, onPicker: (String) -> Unit, onSearch: () -> Unit, padTop: androidx.compose.ui.unit.Dp) {
+    val title = catalog?.let { catalogChipLabel(it.name, it.type) } ?: "Browse"
+    val current = active?.let { CatalogRef(it.addonKey, catalog ?: AddonCatalog(it.catalogId, it.type, title)) }
+    val types = current?.let { discoverTypes(state.addons, it) }.orEmpty()
+    val pickers = catalog?.extra.orEmpty().filter { it.options.isNotEmpty() && it.name != "skip" && it.name != "search" }.take(3)
+    Column(Modifier.padding(top = padTop.coerceAtMost(16.dp)), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            CinemaText(title, Modifier.weight(1f), style = CinemaStyle.Headline, maxLines = 2, semanticHeading = true)
+            CinemaIconButton(Icons.Default.Search, "Search titles", onSearch, variant = ButtonVariant.Ghost)
         }
-        val allRows = if (state.discovering) state.catalogRows else state.searchRows
-        val rows = allRows.filter {
-            state.discovering || resultType == "All" || it.type == if (resultType == "Movies") "movie" else "series"
-        }
-        val loading = if (state.discovering) state.catalogLoading else state.searchLoading
-        val count = rows.sumOf { it.items.size }
-        val providers = state.addons.any { it.enabled && it.catalogs.any { catalog ->
-            "search" in catalog.extraNames || catalog.extra.any { extra -> extra.name == "search" }
-        } }
-        if (loading) item { CinemaText(if (state.discovering) "Loading catalog…" else "Searching…", Modifier.browseStatus(), muted = true) }
-        else if (state.query.isBlank() && !state.discovering) item {
-            CinemaText("Search a title or browse catalog filters.", muted = true)
-        } else if (count == 0) item {
-            CinemaText(when {
-                state.discovering -> "No titles match these catalog filters."
-                !providers -> "No enabled search providers are available."
-                resultType != "All" && allRows.any { it.items.isNotEmpty() } -> "No results match the $resultType filter."
-                allRows.any { it.error != null } -> "Search providers could not return results. Try refreshing."
-                else -> "No results for “${state.query}”. Try another title."
-            }, Modifier.browseStatus(), muted = true)
-            if (!state.discovering && resultType != "All") CinemaAction("Clear result filter") { resultType = "All" }
-            if (state.discovering) CinemaAction("Clear catalog filters") {
-                extraValues = hashMapOf(); extraSelections = hashMapOf()
-                state.selectedCatalog?.let { active ->
-                    model.openCatalog(active.addonKey, active.type, active.catalogId, emptyMap())
-                }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (current != null && types.size > 1) types.forEach { type ->
+                CinemaChip(mediaTypePlural(type), type == current.catalog.type, {
+                    catalogForType(state.addons, current, type)?.let { target ->
+                        if (type != current.catalog.type) model.openCatalog(target.addonKey, target.catalog.type, target.catalog.id, emptyMap())
+                    }
+                })
             }
-            if (!state.discovering && !providers) CinemaAction("Manage addons", onClick = onAddons)
-        } else if (!state.discovering) item { CinemaText("$count results available.", Modifier.browseStatus(), muted = true) }
-        items(rows, key = { it.key }) { row -> CatalogShelf(row, state.addons.firstOrNull { it.key == row.addonKey }?.displayName.orEmpty(), focus, { focus = it }, onOpen,
-            onMore = null, onRetry = { if (state.discovering) model.retryCatalog(row) else model.retrySearch() },
-            retryLabel = if (state.discovering) "Retry catalog" else "Refresh search results") }
-        if (state.discovering && state.catalogHasNextPage) item {
-            CinemaAction("Load more", enabled = !state.catalogLoading) { model.nextPage() }
-        } else if (state.discovering && !state.catalogLoading && count > 0) item {
-            CinemaText("End of catalog.", Modifier.browseStatus(), muted = true)
+            pickers.forEach { extra ->
+                val value = active?.extraSelections?.get(extra.name)?.firstOrNull() ?: active?.extras?.get(extra.name)
+                val label = extraPickerLabel(extra.name)
+                CinemaChip(if (value.isNullOrBlank()) label else "$label: $value", !value.isNullOrBlank(), { onPicker(extra.name) },
+                    Modifier.describedAs(if (value.isNullOrBlank()) "Choose $label" else "$label: $value. Change"),
+                    icon = Icons.Default.KeyboardArrowDown)
+            }
+            CinemaChip(if (chooserOpen) "Hide catalogs" else "All catalogs", chooserOpen, onToggleChooser, icon = KleerIcons.Tune)
         }
     }
 }
 
-@Composable fun QueryField(label: String, value: String, onChange: (String) -> Unit, onSearch: () -> Unit,
-    modifier: Modifier = Modifier) {
+/** A thin, dismissable notice that some addons did not answer; results stay the focus of the page. */
+@Composable private fun SourceWarning(onRetry: () -> Unit, onDismiss: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clip(CinemaShapes.Pill).background(CinemaColors.WarningContainer).padding(start = 14.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Icon(Icons.Default.Warning, null, Modifier.size(16.dp), tint = CinemaColors.Warning)
+        CinemaText("Some sources aren’t responding", Modifier.weight(1f).statusRegion(), style = CinemaStyle.BodyS, maxLines = 1)
+        CinemaButton("Retry", onRetry, variant = ButtonVariant.Ghost, size = ButtonSize.Compact,
+            modifier = Modifier.describedAs("Refresh search results"))
+        CinemaIconButton(Icons.Default.Close, "Dismiss warning", onDismiss, variant = ButtonVariant.Ghost, size = ButtonSize.Compact)
+    }
+}
+
+private fun LazyGridScope.resultCells(items: List<MediaItem>, prefix: String, spec: PosterGridSpec, tv: Boolean, focus: String,
+    onFocus: (String) -> Unit, onOpen: (String, String) -> Unit, firstResultFocus: FocusRequester?) {
+    itemsIndexed(items, key = { _, media -> prefix + media.type + ":" + media.id }) { index, media ->
+        val restore = if (tv) restorationFocus(prefix + media.type + ":" + media.id, focus, onFocus) else Modifier
+        PosterCard(media.name, media.poster, { onOpen(media.type, media.id) },
+            Modifier.then(restore).then(if (index == 0 && firstResultFocus != null) Modifier.focusRequester(firstResultFocus) else Modifier),
+            width = spec.posterWidth,
+            caption = listOfNotNull(mediaTypeSingular(media.type), media.releaseInfo).joinToString(" · "), showTitle = true)
+    }
+}
+
+/** Genre tile: artwork from a title in that genre under a scrim, or a muted per-genre gradient when none is loaded. */
+@Composable private fun GenreTile(genre: String, art: String?, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val tv = LocalTelevision.current
     var focused by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth()) {
-        CinemaText(label, muted = true)
-        BasicTextField(value, onChange, modifier.semantics { contentDescription = label }.fillMaxWidth().heightIn(min = 56.dp).onFocusChanged { focused = it.isFocused }
-            .border(if (focused) 3.dp else 1.dp, if (focused) CinemaMint else Color(0xFF526174), RoundedCornerShape(12.dp)).padding(16.dp),
-            singleLine = true, textStyle = TextStyle(color = Color.White, fontSize = 18.sp), cursorBrush = SolidColor(CinemaMint),
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { onSearch() }))
+    val interaction = remember { MutableInteractionSource() }
+    val hue = (genre.lowercase().hashCode().mod(360)).toFloat()
+    val top = Color.hsv(hue, .46f, .42f)
+    val bottom = Color.hsv((hue + 24f) % 360f, .52f, .24f)
+    Box(modifier.height(if (tv) 96.dp else 84.dp).describedAs("Browse $genre")
+        .onFocusChanged { focused = it.isFocused }
+        .artworkFocus(focused, CinemaShapes.L, scale = if (tv) 1.04f else 1f)
+        .clip(CinemaShapes.L).background(Brush.linearGradient(listOf(top, bottom)))
+        .clickable(interactionSource = interaction, indication = if (tv) null else LocalIndication.current, role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.BottomStart) {
+        if (art != null) CinemaArtwork(art, genre, Modifier.matchParentSize(), showName = false)
+        Box(Modifier.matchParentSize().background(Brush.verticalGradient(
+            listOf(Color.Black.copy(alpha = if (art != null) .15f else 0f), Color.Black.copy(alpha = if (art != null) .75f else .2f)))))
+        CinemaText(genre, Modifier.padding(horizontal = 14.dp, vertical = 10.dp), style = CinemaStyle.TitleM, maxLines = 2,
+            color = CinemaColors.TextPrimary)
     }
 }
 
+/**
+ * Text input with a leading icon and inline clear. Phones get [CinemaTextField]. On TV the field is a focus
+ * target first and a text input second ([TvSafeTextField]): D-pad focus never opens the keyboard and never gets
+ * trapped; OK starts editing, and the Search key or dismissing the keyboard returns to navigation.
+ */
+@Composable fun QueryField(label: String, value: String, onChange: (String) -> Unit, onSearch: () -> Unit,
+    modifier: Modifier = Modifier, leadingIcon: ImageVector? = null, placeholder: String? = null,
+    onClear: (() -> Unit)? = null, showLabel: Boolean = true, testTag: String? = null) {
+    val tagged = modifier.then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
+    if (LocalTelevision.current) TvSafeTextField(value, onChange, label, Modifier.fillMaxWidth(), fieldModifier = tagged,
+        placeholder = placeholder, leadingIcon = leadingIcon, onClear = onClear, imeAction = ImeAction.Search,
+        onImeAction = onSearch, showLabel = showLabel)
+    else CinemaTextField(value, onChange, label, Modifier.fillMaxWidth(), fieldModifier = tagged,
+        placeholder = placeholder, leadingIcon = leadingIcon, onClear = onClear, imeAction = ImeAction.Search,
+        onImeAction = onSearch, showLabel = showLabel)
+}

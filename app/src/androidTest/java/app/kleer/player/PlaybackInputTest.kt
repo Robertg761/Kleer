@@ -402,7 +402,9 @@ class PlaybackInputTest {
     }
 
     @Test fun clockLabelsUseActualSpeedAndRefreshWithoutSeeking() = withPlayer(keyboard = true) { f ->
-        compose.onNode(hasText("0:50 / 10:00", substring = true)).assertExists()
+        // Elapsed sits left of the seek bar and the total right of it, so they are separate labels.
+        compose.onNode(hasText("0:50")).assertExists()
+        compose.onNode(hasText("10:00")).assertExists()
         choose("Time · Elapsed/total", "Remaining", "Time · Remaining")
         compose.onNode(hasText("9:10", substring = true)).assertExists()
         compose.runOnIdle { f.engine.listener(EngineEvent.Parameters(2f)) }
@@ -501,7 +503,10 @@ class PlaybackInputTest {
     /** Dialog choices may have their own scroller; a short dialog needs none. */
     private fun reveal(node: SemanticsNodeInteraction): SemanticsNodeInteraction {
         val ancestors = generateSequence(node.fetchSemanticsNode().parent) { it.parent }
-        if (ancestors.any { it.config.contains(SemanticsActions.ScrollBy) }) node.performScrollTo()
+        // Only scroll when needed: a semantics scroll on an already visible row inside a panel whose scroller cannot
+        // move never settles in Compose 1.7 tests.
+        val visible = runCatching { node.assertIsDisplayed() }.isSuccess
+        if (!visible && ancestors.any { it.config.contains(SemanticsActions.ScrollBy) }) node.performScrollTo()
         return node.assertIsDisplayed()
     }
 
@@ -567,7 +572,7 @@ class PlaybackInputTest {
                 val mode = LocalInputModeManager.current
                 SideEffect { inputModeManager = mode }
                 KleerTheme(television) {
-                    if (f.visible) PlayerScreen(f.controller, {}, television = television, wallClockMs = { f.now })
+                    if (f.visible) PlayerScreen(f.controller, {}, television = television, wallClockMs = { f.now }, autoLandscape = false)
                 }
             }
             if (keyboard) keyboardMode()

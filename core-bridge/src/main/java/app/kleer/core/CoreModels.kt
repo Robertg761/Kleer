@@ -82,17 +82,33 @@ class MediaItem(val id: String, val type: String, val name: String, val poster: 
     val summary: String get() = listOfNotNull(
         (payload["releaseInfo"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() },
         (payload["runtime"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() },
-        (payload["imdbRating"] as? JsonPrimitive)?.contentOrNull?.toFloatOrNull()?.takeIf { it in 0f..10f }?.let { "$it IMDb" }
+        rating?.let { "$it IMDb" }
     ).joinToString(" · ")
     val background: String? get() = (payload["background"] as? JsonPrimitive)?.contentOrNull
     /** Title treatment artwork (transparent PNG); shown in place of the plain title when it loads. */
     val logo: String? get() = (payload["logo"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
     val releaseInfo: String? get() = displayField("releaseInfo")
     val runtime: String? get() = displayField("runtime")
-    val rating: Float? get() = (payload["imdbRating"] as? JsonPrimitive)?.contentOrNull?.toFloatOrNull()?.takeIf { it in 0f..10f && it > 0f }
-    val genres: List<String> get() = displayList("genres").ifEmpty { displayList("genre") }
-    val cast: List<String> get() = displayList("cast")
-    val directors: List<String> get() = displayList("director")
+    /**
+     * The native core re-serializes metadata: upstream `genres`, `cast`, `director` and `imdbRating` survive only as
+     * `links` entries (categories Genres, Cast, Directors, imdb). Legacy top-level fields stay as a fallback for
+     * payloads that never went through the core.
+     */
+    val rating: Float? get() = ((payload["imdbRating"] as? JsonPrimitive)?.contentOrNull?.toFloatOrNull()
+        ?: linkNames("imdb").firstOrNull()?.toFloatOrNull())?.takeIf { it in 0f..10f && it > 0f }
+    val genres: List<String> get() = linkNames("Genres").ifEmpty { displayList("genres").ifEmpty { displayList("genre") } }
+    val cast: List<String> get() = linkNames("Cast").ifEmpty { displayList("cast") }
+    val directors: List<String> get() = linkNames("Directors").ifEmpty { displayList("director") }
+    val writers: List<String> get() = linkNames("Writers").ifEmpty { displayList("writer") }
+    /** Production countries as one display string ("United States, United Kingdom"), when the addon supplies it. */
+    val country: String? get() = displayField("country")
+    /** Original release date (ISO-8601 text) when supplied. */
+    val released: String? get() = (payload["released"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+    private fun linkNames(category: String): List<String> = (payload["links"] as? JsonArray).orEmpty()
+        .mapNotNull { it as? JsonObject }
+        .filter { (it["category"] as? JsonPrimitive)?.contentOrNull.equals(category, ignoreCase = true) }
+        .mapNotNull { (it["name"] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf(String::isNotEmpty) }
+        .map(SafeDiagnostics::displayText).distinct()
     private fun displayField(key: String): String? =
         (payload[key] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }?.let(SafeDiagnostics::displayText)
     private fun displayList(key: String): List<String> = (payload[key] as? JsonArray).orEmpty()

@@ -1,78 +1,216 @@
 package app.kleer.browse
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.lazy.items as rowItems
+import androidx.compose.ui.BiasAlignment
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridItemScope
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.dp
-import app.kleer.ui.*
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import app.kleer.core.LibraryEntry
+import app.kleer.ui.*
 
-@OptIn(ExperimentalLayoutApi::class)
-@Composable fun LibraryScreen(state: BrowseUiState, model: BrowseViewModel, onOpen: (String, String) -> Unit,
-    onResume: ((LibraryEntry) -> Unit)? = null, onClearProgress: ((LibraryEntry) -> Unit)? = null,
-    onBrowseHome: (() -> Unit)? = null) {
-    var focus by rememberSaveable { mutableStateOf("") }
-    var filter by rememberSaveable { mutableStateOf("All") }
-    val saved = state.library.filter { it.inLibrary }
-    val visible = saved.filter { when (filter) {
+private val LibraryFilters = listOf("All", "Movies", "Series", "In progress")
+private val LibrarySorts = listOf("Recently added", "A–Z", "In progress first")
+
+/** Client-side filter chip and sort control; the core keeps its own recency order, which "Recently added" preserves. */
+internal fun libraryView(saved: List<LibraryEntry>, filter: String, sort: String): List<LibraryEntry> {
+    val filtered = saved.filter { when (filter) {
         "Movies" -> it.type == "movie"
         "Series" -> it.type == "series"
         "In progress" -> it.canResume
         else -> true
     } }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
-        item { CinemaText("Your library", heading = true); CinemaText("${saved.size} saved · Ready when you are", muted = true) }
-        item {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = if (LocalTelevision.current) PaddingValues(8.dp) else PaddingValues(0.dp)) {
-                items(listOf("All", "Movies", "Series", "In progress")) { label ->
-                    CinemaAction(label, selected = filter == label) { filter = label }
+    return when (sort) {
+        "A–Z" -> filtered.sortedBy { it.name.trim().lowercase() }
+        "In progress first" -> filtered.sortedByDescending { it.canResume }
+        else -> filtered
+    }
+}
+
+private fun LibraryEntry.progress(): Float? =
+    if (canResume && durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else null
+
+private fun LibraryEntry.caption(): String = when {
+    canResume -> remainingLabel(positionMs, durationMs) ?: "Continue from ${positionMs / 60000} min"
+    watched -> "Watched"
+    else -> mediaTypeSingular(type)
+}
+
+/**
+ * Saved titles as a poster grid. Selecting a poster resumes or opens the title; the overflow button under each
+ * poster (or the remote's Menu key) opens the full action list for that title.
+ */
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
+@Composable fun LibraryScreen(state: BrowseUiState, model: BrowseViewModel, onOpen: (String, String) -> Unit,
+    onResume: ((LibraryEntry) -> Unit)? = null, onClearProgress: ((LibraryEntry) -> Unit)? = null,
+    onBrowseHome: (() -> Unit)? = null) {
+    val tv = LocalTelevision.current
+    var focus by rememberSaveable { mutableStateOf("") }
+    var filter by rememberSaveable { mutableStateOf("All") }
+    var sort by rememberSaveable { mutableStateOf(LibrarySorts.first()) }
+    var actionsFor by rememberSaveable { mutableStateOf<String?>(null) }
+    var sortOpen by rememberSaveable { mutableStateOf(false) }
+    val gridState = rememberLazyGridState()
+    val saved = state.library.filter { it.inLibrary }
+    val visible = libraryView(saved, filter, sort)
+    fun primary(entry: LibraryEntry) {
+        if (entry.canResume && onResume != null) onResume(entry) else onOpen(entry.type, entry.id)
+    }
+    val actionEntry = actionsFor?.let { key -> saved.firstOrNull { it.type + ":" + it.id == key } }
+    // The entry can disappear (removed) while its menu is open; close with it.
+    LaunchedEffect(actionEntry == null) { if (actionEntry == null) actionsFor = null }
+
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val spec = posterGridSpec(maxWidth)
+        LazyVerticalGrid(GridCells.Fixed(spec.columns), Modifier.fillMaxSize(), state = gridState,
+            contentPadding = PaddingValues(start = spec.padding, end = spec.padding, top = 20.dp, bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(spec.rowGap), horizontalArrangement = Arrangement.spacedBy(spec.columnGap)) {
+            fun full(key: Any, content: @Composable LazyGridItemScope.() -> Unit) =
+                item(key = key, span = { GridItemSpan(maxLineSpan) }) {
+                    Box(Modifier.fillMaxWidth().padding(horizontal = spec.bleed)) { content() }
+                }
+            full("header") {
+                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Bottom) {
+                        CinemaText("Your library", style = CinemaStyle.Headline, semanticHeading = true)
+                        if (saved.isNotEmpty()) CinemaText(
+                            if (visible.size != saved.size) "${visible.size} of ${saved.size}" else if (saved.size == 1) "1 title" else "${saved.size} titles",
+                            Modifier.padding(bottom = 3.dp), style = CinemaStyle.Caption, color = CinemaColors.TextTertiary, tabular = true)
+                    }
+                    if (saved.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        LibraryFilters.forEach { label -> CinemaChip(label, filter == label, { filter = label }) }
+                        CinemaButton("Sort: $sort", { sortOpen = true },
+                            variant = ButtonVariant.Ghost, size = ButtonSize.Compact, icon = KleerIcons.Tune)
+                    }
                 }
             }
-        }
-        if (visible.isEmpty()) item {
-            CinemaText(if (saved.isEmpty()) "Your next favorite belongs here." else "No titles in this view.", heading = true)
-            CinemaText(if (saved.isEmpty()) "Save a title from its details and come back whenever you’re ready." else "Choose another filter to see your saved titles.", muted = true)
-            if (saved.isEmpty() && onBrowseHome != null) CinemaAction("Browse Home", primary = true, onClick = onBrowseHome)
-        }
-        items(visible, key = { it.type + it.id }) { entry ->
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(CinemaSurface).padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    Artwork(entry.poster, entry.name, Modifier.width(72.dp).aspectRatio(2f / 3f))
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        CinemaText(entry.name, heading = true, maxLines = 2)
-                        CinemaText(when {
-                            entry.canResume -> "Continue from ${entry.positionMs / 60000} min"
-                            entry.watched -> "Watched"
-                            else -> entry.type.replaceFirstChar { it.uppercase() }
-                        }, muted = true)
-                    }
-                }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    CinemaAction(if (entry.canResume) "Continue watching" else "View title",
-                        restorationFocus("open:${entry.type}:${entry.id}", focus) { focus = it }.actionDescription(if (entry.canResume) "Continue watching ${entry.name}" else "View ${entry.name}"), primary = true) {
-                        if (entry.canResume && onResume != null) onResume(entry) else onOpen(entry.type, entry.id)
-                    }
-                    if (entry.canResume) CinemaAction("Details", restorationFocus("details:${entry.type}:${entry.id}", focus) { focus = it }.actionDescription("View details for ${entry.name}")) { onOpen(entry.type, entry.id) }
-                    CinemaAction(if (entry.watched) "Mark unwatched" else "Mark watched", Modifier.actionDescription(if (entry.watched) "Mark ${entry.name} unwatched" else "Mark ${entry.name} watched")) { model.setWatched(entry.type, entry.id, !entry.watched) }
-                    var expanded by rememberSaveable(entry.id) { mutableStateOf(false) }
-                    CinemaAction(if (expanded) "Fewer actions" else "More actions", Modifier.actionDescription(if (expanded) "Fewer actions for ${entry.name}" else "More actions for ${entry.name}")) { expanded = !expanded }
-                    if (expanded) {
-                        if (entry.canResume) CinemaAction("Remove from Continue Watching", Modifier.actionDescription("Remove ${entry.name} from Continue Watching")) {
-                            if (onClearProgress != null) onClearProgress(entry) else model.clearProgress(entry)
+            val continuing = saved.filter { it.canResume }
+            if (continuing.isNotEmpty() && filter == "All") item(key = "continue", span = { GridItemSpan(maxLineSpan) }) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    SectionHeader("Continue watching", Modifier.padding(horizontal = spec.bleed))
+                    LazyRow(contentPadding = PaddingValues(0.dp),
+                        horizontalArrangement = Arrangement.spacedBy(if (tv) 0.dp else 12.dp)) {
+                        rowItems(continuing, key = { "cw:" + it.type + it.id }) { entry ->
+                            val name = entry.name.trim().ifEmpty { "Untitled" }
+                            BackdropCard(name, entry.poster, { primary(entry) },
+                                if (tv) restorationFocus("cw:${entry.type}:${entry.id}", focus) { focus = it } else Modifier,
+                                supporting = mediaTypeSingular(entry.type), remaining = remainingLabel(entry.positionMs, entry.durationMs),
+                                progress = entry.progress(), playGlyph = true, description = "Resume $name",
+                                artAlignment = BiasAlignment(0f, -.35f))
                         }
-                        CinemaAction("Remove from library", Modifier.actionDescription("Remove ${entry.name} from library")) { model.setLibrary(entry.type, entry.id, false) }
                     }
                 }
             }
+            if (visible.isEmpty()) full("empty") {
+                if (saved.isEmpty()) EmptyState("Your next favorite belongs here.",
+                    "Save a title from its details and come back whenever you’re ready.", icon = KleerIcons.VideoLibrary) {
+                    if (onBrowseHome != null) CinemaButton("Browse Home", onBrowseHome, variant = ButtonVariant.Primary)
+                } else EmptyState("No titles in this view.", "Choose another filter to see your saved titles.", icon = KleerIcons.VideoLibrary) {
+                    CinemaButton("Show all titles", { filter = "All" }, variant = ButtonVariant.Secondary)
+                }
+            }
+            items(visible, key = { it.type + it.id }) { entry ->
+                val name = entry.name.trim().ifEmpty { "Untitled" }
+                val menuKey = entry.type + ":" + entry.id
+                Column(Modifier.width(spec.posterWidth + spec.bleed * 2).onPreviewKeyEvent { event ->
+                    if (event.type == KeyEventType.KeyDown && (event.key == Key.Menu ||
+                            (event.nativeKeyEvent.isLongPress && (event.key == Key.DirectionCenter || event.key == Key.Enter)))) {
+                        actionsFor = menuKey; true
+                    } else false
+                }) {
+                    Box {
+                        PosterCard(name, entry.poster, { primary(entry) },
+                            if (tv) restorationFocus("open:${entry.type}:${entry.id}", focus) { focus = it } else Modifier,
+                            width = spec.posterWidth, progress = entry.progress(), watched = entry.watched && !entry.canResume,
+                            showTitle = false)
+                        // Touch: a transparent layer over the art adds long-press to open the actions without
+                        // double-firing the card's own tap. The card underneath stays the accessible control.
+                        if (!tv) Box(Modifier.matchParentSize().clip(CinemaShapes.Card).clearAndSetSemantics { }
+                            .combinedClickable(onClick = { primary(entry) }, onLongClick = { actionsFor = menuKey }))
+                    }
+                    Column(Modifier.fillMaxWidth().padding(start = spec.bleed + 2.dp, end = spec.bleed + 2.dp, top = 4.dp)) {
+                        CinemaText(name, style = CinemaStyle.TitleS, maxLines = 2)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CinemaText(entry.caption(), Modifier.weight(1f), style = CinemaStyle.Caption,
+                                color = CinemaColors.TextTertiary, maxLines = 1)
+                            CinemaIconButton(Icons.Default.MoreVert, "More actions for $name", { actionsFor = menuKey },
+                                variant = ButtonVariant.Ghost, size = ButtonSize.Compact)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (sortOpen) ChoiceSheet("Sort by", LibrarySorts.map { it to it }, sort, { sort = it }, onDismiss = { sortOpen = false })
+
+    actionEntry?.let { entry ->
+        LibraryActions(entry, onDismiss = { actionsFor = null }, onPrimary = { primary(entry) },
+            onDetails = { onOpen(entry.type, entry.id) },
+            onToggleWatched = { model.setWatched(entry.type, entry.id, !entry.watched) },
+            onClearProgress = { if (onClearProgress != null) onClearProgress(entry) else model.clearProgress(entry) },
+            onRemove = { model.setLibrary(entry.type, entry.id, false) })
+    }
+}
+
+private class LibraryAction(val title: String, val description: String, val icon: ImageVector, val run: () -> Unit)
+
+/** Every per-title action, one row each: a bottom sheet on phones, a centred card on TV. */
+@Composable private fun LibraryActions(entry: LibraryEntry, onDismiss: () -> Unit, onPrimary: () -> Unit, onDetails: () -> Unit,
+    onToggleWatched: () -> Unit, onClearProgress: () -> Unit, onRemove: () -> Unit) {
+    val name = entry.name.trim().ifEmpty { "Untitled" }
+    val actions = buildList {
+        if (entry.canResume) {
+            add(LibraryAction("Continue watching", "Continue watching $name", Icons.Default.PlayArrow, onPrimary))
+            add(LibraryAction("Details", "View details for $name", Icons.Default.Info, onDetails))
+        } else add(LibraryAction("View title", "View $name", Icons.Default.Info, onPrimary))
+        add(LibraryAction(if (entry.watched) "Mark unwatched" else "Mark watched",
+            if (entry.watched) "Mark $name unwatched" else "Mark $name watched",
+            if (entry.watched) Icons.Default.Refresh else Icons.Default.CheckCircle, onToggleWatched))
+        if (entry.canResume) add(LibraryAction("Remove from Continue Watching", "Remove $name from Continue Watching",
+            Icons.Default.Close, onClearProgress))
+        add(LibraryAction("Remove from library", "Remove $name from library", Icons.Default.Delete, onRemove))
+    }
+    val first = remember { FocusRequester() }
+    CinemaSheet(name, onDismiss, first) { dismiss ->
+        actions.forEachIndexed { index, action ->
+            SheetRow(action.title, { action.run(); dismiss() }, if (index == 0) Modifier.focusRequester(first) else Modifier,
+                description = action.description, icon = action.icon)
         }
     }
 }

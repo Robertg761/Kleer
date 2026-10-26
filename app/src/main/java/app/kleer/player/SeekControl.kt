@@ -5,19 +5,35 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.ViewTreeObserver
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntOffset
+import app.kleer.ui.CinemaStyle
+import app.kleer.ui.CinemaText
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.runtime.*
+import app.kleer.ui.CinemaColors
+import app.kleer.ui.LocalMotion
+import app.kleer.ui.Motion
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
@@ -240,10 +256,22 @@ internal fun SeekControl(owner: SeekInputOwner, state: PlaybackState, modifier: 
     val duration = state.knownDuration()
     val position = owner.gesture.previewMs ?: state.positionMs
     val fraction = duration?.let { (position.coerceIn(0, it).toDouble() / it).toFloat() } ?: 0f
+    val buffered = duration?.let { (state.bufferedPositionMs.coerceIn(0, it).toDouble() / it).toFloat() } ?: 0f
     val enabled = state.canSeekRelative()
-    val color = if (enabled) Color(0xFF77E2BB) else Color.Gray
-    Box(modifier.fillMaxWidth().height(64.dp)
-        .border(3.dp, if (owner.focused) Color.White else Color.Transparent)
+    val previewing = owner.gesture.previewMs != null
+    val motion = LocalMotion.current
+    // Focus and scrubbing share one "engaged" value: the track thickens and the thumb grows with a halo.
+    val engaged = animateFloatAsState(if (enabled && (owner.focused || previewing)) 1f else 0f,
+        motion.spring(Motion.FocusIn), label = "seek engaged")
+    // Fill the gap between ~1 Hz position ticks; jumps (seek, commit, skip) snap instead of gliding.
+    val gliding = state.phase == PlaybackPhase.PLAYING && state.playWhenReady && !previewing && !motion.reduced
+    val shown = remember { Animatable(fraction) }
+    LaunchedEffect(fraction, gliding) {
+        val jump = kotlin.math.abs(fraction - shown.value) > 0.02f
+        if (!gliding || jump) shown.snapTo(fraction) else shown.animateTo(fraction, tween(1000, easing = LinearEasing))
+    }
+    val played = if (enabled) CinemaColors.Accent else CinemaColors.TextDisabled
+    Box(modifier.fillMaxWidth().height(48.dp)
         .semantics {
             contentDescription = "Seek position"
             stateDescription = when {
@@ -259,6 +287,14 @@ internal fun SeekControl(owner: SeekInputOwner, state: PlaybackState, modifier: 
         .onFocusChanged { owner.focusChanged(it.isFocused) }
         .onPreviewKeyEvent { owner.nativeKey(it.nativeKeyEvent) }
         .focusable(enabled)
+        // A tap on the track seeks there. Drags consume their pointer first, so the two never both fire.
+        .pointerInput(owner) {
+            detectTapGestures { offset ->
+                val inset = SeekTrackInset.roundToPx()
+                val trackWidth = size.width - inset * 2
+                if (trackWidth > 0) owner.setProgress(((offset.x - inset) / trackWidth).coerceIn(0f, 1f))
+            }
+        }
         // Position/clock updates must not restart the pointer detector during a drag.
         .pointerInput(owner) {
             var dragId: Long? = null
@@ -286,11 +322,46 @@ internal fun SeekControl(owner: SeekInputOwner, state: PlaybackState, modifier: 
                 dragId?.let { owner.endDrag(it, canceled = true) }
             }
         }) {
+        // Everything below reads animated values in the draw phase only.
         Canvas(Modifier.fillMaxSize().padding(horizontal = SeekTrackInset)) {
+            val e = engaged.value
             val y = size.height / 2
-            drawLine(Color.DarkGray, Offset(0f, y), Offset(size.width, y), 4.dp.toPx())
-            drawLine(color, Offset(0f, y), Offset(size.width * fraction, y), 4.dp.toPx())
-            drawCircle(color, 7.dp.toPx(), Offset(size.width * fraction, y))
+            val thickness = (4.dp + 4.dp * e).toPx()
+            val half = thickness / 2
+            val inner = (size.width - thickness).coerceAtLeast(0f)
+            fun x(f: Float) = half + inner * f.coerceIn(0f, 1f)
+            drawLine(CinemaColors.ProgressTrack, Offset(x(0f), y), Offset(x(1f), y), thickness, StrokeCap.Round)
+            if (buffered > 0f) drawLine(CinemaColors.GlassStrong, Offset(x(0f), y), Offset(x(buffered), y), thickness, StrokeCap.Round)
+            val f = shown.value
+            drawLine(played, Offset(x(0f), y), Offset(x(f), y), thickness, StrokeCap.Round)
+            if (enabled || duration != null) {
+                val radius = (6.dp + 3.dp * e).toPx()
+                if (e > 0f) drawCircle(CinemaColors.Accent.copy(alpha = .35f * e), radius + 8.dp.toPx() * e, Offset(x(f), y))
+                drawCircle(played, radius, Offset(x(f), y))
+            }
         }
+        if (previewing && duration != null) SeekBubble(formatPlaybackTime(position), fraction, engaged)
     }
+}
+
+/**
+ * Time label floating above the thumb while scrubbing or seeking with the remote. It takes no layout space (it is
+ * placed above the 48 dp control, inside the overlay's top padding) and is invisible to accessibility, which already
+ * hears the position through the control's own state.
+ */
+@Composable private fun SeekBubble(text: String, fraction: Float, engaged: State<Float>) {
+    CinemaText(text, Modifier
+        .layout { measurable, constraints ->
+            val placeable = measurable.measure(Constraints(maxWidth = constraints.maxWidth))
+            val inset = SeekTrackInset.roundToPx()
+            val track = (constraints.maxWidth - inset * 2).coerceAtLeast(0)
+            val x = (inset + track * fraction - placeable.width / 2f).toInt()
+                .coerceIn(0, (constraints.maxWidth - placeable.width).coerceAtLeast(0))
+            layout(0, 0) { placeable.place(IntOffset(x, -placeable.height - 2.dp.roundToPx())) }
+        }
+        .graphicsLayer { alpha = engaged.value }
+        .clip(RoundedCornerShape(10.dp)).background(CinemaColors.Surface4)
+        .padding(horizontal = 10.dp, vertical = 4.dp)
+        .clearAndSetSemantics { },
+        style = CinemaStyle.LabelL, tabular = true, maxLines = 1)
 }

@@ -41,7 +41,7 @@ class StreamDisplayTest {
     @Test fun explicitlyLabeledStatusVideoRemainsVisibleWithoutPlayAction() {
         val stream = StreamDescriptor("a", buildJsonObject { put("name", "Fixture Status"); put("url", "https://example.test/status") })
         assertFalse(describeStream(stream).playable)
-        assertTrue(describeStream(stream).kind.contains("status"))
+        assertTrue(describeStream(stream).kind.contains("status", ignoreCase = true))
     }
     @Test fun nullOptionalTorrentFieldDoesNotHideDirectVideo() {
         val stream = StreamDescriptor("a", buildJsonObject { put("infoHash", JsonNull); put("url", "https://example.test/video") })

@@ -1,0 +1,143 @@
+package app.kleer.browse
+
+import app.kleer.core.StreamDescriptor
+import app.kleer.core.StreamGroup
+import app.kleer.core.VideoInfo
+import kotlinx.serialization.json.*
+import org.junit.Assert.*
+import org.junit.Test
+import java.time.Instant
+import java.util.Locale
+
+class DetailPresentationTest {
+    private fun stream(vararg fields: Pair<String, String>) = StreamDescriptor("addon", buildJsonObject {
+        fields.forEach { (key, value) -> put(key, value) }
+    })
+
+    @Test fun parsesTorrentioStyleNameAndTitle() {
+        val display = describeStream(stream(
+            "name" to "Torrentio\n4k HDR DV",
+            "title" to "The.Film.2024.2160p.UHD.BluRay.x265-GRP\n👤 87 💾 12.3 GB ⚙️ YTS",
+            "infoHash" to "0123456789012345678901234567890123456789"))
+        assertTrue(display.playable)
+        assertEquals("The.Film.2024.2160p.UHD.BluRay.x265-GRP", display.headline)
+        assertEquals(2160, display.quality.resolution)
+        assertEquals("4K", display.quality.resolutionLabel)
+        assertTrue(display.quality.hdr)
+        assertTrue(display.quality.dolbyVision)
+        assertTrue(display.quality.hevc)
+        assertEquals("12.3 GB", display.quality.size)
+        assertEquals(87, display.quality.seeders)
+        assertFalse(display.quality.instant)
+    }
+
+    @Test fun parsesCachedMarkersAndSeederLabels() {
+        val q = parseStreamQuality("[RD+] Provider 1080p Seeders: 12 | 700 MB ⚡")
+        assertEquals(1080, q.resolution)
+        assertTrue(q.instant)
+        assertEquals(12, q.seeders)
+        assertEquals("700 MB", q.size)
+        assertEquals(34, parseStreamQuality("34 seeds").seeders)
+        assertEquals("1.5 GB", parseStreamQuality("1,5 GiB").size)
+    }
+
+    @Test fun singleLineNameStaysTheHeadlineAndLegacyFieldsAreUnchanged() {
+        val display = describeStream(stream("name" to "Working video", "description" to "Cache status: ready", "url" to "https://example.test/video"))
+        assertEquals("Working video", display.title)
+        assertEquals("Working video", display.headline)
+        assertEquals("Cache status: ready", display.description)
+        assertEquals("Direct video", display.kind)
+        assertFalse(display.quality.instant)
+    }
+
+    @Test fun plainWordsAreNotMistakenForQuality() {
+        val q = parseStreamQuality("Fixture Direct A, mid-720 range, hdrive 4kids")
+        assertNull(q.resolution)
+        assertFalse(q.hdr)
+        assertNull(q.size)
+    }
+
+    @Test fun bestMatchPrefersInstantThenResolutionAndSkipsUnplayable() {
+        fun group(key: String, vararg streams: StreamDescriptor) = StreamGroup(key, "film", "movie", streams.toList(), false)
+        val torrent4k = stream("name" to "Slow\n4k", "infoHash" to "0123456789012345678901234567890123456789")
+        val cached1080 = stream("name" to "[RD+] Fast\n1080p", "url" to "https://example.test/fast")
+        val direct720 = stream("name" to "Plain 720p", "url" to "https://example.test/plain")
+        val notice = stream("name" to "Configuration needed")
+        val ranked = rankedSources(listOf(group("a", torrent4k, notice), group("b", direct720, cached1080)))
+        assertEquals(listOf("[RD+] Fast\n1080p", "Slow\n4k", "Plain 720p"), ranked.map { it.display.title })
+        assertEquals(1, ranked.first().index)
+    }
+
+    @Test fun deadTorrentsDropBelowLivingOnes() {
+        val dead = describeStream(stream("name" to "A 1080p 👤 0", "infoHash" to "0123456789012345678901234567890123456789"))
+        val alive = describeStream(stream("name" to "B 720p 👤 40", "infoHash" to "0123456789012345678901234567890123456789"))
+        assertTrue(sourceScore(alive) > sourceScore(dead))
+    }
+
+    @Test fun specialsSortLastAndAreNamed() {
+        val videos = listOf(0, 2, 1, 2, 0).mapIndexed { i, season -> VideoInfo("v$i", "T$i", season, i, null) }
+        assertEquals(listOf(1, 2, 0), orderedSeasons(videos))
+        assertEquals("Specials", seasonLabel(0))
+        assertEquals("Season 3", seasonLabel(3))
+    }
+
+    @Test fun airDatesFormatAndFlagFutureEpisodes() {
+        val now = Instant.parse("2026-06-01T00:00:00Z")
+        assertEquals("Mar 2, 2019", formatAirDate("2019-03-02T00:00:00.000Z", now, Locale.US))
+        assertEquals("Mar 2, 2019", formatAirDate("2019-03-02", now, Locale.US))
+        assertEquals("Premieres Jan 5, 2027", formatAirDate("2027-01-05", now, Locale.US))
+        assertNull(formatAirDate("", now, Locale.US))
+        assertNull(formatAirDate("soon", now, Locale.US))
+        assertNull(formatAirDate(null, now, Locale.US))
+    }
+
+    private fun media(id: String, type: String = "movie", genres: List<String> = emptyList(), name: String = id) =
+        app.kleer.core.MediaItem(id, type, name, payload = buildJsonObject {
+            put("links", buildJsonArray { genres.forEach { g -> add(buildJsonObject { put("name", g); put("category", "Genres"); put("url", "x://g") }) } })
+        })
+
+    @Test fun similarTitlesPreferSharedGenresThenSameTypeAndExcludeSelf() {
+        val current = media("a", genres = listOf("Drama", "Crime"))
+        val rows = listOf(app.kleer.core.CatalogRow("r1", "k", "movie", "top", "Top", listOf(
+            current, media("b", genres = listOf("Comedy")), media("c", genres = listOf("Crime")),
+            media("d", genres = listOf("drama", "crime")), media("c", genres = listOf("Crime")),
+            media("e", "series", genres = listOf("Crime"))), false))
+        assertEquals(listOf("d", "c", "e"), similarTitles(current, rows).map { it.id })
+        val noGenres = media("z")
+        assertEquals(listOf("a", "b", "c", "d"), similarTitles(noGenres, rows).map { it.id })
+        assertTrue(similarTitles(media("q", genres = listOf("Western")), rows).map { it.id }.containsAll(listOf("a", "b")))
+    }
+
+    @Test fun firstEpisodeSkipsSpecialsAndLabelsPlay() {
+        val videos = listOf(VideoInfo("sp", "Special", 0, 1, null), VideoInfo("b", "B", 2, 1, null),
+            VideoInfo("a2", "A2", 1, 2, null), VideoInfo("a1", "A1", 1, 1, null))
+        val show = app.kleer.core.MediaItem("show", "series", "Show", videos = videos, payload = buildJsonObject {})
+        assertEquals("a1", firstEpisode(show)?.id)
+        assertEquals("Play S1 · E1", playEpisodeLabel(firstEpisode(show)))
+        assertEquals("Play", playEpisodeLabel(null))
+        assertEquals("sp", firstEpisode(app.kleer.core.MediaItem("s", "series", "S", videos = videos.take(1), payload = buildJsonObject {}))?.id)
+        assertNull(firstEpisode(media("m")))
+    }
+
+    @Test fun detailsFailureNeedsAnExplicitErrorOrAnExpiredGrace() {
+        assertFalse(showDetailsFailure(hasMedia = false, loading = true, explicitError = true, graceElapsed = true))
+        assertFalse(showDetailsFailure(hasMedia = false, loading = false, explicitError = false, graceElapsed = false))
+        assertTrue(showDetailsFailure(hasMedia = false, loading = false, explicitError = true, graceElapsed = false))
+        assertTrue(showDetailsFailure(hasMedia = false, loading = false, explicitError = false, graceElapsed = true))
+        assertFalse(showDetailsFailure(hasMedia = true, loading = false, explicitError = true, graceElapsed = true))
+    }
+
+    @Test fun sourceDescriptionKeepsPinnedPrefixAndAddsQuality() {
+        val display = describeStream(stream("name" to "Torrentio\n4k HDR",
+            "title" to "The.Film.2160p\n👤 12 💾 8.1 GB", "infoHash" to "0123456789012345678901234567890123456789"))
+        val text = sourceDescription(display, "Torrentio", "The Film", best = true)
+        assertTrue(text.startsWith("Select Torrentio\n4k HDR from Torrentio for The Film, best match"))
+        assertTrue(text.contains("The.Film.2160p"))
+        assertTrue(text.contains("4K")); assertTrue(text.contains("8.1 GB")); assertTrue(text.contains("12 seeds"))
+    }
+
+    @Test fun unavailableKindsUseCalmCopy() {
+        assertEquals("Usenet isn't supported", describeStream(stream("nzbUrl" to "https://example.test/f.nzb")).kind)
+        assertEquals("Status message from the addon", describeStream(stream("name" to "Fixture Status", "url" to "https://example.test/s")).kind)
+    }
+}

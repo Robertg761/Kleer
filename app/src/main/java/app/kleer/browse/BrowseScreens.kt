@@ -1,181 +1,660 @@
+@file:OptIn(ExperimentalFoundationApi::class, ExperimentalComposeUiApi::class)
 package app.kleer.browse
 
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.Alignment
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.LocalIndication
-import androidx.compose.foundation.indication
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.Icon
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.zIndex
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import android.content.Context
+import android.view.accessibility.AccessibilityManager
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import app.kleer.core.*
 import app.kleer.ui.*
-import coil.compose.AsyncImage
-import coil.request.ImageRequest
-import coil.request.CachePolicy
-import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
+
+private const val FeaturedFocusKey = "featured"
+private val TvPosterWidth = 120.dp
+private val TvPosterSlot = TvPosterWidth * 1.5f + 28.dp
+
+// ---------------------------------------------------------------------------------------------
+// Home
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * Everything the home rows need that is not layout. One holder keeps the TV and phone layouts in step. It is
+ * rebuilt only when the catalog state changes: saved focus is read through [focusKey] and written through
+ * [onFocusKey], and the hero follows focus through [onHeroFocus], none of which should recompose a shelf.
+ */
+@Stable private class HomeEnv(
+    val state: BrowseUiState, val model: BrowseViewModel, val television: Boolean, val gutterStart: Dp, val gutterEnd: Dp,
+    val focusKey: () -> String, val onFocusKey: (String) -> Unit, val showProvider: Boolean,
+    val onOpen: (String, String) -> Unit, val onResume: ((LibraryEntry) -> Unit)?, val onHeroFocus: (HeroTitle) -> Unit,
+    val onAddons: () -> Unit) {
+    fun withHeroFocus(onHeroFocus: (HeroTitle) -> Unit) = HomeEnv(state, model, television, gutterStart, gutterEnd, focusKey,
+        onFocusKey, showProvider, onOpen, onResume, onHeroFocus, onAddons)
+}
 
 @Composable fun HomeScreen(state: BrowseUiState, model: BrowseViewModel, onOpen: (String, String) -> Unit, onResume: ((LibraryEntry) -> Unit)? = null,
-    resetFocus: Boolean = false, onAddons: () -> Unit) {
+    resetFocus: Boolean = false, onScrolled: (Boolean) -> Unit = {}, onAddons: () -> Unit) {
     var focus by rememberSaveable { mutableStateOf("") }
-    val restoringFocus = if (resetFocus) "" else focus
+    val resetting by rememberUpdatedState(resetFocus)
     LaunchedEffect(resetFocus) {
         // An explicit return to the rail supersedes saved content focus, including rows
         // that are still loading and will enter composition after the rail gains focus.
         if (resetFocus) focus = ""
     }
-    LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(24.dp), contentPadding = PaddingValues(20.dp)) {
-        val featured = state.catalogRows.firstOrNull { it.items.isNotEmpty() }?.items?.firstOrNull()
-        val continuing = state.library.filter { it.canResume }
-        if (continuing.isNotEmpty()) item {
-            CinemaText("Continue watching", heading = true)
-            Spacer(Modifier.height(12.dp))
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp),
-                contentPadding = if (LocalTelevision.current) PaddingValues(8.dp) else PaddingValues(0.dp)) {
-                items(continuing, key = { it.type + it.id }) { entry ->
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        MediaCard(entry.name, entry.poster, "Resume · ${entry.positionMs / 60000} min",
-                            restorationFocus("resume:${entry.type}:${entry.id}", restoringFocus) { focus = it },
-                            progress = if (entry.durationMs > 0) entry.positionMs.toFloat() / entry.durationMs else null,
-                            reserveProgressSpace = LocalTelevision.current) {
-                            if (onResume != null) onResume(entry) else onOpen(entry.type, entry.id)
-                        }
-                        CinemaAction("Details", restorationFocus("details:${entry.type}:${entry.id}", restoringFocus) { focus = it }.actionDescription("View details for ${entry.name}")) { onOpen(entry.type, entry.id) }
+    val television = LocalTelevision.current
+    val featured = remember(state.catalogRows) { featuredTitles(state.catalogRows) }
+    val showProvider = remember(state.addons) { state.addons.count { it.enabled && it.catalogs.isNotEmpty() } > 1 }
+    val railInset = LocalRailInset.current
+    val gutter = cinemaMetrics().gutter
+    // Read through lambdas so a focus move never recomposes the screen, only the item that gained it.
+    val focusKey = remember { { if (resetting) "" else focus } }
+    val onFocusKey = remember { { key: String -> focus = key } }
+    val latestOpen by rememberUpdatedState(onOpen)
+    val latestResume by rememberUpdatedState(onResume)
+    val latestAddons by rememberUpdatedState(onAddons)
+    val open = remember { { type: String, id: String -> latestOpen(type, id) } }
+    val resume: ((LibraryEntry) -> Unit)? = if (onResume == null) null else remember { { entry: LibraryEntry -> latestResume?.invoke(entry); Unit } }
+    val addons = remember { { latestAddons() } }
+    val env = remember(state, model, television, railInset, gutter, showProvider, resume == null) {
+        HomeEnv(state, model, television,
+            gutterStart = if (television) railInset + 20.dp else gutter, gutterEnd = if (television) 48.dp else gutter,
+            focusKey = focusKey, onFocusKey = onFocusKey, showProvider = showProvider, onOpen = open, onResume = resume,
+            onHeroFocus = {}, onAddons = addons)
+    }
+    if (television) TvHome(env, featured) else PhoneHome(env, featured, onScrolled)
+}
+
+private fun typeNoun(type: String): String = when (val t = type.trim().lowercase()) {
+    "movie" -> "Movies"
+    "series" -> "Series"
+    "tv" -> "TV"
+    "channel" -> "Channels"
+    "anime" -> "Anime"
+    "other", "" -> ""
+    else -> t.replace('_', ' ').replace('-', ' ').split(' ').filter { it.isNotEmpty() }
+        .joinToString(" ") { it.replaceFirstChar(Char::uppercase) }
+}
+
+private val CatalogPrefix = Regex("""^catalogs?\b[\s·:\-]*""", RegexOption.IGNORE_CASE)
+private val GenericCatalogNames = setOf("", "catalog", "catalogs", "channel", "channels", "default", "browse", "all", "videos", "movies", "series", "movie", "tv")
+
+/** A shelf title as a person would say it, and whether the catalog name carried no meaning of its own. */
+@Immutable internal class ShelfTitle(val heading: String, val generic: Boolean)
+
+/**
+ * "Popular" + movie is "Popular Movies"; raw provider names such as "Catalog Channel" or "Last videos" are
+ * mapped to plain words instead of leaking their schema. The addon name is never part of the title.
+ */
+internal fun shelfTitle(name: String, type: String): ShelfTitle {
+    val noun = typeNoun(type)
+    val base = name.trim().replace(CatalogPrefix, "").trim()
+    val lower = base.lowercase()
+    val renamed = when (lower) {
+        "last videos", "latest videos" -> if (type.trim().lowercase() == "series") "Latest episodes" else "Latest videos"
+        "calendar videos" -> "Upcoming episodes"
+        else -> null
+    }
+    if (renamed != null) return ShelfTitle(renamed, false)
+    if (lower in GenericCatalogNames) return ShelfTitle(noun.ifEmpty { "Titles" }, true)
+    val named = base.replaceFirstChar(Char::uppercase)
+    val singular = noun.removeSuffix("s").lowercase()
+    val already = noun.isEmpty() || lower.contains(noun.lowercase()) || (singular.length > 2 && lower.contains(singular))
+    return ShelfTitle(if (already) named else "$named $noun", false)
+}
+
+private fun rowEyebrow(row: CatalogRow) = shelfTitle(row.name, row.type).heading
+
+/** Up to five distinct titles from the first catalog, preferring those with real backdrops. */
+private fun featuredTitles(rows: List<CatalogRow>): List<HeroTitle> {
+    val row = rows.firstOrNull { it.items.isNotEmpty() } ?: return emptyList()
+    val eyebrow = rowEyebrow(row)
+    val items = row.items.distinctBy { it.type + it.id }
+    val withArt = items.filter { it.background != null }
+    return (if (withArt.size >= 2) withArt else items).take(5).map { it.toHero(eyebrow) }
+}
+
+private val EpisodeId = Regex("""^.+:(\d+):(\d+)$""")
+
+private fun episodeCaption(entry: LibraryEntry): String? {
+    if (entry.type != "series") return null
+    val match = entry.videoId?.let(EpisodeId::matchEntire) ?: return null
+    return "S${match.groupValues[1]} E${match.groupValues[2]}"
+}
+
+private fun LibraryEntry.toHero(catalog: MediaItem?): HeroTitle {
+    val base = catalog?.toHero(null)
+    return HeroTitle(key = "resume:$type:$id", id = id, type = type, name = name.trim().ifEmpty { "Untitled" },
+        backdrop = base?.backdrop, poster = poster ?: base?.poster, logo = base?.logo, synopsis = base?.synopsis,
+        facts = base?.facts ?: MetaFacts(), eyebrow = listOfNotNull("Continue watching", episodeCaption(this)).joinToString(" · "), resume = this)
+}
+
+@Composable private fun rememberIsResumed(): Boolean {
+    val owner = LocalLifecycleOwner.current
+    var resumed by remember(owner) { mutableStateOf(owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
+    DisposableEffect(owner) {
+        val observer = LifecycleEventObserver { _, _ -> resumed = owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) }
+        owner.lifecycle.addObserver(observer)
+        onDispose { owner.lifecycle.removeObserver(observer) }
+    }
+    return resumed
+}
+
+/** True while TalkBack (or another touch-exploration service) is on: content must not change on its own then. */
+@Composable private fun rememberTouchExploration(): Boolean {
+    val context = LocalContext.current
+    val manager = remember(context) { context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager }
+    var on by remember(manager) { mutableStateOf(manager?.isTouchExplorationEnabled == true) }
+    DisposableEffect(manager) {
+        val listener = AccessibilityManager.TouchExplorationStateChangeListener { on = it }
+        manager?.addTouchExplorationStateChangeListener(listener)
+        onDispose { manager?.removeTouchExplorationStateChangeListener(listener) }
+    }
+    return on
+}
+
+/**
+ * Focus restoration for one item, keyed by [key]. Whether this item is the saved one is read inside a snapshot
+ * flow, so saved focus changing never recomposes the item (or the shelf around it); focus is requested only
+ * once the item has been placed, because lazy items attach after effects run.
+ */
+@Composable private fun restoreFocus(key: String, saved: () -> String, onFocused: (String) -> Unit): Modifier {
+    val requester = remember { FocusRequester() }
+    var placed by remember { mutableStateOf(false) }
+    val latest by rememberUpdatedState(onFocused)
+    val read by rememberUpdatedState(saved)
+    LaunchedEffect(placed) {
+        if (placed) snapshotFlow { read() == key }.distinctUntilChanged().collect { if (it) runCatching { requester.requestFocus() } }
+    }
+    return Modifier.focusRequester(requester).onPlaced { if (!placed) placed = true }.onFocusChanged { if (it.isFocused) latest(key) }
+}
+
+/** Standard minimal-distance scroll, restored for horizontal rows nested inside a pivoting list. */
+private object MinimalScroll : BringIntoViewSpec {
+    override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
+        val trailing = offset + size
+        return when {
+            offset >= 0f && trailing <= containerSize -> 0f
+            offset < 0f && trailing > containerSize -> 0f
+            kotlin.math.abs(offset) < kotlin.math.abs(trailing - containerSize) -> offset
+            else -> trailing - containerSize
+        }
+    }
+}
+
+/** Vertical focus pins the focused shelf's poster row at a fixed height instead of wherever it first fit. */
+private class ShelfPivot(private val pivot: Float) : BringIntoViewSpec {
+    override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float =
+        if (kotlin.math.abs(offset - pivot) < 1f) 0f else offset - pivot
+}
+
+/**
+ * Soft top edge for a list that slides under the hero copy. A plain gradient painted over the edge in the canvas
+ * colour: no offscreen layer, so it costs one rectangle instead of compositing the whole list every frame.
+ */
+private fun Modifier.topFade(height: Dp): Modifier = drawWithContent {
+    drawContent()
+    val h = height.toPx()
+    drawRect(Brush.verticalGradient(listOf(CinemaColors.Canvas.copy(alpha = .9f), Color.Transparent), 0f, h), size = Size(size.width, h))
+}
+
+// ----- TV ------------------------------------------------------------------------------------
+
+/** Write-only channel from the shelves to the hero: a poster gaining focus proposes its title. */
+@Stable private class HeroFocus {
+    var pending by mutableStateOf<HeroTitle?>(null)
+}
+
+/**
+ * Hero on top, shelves below. The hero follows the focused poster after a short dwell, so every shelf has its
+ * titles, artwork and synopsis up in the hero instead of under each poster. Hero state lives in [TvHero], so
+ * focus moving across posters recomposes the hero and the focused card, never the shelf list.
+ */
+@Composable private fun TvHome(env: HomeEnv, featured: List<HeroTitle>) {
+    val heroFocus = remember { HeroFocus() }
+    val shelfEnv = remember(env, heroFocus) { env.withHeroFocus { heroFocus.pending = it } }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val rowsNeeded = 12.dp + 46.dp + TvPosterSlot + 8.dp
+        val infoHeight = minOf(maxHeight * .46f, maxHeight - rowsNeeded).coerceIn(190.dp, 300.dp)
+        // The hero is composed ahead of the list so the primary action is the first thing focus search enters.
+        TvHero(featured, heroFocus, env, infoHeight, maxHeight * .66f)
+        val pivotPx = with(LocalDensity.current) { 58.dp.toPx() }
+        CompositionLocalProvider(LocalBringIntoViewSpec provides remember(pivotPx) { ShelfPivot(pivotPx) }) {
+            LazyColumn(Modifier.fillMaxSize().padding(top = infoHeight),
+                verticalArrangement = Arrangement.spacedBy(cinemaMetrics().shelfGap),
+                contentPadding = PaddingValues(top = 12.dp, bottom = 27.dp)) { homeRows(shelfEnv) }
+        }
+    }
+}
+
+@Composable private fun BoxScope.TvHero(featured: List<HeroTitle>, heroFocus: HeroFocus, env: HomeEnv, infoHeight: Dp, heroHeight: Dp) {
+    val reduced = LocalMotion.current.reduced
+    val resumed = rememberIsResumed()
+    val exploring = rememberTouchExploration()
+    var index by rememberSaveable { mutableIntStateOf(0) }
+    var ctaFocused by remember { mutableStateOf(false) }
+    var spotlight by remember { mutableStateOf<HeroTitle?>(null) }
+    LaunchedEffect(heroFocus) { snapshotFlow { heroFocus.pending }.filterNotNull().distinctUntilChanged().collectLatest { delay(350); spotlight = it } }
+    val rotate = featured.size > 1 && spotlight == null && !ctaFocused && !reduced && resumed && !exploring
+    LaunchedEffect(rotate, featured.size) { if (rotate) while (true) { delay(9_000); index = (index + 1) % featured.size } }
+    val hero = spotlight ?: featured.getOrNull(index.mod(featured.size.coerceAtLeast(1)))
+    // A title without a backdrop keeps the previous picture rather than dropping to an empty frame.
+    val backdrop = rememberHeld(hero?.backdrop)
+    val roomy = infoHeight >= 240.dp
+    // Clipped to the hero's own height: the push-in zooms past it and must not show through the shelf gaps.
+    Box(Modifier.align(Alignment.TopStart).fillMaxWidth().height(heroHeight).clipToBounds()) {
+        HeroBackdrop(backdrop, Modifier.fillMaxSize(), kenBurns = true)
+        Box(Modifier.fillMaxSize().background(CinemaScrims.heroTop))
+        Box(Modifier.fillMaxSize().background(CinemaScrims.heroStart))
+        Box(Modifier.fillMaxSize().background(CinemaScrims.heroBottom))
+    }
+    Column(Modifier.align(Alignment.TopStart).zIndex(1f).fillMaxWidth().height(infoHeight)
+        .padding(start = env.gutterStart, end = env.gutterEnd, top = 27.dp)) {
+        Box(Modifier.weight(1f).widthIn(max = 560.dp).fillMaxWidth(), contentAlignment = Alignment.BottomStart) {
+            if (hero != null) HeroCopy(hero, titleLines = 1, synopsisLines = 2, showSynopsis = roomy, logoWidth = 280.dp, logoHeight = 60.dp)
+            else IntroCopy(Alignment.Start)
+        }
+        Spacer(Modifier.height(14.dp))
+        if (hero != null) {
+            Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                HeroActions(hero, env, Modifier.onFocusChanged { ctaFocused = it.hasFocus })
+                Spacer(Modifier.weight(1f))
+                if (featured.size > 1) BillboardDots(featured.size, featured.indexOfFirst { it.key == hero.key })
+            }
+        } else Spacer(Modifier.height(52.dp))
+    }
+}
+
+@Composable private fun IntroCopy(horizontal: Alignment.Horizontal) {
+    Column(horizontalAlignment = horizontal, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        CinemaText("Your next good watch", style = CinemaStyle.Headline, heading = true)
+        CinemaText("A home for the stories you love.", muted = true)
+    }
+}
+
+/**
+ * The billboard's actions. A fresh title offers Explore (the details page, where the source is chosen) and a
+ * My list toggle; a Continue Watching title offers Resume and More info. The primary keeps one constant focus
+ * key across titles so the hero never loses focus when it changes.
+ */
+@Composable private fun RowScope.HeroActions(hero: HeroTitle, env: HomeEnv, modifier: Modifier, size: ButtonSize = ButtonSize.Regular,
+    compactSecondary: Boolean = false) {
+    val resume = hero.resume
+    val primary = restoreFocus(FeaturedFocusKey, env.focusKey, env.onFocusKey)
+    if (resume != null) {
+        CinemaButton("Resume", { env.onResume?.invoke(resume) ?: env.onOpen(resume.type, resume.id) },
+            modifier.then(primary).semantics { contentDescription = SafeDiagnostics.displayText("Resume ${hero.name}") }, variant = ButtonVariant.Primary,
+            size = size, icon = Icons.Default.PlayArrow)
+        CinemaButton("More info", { env.onOpen(hero.type, hero.id) }, modifier, variant = ButtonVariant.Glass, size = size, icon = Icons.Default.Info)
+    } else {
+        CinemaButton("Explore title", { env.onOpen(hero.type, hero.id) },
+            modifier.then(primary).semantics { contentDescription = SafeDiagnostics.displayText("Explore ${hero.name}") }, variant = ButtonVariant.Primary,
+            size = size, icon = Icons.Default.PlayArrow)
+        val saved = remember(env.state.library, hero.key) { env.state.library.any { it.type == hero.type && it.id == hero.id && it.inLibrary } }
+        val description = SafeDiagnostics.displayText(if (saved) "Remove ${hero.name} from my list" else "Add ${hero.name} to my list")
+        if (compactSecondary) CinemaIconButton(if (saved) Icons.Default.Check else Icons.Default.Add, description,
+            { env.model.setLibrary(hero.type, hero.id, !saved) }, modifier, variant = ButtonVariant.Glass, size = size)
+        else CinemaButton(if (saved) "In my list" else "My list", { env.model.setLibrary(hero.type, hero.id, !saved) },
+            modifier.semantics { contentDescription = description }, variant = ButtonVariant.Glass, size = size,
+            icon = if (saved) Icons.Default.Check else Icons.Default.Add)
+    }
+}
+
+// ----- Phone ---------------------------------------------------------------------------------
+
+@Composable private fun PhoneHome(env: HomeEnv, featured: List<HeroTitle>, onScrolled: (Boolean) -> Unit) {
+    val reduced = LocalMotion.current.reduced
+    val resumed = rememberIsResumed()
+    val exploring = rememberTouchExploration()
+    val listState = rememberLazyListState()
+    val density = LocalDensity.current
+    val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val latestScrolled by rememberUpdatedState(onScrolled)
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > with(density) { 24.dp.toPx() } }
+            .distinctUntilChanged().collect { latestScrolled(it) }
+    }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val heroHeight = (maxHeight * .6f).coerceIn(minOf(360.dp, maxHeight), 560.dp) + statusTop
+        LazyColumn(Modifier.fillMaxSize(), state = listState, verticalArrangement = Arrangement.spacedBy(24.dp),
+            contentPadding = PaddingValues(bottom = 16.dp)) {
+            if (featured.isNotEmpty()) item(key = "hero") { PhoneHero(env, featured, heroHeight, statusTop, reduced || exploring, resumed, listState) }
+            else item(key = "intro") {
+                Box(Modifier.fillMaxWidth().padding(top = statusTop + PhoneTopBarContent + 24.dp, start = env.gutterStart, end = env.gutterEnd)) {
+                    IntroCopy(Alignment.Start)
+                }
+            }
+            homeRows(env)
+        }
+    }
+}
+
+@Composable private fun PhoneHero(env: HomeEnv, featured: List<HeroTitle>, height: Dp, statusTop: Dp, still: Boolean, resumed: Boolean, listState: LazyListState) {
+    val latest by rememberUpdatedState(featured)
+    val pager = rememberPagerState { latest.size }
+    val settled = pager.settledPage
+    val offscreen by remember { derivedStateOf { listState.firstVisibleItemIndex > 0 } }
+    LaunchedEffect(settled, featured.size, still, resumed, offscreen) {
+        // Every settle (including a user swipe) restarts the timer, so a slow reader is never rushed.
+        // Reduced motion and touch exploration (TalkBack) keep the billboard still.
+        if (featured.size > 1 && !still && resumed && !offscreen) {
+            delay(8_000)
+            pager.animateScrollToPage((settled + 1) % featured.size)
+        }
+    }
+    val hero = featured[pager.currentPage.coerceIn(0, featured.lastIndex)]
+    // The controls sit under the paging copy; their measured height keeps the two from overlapping at any font scale.
+    var controlsPx by remember { mutableIntStateOf(0) }
+    val controls = with(LocalDensity.current) { controlsPx.toDp() }
+    Box(Modifier.fillMaxWidth().height(height)) {
+        HorizontalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1, key = { latest.getOrNull(it)?.key ?: it }) { page ->
+            val title = latest.getOrNull(page)
+            // Art, scrim and copy page together, so the words travel with the picture they describe.
+            Box(Modifier.fillMaxSize()) {
+                CinemaArtwork(title?.backdrop ?: title?.poster, title?.name.orEmpty(), Modifier.fillMaxSize(), shape = RectangleShape,
+                    alignment = BiasAlignment(.3f, 0f), showName = false)
+                Box(Modifier.fillMaxSize().background(CinemaScrims.heroPhone))
+                Box(Modifier.fillMaxSize().background(PhoneHeroLift))
+                if (title != null) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                    .padding(start = env.gutterStart, end = env.gutterEnd, bottom = controls + 28.dp)) {
+                    HeroCopy(title, centered = true, titleLines = 2, synopsisLines = 3, logoWidth = 260.dp, logoHeight = 64.dp,
+                        animate = false, synopsisChars = 96)
+                }
+            }
+        }
+        // A dark cap for the status bar and wordmark, so hero text never reads behind them.
+        Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(statusTop + PhoneTopBarContent + 36.dp).background(PhoneHeroCap))
+        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = env.gutterStart).padding(bottom = 20.dp)
+            .onSizeChanged { controlsPx = it.height },
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                HeroActions(hero, env, Modifier, ButtonSize.Large, compactSecondary = true)
+            }
+            if (featured.size > 1) BillboardDots(featured.size, pager.currentPage)
+        }
+    }
+}
+
+private val PhoneHeroLift = Brush.verticalGradient(0.30f to Color.Transparent, 0.62f to CinemaColors.Canvas.copy(alpha = .38f), 1f to Color.Transparent)
+private val PhoneHeroCap = Brush.verticalGradient(0f to CinemaColors.Canvas.copy(alpha = .86f), .55f to CinemaColors.Canvas.copy(alpha = .46f), 1f to Color.Transparent)
+
+// ----- Rows ----------------------------------------------------------------------------------
+
+private fun LazyListScope.homeRows(env: HomeEnv) {
+    val state = env.state
+    val continuing = state.library.filter { it.canResume }
+    if (continuing.isNotEmpty()) item(key = "continue") { ContinueWatching(env, continuing) }
+    if (state.catalogRows.isEmpty()) item(key = "empty") {
+        if (state.catalogLoading) LoadingShelves(env)
+        else EmptyState("No catalogs to show yet.", "Install a catalog addon to browse. Stream addons provide sources after you choose a title.",
+            Modifier.padding(horizontal = env.gutterStart), icon = KleerIcons.Extension) {
+            CinemaButton("Manage addons", env.onAddons, variant = ButtonVariant.Primary)
+        }
+    }
+    // The addon name is only worth showing when titles alone cannot tell two shelves apart.
+    val titles = state.catalogRows.map { shelfTitle(it.name, it.type) }
+    val repeated = titles.groupingBy { it.heading }.eachCount()
+    items(state.catalogRows.size, key = { state.catalogRows[it].key }) { index ->
+        val row = state.catalogRows[index]
+        val title = titles[index]
+        ShelfContent(row, state.addons.firstOrNull { it.key == row.addonKey }?.displayName.orEmpty(), env.focusKey, env.onFocusKey, env.onOpen,
+            onMore = { env.model.openCatalog(row.addonKey, row.type, row.catalogId, emptyMap()) },
+            onRetry = { env.model.retryCatalog(row) }, gutter = env.gutterStart, gutterEnd = env.gutterEnd,
+            showProvider = env.showProvider && (title.generic || (repeated[title.heading] ?: 0) > 1),
+            onPosterFocus = { media -> env.onHeroFocus(media.toHero(title.heading)) },
+            modifier = Modifier.animateItem())
+    }
+}
+
+@Composable private fun LoadingShelves(env: HomeEnv) {
+    Column(Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite; contentDescription = SafeDiagnostics.displayText("Loading catalogs…") },
+        verticalArrangement = Arrangement.spacedBy(cinemaMetrics().shelfGap)) {
+        repeat(2) {
+            Column(verticalArrangement = Arrangement.spacedBy(cinemaMetrics().headerGap)) {
+                Box(Modifier.padding(start = env.gutterStart).size(160.dp, 20.dp).shimmer(CinemaShapes.Xs))
+                PosterRowSkeleton(env.gutterStart, if (env.television) TvPosterWidth else cinemaMetrics().posterWidth, !env.television)
+            }
+        }
+    }
+}
+
+@Composable private fun ContinueWatching(env: HomeEnv, entries: List<LibraryEntry>) {
+    val metrics = cinemaMetrics()
+    val television = env.television
+    Column(verticalArrangement = Arrangement.spacedBy(metrics.headerGap)) {
+        SectionHeader("Continue watching", Modifier.padding(start = env.gutterStart, end = env.gutterEnd))
+        val bleed = metrics.focusBleed
+        CompositionLocalProvider(LocalBringIntoViewSpec provides MinimalScroll) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(metrics.cardGap - bleed * 2),
+                contentPadding = PaddingValues(start = (env.gutterStart - bleed).coerceAtLeast(0.dp), end = (env.gutterEnd - bleed).coerceAtLeast(0.dp))) {
+                items(entries.distinctBy { it.type + it.id }, key = { it.type + it.id }) { entry ->
+                    val open = { env.onOpen(entry.type, entry.id) }
+                    val card = Modifier.detailsShortcut("View details", open)
+                        .then(restoreFocus("resume:${entry.type}:${entry.id}", env.focusKey, env.onFocusKey))
+                    Box(Modifier.animateItem()) {
+                        BackdropCard(entry.name.trim().ifEmpty { "Untitled" }, entry.poster, { env.onResume?.invoke(entry) ?: open() }, card,
+                            supporting = episodeCaption(entry), remaining = remainingLabel(entry.positionMs, entry.durationMs),
+                            progress = if (entry.durationMs > 0) entry.positionMs.toFloat() / entry.durationMs else null, playGlyph = true,
+                            description = "Resume ${entry.name.trim().ifEmpty { "Untitled" }}", artAlignment = BiasAlignment(0f, -.35f),
+                            onFocus = { focused ->
+                                if (focused) env.onHeroFocus(entry.toHero(env.state.catalogRows.firstNotNullOfOrNull { row ->
+                                    row.items.firstOrNull { it.id == entry.id && it.type == entry.type } }))
+                            })
+                        // Touch has no Menu key or long press on a D-pad: a small info affordance opens the details page.
+                        if (!television) CinemaIconButton(Icons.Default.Info, "View details for ${entry.name}", open,
+                            Modifier.align(Alignment.TopEnd).padding(6.dp), variant = ButtonVariant.Glass, size = ButtonSize.Compact)
                     }
                 }
             }
         }
-        if (featured != null) item { FeaturedTitle(featured, restorationFocus("featured:${featured.type}:${featured.id}", restoringFocus) { focus = it }) { onOpen(featured.type, featured.id) } }
-        else item { CinemaText("Your next good watch", heading = true); CinemaText("A home for the stories you love.", muted = true) }
-        if (state.catalogRows.isEmpty()) item {
-            CinemaText(if (state.catalogLoading) "Loading catalogs…" else "No catalogs to show yet.", Modifier.browseStatus(), muted = true)
-            CinemaText("Install a catalog addon to browse. Stream addons provide sources after you choose a title.", muted = true)
-            CinemaAction("Manage addons", primary = true, onClick = onAddons)
+    }
+}
+
+/** Menu key or a long press of Select opens details from a card whose click resumes. Also exposed as an accessibility action. */
+@Composable private fun Modifier.detailsShortcut(label: String, onDetails: () -> Unit): Modifier {
+    val latest by rememberUpdatedState(onDetails)
+    var longPressed by remember { mutableStateOf(false) }
+    return this.onPreviewKeyEvent { event ->
+        val select = event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter
+        when {
+            event.key == Key.Menu -> { if (event.type == KeyEventType.KeyUp) latest(); true }
+            select && event.type == KeyEventType.KeyDown && event.nativeKeyEvent.isLongPress && !longPressed -> { longPressed = true; latest(); true }
+            select && event.type == KeyEventType.KeyUp && longPressed -> { longPressed = false; true }
+            else -> false
         }
-        items(state.catalogRows, key = { it.key }) { row ->
-            CatalogShelf(row, state.addons.firstOrNull { it.key == row.addonKey }?.displayName.orEmpty(), restoringFocus, { focus = it }, onOpen,
-                onMore = { model.openCatalog(row.addonKey, row.type, row.catalogId, emptyMap()) },
-                onRetry = { model.retryCatalog(row) })
+    }.semantics { customActions = listOf(CustomAccessibilityAction(label) { latest(); true }) }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Shelves
+// ---------------------------------------------------------------------------------------------
+
+private enum class ShelfPhase { Loading, Content, Error, Empty }
+
+@Composable private fun PosterRowSkeleton(start: Dp, width: Dp, showTitle: Boolean, modifier: Modifier = Modifier) {
+    val metrics = cinemaMetrics()
+    val bleed = metrics.focusBleed
+    Row(modifier.fillMaxWidth().padding(start = (start - bleed).coerceAtLeast(0.dp)).clearAndSetSemantics { },
+        horizontalArrangement = Arrangement.spacedBy(metrics.cardGap - bleed * 2)) {
+        repeat(8) {
+            // Same structure as PosterCard, so the loaded row has exactly this height.
+            Column(Modifier.width(width + bleed * 2).padding(bleed), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).shimmer())
+                if (showTitle) CinemaText(" ", Modifier.alpha(0f), style = CinemaStyle.TitleS, maxLines = 1)
+            }
+        }
+    }
+}
+
+/** TV end-of-row card. Same footprint as a poster so vertical focus travel stays aligned. */
+@Composable private fun SeeAllCard(width: Dp, description: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val bleed = cinemaMetrics().focusBleed
+    var focused by remember { mutableStateOf(false) }
+    val interaction = remember { MutableInteractionSource() }
+    Column(modifier.width(width + bleed * 2).onFocusChanged { focused = it.isFocused }
+        .semantics(mergeDescendants = true) { contentDescription = SafeDiagnostics.displayText(description) }
+        .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
+        .padding(bleed)) {
+        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).artworkFocus(focused).clip(CinemaShapes.Card).background(CinemaColors.Surface2),
+            contentAlignment = Alignment.Center) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(Modifier.size(44.dp).clip(CinemaShapes.Circle).background(if (focused) CinemaColors.FocusFill else CinemaColors.Surface4),
+                    contentAlignment = Alignment.Center) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowForward, null, Modifier.size(24.dp), tint = if (focused) CinemaColors.OnLight else CinemaColors.TextPrimary)
+                }
+                CinemaText("See all", style = CinemaStyle.LabelM, color = CinemaColors.TextSecondary)
+            }
         }
     }
 }
 
 @Composable fun CatalogShelf(row: CatalogRow, addonName: String, focus: String, onFocus: (String) -> Unit,
-    onOpen: (String, String) -> Unit, onMore: (() -> Unit)?, onRetry: () -> Unit, retryLabel: String = "Retry $addonName") {
-    val catalogName = row.name.trim().ifEmpty { "Catalog" }
+    onOpen: (String, String) -> Unit, onMore: (() -> Unit)?, onRetry: () -> Unit, retryLabel: String = "Retry $addonName",
+    gutter: Dp = 0.dp, gutterEnd: Dp = 0.dp, showProvider: Boolean = true, onPosterFocus: (MediaItem) -> Unit = {},
+    modifier: Modifier = Modifier) {
+    val latestFocus by rememberUpdatedState(focus)
+    ShelfContent(row, addonName, remember { { latestFocus } }, onFocus, onOpen, onMore, onRetry, retryLabel, gutter, gutterEnd,
+        showProvider, onPosterFocus, modifier)
+}
+
+/** One catalog shelf. Saved focus arrives as a lambda: see [restoreFocus]. */
+@Composable internal fun ShelfContent(row: CatalogRow, addonName: String, focusKey: () -> String, onFocus: (String) -> Unit,
+    onOpen: (String, String) -> Unit, onMore: (() -> Unit)?, onRetry: () -> Unit, retryLabel: String = "Retry $addonName",
+    gutter: Dp = 0.dp, gutterEnd: Dp = 0.dp, showProvider: Boolean = true, onPosterFocus: (MediaItem) -> Unit = {},
+    modifier: Modifier = Modifier) {
+    val television = LocalTelevision.current
+    val metrics = cinemaMetrics()
     val provider = addonName.trim().ifEmpty { "Addon" }
-    val type = when (row.type) {
-        "movie" -> "Movies"
-        "series" -> "Series"
-        else -> row.type.trim().replaceFirstChar { it.uppercase() }.ifEmpty { "Titles" }
+    val heading = remember(row.name, row.type) { shelfTitle(row.name, row.type).heading }
+    val bleed = metrics.focusBleed
+    val posterWidth = if (television) TvPosterWidth else metrics.posterWidth
+    val showTitle = !television
+    val minHeight = posterWidth * 1.5f + bleed * 2 + if (showTitle) 28.dp else 0.dp
+    val phase = when {
+        row.items.isNotEmpty() -> ShelfPhase.Content
+        row.error != null -> ShelfPhase.Error
+        row.loading -> ShelfPhase.Loading
+        else -> ShelfPhase.Empty
     }
-    val heading = "$catalogName · $type"
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        CinemaText(heading, heading = true)
-        CinemaText(provider, muted = true)
-        if (row.loading) {
-            CinemaText("Loading $heading from $provider…", Modifier.browseStatus(), muted = true)
-            if (row.items.isEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                repeat(3) { Box(Modifier.width(if (LocalTelevision.current) 156.dp else 124.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(12.dp)).background(CinemaSurface)) }
+    val motion = LocalMotion.current
+    val seeAll = onMore != null && row.items.isNotEmpty()
+    val exploreDescription = "Explore $heading from $provider"
+    val items = remember(row.items) { row.items.distinctBy { it.type + it.id } }
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(metrics.headerGap)) {
+        SectionHeader(heading, Modifier.padding(start = gutter, end = gutterEnd), supporting = provider.takeIf { showProvider },
+            actionLabel = "See all".takeIf { seeAll && !television }, actionDescription = SafeDiagnostics.displayText(exploreDescription), onAction = onMore.takeIf { !television })
+        AnimatedContent(phase, Modifier.fillMaxWidth().heightIn(min = minHeight), label = "shelf", transitionSpec = {
+            fadeIn(motion.tween(Motion.Medium, Motion.Micro, Motion.Decelerate)) togetherWith fadeOut(motion.tween(Motion.Short, easing = Motion.Linear)) using
+                SizeTransform(clip = false) { _, _ -> snap() }
+        }) { current ->
+            Box(Modifier.fillMaxWidth().inert(isExiting())) {
+                when (current) {
+                    ShelfPhase.Loading -> Box { PosterRowSkeleton(gutter, posterWidth, showTitle) }
+                    ShelfPhase.Content -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CompositionLocalProvider(LocalBringIntoViewSpec provides MinimalScroll) {
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(metrics.cardGap - bleed * 2),
+                                contentPadding = PaddingValues(start = (gutter - bleed).coerceAtLeast(0.dp), end = (gutterEnd - bleed).coerceAtLeast(0.dp))) {
+                                items(items, key = { it.type + it.id }) { media ->
+                                    PosterCard(media.name, media.poster, { onOpen(media.type, media.id) },
+                                        restoreFocus("${row.key}:${media.id}", focusKey, onFocus),
+                                        width = posterWidth, showTitle = showTitle, onFocus = { focused -> if (focused) onPosterFocus(media) })
+                                }
+                                if (onMore != null && television) item(key = "see-all") {
+                                    SeeAllCard(posterWidth, exploreDescription, onMore, Modifier.animateItem())
+                                }
+                            }
+                        }
+                        row.error?.let { ShelfError(heading, provider, retryLabel, onRetry, Modifier.padding(start = gutter, end = gutterEnd)) }
+                    }
+                    ShelfPhase.Error -> ShelfError(heading, provider, retryLabel, onRetry, Modifier.padding(start = gutter, end = gutterEnd))
+                    ShelfPhase.Empty -> CinemaText("No results in this catalog.", Modifier.padding(start = gutter, end = gutterEnd), muted = true)
+                }
             }
         }
-        row.error?.let { CinemaText("$provider: ${it.message}", Modifier.browseStatus(), muted = true); CinemaAction(retryLabel, Modifier.actionDescription("$retryLabel for $heading from $provider"), onClick = onRetry) }
-        if (!row.loading && row.error == null && row.items.isEmpty()) CinemaText("No results in this catalog.", muted = true)
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp),
-            contentPadding = if (LocalTelevision.current) PaddingValues(8.dp) else PaddingValues(0.dp)) {
-            items(row.items, key = { it.type + it.id }) { media ->
-                MediaCard(media.name, media.poster, media.type.replaceFirstChar { it.uppercase() }, restorationFocus("${row.key}:${media.id}", focus, onFocus)) { onOpen(media.type, media.id) }
-            }
-            if (onMore != null && row.items.isNotEmpty()) item { CinemaAction("Explore catalog", Modifier.actionDescription("Explore $heading from $provider"), onClick = onMore) }
-        }
+    }
+}
+
+@Composable private fun ShelfError(heading: String, provider: String, retryLabel: String, onRetry: () -> Unit, modifier: Modifier = Modifier) {
+    InlineBanner("Couldn't load $heading from $provider.", modifier, tone = FeedbackTone.Warning) {
+        CinemaButton(retryLabel, onRetry, Modifier.semantics { contentDescription = SafeDiagnostics.displayText("$retryLabel for $heading from $provider") }, size = ButtonSize.Compact)
     }
 }
 
 /** Artwork remains in memory only: configured addon addresses can carry credentials. */
 @Composable internal fun Artwork(poster: String?, name: String, modifier: Modifier = Modifier) = CinemaArtwork(poster, name, modifier)
 
-@Composable private fun FeaturedTitle(media: MediaItem, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    val television = LocalTelevision.current
-    val title = media.name.trim().ifEmpty { "Untitled" }
-    BoxWithConstraints(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(CinemaSurface)) {
-        val wide = maxWidth > 560.dp
-        val art = media.background ?: media.poster
-        if (art != null) AsyncImage(ImageRequest.Builder(LocalContext.current).data(art)
-            .diskCachePolicy(CachePolicy.DISABLED).crossfade(180).build(), null,
-            Modifier.matchParentSize(), contentScale = ContentScale.Crop, alignment = Alignment.CenterEnd)
-        Box(Modifier.matchParentSize().background(Brush.horizontalGradient(listOf(
-            CinemaBackground.copy(alpha = .95f), CinemaBackground.copy(alpha = .7f), CinemaBackground.copy(alpha = .18f)))))
-        Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color.Transparent, CinemaBackground.copy(alpha = .8f)))))
-        Column(Modifier.widthIn(max = if (wide) 480.dp else 400.dp).fillMaxWidth(if (wide) .7f else .9f)
-            .heightIn(min = if (television) 220.dp else if (wide) 300.dp else 280.dp)
-            .padding(if (television) 20.dp else 24.dp),
-            verticalArrangement = Arrangement.spacedBy(if (television) 8.dp else 12.dp, Alignment.Bottom)) {
-            CinemaText("IN THE SPOTLIGHT", muted = true)
-            CinemaText(title, heading = true, maxLines = if (television) 2 else 3)
-            CinemaText(media.description?.takeIf { it.isNotBlank() } ?: when (media.type) {
-                "series" -> "Find your next episode."
-                "movie" -> "Settle in for a good story."
-                else -> "Discover something new."
-            }, muted = true, maxLines = 2)
-            CinemaAction("Explore title", modifier.actionDescription("Explore $title"), primary = true, onClick = onClick)
-        }
-    }
-}
-
+/**
+ * Compatibility entry point for grids that still pass a subtitle. It is a [PosterCard]; on TV the title shows
+ * beneath the poster only when there is a real poster (a missing one already prints the title on its fallback).
+ */
 @Composable fun MediaCard(name: String, poster: String?, subtitle: String, modifier: Modifier = Modifier,
     progress: Float? = null, reserveProgressSpace: Boolean = false, onClick: () -> Unit) {
-    var focused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(if (focused) 1.035f else 1f, tween(140), label = "poster focus")
     val television = LocalTelevision.current
-    val width = if (television) 164.dp else 138.dp
-    val title = name.trim().ifEmpty { "Untitled" }
-    val interaction = remember { MutableInteractionSource() }
-    val target = modifier.semantics { contentDescription = SafeDiagnostics.displayText(title) }
-        .width(width).onFocusChanged { focused = it.isFocused }
-    // Include the scale clearance in the TV focus target so the outer list brings it
-    // into view. Row padding alone does not enlarge this child's requested rectangle.
-    val focusBounds = if (television) target.clickable(interactionSource = interaction, indication = null, onClick = onClick)
-        .padding(vertical = 8.dp) else target
-    Column(focusBounds
-        .graphicsLayer { scaleX = scale; scaleY = scale }
-        .border(if (focused) 2.dp else 0.dp, if (focused) CinemaMint else Color.Transparent, RoundedCornerShape(14.dp))
-        .clip(RoundedCornerShape(14.dp))
-        .then(if (television) Modifier.indication(interaction, LocalIndication.current) else Modifier.clickable(onClick = onClick))
-        .padding(4.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Artwork(poster, title, Modifier.fillMaxWidth().aspectRatio(2f / 3f))
-        if (progress != null) LinearProgressIndicator(progress = { progress.coerceIn(0f, 1f) },
-            modifier = Modifier.fillMaxWidth().height(3.dp), color = CinemaMint, trackColor = CinemaSurface)
-        else if (reserveProgressSpace) Spacer(Modifier.height(3.dp))
-        // Equal focus bounds keep Down from preferring a taller neighbor in the same shelf.
-        CinemaText(title, maxLines = 2, minLines = if (television) 2 else 1)
-        CinemaText(subtitle, muted = true, maxLines = 1)
-    }
+    PosterCard(name, poster, onClick, modifier, caption = subtitle.takeIf { it.isNotBlank() }, progress = progress,
+        showTitle = !television || !poster.isNullOrBlank())
 }

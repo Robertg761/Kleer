@@ -31,7 +31,7 @@ class ImportsScreenTest {
         compose.waitUntil(5_000) { controller.state.value.metadataWaiting }
         scrollTo("Waiting for peers to share the video files…")
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
-        val clock = compose.onNode(hasText("Elapsed:", substring = true)).fetchSemanticsNode()
+        val clock = compose.onNodeWithTag("import-elapsed").fetchSemanticsNode()
         assertFalse(clock.config.contains(SemanticsProperties.LiveRegion))
         click("Retry finding files")
         compose.waitUntil(5_000) { services.sessions.size == 2 && services.sessions.first().closed }
@@ -71,9 +71,11 @@ class ImportsScreenTest {
         assertEquals(0, controller.state.value.selectedIndex)
     }
 
+    /** Saved-import actions are icon buttons named by contentDescription; everything else is visible text. */
+    private fun named(text: String) = hasText(text) or hasContentDescription(text)
     private fun scrollTo(text: String): SemanticsNodeInteraction {
-        compose.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToNode(hasText(text))
-        return compose.onNodeWithText(text)
+        compose.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToNode(named(text))
+        return compose.onNode(named(text))
     }
     private fun click(text: String) = scrollTo(text).performClick()
 

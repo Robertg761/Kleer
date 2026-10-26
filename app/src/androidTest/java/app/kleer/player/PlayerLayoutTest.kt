@@ -46,8 +46,17 @@ class PlayerLayoutTest {
         compose.onNodeWithText("Hide controls").performClick()
         compose.runOnIdle { controller.stop() }
         compose.onNodeWithText("Hide controls").assertIsDisplayed()
-        compose.onNodeWithText("Playback stopped").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Playback stopped").assertIsDisplayed()
     }) { view -> assertFalse(view.keepScreenOn) }
+
+    @Test fun endedCardReplacesScrubberAndBottomRowSoNothingOverlaps() = withPlayer(interact = { _, engine ->
+        compose.runOnIdle { engine.emit(EngineEvent.Ended) }
+        compose.waitForIdle()
+        compose.onNodeWithText("Playback ended").assertIsDisplayed()
+        compose.onNodeWithText("Replay from beginning").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Seek position").assertDoesNotExist()
+        compose.onNodeWithText("Playback settings").assertDoesNotExist()
+    }) { }
 
     @Test fun pausingFromOutsideThePlayerRevealsControls() = withPlayer(interact = { controller, engine ->
         compose.onNodeWithText("Hide controls").performClick()
@@ -89,7 +98,7 @@ class PlayerLayoutTest {
             compose.setContent {
                 KleerTheme(false) {
                     // Keep a short landscape viewport within the device's usable width.
-                    Box(Modifier.fillMaxWidth().height(288.dp)) { PlayerScreen(controller, {}, pictureInPicture = pictureInPicture) }
+                    Box(Modifier.fillMaxWidth().height(288.dp)) { PlayerScreen(controller, {}, pictureInPicture = pictureInPicture, autoLandscape = false) }
                 }
             }
             compose.waitForIdle()

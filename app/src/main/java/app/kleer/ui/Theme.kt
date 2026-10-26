@@ -3,6 +3,7 @@ package app.kleer.ui
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.*
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -44,7 +45,7 @@ val LocalTelevision = staticCompositionLocalOf { false }
             CompositionLocalProvider(LocalTelevision provides television, LocalCinemaType provides type, LocalMotion provides motion,
                 androidx.compose.material3.LocalContentColor provides CinemaColors.TextPrimary,
                 androidx.tv.material3.LocalContentColor provides CinemaColors.TextPrimary,
-                androidx.compose.material3.LocalTextStyle provides type.bodyL, content = content)
+                androidx.compose.material3.LocalTextStyle provides type.bodyL) { ProvideShimmerClock(content) }
         }
     }
 }
@@ -74,8 +75,22 @@ val LocalTelevision = staticCompositionLocalOf { false }
         enabled = enabled, selected = selected)
 
 /** Screen-local remembered key is saved with scroll state by the navigation holder. */
+/**
+ * Remembers the last focused restorable control inside a content area, so a focus group can re-enter there.
+ * Replaces Compose 1.7's focusRestorer(), whose lazy-item pinning can release twice and crash on TV.
+ */
+class ContentFocusMemory { var last: FocusRequester? = null }
+val LocalContentFocusMemory = staticCompositionLocalOf<ContentFocusMemory?> { null }
+
 @Composable fun restorationFocus(key: String, selected: String, onFocused: (String) -> Unit): Modifier {
     val requester = remember { FocusRequester() }
-    LaunchedEffect(selected == key) { if (selected == key) requester.requestFocus() }
-    return Modifier.focusRequester(requester).onFocusChanged { if (it.isFocused) onFocused(key) }
+    val memory = LocalContentFocusMemory.current
+    DisposableEffect(requester, memory) { onDispose { if (memory?.last === requester) memory.last = null } }
+    // Lazy items are composed before they are placed; requesting focus earlier throws. Wait for placement.
+    var placed by remember { mutableStateOf(false) }
+    LaunchedEffect(selected == key, placed) { if (selected == key && placed) runCatching { requester.requestFocus() } }
+    return Modifier.focusRequester(requester).onPlaced { placed = true }.onFocusChanged { if (it.isFocused) { onFocused(key); memory?.last = requester } }
 }
+
+/** True for the leaving copy of a pane while it animates out; its back handlers and effects must stand down. */
+val LocalPaneExiting = staticCompositionLocalOf { false }

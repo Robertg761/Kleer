@@ -1,36 +1,36 @@
 package app.kleer.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
-import androidx.compose.ui.ExperimentalComposeUiApi
-import androidx.compose.material3.*
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.sp
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.*
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.focusProperties
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.createSavedStateHandle
@@ -40,6 +40,7 @@ import app.kleer.addons.*
 import app.kleer.browse.*
 import app.kleer.core.CoreFacade
 import app.kleer.core.CoreCommand
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import app.kleer.core.CoreCommandResult
 import app.kleer.core.LibraryEntry
@@ -75,6 +76,7 @@ import app.kleer.imports.*
     val playbackSettings = remember(core) { PlaybackSettingsRuntime.coordinator(context, core) }
     val playbackSettingsState by playbackSettings.state.collectAsState()
     val scope = rememberCoroutineScope()
+    val motion = LocalMotion.current
     val addonController: AddonController = viewModel(factory = remember(core) { object : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST") override fun <T : ViewModel> create(modelClass: Class<T>): T = AddonController(core) as T
     } })
@@ -82,13 +84,41 @@ import app.kleer.imports.*
     var pane by rememberSaveable { mutableStateOf("root") }
     var preparationBack by rememberSaveable { mutableStateOf("root") }
     var addonReturnPane by rememberSaveable { mutableStateOf("root") }
+    // Fresh TV title visits get a new saved-state key, so they start at the primary action while a return
+    // from sources keeps the visit (and its episode focus and scroll). Phones keep one key per title.
+    var visit by rememberSaveable { mutableIntStateOf(0) }
     val holder = rememberSaveableStateHolder()
-    val railItems = remember { listOf("Home", "Search", "Library", "Addons", "Settings") }
-    val railFocus = remember { railItems.associateWith { FocusRequester() } }
-    var railHasFocus by remember { mutableStateOf(true) }
+    val railFocus = remember { RailItems.associate { it.name to FocusRequester() } }
+    // Home opens on its content (the rail stays collapsed); every other section opens on the rail.
+    var railHasFocus by remember { mutableStateOf(!television || section != "Home") }
+    var contentHasFocus by remember { mutableStateOf(false) }
+    var userKeyed by remember { mutableStateOf(false) }
+    var shellHasFocus by remember { mutableStateOf(false) }
+    val contentFocus = remember { FocusRequester() }
+    val contentMemory = remember { ContentFocusMemory() }
+    val focusManager = LocalFocusManager.current
+    var phoneNavPx by remember { mutableIntStateOf(0) }
     var homeRailRequested by remember { mutableStateOf(false) }
     var searchEntryRequested by remember { mutableStateOf(false) }
     var restoreManageAddons by rememberSaveable { mutableStateOf(false) }
+    var homeScrolled by remember { mutableStateOf(false) }
+    var preparingId by remember { mutableStateOf<String?>(null) }
+
+    // Shell-level black, drawn only: fade to black, swap, then reveal. Playback stays outside every animated layer.
+    val scrim = remember { Animatable(0f) }
+    var leavingPlayer by remember { mutableStateOf(false) }
+    fun throughBlack(swap: () -> Unit) {
+        if (motion.reduced) { swap(); return }
+        // Cut to black and swap in the same frame, then fade the new screen in. The swap is never deferred: a Back
+        // pressed during a fade-out would otherwise act on the old pane while the delayed swap still happened.
+        scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            scrim.snapTo(1f)
+            swap()
+            withFrameNanos { }
+            scrim.animateTo(0f, motion.tween(Motion.Long, easing = Motion.Standard))
+        }
+    }
+
     fun returnImport() {
         if (player.state.value.phase !in setOf(PlaybackPhase.IDLE, PlaybackPhase.FAILED, PlaybackPhase.ENDED)) player.stop()
         imports.returned()
@@ -106,7 +136,7 @@ import app.kleer.imports.*
         imports.pending(input); pane = "imports"; onImportConsumed()
     } }
     LaunchedEffect(importState.launch) { importState.launch?.let { selection ->
-        if (imports.consumeLaunch(selection)) { player.play(selection); pane = "player" }
+        if (imports.consumeLaunch(selection)) { player.play(selection); throughBlack { pane = "player" } }
     } }
     LaunchedEffect(Unit) {
         if (pane == "preparing" && !quickState.loading && quickState.result == null) pane = "root"
@@ -124,13 +154,14 @@ import app.kleer.imports.*
             if (pane == "preparing" && quick.consume(result)) {
                 model.adoptPlaybackTarget(result)
                 val selection = result.selection
-                if (selection != null) { imports.clearPlayback(); player.play(selection); pane = "player" }
+                if (selection != null) { imports.clearPlayback(); player.play(selection); throughBlack { pane = "player" } }
                 else pane = if (model.state.value.details != null) "streams" else "details"
             }
         }
     }
     fun beginQuick(type: String, metaId: String, videoId: String, startOver: Boolean = false) {
         preparationBack = if (pane == "player") "details" else pane
+        preparingId = metaId
         pane = "preparing"
         quick.prepare(type, metaId, videoId, startOver, player.state.value.preferences.preferredAddonKey) {
             player.stop()
@@ -156,7 +187,14 @@ import app.kleer.imports.*
             player.stop(); pane = "root"
         }
     }
+    /** Leaving the player dips to black first, so the last video frame never hard-cuts to a screen. */
+    fun leavePlayerThroughBlack() {
+        if (leavingPlayer) return
+        leavingPlayer = true
+        throughBlack { try { if (pane == "player") leavePlayer() } finally { leavingPlayer = false } }
+    }
     fun leaveAddons() {
+        if (pane != "addons") return // A second Back during the exit fade must not re-route.
         pane = if (addonReturnPane == "streams" && state.metaId != null && state.videoId != null) {
             model.retryStreams()
             "streams"
@@ -171,22 +209,25 @@ import app.kleer.imports.*
         quick.cancel()
         when (pane) {
             "preparing" -> pane = preparationBack
-            "player" -> leavePlayer()
+            "player" -> leavePlayerThroughBlack()
             "imports" -> { imports.cancel(); pane = "root" }
             "addons" -> leaveAddons()
             "streams" -> { player.stop(); pane = "details" }
             else -> pane = "root"
         }
     }
-    BackHandler(pane != "root" || television && (section != "Home" || !railHasFocus)) {
+    // A phone tab root goes to Home before Back may leave the app.
+    BackHandler(pane != "root" || (television && (section != "Home" || !railHasFocus)) || (!television && section != "Home")) {
         if (pane != "root") back()
+        else if (!television) { section = "Home"; model.openHome() }
         else {
             if (section != "Home") { section = "Home"; model.openHome() }
             homeRailRequested = true
         }
     }
     LaunchedEffect(homeRailRequested, section, pane) {
-        if (homeRailRequested) {
+        if (homeRailRequested && !television) homeRailRequested = false
+        else if (homeRailRequested) {
             if (pane == "root" && section == "Home") {
                 // Home clears its saved card focus for this explicit rail return. Wait for
                 // that update before consuming the request, including when rows load later.
@@ -196,13 +237,25 @@ import app.kleer.imports.*
             homeRailRequested = false
         }
     }
+    // Whatever the transition did to focus, the incoming TV screen must end up with some: if nothing holds focus once
+    // the pane has settled, hand it to the first focusable item. The root pane has its own, richer entry (below).
+    LaunchedEffect(pane) {
+        if (television && pane != "root" && pane != "player") {
+            delay(Motion.Long + 160L)
+            if (!shellHasFocus && pane != "player") runCatching { focusManager.moveFocus(FocusDirection.Next) }
+        }
+    }
     fun open(type: String, id: String) {
         quick.cancel()
         if (type == "other" && id.startsWith("kleer-import:")) { pane = "imports"; imports.reopen(id) }
         else {
             // A new TV visit starts with the primary action. Sources return through back(),
             // retaining the episode and scroll state from the current visit.
-            if (television) holder.removeState("details:$id")
+            if (television) {
+                // The previous visit is not composed any more (or is fading out under its own key).
+                holder.removeState("details:$id#$visit")
+                visit++
+            }
             model.openDetails(type, id)
             pane = "details"
         }
@@ -213,118 +266,167 @@ import app.kleer.imports.*
         if (name == "Addons") openAddons()
         else { section = name; if (name == "Home") model.openHome() }
     }
-    Column(Modifier.fillMaxSize().background(CinemaBackground).then(if (pictureInPicture) Modifier else Modifier.safeDrawingPadding())) {
-        if (!pictureInPicture) PersistenceWarnings(state.errors, playbackState,
-            retryProfile = { scope.launch { core.dispatch(CoreCommand.RetryProfilePersistence) } },
-            retryLibrary = { scope.launch { core.dispatch(CoreCommand.RetryLibraryPersistence) } },
-            retryProgress = player::retryProgress,
-            playbackSettings = playbackSettingsState,
-            retrySettingsRead = { playbackSettings.retryRead() },
-            retrySettingsSave = playbackSettings::retrySave)
-        if (!pictureInPicture && pane != "player") state.removedFromLibrary?.let { removed ->
-            androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().background(CinemaSurface).padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                CinemaText("Removed ${removed.name}")
-                CinemaAction("Undo", primary = true) { model.undoLibraryRemoval() }
-                CinemaAction("Dismiss") { model.dismissLibraryUndo() }
-            }
-        }
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            // Video owns its composition independently of navigation fades. A route change must
-            // never retain another PlayerScreen or recreate its surface for an animation.
-            if (pane == "player") PlayerScreen(player, onChooseSource = ::leavePlayer,
-                television = television, title = if (imports.hasPlayback) "" else buildString {
-                    append(state.details?.name.orEmpty())
-                    state.details?.videos?.firstOrNull { it.id == state.videoId }?.let { append(" · "); append(episodeLabel(it)) }
-                }, nextEpisodeLabel = if (imports.hasPlayback) null else nextEpisode(state.details, state.videoId)?.let(::episodeLabel),
-                onNextEpisode = { nextEpisode(state.details, state.videoId)?.let { video ->
-                    state.details?.let { beginQuick(it.type, it.id, video.id, startOver = true) }
-                } }, pictureInPicture = pictureInPicture, onPictureInPicture = onPictureInPicture)
-            else PaneEntrance(pane, animate = pane == "details" || pane == "streams") {
-              when (pane) {
-                "preparing" -> Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center) {
-                    CinemaText("Getting your video ready", heading = true)
-                    CinemaText("Refreshing sources from your last provider…", muted = true)
-                    Spacer(Modifier.height(20.dp))
-                    CinemaAction("Cancel", onClick = ::back)
-                }
-                "imports" -> ImportsScreen(imports, ::back)
-                "addons" -> AddonScreen(core, addonController, television, incomingLink, onLinkConsumed, ::leaveAddons)
-                "details" -> holder.SaveableStateProvider("details:${state.metaId}") { DetailScreen(state, model, ::back, onClearProgress = ::clearProgress, onQuickPlay = { type, video, over -> state.metaId?.let { beginQuick(type, it, video, over) } }, onStreams = ::streams) }
-                "streams" -> holder.SaveableStateProvider("streams:${state.videoId}") { StreamPickerScreen(state, model, ::back, onSelect = { selection ->
-                    quick.cancel()
-                    selection.stream.addonKey.takeIf { it.matches(Regex("[0-9a-f]{64}")) }?.let { key ->
-                        player.updatePreferences(player.state.value.preferences.copy(preferredAddonKey = key))
-                    }
-                    imports.clearPlayback(); player.play(selection); pane = "player" }, onSetupProvider = { openAddons("streams") }) }
-                else -> {
-                    val content: @Composable () -> Unit = {
-                        PaneEntrance(section) {
-                            holder.SaveableStateProvider(section) {
-                                when (section) {
-                                    "Home" -> HomeScreen(state, model, ::open, onResume = ::resume,
-                                        resetFocus = homeRailRequested) { openAddons() }
-                                    "Search" -> SearchScreen(state, model, ::open, onAddons = { openAddons() },
-                                        entryFocusRequest = searchEntryRequested, onEntryFocusHandled = { searchEntryRequested = false })
-                                    "Library" -> LibraryScreen(state, model, ::open, onResume = ::resume, onClearProgress = ::clearProgress,
-                                        onBrowseHome = { navigate("Home"); if (television) homeRailRequested = true })
-                                    else -> SettingsScreen(onAddons = { restoreManageAddons = television; openAddons() },
-                                        onImports = { imports.refresh(); pane = "imports" }, restoreManageAddons = restoreManageAddons,
-                                        onFocusRestored = { restoreManageAddons = false })
-                                }
-                            }
-                        }
-                    }
-                    if (television) Row(Modifier.fillMaxSize().padding(28.dp), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                        Column(Modifier.width(156.dp).fillMaxHeight().onFocusChanged { railHasFocus = it.hasFocus }
-                            .focusGroup().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                            Text("KLEER", color = CinemaMint, fontSize = 25.sp, fontWeight = FontWeight.Bold, letterSpacing = 3.sp)
-                            Spacer(Modifier.height(12.dp))
-                            railItems.forEach { name ->
-                                CinemaAction(name, Modifier.fillMaxWidth().focusRequester(railFocus.getValue(name))
-                                    .onPreviewKeyEvent { event ->
-                                        if (name == "Search" && section == "Search" && event.key == Key.DirectionRight) {
-                                            if (event.type == KeyEventType.KeyDown) searchEntryRequested = true
-                                            true
-                                        } else false
-                                    }, selected = section == name) { navigate(name) }
-                            }
-                            LaunchedEffect(Unit) {
-                                if (section != "Settings" || !restoreManageAddons) railFocus.getValue(section).requestFocus()
-                            }
-                        }
-                        Box(Modifier.weight(1f).fillMaxHeight().focusProperties {
-                            exit = { direction ->
-                                if (direction == FocusDirection.Left) railFocus.getValue(section) else FocusRequester.Default
-                            }
-                        }.focusGroup()) { content() }
-                    } else BoxWithConstraints(Modifier.fillMaxSize()) {
-                        val compactHeight = maxHeight < 480.dp && maxWidth > 540.dp
-                        Row(Modifier.fillMaxSize()) {
-                            if (compactHeight) PhoneNavigation(section, ::navigate, rail = true)
-                            Column(Modifier.weight(1f).fillMaxHeight()) {
-                                Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                    Text("KLEER", color = CinemaMint, fontSize = 23.sp, fontWeight = FontWeight.Bold, letterSpacing = 3.sp)
-                                    TextButton(onClick = { navigate("Addons") }) { Text("Addons") }
-                                }
-                                Box(Modifier.weight(1f)) { content() }
-                                if (!compactHeight) PhoneNavigation(section, ::navigate)
-                            }
-                        }
-                    }
-                }
-              }
-            }
+    val topInset = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
+    val sectionContent: @Composable (String, BrowseUiState) -> Unit = { s, state ->
+        when (s) {
+            "Home" -> HomeScreen(state, model, ::open, onResume = ::resume,
+                resetFocus = homeRailRequested, onScrolled = { homeScrolled = it }) { openAddons() }
+            "Search" -> SearchScreen(state, model, ::open, onAddons = { openAddons() },
+                entryFocusRequest = searchEntryRequested, onEntryFocusHandled = { searchEntryRequested = false })
+            "Library" -> LibraryScreen(state, model, ::open, onResume = ::resume, onClearProgress = ::clearProgress,
+                onBrowseHome = { navigate("Home"); if (television) homeRailRequested = true })
+            else -> SettingsScreen(onAddons = { restoreManageAddons = television; openAddons() },
+                onImports = { imports.refresh(); pane = "imports" }, restoreManageAddons = restoreManageAddons,
+                onFocusRestored = { restoreManageAddons = false }, playback = player)
         }
     }
-}
-
-/** Keep only the active destination composed, so outgoing focus and media cannot survive a fade. */
-@Composable private fun PaneEntrance(destination: String, animate: Boolean = true, content: @Composable () -> Unit) {
-    key(destination) {
-        val opacity = remember { Animatable(if (animate) 0f else 1f) }
-        LaunchedEffect(Unit) { if (animate) opacity.animateTo(1f, tween(160)) }
-        Box(Modifier.fillMaxSize().graphicsLayer { alpha = opacity.value }) { content() }
+    // Side and bottom insets belong to the shell. The top inset is per destination, so Home can bleed art under the status bar.
+    Box(Modifier.fillMaxSize().background(CinemaBackground).then(if (pictureInPicture) Modifier
+        else Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)))) {
+        Column(Modifier.fillMaxSize()) {
+            if (!pictureInPicture) PersistenceWarnings(state.errors, playbackState,
+                retryProfile = { scope.launch { core.dispatch(CoreCommand.RetryProfilePersistence) } },
+                retryLibrary = { scope.launch { core.dispatch(CoreCommand.RetryLibraryPersistence) } },
+                retryProgress = player::retryProgress,
+                playbackSettings = playbackSettingsState,
+                retrySettingsRead = { playbackSettings.retryRead() },
+                retrySettingsSave = playbackSettings::retrySave,
+                modifier = if (television) Modifier.padding(top = 12.dp) else topInset)
+            Box(Modifier.weight(1f).fillMaxWidth()
+                .then(if (television) Modifier.onFocusChanged { shellHasFocus = it.hasFocus }.focusGroup() else Modifier)) {
+                // Video owns its composition independently of navigation fades. A route change must
+                // never retain another PlayerScreen or recreate its surface for an animation.
+                if (pane == "player") Box(Modifier.fillMaxSize().then(if (television) Modifier else topInset)) {
+                    PlayerScreen(player, onChooseSource = ::leavePlayerThroughBlack,
+                        television = television, title = if (imports.hasPlayback) "" else state.details?.name.orEmpty(),
+                        episodeLabel = if (imports.hasPlayback) null else state.details?.videos?.firstOrNull { it.id == state.videoId }?.let(::episodeLabel),
+                        backdrop = if (imports.hasPlayback) null else state.details?.let { it.background ?: it.poster },
+                        logo = if (imports.hasPlayback) null else state.details?.logo,
+                        nextEpisodeLabel = if (imports.hasPlayback) null else nextEpisode(state.details, state.videoId)?.let(::episodeLabel),
+                        onNextEpisode = { nextEpisode(state.details, state.videoId)?.let { video ->
+                            state.details?.let { beginQuick(it.type, it.id, video.id, startOver = true) }
+                        } }, pictureInPicture = pictureInPicture, onPictureInPicture = onPictureInPicture)
+                }
+                else PaneHost(pane) { destination ->
+                    Box(Modifier.fillMaxSize().then(if (television || destination == "root") Modifier else topInset)) {
+                        when (destination) {
+                            "preparing" -> {
+                                val target = preparingId
+                                val details = state.details?.takeIf { it.id == target }
+                                val entry = state.library.firstOrNull { it.id == target }
+                                PreparingPane(details?.let { it.background ?: it.poster } ?: entry?.poster, details?.name ?: entry?.name, ::back)
+                            }
+                            "imports" -> ImportsScreen(imports, ::back)
+                            "addons" -> AddonScreen(core, addonController, television, incomingLink, onLinkConsumed, ::leaveAddons)
+                            "details" -> {
+                                val shown = frozenWhileExiting(state)
+                                // Read the model directly: the collected state can trail a navigation by one frame.
+                                val key = remember { "details:${model.state.value.metaId}#$visit" }
+                                holder.SaveableStateProvider(key) { DetailScreen(shown, model, ::back, onClearProgress = ::clearProgress, onQuickPlay = { type, video, over -> state.metaId?.let { beginQuick(type, it, video, over) } }, onStreams = ::streams, onOpenTitle = ::open) }
+                            }
+                            "streams" -> {
+                                val shown = frozenWhileExiting(state)
+                                val key = remember { "streams:${model.state.value.videoId}" }
+                                holder.SaveableStateProvider(key) { StreamPickerScreen(shown, model, ::back, onSelect = { selection ->
+                                    quick.cancel()
+                                    selection.stream.addonKey.takeIf { it.matches(Regex("[0-9a-f]{64}")) }?.let { addonKey ->
+                                        player.updatePreferences(player.state.value.preferences.copy(preferredAddonKey = addonKey))
+                                    }
+                                    imports.clearPlayback(); player.play(selection); throughBlack { pane = "player" } }, onSetupProvider = { openAddons("streams") }) }
+                            }
+                            else -> if (television) Box(Modifier.fillMaxSize().onPreviewKeyEvent { userKeyed = true; false }) {
+                                // Composed before the content so its initial-focus request runs first and content focus
+                                // restoration (Home's featured action, a restored card) can still win; zIndex keeps it on top.
+                                TvRail(section, railFocus, ::navigate, onPreviewKey = { name, event ->
+                                    if (name == "Search" && section == "Search" && event.key == Key.DirectionRight) {
+                                        if (event.type == KeyEventType.KeyDown) searchEntryRequested = true
+                                        true
+                                    } else false
+                                }, onFocusWithin = { railHasFocus = it }, contentFocus = contentFocus, modifier = Modifier.zIndex(1f),
+                                    onItemFocused = { name -> if (name != "Home") userKeyed = true })
+                                LaunchedEffect(Unit) {
+                                    // Focus state left over from the previous visit to this pane says nothing about this one.
+                                    contentHasFocus = false
+                                    railHasFocus = false
+                                    if (section == "Home") {
+                                        // Cold start (or a return to Home): land on the billboard, not on an expanded rail. Home's
+                                        // content may still be loading, so keep offering focus until it takes it, or the user does.
+                                        var attempts = 0
+                                        // The window grants the first focusable (the rail) default focus; only a real key
+                                        // press means the user chose the rail.
+                                        userKeyed = false
+                                        while (attempts++ < 150 && !contentHasFocus && !userKeyed) {
+                                            runCatching { contentFocus.requestFocus() }
+                                            delay(100)
+                                        }
+                                        if (!contentHasFocus && !railHasFocus && !userKeyed) runCatching { railFocus.getValue(section).requestFocus() }
+                                    } else if (section != "Settings" || !restoreManageAddons) railFocus.getValue(section).requestFocus()
+                                }
+                                Box(Modifier.fillMaxSize().focusProperties {
+                                    exit = { direction ->
+                                        if (direction == FocusDirection.Left) railFocus.getValue(section) else FocusRequester.Default
+                                    }
+                                }.focusGroup()) {
+                                    // The inner group remembers where focus was, so Right from the rail re-enters there (or at the
+                                    // first item) even though the rail overlays the content and geometry alone cannot find the way.
+                                    Box(Modifier.fillMaxSize().focusRequester(contentFocus)
+                                        .focusProperties { enter = { contentMemory.last ?: FocusRequester.Default } }
+                                        .onFocusChanged { contentHasFocus = it.hasFocus }.focusGroup()) {
+                                        CompositionLocalProvider(LocalContentFocusMemory provides contentMemory) { SectionHost(section) { s ->
+                                            val shown = frozenWhileExiting(state)
+                                            // Home draws its art to the screen edge and keeps clear of the rail itself; other sections are padded.
+                                            Box(Modifier.fillMaxSize().then(if (s == "Home") Modifier
+                                                else Modifier.padding(start = TvRailCollapsed, end = 28.dp, top = 8.dp, bottom = 8.dp))) {
+                                                CompositionLocalProvider(LocalRailInset provides if (s == "Home") TvRailCollapsed else 0.dp) {
+                                                    holder.SaveableStateProvider(s) { sectionContent(s, shown) }
+                                                }
+                                            }
+                                        } }
+                                    }
+                                }
+                            } else BoxWithConstraints(Modifier.fillMaxSize()) {
+                                val compactHeight = maxHeight < 480.dp && maxWidth > 540.dp
+                                val barHeight = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + PhoneTopBarContent
+                                // The toast must clear the bar, which is gone as soon as another pane replaces the tabs.
+                                DisposableEffect(Unit) { onDispose { phoneNavPx = 0 } }
+                                Row(Modifier.fillMaxSize()) {
+                                    if (compactHeight) Box(Modifier.fillMaxHeight().then(topInset)) { PhoneNavigation(section, ::navigate, rail = true) }
+                                    Column(Modifier.weight(1f).fillMaxHeight()) {
+                                        Box(Modifier.weight(1f).fillMaxWidth()) {
+                                            SectionHost(section) { s ->
+                                                val shown = frozenWhileExiting(state)
+                                                Box(Modifier.fillMaxSize().padding(top = if (s == "Home") 0.dp else barHeight)) {
+                                                    holder.SaveableStateProvider(s) { sectionContent(s, shown) }
+                                                }
+                                            }
+                                            CinemaTopBar(scrolled = section != "Home" || homeScrolled, onAddons = { navigate("Addons") },
+                                                modifier = Modifier.align(Alignment.TopCenter))
+                                        }
+                                        if (!compactHeight) Box(Modifier.onSizeChanged { phoneNavPx = it.height }) { PhoneNavigation(section, ::navigate) }
+                                        else SideEffect { phoneNavPx = 0 }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                // Library removal is a toast over the content: it never shoves layout, and Undo stays reachable.
+                val removed = if (!pictureInPicture && pane != "player") state.removedFromLibrary else null
+                var undoFocused by remember { mutableStateOf(false) }
+                LaunchedEffect(removed, undoFocused) {
+                    if (removed != null && !undoFocused) { delay(8_000); model.dismissLibraryUndo() }
+                }
+                CinemaToast(removed != null, "Removed ${removed?.name.orEmpty()}",
+                    Modifier.align(if (television) Alignment.BottomStart else Alignment.BottomCenter)
+                        .padding(if (television) PaddingValues(start = TvRailCollapsed + 20.dp, bottom = 27.dp)
+                            else PaddingValues(16.dp, 16.dp, 16.dp, 16.dp + with(LocalDensity.current) { phoneNavPx.toDp() }))) {
+                    CinemaButton("Undo", { model.undoLibraryRemoval() }, Modifier.onFocusChanged { undoFocused = it.hasFocus },
+                        variant = ButtonVariant.Primary, size = ButtonSize.Compact)
+                    CinemaIconButton(Icons.Default.Close, "Dismiss", { model.dismissLibraryUndo() }, variant = ButtonVariant.Ghost, size = ButtonSize.Compact)
+                }
+                Box(Modifier.matchParentSize().drawBehind { if (scrim.value > 0f) drawRect(Color.Black, alpha = scrim.value) })
+            }
+        }
     }
 }
 

@@ -1,0 +1,85 @@
+package app.kleer.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import app.kleer.core.SafeDiagnostics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import kotlinx.coroutines.launch
+
+/**
+ * A short list of choices that rises from the bottom on phones and sits in a centred card on TV. [content]
+ * receives a `dismiss` callback that closes the sheet with its exit motion; call it after acting on a row. On TV,
+ * attach [SheetFocus] to the row that should receive focus when the card opens.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable fun CinemaSheet(title: String?, onDismiss: () -> Unit, focus: FocusRequester? = null,
+    content: @Composable ColumnScope.(dismiss: () -> Unit) -> Unit) {
+    val tv = LocalTelevision.current
+    if (tv) {
+        Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+            LaunchedEffect(focus) { if (focus != null) { withFrameNanos { }; runCatching { focus.requestFocus() } } }
+            Column(Modifier.widthIn(max = 480.dp).fillMaxWidth(.92f).shadow(CinemaElevation.Overlay, CinemaShapes.Xl)
+                .clip(CinemaShapes.Xl).background(CinemaColors.Surface3).border(1.dp, CinemaColors.Outline, CinemaShapes.Xl)
+                .padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                if (title != null) CinemaText(title, Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 10.dp),
+                    style = CinemaStyle.TitleL, maxLines = 2, semanticHeading = true)
+                content(onDismiss)
+            }
+        }
+    } else {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val scope = rememberCoroutineScope()
+        val dismiss: () -> Unit = { scope.launch { runCatching { sheetState.hide() }; onDismiss() } }
+        ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = CinemaColors.Surface2,
+            contentColor = CinemaColors.TextPrimary, scrimColor = Color.Black.copy(alpha = .6f), shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)) {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)
+                .navigationBarsPadding().padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                if (title != null) CinemaText(title, Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+                    style = CinemaStyle.TitleL, maxLines = 2, semanticHeading = true)
+                content(dismiss)
+            }
+        }
+    }
+}
+
+/** One row in a [CinemaSheet]: an action (icon, no check) or a radio choice ([selected] non-null). */
+@Composable fun SheetRow(title: String, onClick: () -> Unit, modifier: Modifier = Modifier, description: String? = null,
+    supporting: String? = null, icon: ImageVector? = null, selected: Boolean? = null) {
+    CinemaListRow(title, modifier.then(if (description != null) Modifier.semantics {
+        contentDescription = SafeDiagnostics.displayText(description) } else Modifier),
+        supporting = supporting, icon = icon, selected = selected, chevron = false,
+        role = if (selected != null) Role.RadioButton else Role.Button, onClick = onClick)
+}
+
+/** A choice sheet: one radio row per option, the current one checked and focused first on TV. */
+@Composable fun <T> ChoiceSheet(title: String, options: List<Pair<String, T>>, selected: T, onSelect: (T) -> Unit,
+    onDismiss: () -> Unit) {
+    val focus = remember { FocusRequester() }
+    CinemaSheet(title, onDismiss, focus) { dismiss ->
+        val current = options.indexOfFirst { it.second == selected }.coerceAtLeast(0)
+        options.forEachIndexed { index, (label, value) ->
+            SheetRow(label, { onSelect(value); dismiss() }, if (index == current) Modifier.focusRequester(focus) else Modifier,
+                selected = value == selected)
+        }
+    }
+}

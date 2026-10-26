@@ -1,0 +1,109 @@
+package app.kleer.browse
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import app.kleer.core.CatalogRow
+import app.kleer.core.MediaItem
+import app.kleer.ui.*
+
+/**
+ * Titles worth suggesting beside [current], derived only from catalog rows that are already loaded: items sharing
+ * at least one genre first (same type, then most shared genres), otherwise any other title of the same type.
+ * The title itself and duplicate ids are excluded.
+ */
+internal fun similarTitles(current: MediaItem, rows: List<CatalogRow>, limit: Int = 20): List<MediaItem> {
+    val candidates = rows.flatMap { it.items }
+        .filterNot { it.id == current.id && it.type == current.type }
+        .distinctBy { it.type + ":" + it.id }
+    val wanted = current.genres.map { it.lowercase() }.toSet()
+    if (wanted.isNotEmpty()) {
+        val overlapping = candidates.map { it to it.genres.count { genre -> genre.lowercase() in wanted } }.filter { it.second > 0 }
+        if (overlapping.isNotEmpty()) {
+            return overlapping.sortedWith(compareByDescending<Pair<MediaItem, Int>> { it.first.type == current.type }
+                .thenByDescending { it.second }).map { it.first }.take(limit)
+        }
+    }
+    return candidates.filter { it.type == current.type }.take(limit)
+}
+
+internal fun similarFocusKey(item: MediaItem) = "more:${item.type}:${item.id}"
+
+/** Released / runtime / country / crew as label-value pairs; empty when the addon supplied none of them. */
+internal fun detailFacts(media: MediaItem): List<Pair<String, String>> = buildList {
+    val released = formatAirDate(media.released)?.removePrefix("Premieres ") ?: media.releaseInfo
+    released?.let { add("Released" to it) }
+    formatRuntime(media.runtime)?.let { add("Runtime" to it) }
+    media.country?.let { add("Country" to it) }
+    media.directors.takeIf { it.isNotEmpty() }?.let { add((if (it.size == 1) "Director" else "Directors") to it.take(3).joinToString(", ")) }
+    media.writers.takeIf { it.isNotEmpty() }?.let { add((if (it.size == 1) "Writer" else "Writers") to it.take(3).joinToString(", ")) }
+}
+
+internal fun hasAboutContent(media: MediaItem) = media.cast.isNotEmpty() || detailFacts(media).isNotEmpty()
+
+/** Cast as quiet text chips plus a facts grid. Not focusable: it exists to fill the page with real information. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable internal fun AboutSection(media: MediaItem, modifier: Modifier = Modifier) {
+    val tv = LocalTelevision.current
+    val cast = media.cast.take(if (tv) 10 else 8)
+    val facts = remember(media) { detailFacts(media) }
+    Column(modifier.fillMaxWidth(if (tv) .8f else 1f), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        if (cast.isNotEmpty()) Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            SectionHeader("Cast")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                cast.forEach { name ->
+                    CinemaText(name, Modifier.background(CinemaColors.Surface2, CinemaShapes.Pill).padding(horizontal = 14.dp, vertical = 7.dp),
+                        style = CinemaStyle.BodyS, color = CinemaColors.TextSecondary, maxLines = 1)
+                }
+            }
+        }
+        if (facts.isNotEmpty()) Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            SectionHeader("Details")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(28.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                facts.forEach { (label, value) ->
+                    Column(Modifier.widthIn(min = 96.dp, max = 260.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        CinemaText(label, style = CinemaStyle.Caption, color = CinemaColors.TextTertiary, maxLines = 1)
+                        CinemaText(value, style = CinemaStyle.BodyM, color = CinemaColors.TextSecondary, maxLines = 2)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * A shelf of related posters; selecting one opens that title through [onOpen] (type, id). The row runs edge to edge
+ * through the list's [gutter] so posters scroll off the screen, not off the content margin.
+ */
+@Composable internal fun MoreLikeThis(items: List<MediaItem>, focus: String, onFocused: (String) -> Unit,
+    onOpen: (String, String) -> Unit, gutter: Dp, modifier: Modifier = Modifier) {
+    val tv = LocalTelevision.current
+    val metrics = cinemaMetrics()
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(metrics.headerGap)) {
+        SectionHeader("More like this")
+        LazyRow(Modifier.layout { measurable, constraints ->
+            val edge = gutter.roundToPx()
+            val placeable = measurable.measure(constraints.copy(minWidth = constraints.maxWidth + edge * 2, maxWidth = constraints.maxWidth + edge * 2))
+            layout(constraints.maxWidth, placeable.height) { placeable.place(-edge, 0) }
+        }, horizontalArrangement = Arrangement.spacedBy((metrics.cardGap - metrics.focusBleed * 2).coerceAtLeast(0.dp)),
+            contentPadding = PaddingValues(start = gutter - metrics.focusBleed, end = gutter)) {
+            items(items, key = { similarFocusKey(it) }) { item ->
+                PosterCard(item.name, item.poster, { onOpen(item.type, item.id) },
+                    if (tv) restorationFocus(similarFocusKey(item), focus, onFocused) else Modifier, showTitle = true)
+            }
+        }
+    }
+}
+
+/** Phone overflow: the rarely needed actions, in one sheet. Rows keep the pinned action descriptions. */
+@Composable internal fun DetailMoreSheet(onDismiss: () -> Unit, title: String, rows: @Composable (dismiss: () -> Unit) -> Unit) {
+    CinemaSheet(title, onDismiss) { dismiss -> rows(dismiss) }
+}

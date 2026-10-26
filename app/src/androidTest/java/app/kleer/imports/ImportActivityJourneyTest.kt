@@ -205,7 +205,7 @@ class ImportActivityJourneyTest {
                     controller.state.value.entries.none { it.id == media.id }
                 }
                 assertTrue(core.importedMedia().isEmpty())
-                compose.onNodeWithText("Open ${media.name}").assertDoesNotExist()
+                compose.onNode(named("Open ${media.name}")).assertDoesNotExist()
             }
         }
     }
@@ -280,11 +280,13 @@ class ImportActivityJourneyTest {
     private fun awaitImports() = compose.waitUntil(30_000) {
         try { scrollTo("Open torrent"); true } catch (_: AssertionError) { false }
     }
+    /** Saved-import actions are icon buttons named by contentDescription; everything else is visible text. */
+    private fun named(label: String) = hasText(label) or hasContentDescription(label)
     private fun scrollTo(label: String) {
-        compose.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToNode(hasText(label))
-        compose.onNodeWithText(label).assertExists()
+        compose.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToNode(named(label))
+        compose.onNode(named(label)).assertExists()
     }
-    private fun click(label: String) { scrollTo(label); compose.onNodeWithText(label).performClick() }
+    private fun click(label: String) { scrollTo(label); compose.onNode(named(label)).performClick() }
     private suspend fun awaitChoices(controller: ImportController) {
         LocalTorrentFixture.await(45_000) { assertNotEquals(ImportPhase.FAILED, controller.state.value.phase); controller.state.value.phase == ImportPhase.CHOOSING }
         scrollTo("Choose a file")

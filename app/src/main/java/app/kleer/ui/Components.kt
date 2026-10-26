@@ -328,12 +328,16 @@ private fun FeedbackTone.colors(): Triple<Color, Color, ImageVector> = when (thi
             if (supporting != null) CinemaText(supporting, style = CinemaStyle.BodyS, color = secondary, maxLines = 3)
         }
         when {
-            trailing != null -> trailing()
+            trailing != null -> CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides secondary,
+                LocalRowFocused provides focusedTv) { trailing() }
             selected == true -> Icon(Icons.Default.Check, null, Modifier.size(22.dp), tint = if (focusedTv) CinemaColors.OnLight else CinemaColors.Accent)
             onClick != null && chevron -> Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(22.dp), tint = secondary)
         }
     }
 }
+
+/** True inside a [CinemaListRow] trailing slot while that row holds TV focus (white fill): use dark content. */
+val LocalRowFocused = staticCompositionLocalOf { false }
 
 /** Grouped panel with an optional caption heading; rows inside are separated by hairlines. */
 @Composable fun SettingsGroup(title: String? = null, modifier: Modifier = Modifier, footer: String? = null,

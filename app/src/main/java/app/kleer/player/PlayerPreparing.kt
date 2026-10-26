@@ -1,0 +1,94 @@
+package app.kleer.player
+
+import androidx.compose.animation.Crossfade
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import app.kleer.playback.PlaybackPhase
+import app.kleer.playback.TorrentPlaybackStatus
+import app.kleer.ui.*
+import coil.compose.AsyncImage
+import coil.request.CachePolicy
+import coil.request.ImageRequest
+
+private val PreparingScrim = Brush.verticalGradient(
+    0.00f to Color.Black.copy(alpha = .62f), 0.45f to Color.Black.copy(alpha = .70f), 1.00f to Color.Black.copy(alpha = .90f))
+
+/**
+ * Everything the viewer sees before the first video frame: the title's backdrop under eased scrims, its logo (or the
+ * title as text), a spinner with a plain status line and a single Cancel. It sits under the player controls and fades
+ * out when the picture arrives. [status] is null for terminal states, which keep only the quiet backdrop.
+ */
+@Composable internal fun PlayerPreparingLayer(backdrop: String?, logo: String?, title: String, episode: String?,
+    status: String?, onCancel: () -> Unit, cancelFocus: FocusRequester, interactive: Boolean,
+    pictureInPicture: Boolean, modifier: Modifier = Modifier) {
+    val tv = LocalTelevision.current
+    Box(modifier.fillMaxSize().background(Color.Black)) {
+        if (!backdrop.isNullOrBlank()) CinemaArtwork(backdrop, title, Modifier.fillMaxSize(), shape = RectangleShape,
+            alignment = Alignment.Center, showName = false)
+        Box(Modifier.fillMaxSize().background(PreparingScrim))
+        Box(Modifier.fillMaxSize().background(CinemaScrims.playerTop))
+        if (pictureInPicture) {
+            if (status != null) CircularProgressIndicator(Modifier.align(Alignment.Center).size(28.dp), color = CinemaColors.Accent,
+                strokeWidth = 3.dp, trackColor = CinemaColors.ProgressTrack)
+            return@Box
+        }
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val compact = maxHeight < 420.dp
+            val gutter = playerGutter() + 16.dp
+            Column(Modifier.align(Alignment.Center).fillMaxWidth()
+                .padding(start = gutter, end = gutter, top = 64.dp, bottom = if (compact) 150.dp else 64.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 14.dp)) {
+                TitleArt(logo, title, compact, tv)
+                if (!episode.isNullOrBlank()) CinemaText(episode, style = CinemaStyle.BodyL, color = CinemaColors.TextSecondary,
+                    maxLines = 1, textAlign = TextAlign.Center)
+                if (status != null) {
+                    Spacer(Modifier.height(if (compact) 0.dp else 6.dp))
+                    PlayerBusyChip(status)
+                    PlayerPill("Cancel", null, onCancel, Modifier.focusRequester(cancelFocus)
+                        .focusProperties { canFocus = interactive },
+                        size = if (compact) ButtonSize.Compact else ButtonSize.Regular)
+                }
+            }
+        }
+    }
+}
+
+/** The title's logo when one loads; otherwise the title as text. Nothing shows while the logo is still on its way. */
+@Composable private fun TitleArt(logo: String?, title: String, compact: Boolean, tv: Boolean) {
+    var failed by remember(logo) { mutableStateOf(logo.isNullOrBlank()) }
+    val height = if (compact) 56.dp else if (tv) 120.dp else 88.dp
+    Crossfade(failed, animationSpec = LocalMotion.current.tween(Motion.Medium), label = "preparing title") { textOnly ->
+        if (textOnly) {
+            if (title.isNotBlank()) CinemaText(title, style = if (compact) CinemaStyle.TitleL else CinemaStyle.Headline,
+                textAlign = TextAlign.Center, maxLines = 2, heading = true)
+        } else AsyncImage(ImageRequest.Builder(LocalContext.current).data(logo).diskCachePolicy(CachePolicy.DISABLED).build(),
+            title, Modifier.size(width = if (tv) 420.dp else 280.dp, height = height), contentScale = ContentScale.Fit,
+            alignment = Alignment.Center, onError = { failed = true })
+    }
+}
+
+/** What the player is waiting on, in words a viewer uses. Null once there is nothing to wait for. */
+internal fun preparingStatus(phase: PlaybackPhase, source: TorrentPlaybackStatus?): String? = when {
+    phase == PlaybackPhase.IDLE || phase == PlaybackPhase.FAILED ||
+        phase == PlaybackPhase.ENDED -> null
+    source == TorrentPlaybackStatus.FINDING_PEERS -> "Finding torrent peers…"
+    source == TorrentPlaybackStatus.STALLED -> "Waiting for torrent peers…"
+    phase == PlaybackPhase.RESOLVING -> "Resolving source…"
+    phase == PlaybackPhase.BUFFERING -> "Buffering…"
+    else -> "Starting…"
+}

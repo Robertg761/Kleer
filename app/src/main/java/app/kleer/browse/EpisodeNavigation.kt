@@ -25,3 +25,49 @@ internal fun nextEpisode(media: MediaItem?, currentId: String?, now: Instant = I
     }
     return candidate.takeUnless { release?.isAfter(now) == true }
 }
+
+/** Season numbers for the chip row: regular seasons ascending, then Season 0 ("Specials") last. */
+internal fun orderedSeasons(videos: List<VideoInfo>): List<Int> =
+    videos.mapNotNull { it.season }.distinct().sortedWith(compareBy<Int> { it <= 0 }.thenBy { it })
+
+internal fun seasonLabel(season: Int): String = if (season <= 0) "Specials" else "Season $season"
+
+private fun parseReleaseDate(raw: String): LocalDate? =
+    runCatching { Instant.parse(raw).atOffset(ZoneOffset.UTC).toLocalDate() }.getOrNull()
+        ?: runCatching { LocalDate.parse(raw.take(10)) }.getOrNull()
+
+/** "Mar 2, 2019" for aired episodes, "Premieres Mar 2, 2019" for future ones. Null when the date is unusable. */
+internal fun formatAirDate(raw: String?, now: Instant = Instant.now(), locale: java.util.Locale = java.util.Locale.getDefault()): String? {
+    val date = raw?.trim()?.takeIf { it.isNotEmpty() }?.let(::parseReleaseDate) ?: return null
+    val text = date.format(java.time.format.DateTimeFormatter.ofLocalizedDate(java.time.format.FormatStyle.MEDIUM).withLocale(locale))
+    return if (date.isAfter(now.atOffset(ZoneOffset.UTC).toLocalDate())) "Premieres $text" else text
+}
+
+/**
+ * The episode a viewer with no progress should start with: the first regular episode in season/episode order,
+ * or the first listed video when the show has no numbering. Specials (season 0) only count as a last resort.
+ */
+internal fun firstEpisode(media: MediaItem?): VideoInfo? {
+    val videos = media?.videos?.distinctBy { it.id }.orEmpty()
+    if (videos.isEmpty()) return null
+    val numbered = videos.filter { (it.season ?: 1) > 0 }
+        .sortedWith(compareBy<VideoInfo>({ it.season ?: 1 }, { it.episode ?: Int.MAX_VALUE }))
+    return numbered.firstOrNull() ?: videos.first()
+}
+
+/** "Play S1 · E1" for numbered episodes, plain "Play" otherwise. */
+internal fun playEpisodeLabel(video: VideoInfo?): String {
+    if (video == null) return "Play"
+    val tag = listOfNotNull(video.season?.takeIf { it > 0 }?.let { "S$it" }, video.episode?.let { "E$it" }).joinToString(" · ")
+    return if (tag.isEmpty()) "Play" else "Play $tag"
+}
+
+/**
+ * How long a settled load with no title is held as a skeleton before it is declared a failure when the core
+ * reported no explicit error. The core clears its loading flag a frame or two before the title lands.
+ */
+internal const val DetailsFailureGraceMs = 1_500L
+
+/** Failure UI only for a settled load that either carries an explicit DETAILS error or outlived the grace period. */
+internal fun showDetailsFailure(hasMedia: Boolean, loading: Boolean, explicitError: Boolean, graceElapsed: Boolean) =
+    !hasMedia && !loading && (explicitError || graceElapsed)

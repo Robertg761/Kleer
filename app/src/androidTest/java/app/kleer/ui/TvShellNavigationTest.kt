@@ -81,7 +81,7 @@ class TvShellNavigationTest {
         activate("Settings")
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Manage addons"))
         activate("Manage addons")
-        compose.onNodeWithText("Add a provider").assertExists()
+        compose.onNodeWithText("Add an addon").assertExists()
         back()
         action("Manage addons").assertIsDisplayed().assertIsFocused()
     }
@@ -101,7 +101,7 @@ class TvShellNavigationTest {
     @Test fun rightFromSearchRailEntersQueryRatherThanDisabledSearchAction() = shell {
         activate("Search")
         action("Search").performKeyInput { pressKey(Key.DirectionRight) }
-        compose.onNode(hasSetTextAction()).assertIsFocused()
+        compose.onNodeWithTag("search-field").assertIsFocused()
     }
 
     @Test fun delayedHomeRowsCannotStealFocusAfterExplicitRailReturn() {

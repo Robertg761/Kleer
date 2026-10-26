@@ -53,6 +53,8 @@ internal object CoreProjection {
             val addonKey = opaqueKey(request.str("base").orEmpty())
             val key = opaqueKey(request.toString())
             val items = pages.flatMap { page -> ready(page)?.let { it as? JsonArray }?.mapNotNull { it as? JsonObject }?.map(::media) ?: emptyList() }
+                // Addons can repeat an id across pages or within one; list keys must be unique.
+                .distinctBy { it.type + ":" + it.id }
             val rowError = pages.firstNotNullOfOrNull { error(it.obj("content"), operation, key) }
             val type = path.str("type").orEmpty(); val id = path.str("id").orEmpty()
             val name = addons.find { it.key == addonKey }?.catalogs?.find { it.type == type && it.id == id }?.name ?: "Catalog"
@@ -77,7 +79,7 @@ internal object CoreProjection {
                 val values = if (content.str("type") == "Ready" || content.obj("content").str("type") == "EmptyContent") (resource["rawStreams"] as? JsonArray ?: ready(resource) as? JsonArray) else null
                 StreamGroup(key, path.str("id").orEmpty(), path.str("type").orEmpty(), values?.mapNotNull { it as? JsonObject }?.map { StreamDescriptor(key, it) } ?: emptyList(),
                     content.str("type") == "Loading", error(content, CoreOperation.STREAMS, opaqueKey(request.toString())), origin)
-            }
+            }.distinctBy { it.key }
         }
         val library = root.obj("library").obj("items").values.mapNotNull { it as? JsonObject }.map { item ->
             val state = item.obj("state")

@@ -1,0 +1,309 @@
+package app.kleer.ui
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedContentScope
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.lerp
+import androidx.compose.ui.geometry.CornerRadius
+import kotlinx.coroutines.delay
+
+// ---------------------------------------------------------------------------------------------
+// Pane and section hosts
+// ---------------------------------------------------------------------------------------------
+
+/** Depth of a pane. Direction of a transition follows depth, so Back plays the reverse of the way in. */
+private fun paneRank(pane: String) = when (pane) { "root" -> 0; "details" -> 1; "streams" -> 2; else -> 3 }
+
+private fun AnimatedContentTransitionScope<String>.paneTransition(tv: Boolean, reduced: Boolean): ContentTransform {
+    val forward = paneRank(targetState) > paneRank(initialState)
+    val transform: ContentTransform = when {
+        reduced -> fadeIn(tween(100)) togetherWith fadeOut(tween(60))
+        tv -> (fadeIn(tween(Motion.Medium, Motion.Micro, Motion.Decelerate)) +
+            scaleIn(tween(Motion.Long, Motion.Micro, Motion.Decelerate), initialScale = if (forward) .96f else 1.04f)) togetherWith
+            (fadeOut(tween(Motion.Micro, easing = Motion.Linear)) +
+                scaleOut(tween(Motion.Short, easing = Motion.Accelerate), targetScale = if (forward) 1.04f else .96f))
+        else -> (fadeIn(tween(Motion.Medium, Motion.Micro, Motion.Decelerate)) +
+            slideInHorizontally(tween(Motion.Long, easing = Motion.Decelerate)) { w -> if (forward) w / 12 else -w / 12 }) togetherWith
+            (fadeOut(tween(Motion.Micro, easing = Motion.Linear)) +
+                slideOutHorizontally(tween(Motion.Short, easing = Motion.Accelerate)) { w -> if (forward) -w / 12 else w / 12 })
+    }
+    // The deeper screen is above; on Back the leaving one stays above while it fades.
+    return transform.using(null).apply { targetContentZIndex = if (forward) 1f else 0f }
+}
+
+/**
+ * Pane level host. Playback never lives in here: video owns its composition outside every animated layer.
+ * The leaving copy is inert from its first exiting frame, so focus, touch and accessibility only ever see
+ * the incoming screen.
+ */
+@Composable internal fun PaneHost(pane: String, modifier: Modifier = Modifier, content: @Composable AnimatedContentScope.(String) -> Unit) {
+    val tv = LocalTelevision.current
+    val motion = LocalMotion.current
+    AnimatedContent(pane, modifier.fillMaxSize(), label = "pane", transitionSpec = { paneTransition(tv, motion.reduced) }) { destination ->
+        val exiting = isExiting()
+        Box(Modifier.fillMaxSize().inert(exiting)) {
+            CompositionLocalProvider(LocalPaneExiting provides exiting) { content(destination) }
+        }
+    }
+}
+
+/**
+ * Section level host. A fade-through that never dips: the incoming section fades in over the outgoing one, which
+ * stays fully drawn (and inert) until the new one is opaque, so a tab switch never flashes the backdrop or a
+ * loading state. Rail and top bar stay put.
+ */
+@Composable internal fun SectionHost(section: String, modifier: Modifier = Modifier, content: @Composable AnimatedContentScope.(String) -> Unit) {
+    val motion = LocalMotion.current
+    AnimatedContent(section, modifier.fillMaxSize(), label = "section", transitionSpec = {
+        val transform: ContentTransform = if (motion.reduced) fadeIn(tween(100)) togetherWith fadeOut(tween(1, delayMillis = 100))
+        else (fadeIn(tween(200, easing = Motion.Decelerate)) +
+            slideInVertically(tween(Motion.Long, easing = Motion.Decelerate)) { it / 40 }) togetherWith
+            fadeOut(tween(1, delayMillis = 200))
+        transform.apply { targetContentZIndex = 1f }
+    }) { destination -> Box(Modifier.fillMaxSize().inert(isExiting())) { content(destination) } }
+}
+
+/**
+ * The leaving copy of an [AnimatedContent] re-runs its lambda with the newest outer state. Anything that
+ * selects identity (what to render, which saved-state key) must stay what it was when the copy was created.
+ */
+@Composable internal fun <T> AnimatedVisibilityScope.frozenWhileExiting(value: T): T {
+    val exiting = isExiting()
+    val held = remember { arrayOf<Any?>(value) }
+    if (!exiting) held[0] = value
+    @Suppress("UNCHECKED_CAST") return held[0] as T
+}
+
+// ---------------------------------------------------------------------------------------------
+// TV rail
+// ---------------------------------------------------------------------------------------------
+
+/** Width the collapsed rail reserves; non-Home sections are padded by it, Home draws its art underneath. */
+internal val TvRailCollapsed = 88.dp
+internal val TvRailExpanded = 252.dp
+
+/** Left inset a full-bleed screen must keep clear of the collapsed rail. Zero outside the TV shell. */
+internal val LocalRailInset = compositionLocalOf { 0.dp }
+
+@Immutable internal class RailItem(val name: String, val icon: ImageVector)
+
+internal val RailItems = listOf(
+    RailItem("Home", Icons.Default.Home), RailItem("Search", Icons.Default.Search),
+    RailItem("Library", KleerIcons.VideoLibrary), RailItem("Addons", KleerIcons.Extension),
+    RailItem("Settings", Icons.Default.Settings))
+
+/**
+ * Slim icon rail that grows to show labels while focus is inside it. It overlays the content rather than
+ * shoving it. The current section is marked by an accent bar and tinted pill; focus is the white fill, so the
+ * two can never be confused. Labels stay composed (clipped and transparent when collapsed).
+ */
+@Composable internal fun TvRail(selected: String, requesters: Map<String, FocusRequester>, onSelect: (String) -> Unit,
+    onPreviewKey: (String, KeyEvent) -> Boolean, onFocusWithin: (Boolean) -> Unit, contentFocus: FocusRequester? = null,
+    onItemFocused: (String) -> Unit = {},
+    modifier: Modifier = Modifier) {
+    val motion = LocalMotion.current
+    var within by remember { mutableStateOf(false) }
+    val progress = animateFloatAsState(if (within) 1f else 0f, motion.tween(Motion.Medium), label = "rail expansion")
+    Box(modifier.fillMaxHeight()
+        .layout { measurable, constraints ->
+            val width = lerp(TvRailCollapsed, TvRailExpanded, progress.value).roundToPx()
+            val placeable = measurable.measure(constraints.copy(minWidth = width, maxWidth = width))
+            layout(width, placeable.height) { placeable.place(0, 0) }
+        }
+        .drawBehind {
+            // An opaque plate (nothing ghosts through it, and icons never sit on posters) with a soft edge,
+            // plus a scrim that deepens over the content next to it while the labels are showing.
+            val plate = size.width
+            val edge = 16.dp.toPx().coerceAtMost(plate)
+            drawRect(CinemaColors.Canvas, size = Size(plate - edge, size.height))
+            drawRect(Brush.horizontalGradient(listOf(CinemaColors.Canvas, Color.Transparent), startX = plate - edge, endX = plate),
+                topLeft = Offset(plate - edge, 0f), size = Size(edge, size.height))
+            val p = progress.value
+            if (p > .01f) {
+                val reach = 220.dp.toPx() * p
+                drawRect(Brush.horizontalGradient(listOf(CinemaColors.Canvas.copy(alpha = .80f * p), Color.Transparent),
+                    startX = plate, endX = plate + reach), topLeft = Offset(plate, 0f), size = Size(reach, size.height))
+            }
+        }) {
+        Column(Modifier.fillMaxSize().onFocusChanged { within = it.hasFocus; onFocusWithin(it.hasFocus) }
+            .focusGroup().verticalScroll(rememberScrollState()).padding(vertical = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            RailBrand(progress)
+            Spacer(Modifier.height(20.dp))
+            RailItems.forEach { item ->
+                RailEntry(item, selected == item.name, progress,
+                    Modifier.focusRequester(requesters.getValue(item.name))
+                        // The rail overlays the content, so geometry alone cannot find the way in: go to the content group,
+                        // which restores its last focus or its first item.
+                        .then(if (contentFocus != null) Modifier.focusProperties { right = contentFocus } else Modifier)
+                        .onFocusChanged { if (it.isFocused) onItemFocused(item.name) }
+                        .onPreviewKeyEvent { onPreviewKey(item.name, it) }) { onSelect(item.name) }
+            }
+        }
+    }
+}
+
+@Composable private fun RailBrand(progress: State<Float>) {
+    Row(Modifier.padding(start = 32.dp).clearAndSetSemantics { }, verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(36.dp).clip(CinemaShapes.M).background(CinemaColors.Accent), contentAlignment = Alignment.Center) {
+            Text("K", color = CinemaColors.OnAccent, fontSize = 21.sp, fontWeight = FontWeight.Black)
+        }
+        Text("KLEER", Modifier.padding(start = 14.dp).requiredWidth(120.dp).graphicsLayer { alpha = progress.value },
+            style = WordmarkStyle, color = CinemaColors.Accent, maxLines = 1)
+    }
+}
+
+@Composable private fun RailEntry(item: RailItem, current: Boolean, progress: State<Float>, modifier: Modifier, onClick: () -> Unit) {
+    val motion = LocalMotion.current
+    val state = rememberControlState()
+    val focused = state.focused
+    val container = when { focused -> CinemaColors.FocusFill; current -> CinemaColors.AccentContainer; else -> Color.Transparent }
+    val content = when { focused -> CinemaColors.OnLight; current -> CinemaColors.Accent; else -> CinemaColors.TextSecondary }
+    val bar by animateFloatAsState(if (current) 1f else 0f, motion.tween(Motion.Medium, easing = Motion.Decelerate), label = "current bar")
+    Box(Modifier.fillMaxWidth().height(52.dp)) {
+        Box(Modifier.align(Alignment.CenterStart).padding(start = 12.dp).size(4.dp, 26.dp)
+            .graphicsLayer { alpha = bar; scaleY = bar }.clip(CinemaShapes.Pill).background(CinemaColors.Accent))
+        Row(Modifier.padding(start = 24.dp, end = 12.dp).fillMaxWidth().height(52.dp).then(modifier)
+            .cinemaControl(state, CinemaShapes.Pill, container, null, true, Role.Tab, current, onClick, focusScale = 1.03f, glow = false)
+            .padding(start = 13.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(item.icon, null, Modifier.size(26.dp), tint = content)
+            CinemaText(item.name, Modifier.padding(start = 16.dp).requiredWidth(150.dp).graphicsLayer { alpha = progress.value },
+                style = CinemaStyle.LabelL, color = content, maxLines = 1)
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Phone top bar
+// ---------------------------------------------------------------------------------------------
+
+/** Height of the bar content, excluding the status bar inset it also covers. */
+internal val PhoneTopBarContent = 52.dp
+
+/**
+ * Transparent over the hero with a soft top scrim; once content scrolls under it the scrim gives way to a solid
+ * background and hairline. It pads for the status bar itself so heroes can bleed under it.
+ */
+@Composable internal fun CinemaTopBar(scrolled: Boolean, onAddons: () -> Unit, modifier: Modifier = Modifier) {
+    val motion = LocalMotion.current
+    val solid = animateFloatAsState(if (scrolled) 1f else 0f, motion.tween(Motion.Medium), label = "top bar")
+    Row(modifier.fillMaxWidth()
+        .drawBehind {
+            val s = solid.value
+            if (s < .99f) drawRect(CinemaScrims.topBar, alpha = 1f - s)
+            if (s > .01f) {
+                drawRect(CinemaColors.Canvas, alpha = s)
+                drawRect(CinemaColors.Outline.copy(alpha = s), topLeft = Offset(0f, size.height - 1.dp.toPx()), size = Size(size.width, 1.dp.toPx()))
+            }
+        }
+        .windowInsetsPadding(WindowInsets.statusBars)
+        .height(PhoneTopBarContent).padding(horizontal = 20.dp),
+        horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        Text("KLEER", style = WordmarkStyle, color = CinemaColors.Accent, maxLines = 1)
+        CinemaButton("Addons", onAddons, variant = if (scrolled) ButtonVariant.Ghost else ButtonVariant.Glass,
+            size = ButtonSize.Compact, icon = KleerIcons.Extension)
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Preparing
+// ---------------------------------------------------------------------------------------------
+
+/** Thin looping mint segment; static under reduced motion. */
+@Composable private fun IndeterminateLine(modifier: Modifier = Modifier) {
+    val reduced = LocalMotion.current.reduced
+    val phase = if (reduced) null else rememberInfiniteTransition(label = "preparing").animateFloat(0f, 1f,
+        infiniteRepeatable(tween(1400, easing = LinearEasing), RepeatMode.Restart), label = "sweep")
+    Box(modifier.height(3.dp).clip(CinemaShapes.Pill).drawBehind {
+        drawRect(CinemaColors.ProgressTrack)
+        val segment = size.width * .38f
+        val x = if (phase == null) 0f else -segment + (size.width + segment) * phase.value
+        drawRoundRect(CinemaColors.Accent, Offset(x, 0f), Size(segment, size.height), CornerRadius(size.height / 2))
+    })
+}
+
+/**
+ * Cinematic wait between pressing Resume or a source and the first frame: the title's art under a deep scrim,
+ * the explanatory text after a short beat so a quick resolve never flashes it, and Cancel always available.
+ */
+@Composable internal fun PreparingPane(art: String?, title: String?, onCancel: () -> Unit, modifier: Modifier = Modifier) {
+    val motion = LocalMotion.current
+    var showText by remember { mutableStateOf(false) }
+    val cancelFocus = remember { FocusRequester() }
+    val television = LocalTelevision.current
+    LaunchedEffect(Unit) { delay(250); showText = true }
+    LaunchedEffect(Unit) { if (television) runCatching { cancelFocus.requestFocus() } }
+    Box(modifier.fillMaxSize().background(CinemaColors.Ink)) {
+        if (art != null) CinemaArtwork(art, title.orEmpty(), Modifier.fillMaxSize(), shape = androidx.compose.ui.graphics.RectangleShape,
+            alignment = Alignment.TopCenter, showName = false)
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color.Black.copy(alpha = .55f), 1f to Color.Black.copy(alpha = .86f))))
+        Column(Modifier.align(Alignment.CenterStart).padding(horizontal = if (television) 96.dp else 24.dp).widthIn(max = 520.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            AnimatedVisibility(showText, enter = fadeIn(motion.tween(Motion.Medium)) +
+                slideInVertically(motion.tween(Motion.Long, easing = Motion.Decelerate)) { if (motion.reduced) 0 else 16 }) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (!title.isNullOrBlank()) CinemaText(title, style = CinemaStyle.LabelL, color = CinemaColors.Accent, maxLines = 1)
+                    CinemaText("Getting your video ready", style = CinemaStyle.Headline, heading = true)
+                    CinemaText("Refreshing sources from your last provider…", style = CinemaStyle.BodyL, muted = true)
+                    IndeterminateLine(Modifier.padding(top = 6.dp).fillMaxWidth(.7f))
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            CinemaButton("Cancel", onCancel, Modifier.focusRequester(cancelFocus), variant = ButtonVariant.Glass, size = ButtonSize.Large)
+        }
+    }
+}

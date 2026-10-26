@@ -25,6 +25,8 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -88,6 +90,8 @@ private fun ButtonSize.icon(tv: Boolean): Dp = when (this) {
     glow: Boolean = true): Modifier {
     val tv = LocalTelevision.current
     val motion = LocalMotion.current
+    // Phones draw the accent ring only for keyboard/D-pad navigation, never after a programmatic touch-mode focus.
+    val keyboard = LocalInputModeManager.current.inputMode == InputMode.Keyboard
     val pressed by state.interaction.collectIsPressedAsState()
     val fill by animateColorAsState(container, motion.tween(Motion.Short), label = "control fill")
     val scale by animateFloatAsState(if (state.focused && tv) (if (pressed) focusScale - .03f else focusScale) else 1f,
@@ -96,7 +100,7 @@ private fun ButtonSize.icon(tv: Boolean): Dp = when (this) {
         .onFocusChanged { state.focused = it.isFocused }
         .graphicsLayer { scaleX = scale; scaleY = scale }
         .then(if (state.focused && tv && glow) Modifier.shadow(12.dp, shape, clip = false, ambientColor = Color.Black, spotColor = Color.Black) else Modifier)
-        .then(if (state.focused && !tv) Modifier.border(2.dp, CinemaColors.Accent, shape) else Modifier)
+        .then(if (state.focused && !tv && keyboard) Modifier.border(2.dp, CinemaColors.Accent, shape) else Modifier)
         .clip(shape)
         .drawBehind { drawRect(fill) }
         .then(border?.let { Modifier.border(1.dp, it, shape) } ?: Modifier)

@@ -47,7 +47,6 @@ class MainActivity : ComponentActivity() {
             var core by remember { mutableStateOf<CoreFacade?>(null) }
             var failed by remember { mutableStateOf(false) }
             var attempt by remember { mutableIntStateOf(0) }
-            val retryFocus = remember { FocusRequester() }
             LaunchedEffect(attempt) {
                 failed = false
                 try {
@@ -65,16 +64,7 @@ class MainActivity : ComponentActivity() {
                     if (television) TvShell(ready, pending.addon, pending::consumeAddon, pending.imported, pending::consumeImport, openPlayerRequest)
                     else PhoneShell(ready, pending.addon, pending::consumeAddon, pending.imported, pending::consumeImport, openPlayerRequest,
                         pictureInPicture, if (packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) ::enterMiniPlayer else null)
-                } else Column(Modifier.fillMaxSize().background(CinemaBackground).padding(if (television) 48.dp else 24.dp), verticalArrangement = Arrangement.Center) {
-                    CinemaText("KLEER", heading = true)
-                    Spacer(Modifier.height(20.dp))
-                    CinemaText(if (failed) "Your media library could not start." else "Opening your media library…", muted = true)
-                    if (failed) {
-                        Spacer(Modifier.height(16.dp))
-                        CinemaAction("Try again", Modifier.focusRequester(retryFocus)) { attempt++ }
-                        LaunchedEffect(Unit) { retryFocus.requestFocus() }
-                    }
-                }
+                } else StartupScreen(failed, television) { attempt++ }
             }
         }
     }

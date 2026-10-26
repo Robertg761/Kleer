@@ -97,13 +97,14 @@ class LibraryUndoRestartTest {
         compose.runOnIdle { model = ViewModelProvider(compose.activity)[BrowseViewModel::class.java] }
         await { model.state.value.library.any { it.id == metaId && it.inLibrary } }
         assertEmptyBrowse(core, model)
-        click("More actions")
-        click("Remove from library")
+        compose.onNodeWithContentDescription("More actions for ${before.name}").performScrollTo().performClick()
+        compose.onNodeWithText("Remove from library").performClick()
         await { core.state.value.library.any { it.id == metaId && !it.inLibrary } }
         compose.onNodeWithText("Removed ${before.name}").assertExists()
         compose.onNodeWithText("Undo").performClick()
         await { core.state.value.library.any { it.id == metaId && it.inLibrary } && model.state.value.removedFromLibrary == null }
-        compose.onNodeWithText(before.name).assertExists()
+        // An in-progress title appears in the Continue watching row and in the grid.
+        compose.onAllNodesWithText(before.name).onFirst().assertExists()
         val restored = core.state.value.library.single { it.id == metaId }
         assertEquals(before, restored)
         assertEmptyBrowse(core, model)

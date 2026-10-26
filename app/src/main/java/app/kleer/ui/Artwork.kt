@@ -30,15 +30,39 @@ import coil.decode.DataSource
 import coil.request.CachePolicy
 import coil.request.ImageRequest
 import kotlin.math.absoluteValue
+import kotlinx.coroutines.flow.collectLatest
+
+/**
+ * One frame clock for every skeleton on screen. Each shimmer used to own an infinite transition (dozens during a
+ * catalog load); with a host above them they share one, and it only ticks while at least one skeleton is composed.
+ */
+@Stable class ShimmerClock {
+    var phase by mutableFloatStateOf(0f)
+    var users by mutableIntStateOf(0)
+}
+
+val LocalShimmerClock = staticCompositionLocalOf<ShimmerClock?> { null }
+
+@Composable fun ProvideShimmerClock(content: @Composable () -> Unit) {
+    val clock = remember { ShimmerClock() }
+    LaunchedEffect(clock) {
+        snapshotFlow { clock.users > 0 }.collectLatest { active ->
+            if (active) while (true) androidx.compose.animation.core.withInfiniteAnimationFrameNanos { clock.phase = ((it / 1_000_000L) % 1500L) / 1500f * 3f - 1f }
+        }
+    }
+    CompositionLocalProvider(LocalShimmerClock provides clock, content = content)
+}
 
 /** Skeleton sweep. Animated value is read only in the draw phase; reduced motion shows a static tone. */
 fun Modifier.shimmer(shape: Shape = CinemaShapes.Card): Modifier = composed {
     val reduced = LocalMotion.current.reduced
-    val phase = if (reduced) null else rememberInfiniteTransition(label = "shimmer")
+    val shared = LocalShimmerClock.current
+    if (shared != null && !reduced) DisposableEffect(shared) { shared.users++; onDispose { shared.users-- } }
+    val own = if (reduced || shared != null) null else rememberInfiniteTransition(label = "shimmer")
         .animateFloat(-1f, 2f, infiniteRepeatable(tween(1500, easing = LinearEasing), RepeatMode.Restart), label = "sweep")
     clip(shape).drawBehind {
         drawRect(CinemaColors.Surface1)
-        val p = phase?.value ?: return@drawBehind
+        val p = if (reduced) return@drawBehind else own?.value ?: shared?.phase ?: return@drawBehind
         val x = p * size.width
         drawRect(Brush.linearGradient(listOf(Color.Transparent, CinemaColors.Surface3.copy(alpha = .9f), Color.Transparent),
             start = Offset(x - size.width * .5f, 0f), end = Offset(x + size.width * .5f, size.height * .35f)))
@@ -61,7 +85,7 @@ private fun fallbackBrush(name: String): Brush {
  */
 @Composable fun CinemaArtwork(url: String?, name: String, modifier: Modifier = Modifier, shape: Shape = CinemaShapes.Card,
     contentScale: ContentScale = ContentScale.Crop, alignment: Alignment = Alignment.Center, showName: Boolean = true,
-    fit: Boolean = false, onReady: () -> Unit = {}) {
+    fit: Boolean = false, onReady: () -> Unit = {}, onFailed: () -> Unit = {}) {
     var state by remember(url) { mutableStateOf(if (url.isNullOrBlank()) ArtState.Failed else ArtState.Loading) }
     val reveal = remember(url) { Animatable(0f) }
     var instant by remember(url) { mutableStateOf(false) }
@@ -81,7 +105,7 @@ private fun fallbackBrush(name: String): Brush {
                 onReady()
                 // Already decoded: show it on this frame rather than replaying a reveal.
                 if (result.result.dataSource == DataSource.MEMORY_CACHE || motion.reduced) instant = true
-            }, onError = { state = ArtState.Failed })
+            }, onError = { state = ArtState.Failed; onFailed() })
         LaunchedEffect(state) {
             if (state == ArtState.Ready && !instant) reveal.animateTo(1f, motion.tween(Motion.Medium, easing = Motion.Decelerate))
         }
