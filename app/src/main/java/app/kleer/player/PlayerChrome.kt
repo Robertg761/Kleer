@@ -64,7 +64,7 @@ import app.kleer.ui.*
             Icon(it, null, Modifier.size(iconSize), tint = content)
         }
         // The digits are decoration; the button already announces "Rewind 10 seconds".
-        if (overlay != null) CinemaText(overlay, Modifier.offset(y = 1.dp).clearAndSetSemantics { }, style = CinemaStyle.LabelS, color = content,
+        if (overlay != null) CinemaText(overlay, Modifier.clearAndSetSemantics { }, style = CinemaStyle.LabelS, color = content,
             weight = FontWeight.Bold, tabular = true)
     }
 }
@@ -125,11 +125,12 @@ private val RotateIcon: ImageVector by lazy {
     val main = if (tv) 76.dp else 64.dp
     val side = if (tv) 58.dp else 52.dp
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(if (tv) 20.dp else 14.dp), verticalAlignment = Alignment.CenterVertically) {
-        PlayerIconButton(KleerIcons.Replay, "Rewind $seekSeconds seconds", onRewind, size = side, iconSize = side * .56f,
+        // The seek rings are centred in their 24-unit box, so the step sits on the ring's centre with no offset.
+        PlayerIconButton(KleerIcons.SeekBack, "Rewind $seekSeconds seconds", onRewind, size = side, iconSize = side * .8f,
             enabled = canSeek && !loading, overlay = "$seekSeconds")
         PlayerIconButton(if (playing) KleerIcons.Pause else Icons.Default.PlayArrow, if (playing) "Pause" else "Play",
             onToggle, playModifier, size = main, iconSize = main * .5f, primary = !loading, enabled = !loading)
-        PlayerIconButton(KleerIcons.Forward, "Forward $seekSeconds seconds", onForward, size = side, iconSize = side * .56f,
+        PlayerIconButton(KleerIcons.SeekAhead, "Forward $seekSeconds seconds", onForward, size = side, iconSize = side * .8f,
             enabled = canSeek && !loading, overlay = "$seekSeconds")
     }
 }

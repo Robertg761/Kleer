@@ -68,6 +68,23 @@ class DetailPresentationTest {
         assertEquals(1, ranked.first().index)
     }
 
+    @Test fun dolbyVisionRemuxRanksBelowPlainHdrOfTheSameResolution() {
+        fun cached(name: String) = describeStream(stream("name" to "[RD⚡] Comet", "description" to name, "url" to "https://example.test/v"))
+        val remux = cached("Film.2026.UHD.BluRay.2160p.DV.HDR.ReMuX.HEVC.TrueHD.Atmos.7.1-GRP.mkv")
+        val profile7 = cached("Film.2026.2160p.UHD.BluRay.x265.DV.P7.HDR-GRP.mkv")
+        val hdr10 = cached("Film.2026.2160p.WEB-DL.HDR10.HEVC.DDP5.1-GRP.mkv")
+        val webDolby = cached("Film.2026.2160p.WEB-DL.DV.HEVC.DDP5.1-GRP.mkv")
+        val cached1080 = cached("Film.2026.1080p.WEB-DL.x264-GRP.mkv")
+        assertTrue(remux.quality.dualLayerDolbyVision)
+        assertTrue(profile7.quality.dualLayerDolbyVision)
+        assertFalse(webDolby.quality.dualLayerDolbyVision)
+        assertFalse(cached("Film.2026.2160p.BluRay.REMUX.HDR10.HEVC-GRP.mkv").quality.dualLayerDolbyVision)
+        assertTrue(sourceScore(hdr10) > sourceScore(remux))
+        assertTrue(sourceScore(hdr10) > sourceScore(profile7))
+        assertTrue(sourceScore(hdr10) > sourceScore(webDolby))
+        assertTrue(sourceScore(remux) > sourceScore(cached1080))
+    }
+
     @Test fun deadTorrentsDropBelowLivingOnes() {
         val dead = describeStream(stream("name" to "A 1080p 👤 0", "infoHash" to "0123456789012345678901234567890123456789"))
         val alive = describeStream(stream("name" to "B 720p 👤 40", "infoHash" to "0123456789012345678901234567890123456789"))

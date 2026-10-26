@@ -23,7 +23,7 @@ import app.kleer.ui.*
 @Immutable data class StreamQuality(
     val resolution: Int? = null, val hdr: Boolean = false, val dolbyVision: Boolean = false,
     val hevc: Boolean = false, val av1: Boolean = false, val size: String? = null,
-    val seeders: Int? = null, val instant: Boolean = false) {
+    val seeders: Int? = null, val instant: Boolean = false, val dualLayerDolbyVision: Boolean = false) {
     val resolutionLabel: String? get() = resolution?.let { if (it >= 2160) "4K" else "${it}p" }
     /** 0 unknown, 1 SD, 2 720p, 3 1080p, 4 1440p, 5 4K. */
     val resolutionRank: Int get() = when {
@@ -35,7 +35,9 @@ import app.kleer.ui.*
 private val resolutionPattern = Regex("""\b(2160p|4k|uhd|1440p|1080p|720p|576p|480p)\b""", RegexOption.IGNORE_CASE)
 private val hdrPattern = Regex("""\bHDR(?:10\+?)?\b""", RegexOption.IGNORE_CASE)
 private val dolbyPattern = Regex("""\b(?:DV|DoVi|Dolby[\s._-]*Vision)\b""", RegexOption.IGNORE_CASE)
-private val hevcPattern = Regex("""\b(?:HEVC|x265|h[\s._-]?265)\b""", RegexOption.IGNORE_CASE)
+/** UHD Blu-ray remuxes keep Dolby Vision profile 7, which Android TV decoders do not declare; P7/FEL/MEL name it. */
+private val dualLayerPattern = Regex("""\b(?:(?:bd|uhd)?remux|P7|FEL|MEL)\b""", RegexOption.IGNORE_CASE)
+private val hevcPattern =Regex("""\b(?:HEVC|x265|h[\s._-]?265)\b""", RegexOption.IGNORE_CASE)
 private val av1Pattern = Regex("""\bAV1\b""", RegexOption.IGNORE_CASE)
 private val sizePattern = Regex("""(\d+(?:[.,]\d+)?)\s*(TB|GB|GiB|MB|MiB)\b""", RegexOption.IGNORE_CASE)
 private val seedersPattern = Regex("""(?:👤|\bseeders?\b|\bseeds?\b)\s*[:=]?\s*(\d+)""", RegexOption.IGNORE_CASE)
@@ -54,9 +56,11 @@ internal fun parseStreamQuality(text: String): StreamQuality {
         "${match.groupValues[1].replace(',', '.')} $unit"
     }
     val seeders = (seedersPattern.find(text) ?: seedersSuffixPattern.find(text))?.groupValues?.get(1)?.toIntOrNull()
+    val dolbyVision = dolbyPattern.containsMatchIn(text)
     return StreamQuality(resolution = resolution, hdr = hdrPattern.containsMatchIn(text),
-        dolbyVision = dolbyPattern.containsMatchIn(text), hevc = hevcPattern.containsMatchIn(text),
-        av1 = av1Pattern.containsMatchIn(text), size = size, seeders = seeders, instant = instantPattern.containsMatchIn(text))
+        dolbyVision = dolbyVision, hevc = hevcPattern.containsMatchIn(text),
+        av1 = av1Pattern.containsMatchIn(text), size = size, seeders = seeders, instant = instantPattern.containsMatchIn(text),
+        dualLayerDolbyVision = dolbyVision && dualLayerPattern.containsMatchIn(text))
 }
 
 /** A playable stream with the provider it came from; [key] is stable across result updates. */
@@ -68,7 +72,10 @@ internal fun sourceScore(display: StreamDisplay): Int {
     val q = display.quality
     var score = q.resolutionRank * 10
     if (q.instant) score += 40 else if (display.kind == "Direct video") score += 25
-    if (q.hdr || q.dolbyVision) score += 2
+    // Dolby Vision earns nothing by itself: whether it plays depends on the device's decoders and the profile.
+    // A dual-layer remux plays only as its HDR10 base layer here, so a plain HDR source of that resolution comes first.
+    if (q.hdr) score += 2
+    if (q.dualLayerDolbyVision) score -= 3
     if (q.hevc || q.av1) score += 1
     val seeders = q.seeders
     if (seeders != null && display.kind == "Torrent") score += when {

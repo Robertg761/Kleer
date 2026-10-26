@@ -2,6 +2,7 @@ package app.kleer.ui
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.unit.dp
@@ -15,6 +16,20 @@ object KleerIcons {
     private fun icon(name: String, vararg paths: String): ImageVector = ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).apply {
         paths.forEach { addPath(PathParser().parsePathString(it).toNodes(), fill = SolidColor(Color.Black)) }
     }.build()
+
+    /**
+     * Seek glyphs for the transport: a thin three-quarter ring (radius 8.5 about the centre) with the arrowhead outside
+     * it, so a step such as "10" or "60" printed at the centre has clear space. Material's replay ring is radius 6
+     * and its digits touched the arrow.
+     */
+    val SeekBack by lazy { seekRing("SeekBack", "M12,3.5A8.5,8.5 0,1 1,3.5 12", "M7.6,3.5L12.4,0.6L12.4,6.4z") }
+    val SeekAhead by lazy { seekRing("SeekAhead", "M12,3.5A8.5,8.5 0,1 0,20.5 12", "M16.4,3.5L11.6,0.6L11.6,6.4z") }
+
+    private fun seekRing(name: String, arc: String, head: String): ImageVector = ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f)
+        .addPath(PathParser().parsePathString(arc).toNodes(), fill = null, stroke = SolidColor(Color.Black),
+            strokeLineWidth = 1.9f, strokeLineCap = StrokeCap.Round)
+        .addPath(PathParser().parsePathString(head).toNodes(), fill = SolidColor(Color.Black))
+        .build()
 
     val Pause by lazy { icon("Pause", "M6,19h4V5H6v14zM14,5v14h4V5h-4z") }
     val SkipNext by lazy { icon("SkipNext", "M6,18l8.5,-6L6,6v12zM16,6v12h2V6h-2z") }

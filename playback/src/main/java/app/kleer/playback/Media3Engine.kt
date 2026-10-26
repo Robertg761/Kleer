@@ -8,7 +8,9 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -49,8 +51,11 @@ class Media3Engine internal constructor(
     private var generation = 0L
     private var timelineReady = false
     private var session: TorrentSession? = null
+    /** Read on the playback thread: decode Dolby Vision as its base layer after a native decoder failed. */
+    @Volatile private var dolbyVisionBaseLayerOnly = false
     private val sourceStates = PlaybackSourceObserver(scope)
     private val preparation = PlaybackPreparation<TorrentSession, TorrentSelection>(scope, { it.cancel() }, { it.close() })
+    private val displayRate = DisplayRateMatcher()
     override val progressReady get() = timelineReady && player != null
     override val positionMs get() = if (progressReady) player!!.currentPosition.coerceAtLeast(0) else preparation.positionMs
     override val bufferedPositionMs get() = if (progressReady) player!!.bufferedPosition.coerceAtLeast(0) else preparation.positionMs
@@ -118,7 +123,9 @@ class Media3Engine internal constructor(
 
     private fun createPlayer(token: Long, uri: Uri, data: DataSource.Factory, mime: String?) {
         if (generation != token) return
-        val created = ExoPlayer.Builder(context).setMediaSourceFactory(DefaultMediaSourceFactory(data)).build()
+        dolbyVisionBaseLayerOnly = false
+        val created = ExoPlayer.Builder(context, KleerRenderersFactory(context) { dolbyVisionBaseLayerOnly })
+            .setMediaSourceFactory(DefaultMediaSourceFactory(data)).build()
         player = created
         output?.player = created
         created.setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
@@ -131,6 +138,14 @@ class Media3Engine internal constructor(
             if (requested) { preparation.play(); session?.resume() }
             else { preparation.pause(); session?.pause() }
         }
+        // The renderer receives the format while the first buffer fills, so the display usually switches before the
+        // first frame and the HDMI blank overlaps buffering.
+        created.addAnalyticsListener(object : AnalyticsListener {
+            override fun onVideoInputFormatChanged(eventTime: AnalyticsListener.EventTime, format: Format,
+                decoderReuseEvaluation: DecoderReuseEvaluation?) {
+                if (generation == token && player === created) displayRate.match(output, format.frameRate)
+            }
+        })
         created.addListener(object : Player.Listener {
             private fun active() = generation == token && player === created
             override fun onTimelineChanged(timeline: Timeline, reason: Int) { if (active()) updateTimeline(created) }
@@ -172,6 +187,12 @@ class Media3Engine internal constructor(
             }
             override fun onPlayerError(error: PlaybackException) {
                 if (!active()) return
+                if (!dolbyVisionBaseLayerOnly && canRetryOnDolbyVisionBaseLayer(error)) {
+                    // Once per source: the player kept its item and position, so this resumes where decoding failed.
+                    dolbyVisionBaseLayerOnly = true
+                    created.prepare()
+                    return
+                }
                 val torrent = torrentFailure(error)
                 var cause: Throwable? = error
                 var expired = false
@@ -373,8 +394,12 @@ class Media3Engine internal constructor(
         output = view; view.player = player; view.useController = false
         applyVideoFit()
         applySubtitleAppearance()
+        player?.videoFormat?.let { displayRate.match(view, it.frameRate) }
     }
-    fun detachVideo(view: PlayerView) { view.player = null; if (output === view) output = null }
+    fun detachVideo(view: PlayerView) {
+        view.player = null
+        if (output === view) { output = null; displayRate.restore() }
+    }
     override fun play() = control { preparation.play(); session?.resume(); player?.play() }
     override fun pause() = control { preparation.pause(); session?.pause(); player?.pause() }
     override fun seekTo(positionMs: Long) = control { preparation.seekTo(positionMs); player?.seekTo(preparation.positionMs) }
@@ -433,7 +458,8 @@ class Media3Engine internal constructor(
         player = null
         timelineReady = false
         output?.player = null
-        if (detachOutput) output = null
+        // A source replaced in place keeps the display mode, so the next episode at the same rate does not blank again.
+        if (detachOutput) { output = null; displayRate.restore() }
         if (prior != null) {
             onPlayer(null) // Detach the MediaSession before its engine-owned player is released.
             if (priorControls != null) priorControls.release() else prior.release()
