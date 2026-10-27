@@ -15,10 +15,15 @@ import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.video.MediaCodecVideoRenderer
 import androidx.media3.exoplayer.video.VideoRendererEventListener
 
-/** Dolby Vision profile of a codecs string such as `dvhe.07.06` or `dav1.10.09`, or null. */
+/**
+ * Dolby Vision profile of a Dolby Vision track's codecs string, or null. Only meaningful when the track's sample
+ * type is Dolby Vision: Media3 1.5.1 names profiles 1 to 7 `dvhe.0P.LL`, but profile 8 `hev1.08.LL` and profile 9
+ * `avc3.09.LL` (DolbyVisionConfig), so the base codec's own names count too.
+ */
 internal fun dolbyVisionProfile(codecs: String?): Int? {
     val parts = codecs?.trim()?.split('.') ?: return null
-    if (parts.size < 2 || parts[0].lowercase() !in dolbyVisionPrefixes) return null
+    // Dolby Vision writes the profile as two digits; a plain HEVC string such as hvc1.2.4.L153 has one.
+    if (parts.size < 2 || parts[0].lowercase() !in dolbyVisionPrefixes || parts[1].length != 2) return null
     return parts[1].toIntOrNull()
 }
 
@@ -30,9 +35,9 @@ internal fun dolbyVisionProfile(codecs: String?): Int? {
 internal fun dolbyVisionBaseLayerMime(codecs: String?): String? {
     val prefix = codecs?.substringBefore('.')?.lowercase()
     return when (dolbyVisionProfile(codecs)) {
-        4, 7, 8 -> MimeTypes.VIDEO_H265.takeIf { prefix == "dvhe" || prefix == "dvh1" }
-        9 -> MimeTypes.VIDEO_H264.takeIf { prefix == "dvav" || prefix == "dva1" }
-        10 -> MimeTypes.VIDEO_AV1.takeIf { prefix == "dav1" }
+        4, 7, 8 -> MimeTypes.VIDEO_H265.takeIf { prefix in hevcNames }
+        9 -> MimeTypes.VIDEO_H264.takeIf { prefix in avcNames }
+        10 -> MimeTypes.VIDEO_AV1.takeIf { prefix == "dav1" || prefix == "av01" }
         else -> null
     }
 }
@@ -54,7 +59,27 @@ internal fun canRetryOnDolbyVisionBaseLayer(error: Throwable): Boolean {
 internal fun canRetryOnDolbyVisionBaseLayer(renderer: Boolean, errorCode: Int, sampleMimeType: String?, codecs: String?): Boolean =
     renderer && errorCode in 4000..4999 && sampleMimeType == MimeTypes.VIDEO_DOLBY_VISION && dolbyVisionBaseLayerMime(codecs) != null
 
-private val dolbyVisionPrefixes = setOf("dvhe", "dvh1", "dvav", "dva1", "dav1")
+private val hevcNames = setOf("dvhe", "dvh1", "hev1", "hvc1")
+private val avcNames = setOf("dvav", "dva1", "avc3", "avc1")
+private val dolbyVisionPrefixes = hevcNames + avcNames + setOf("dav1", "av01")
+
+/**
+ * Remembers that this device's Dolby Vision decoder failed on real content, so later Dolby Vision tracks go straight to
+ * their base layer instead of failing a second or two in and retrying. Keyed by the firmware build, so an update that
+ * may fix the decoder gets another try.
+ */
+internal object DolbyVisionMemory {
+    private const val FILE = "kleer_playback_device"
+    private const val KEY = "dolby_vision_failed_on"
+
+    fun failed(context: Context): Boolean = runCatching {
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getString(KEY, null) == android.os.Build.FINGERPRINT
+    }.getOrDefault(false)
+
+    fun markFailed(context: Context) {
+        runCatching { context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putString(KEY, android.os.Build.FINGERPRINT).apply() }
+    }
+}
 
 /**
  * Media3 1.5.1 falls back from Dolby Vision only for profiles 4, 8, 9 and 10. Without this a profile 7 remux goes to

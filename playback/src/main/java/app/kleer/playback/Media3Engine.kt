@@ -9,6 +9,7 @@ import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DecoderReuseEvaluation
+import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -123,7 +124,7 @@ class Media3Engine internal constructor(
 
     private fun createPlayer(token: Long, uri: Uri, data: DataSource.Factory, mime: String?) {
         if (generation != token) return
-        dolbyVisionBaseLayerOnly = false
+        dolbyVisionBaseLayerOnly = DolbyVisionMemory.failed(context)
         val created = ExoPlayer.Builder(context, KleerRenderersFactory(context) { dolbyVisionBaseLayerOnly })
             .setMediaSourceFactory(DefaultMediaSourceFactory(data)).build()
         player = created
@@ -189,7 +190,9 @@ class Media3Engine internal constructor(
                 if (!active()) return
                 if (!dolbyVisionBaseLayerOnly && canRetryOnDolbyVisionBaseLayer(error)) {
                     // Once per source: the player kept its item and position, so this resumes where decoding failed.
+                    // Remembered for this firmware, so the next Dolby Vision title starts on its base layer.
                     dolbyVisionBaseLayerOnly = true
+                    DolbyVisionMemory.markFailed(context)
                     created.prepare()
                     return
                 }
@@ -202,6 +205,8 @@ class Media3Engine internal constructor(
                 }
                 fail(token, torrent ?: when {
                     expired -> PlaybackFailure.EXPIRED
+                    error.errorCode in 4000..4999 && (error as? ExoPlaybackException)?.rendererFormat?.sampleMimeType ==
+                        MimeTypes.VIDEO_DOLBY_VISION -> PlaybackFailure.DOLBY_VISION
                     error.errorCode in 4000..4999 -> PlaybackFailure.CODEC
                     error.errorCode in 2000..2999 -> PlaybackFailure.NETWORK
                     else -> PlaybackFailure.SOURCE

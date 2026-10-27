@@ -25,6 +25,17 @@ class DolbyVisionFallbackTest {
         assertNull(dolbyVisionBaseLayerMime("dvav.07.06"))
     }
 
+    @Test fun media3sOwnProfile8And9NamesAreRecognised() {
+        // Media3 1.5.1 DolbyVisionConfig: profile 8 is hev1.08.LL and profile 9 avc3.09.LL, not dvhe/dvav.
+        assertEquals(8, dolbyVisionProfile("hev1.08.06"))
+        assertEquals(MimeTypes.VIDEO_H265, dolbyVisionBaseLayerMime("hev1.08.06"))
+        assertEquals(MimeTypes.VIDEO_H265, dolbyVisionBaseLayerMime("hev1.08.10"))
+        assertEquals(MimeTypes.VIDEO_H264, dolbyVisionBaseLayerMime("avc3.09.05"))
+        assertTrue(canRetryOnDolbyVisionBaseLayer(true, PlaybackException.ERROR_CODE_DECODING_FAILED,
+            MimeTypes.VIDEO_DOLBY_VISION, "hev1.08.06"))
+        assertNull(dolbyVisionBaseLayerMime("hev1.05.06"))
+    }
+
     @Test fun theBaseLayerIsUsedOnlyWhenNoDecoderDeclaresTheProfileOrOneFailed() {
         assertEquals(MimeTypes.VIDEO_H265, dolbyVisionBaseLayerChoice("dvhe.07.06", deviceDecodesProfile = false, forced = false))
         assertNull(dolbyVisionBaseLayerChoice("dvh1.08.06", deviceDecodesProfile = true, forced = false))
