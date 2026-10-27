@@ -18,6 +18,7 @@ NOTICES = {
     "STREMIO_BRIDGE_LICENSE.md": "vendor/stremio-core-kotlin/stremio-core-kotlin/LICENSE.md",
     "STREMIO_PROTOBUF_LICENSE.md": "vendor/stremio-core-kotlin/stremio-core-protobuf/LICENSE.md",
     "APACHE-2.0.txt": "vendor/licenses/APACHE-2.0.txt",
+    "MANROPE-OFL.txt": "vendor/licenses/MANROPE-OFL.txt",
 }
 # The complete pinned torrent notice inventory is packaged by the playback module.
 # Keep export validation tied to its explicit manifest, not to a permissive glob.

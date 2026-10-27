@@ -30,8 +30,8 @@ class SourceSetupJourneyTest {
         })
         try {
             compose.setContent { KleerTheme(false) { BrowseShell(core, false, null, {}) } }
-            compose.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToNode(hasText("Explore title"))
-            compose.onNodeWithText("Explore title").performClick()
+            compose.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToNode(hasText("More info"))
+            compose.onNodeWithText("More info").performClick()
             compose.onNodeWithText("Choose a source").performScrollTo().performClick()
             actions.clear()
             addonName.set("Updated provider")

@@ -25,7 +25,8 @@ internal object CoreProjection {
                                 extra.arr("options").mapNotNull { (it as? JsonPrimitive)?.contentOrNull },
                                 (extra["optionsLimit"] as? JsonPrimitive)?.intOrNull ?: 1)
                         } })
-                }, supportsConfiguration = m.obj("behaviorHints").bool("configurable"))
+                }, supportsConfiguration = m.obj("behaviorHints").bool("configurable"),
+                logo = m.str("logo")?.takeIf { it.startsWith("https://") })
         }
         val errors = mutableListOf<CoreError>()
         val eventKeys = setOf("profile", "library", "streams", "search-history", "notifications", "dismissed", "servers", "addon-action", "library-action", "runtime-action")

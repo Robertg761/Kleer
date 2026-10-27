@@ -26,6 +26,12 @@ class AddonPresentationTest {
         assertEquals("8 catalogs", catalogSummary(8))
     }
 
+    @Test fun summaryNamesStateOnlyWhenOff() {
+        assertEquals("8 catalogs · Movies · Series", addonSummary(true, 8, listOf("movie", "series", "movie")))
+        assertEquals("Off · No catalogs · Channels", addonSummary(false, 0, listOf("channel")))
+        assertEquals("1 catalog", addonSummary(true, 1, emptyList()))
+    }
+
     @Test fun tileTintAndMonogramAreDeterministic() {
         assertEquals(addonHue("Cinemeta"), addonHue("  cinemeta "), 0f)
         assertTrue(addonHue("WatchHub") in 0f..359f)

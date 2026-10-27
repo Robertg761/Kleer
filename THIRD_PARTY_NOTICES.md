@@ -16,6 +16,7 @@ Kleer includes the Stremio Rust core and its maintained JNI bridge. Source reuse
 | OkHttp | 4.12.0 | Apache-2.0; https://github.com/square/okhttp |
 | ZXing core (configuration QR) | 3.5.3 | Apache-2.0; https://github.com/zxing/zxing |
 | Kotlin coroutines / serialization JSON | 1.9.0 / 1.7.3 | Apache-2.0; https://github.com/Kotlin/kotlinx.coroutines and https://github.com/Kotlin/kotlinx.serialization |
+| Manrope (UI typeface, variable weight) | https://github.com/google/fonts `ofl/manrope/Manrope[wght].ttf`, bundled as `app/src/main/res/font/manrope.ttf` | SIL Open Font License 1.1; full text at `vendor/licenses/MANROPE-OFL.txt`, bundled in APK assets |
 
 The APK bundles this inventory and the complete core, JNI bridge and protobuf bridge MIT notices under `assets/third_party/`. It also includes the Apache-2.0 license text retained at `vendor/licenses/APACHE-2.0.txt`. The primary Android library license declarations are available in their pinned Maven POMs; ZXing inherits its declaration from the ZXing parent POM. The bundle is built from these tracked files, and the distribution exporter checks their bytes against the APK contents.
 

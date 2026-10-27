@@ -1,4 +1,9 @@
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+
 package app.kleer.browse
+
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
+import androidx.compose.foundation.lazy.LazyListScope
 
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.background
@@ -73,6 +78,9 @@ private fun rowKeyFor(focusKey: String): String = when {
 private val MarkWatchedUndoMs = 6_000L
 
 @OptIn(ExperimentalLayoutApi::class)
+/** How much of the next section shows under the TV hero, so the page reads as scrollable. */
+private val TvDetailPeek = 64.dp
+
 @Composable fun DetailScreen(state: BrowseUiState, model: BrowseViewModel, onBack: () -> Unit,
     onClearProgress: ((LibraryEntry) -> Unit)? = null, onQuickPlay: ((String, String, Boolean) -> Unit)? = null,
     onOpenTitle: (String, String) -> Unit = { _, _ -> }, onStreams: (String, String) -> Unit) {
@@ -160,15 +168,19 @@ private val MarkWatchedUndoMs = 6_000L
                     .55f to Color.Transparent, 1f to CinemaColors.Canvas)))
             }
         } else DetailBackdrop(media?.background ?: media?.poster, media?.name.orEmpty(), loading, listState,
-            heightFraction = if (television) .92f else heroFraction + .12f)
+            heightFraction = if (television) 1f else heroFraction + .12f)
         val shown = rememberHeld(media)
         val startPad = if (landscape) artPane + 8.dp else hPad
+        CompositionLocalProvider(LocalBringIntoViewSpec provides if (television) DetailScroll else LocalBringIntoViewSpec.current) {
         LazyColumn(Modifier.fillMaxSize(), state = listState,
             contentPadding = PaddingValues(start = startPad, end = hPad, top = if (television) 27.dp else 12.dp, bottom = if (television) 40.dp else 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             items(rows, key = { it.key }) { row ->
                 when (row) {
-                    DetailRow.Hero -> Box(Modifier.fillMaxWidth().heightIn(min = maxHeight * heroFraction)) {
+                    // TV: the hero is the whole first screen, minus a peek of the next section, with the copy at
+                    // the bottom left over full-bleed art. Phones keep a hero sized to their content.
+                    DetailRow.Hero -> Box(Modifier.fillMaxWidth().then(if (television) Modifier.heightIn(min = maxHeight - 27.dp - TvDetailPeek)
+                        else Modifier.heightIn(min = maxHeight * heroFraction))) {
                         val phase = when { media != null -> 0; failed -> 2; else -> 1 }
                         Crossfade(phase, Modifier.align(Alignment.BottomStart).fillMaxWidth(),
                             animationSpec = LocalMotion.current.tween(Motion.Medium), label = "details reveal") { current ->
@@ -239,6 +251,7 @@ private val MarkWatchedUndoMs = 6_000L
                 }
             }
         }
+        }
         if (landscape) BackPill("Back", onBack, Modifier.align(Alignment.TopStart).padding(start = hPad, top = 12.dp)
             .then(restorationFocus("back", focus) { focus = it }))
         CinemaToast(watchedUndo, "Marked as watched", Modifier.align(Alignment.BottomCenter)
@@ -257,9 +270,12 @@ private val MarkWatchedUndoMs = 6_000L
     onStreams: (String, String) -> Unit, expanded: Boolean, onToggleExpanded: () -> Unit, onChooseEpisodes: (() -> Unit)?,
     onMarkedWatched: () -> Unit) {
     val television = LocalTelevision.current
-    val readable = Modifier.fillMaxWidth(if (television) .62f else 1f)
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Spacer(Modifier.height(56.dp))
+    val readable = Modifier.fillMaxWidth(if (television) .55f else 1f)
+    val synopsis = media.description?.takeIf { it.isNotBlank() }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(if (television) 18.dp else 14.dp)) {
+        // TV reads top to bottom like a poster: title art, facts, story, credits, then the actions nearest the
+        // episodes below. Phones keep the actions above the synopsis, within thumb reach.
+        if (!television) Spacer(Modifier.height(56.dp))
         Column(readable, verticalArrangement = Arrangement.spacedBy(10.dp)) {
             TitleBlock(media.name, media.logo)
             MetadataLine(metaFacts(media))
@@ -269,8 +285,12 @@ private val MarkWatchedUndoMs = 6_000L
                 if (seasonCount > 1) append(" · ").append(seasonCount).append(" seasons")
             }, style = CinemaStyle.Caption, color = CinemaColors.TextTertiary)
         }
+        if (television) {
+            synopsis?.let { Synopsis(it, media.name, expanded, onToggleExpanded, readable) }
+            CreditsLine(media, readable)
+        }
         DetailActions(media, entry, model, focus, onFocused, onClearProgress, onQuickPlay, onStreams, onChooseEpisodes, onMarkedWatched)
-        media.description?.takeIf { it.isNotBlank() }?.let { Synopsis(it, media.name, expanded, onToggleExpanded, readable) }
+        if (!television) synopsis?.let { Synopsis(it, media.name, expanded, onToggleExpanded, readable) }
     }
 }
 
@@ -404,72 +424,101 @@ private val MarkWatchedUndoMs = 6_000L
     fun provider(group: StreamGroup) = state.addons.firstOrNull { it.key == group.addonKey }?.displayName ?: "Unknown addon"
     val episode = state.details?.videos?.firstOrNull { it.id == state.videoId }
     val hPad = if (television) 48.dp else 20.dp
+    val refresh: @Composable () -> Unit = {
+        CinemaButton("Refresh sources", { model.reloadStreams() }, Modifier.actionDescription("Refresh sources for $title"),
+            variant = ButtonVariant.Glass, size = ButtonSize.Compact, icon = Icons.Default.Refresh, enabled = !state.streamsLoading)
+    }
+    val status: @Composable () -> Unit = {
+        state.message?.let { CinemaText(it, Modifier.browseStatus(), style = CinemaStyle.BodyS, color = CinemaColors.TextTertiary) }
+        if (state.details == null && !state.detailsLoading) state.errors.filter { it.operation == CoreOperation.DETAILS }
+            .forEach { CinemaText(it.message, Modifier.browseStatus(), style = CinemaStyle.BodyS, color = CinemaColors.TextTertiary) }
+        Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (state.streamsLoading) CircularProgressIndicator(Modifier.size(16.dp), color = CinemaColors.Accent, strokeWidth = 2.dp)
+            CinemaText(when {
+                state.streamsLoading -> "Finding sources…"
+                ranked.isEmpty() -> "No playable sources returned. Set up a compatible stream addon or refresh sources."
+                ranked.size == 1 -> "1 source available"
+                else -> "${ranked.size} sources available"
+            }, Modifier.browseStatus(), style = CinemaStyle.BodyS, color = CinemaColors.TextTertiary)
+        }
+        // Hidden once anything is playable; still the way out of an empty list.
+        if (ranked.isEmpty()) CinemaButton("Add a source addon", onSetupProvider, Modifier.padding(top = 6.dp),
+            variant = ButtonVariant.Glass, size = ButtonSize.Compact, icon = KleerIcons.Extension)
+    }
+    fun LazyListScope.sources() {
+        ranked.firstOrNull()?.let { best ->
+            item(key = "best") {
+                BestMatchCard(best, provider(best.group), title, { model.selectStream(best.stream)?.let(onSelect) },
+                    Modifier.animateItem(), restorationFocus("best", focus) { focus = it })
+            }
+        }
+        if (ranked.size > 1) item(key = "others") {
+            SectionHeader("Other sources", Modifier.padding(top = 8.dp).animateItem(), supporting = "${ranked.size - 1}")
+        }
+        items(ranked.drop(1), key = { it.key }) { source ->
+            SourceRow(source, provider(source.group), title, { model.selectStream(source.stream)?.let(onSelect) },
+                Modifier.animateItem().then(restorationFocus(source.key, focus) { focus = it }))
+        }
+        if (state.streamsLoading) items(if (ranked.isEmpty()) 3 else 1, key = { "loading-$it" }) { SourceRowSkeleton(Modifier.animateItem()) }
+        if (unavailable.isNotEmpty()) item(key = "unavailable") {
+            val count = unavailable.size
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp).animateItem(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Icon(Icons.Default.Info, null, Modifier.size(18.dp), tint = CinemaColors.TextTertiary)
+                CinemaText(if (count == 1) "1 addon unavailable" else "$count addons unavailable",
+                    Modifier.weight(1f), style = CinemaStyle.BodyS, color = CinemaColors.TextTertiary)
+                CinemaButton(if (unavailableOpen) "Hide unavailable sources" else "Show unavailable sources",
+                    { unavailableOpen = !unavailableOpen },
+                    Modifier.actionDescription(if (unavailableOpen) "Hide unavailable sources" else "Show unavailable sources"),
+                    variant = ButtonVariant.Ghost, size = ButtonSize.Compact)
+            }
+        }
+        if (unavailableOpen) items(unavailable, key = { "unavailable:${it.key}" }) { group ->
+            UnavailableGroup(provider(group), group, Modifier.animateItem()
+                .then(restorationFocus("unavailable:${group.key}", focus) { focus = it }))
+        }
+    }
     Box(Modifier.fillMaxSize().background(CinemaColors.Canvas)) {
-        DetailBackdrop(state.details?.background ?: state.details?.poster, title, false, null, .6f,
-            Modifier.graphicsLayer { alpha = .5f })
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = hPad, end = hPad,
-            top = if (television) 27.dp else 12.dp, bottom = 40.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            item(key = "toolbar") {
-                // Back and Refresh share one row on every form factor; provider setup moves into the empty state.
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (television) {
+            // Two panes: the title holds still on the left over its art while the sources scroll on the right.
+            DetailBackdrop(state.details?.background ?: state.details?.poster, title, false, null, 1f,
+                Modifier.graphicsLayer { alpha = .7f })
+            Row(Modifier.fillMaxSize().padding(start = hPad, end = hPad - 8.dp), horizontalArrangement = Arrangement.spacedBy(40.dp)) {
+                Column(Modifier.weight(.38f).fillMaxHeight().padding(top = 27.dp, bottom = 40.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     BackPill("Back to details", onBack, restorationFocus("back", focus) { focus = it })
                     Spacer(Modifier.weight(1f))
-                    CinemaButton("Refresh sources", { model.reloadStreams() }, Modifier.actionDescription("Refresh sources for $title"),
-                        variant = ButtonVariant.Glass, size = ButtonSize.Compact, icon = Icons.Default.Refresh, enabled = !state.streamsLoading)
+                    CinemaText("Choose your source", style = CinemaStyle.TitleS, color = CinemaColors.Accent, semanticHeading = true)
+                    state.details?.let { TitleBlock(it.name, it.logo) }
+                        ?: CinemaText(title, style = CinemaStyle.Headline, maxLines = 2)
+                    episode?.let { CinemaText(episodeLabel(it), style = CinemaStyle.TitleS, color = CinemaColors.TextSecondary, maxLines = 2) }
+                    status()
+                    Box(Modifier.padding(top = 8.dp)) { refresh() }
                 }
+                LazyColumn(Modifier.weight(.62f).fillMaxHeight(), contentPadding = PaddingValues(top = 27.dp, bottom = 40.dp, start = 8.dp, end = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)) { sources() }
             }
-            item(key = "heading") {
-                Column(Modifier.padding(top = 8.dp).animateItem(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    CinemaText("Choose your source", style = CinemaStyle.Headline, semanticHeading = true)
-                    if (title.isNotEmpty()) CinemaText(title, style = CinemaStyle.TitleM, color = CinemaColors.TextSecondary, maxLines = 2)
-                    episode?.let { CinemaText(episodeLabel(it), style = CinemaStyle.BodyM, color = CinemaColors.TextTertiary, maxLines = 2) }
-                    state.message?.let { CinemaText(it, Modifier.browseStatus(), style = CinemaStyle.BodyS, color = CinemaColors.TextTertiary) }
-                    if (state.details == null && !state.detailsLoading) state.errors.filter { it.operation == CoreOperation.DETAILS }
-                        .forEach { CinemaText(it.message, Modifier.browseStatus(), style = CinemaStyle.BodyS, color = CinemaColors.TextTertiary) }
-                    Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (state.streamsLoading) CircularProgressIndicator(Modifier.size(16.dp), color = CinemaColors.Accent, strokeWidth = 2.dp)
-                        CinemaText(when {
-                            state.streamsLoading -> "Finding sources…"
-                            ranked.isEmpty() -> "No playable sources returned. Set up a compatible stream addon or refresh sources."
-                            ranked.size == 1 -> "1 source available"
-                            else -> "${ranked.size} sources available"
-                        }, Modifier.browseStatus(), style = CinemaStyle.BodyS, color = CinemaColors.TextTertiary)
+        } else {
+            DetailBackdrop(state.details?.background ?: state.details?.poster, title, false, null, .6f,
+                Modifier.graphicsLayer { alpha = .5f })
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = hPad, end = hPad, top = 12.dp, bottom = 40.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                item(key = "toolbar") {
+                    // Back and Refresh share one row; provider setup moves into the empty state.
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        BackPill("Back to details", onBack, restorationFocus("back", focus) { focus = it })
+                        Spacer(Modifier.weight(1f))
+                        refresh()
                     }
-                    // Hidden once anything is playable; still the way out of an empty list.
-                    if (ranked.isEmpty()) CinemaButton("Add a source addon", onSetupProvider, Modifier.padding(top = 6.dp),
-                        variant = ButtonVariant.Glass, size = ButtonSize.Compact, icon = KleerIcons.Extension)
                 }
-            }
-            ranked.firstOrNull()?.let { best ->
-                item(key = "best") {
-                    BestMatchCard(best, provider(best.group), title, { model.selectStream(best.stream)?.let(onSelect) },
-                        Modifier.animateItem(), restorationFocus("best", focus) { focus = it })
+                item(key = "heading") {
+                    Column(Modifier.padding(top = 8.dp).animateItem(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        CinemaText("Choose your source", style = CinemaStyle.Headline, semanticHeading = true)
+                        if (title.isNotEmpty()) CinemaText(title, style = CinemaStyle.TitleM, color = CinemaColors.TextSecondary, maxLines = 2)
+                        episode?.let { CinemaText(episodeLabel(it), style = CinemaStyle.BodyM, color = CinemaColors.TextTertiary, maxLines = 2) }
+                        status()
+                    }
                 }
-            }
-            if (ranked.size > 1) item(key = "others") {
-                SectionHeader("Other sources", Modifier.padding(top = 8.dp).animateItem(), supporting = "${ranked.size - 1}")
-            }
-            items(ranked.drop(1), key = { it.key }) { source ->
-                SourceRow(source, provider(source.group), title, { model.selectStream(source.stream)?.let(onSelect) },
-                    Modifier.animateItem().then(restorationFocus(source.key, focus) { focus = it }))
-            }
-            if (state.streamsLoading) items(if (ranked.isEmpty()) 3 else 1, key = { "loading-$it" }) { SourceRowSkeleton(Modifier.animateItem()) }
-            if (unavailable.isNotEmpty()) item(key = "unavailable") {
-                val count = unavailable.size
-                Row(Modifier.fillMaxWidth().padding(top = 8.dp).animateItem(), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Icon(Icons.Default.Info, null, Modifier.size(18.dp), tint = CinemaColors.TextTertiary)
-                    CinemaText(if (count == 1) "1 addon unavailable" else "$count addons unavailable",
-                        Modifier.weight(1f), style = CinemaStyle.BodyS, color = CinemaColors.TextTertiary)
-                    CinemaButton(if (unavailableOpen) "Hide unavailable sources" else "Show unavailable sources",
-                        { unavailableOpen = !unavailableOpen },
-                        Modifier.actionDescription(if (unavailableOpen) "Hide unavailable sources" else "Show unavailable sources"),
-                        variant = ButtonVariant.Ghost, size = ButtonSize.Compact)
-                }
-            }
-            if (unavailableOpen) items(unavailable, key = { "unavailable:${it.key}" }) { group ->
-                UnavailableGroup(provider(group), group, Modifier.animateItem()
-                    .then(restorationFocus("unavailable:${group.key}", focus) { focus = it }))
+                sources()
             }
         }
     }

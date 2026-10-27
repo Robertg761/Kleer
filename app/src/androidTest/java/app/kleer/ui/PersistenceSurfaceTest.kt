@@ -55,8 +55,8 @@ class PersistenceSurfaceTest {
             compose.waitUntil(5_000) { core.state.value.errors.any { it.requestKey == "runtime-library" } }
             compose.onNodeWithText("Library and playback history could not be saved.").assertIsDisplayed()
             compose.onNodeWithText("Home", useUnmergedTree = true).performClick()
-            compose.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToNode(hasText("Explore title"))
-            compose.onNodeWithText("Explore title").performClick()
+            compose.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToNode(hasText("More info"))
+            compose.onNodeWithText("More info").performClick()
             compose.onNodeWithText("Library and playback history could not be saved.").assertIsDisplayed()
             compose.onNodeWithText("Choose a source").performScrollTo().performClick()
             compose.onNodeWithText("Choose your source").assertExists()

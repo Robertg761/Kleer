@@ -165,18 +165,20 @@ internal val RailItems = listOf(
             layout(width, placeable.height) { placeable.place(0, 0) }
         }
         .drawBehind {
-            // An opaque plate (nothing ghosts through it, and icons never sit on posters) with a soft edge,
-            // plus a scrim that deepens over the content next to it while the labels are showing.
-            val plate = size.width
-            val edge = 16.dp.toPx().coerceAtMost(plate)
-            drawRect(CinemaColors.Canvas, size = Size(plate - edge, size.height))
-            drawRect(Brush.horizontalGradient(listOf(CinemaColors.Canvas, Color.Transparent), startX = plate - edge, endX = plate),
-                topLeft = Offset(plate - edge, 0f), size = Size(edge, size.height))
+            // The collapsed column is an opaque plate with a soft edge, so icons never sit on posters. Expanded, the
+            // labels sit on a long eased fade instead of a wider plate: a hard edge across the hero sliced its words.
+            val collapsed = TvRailCollapsed.toPx()
+            val edge = 16.dp.toPx()
+            drawRect(CinemaColors.Canvas, size = Size(collapsed - edge, size.height))
+            drawRect(Brush.horizontalGradient(listOf(CinemaColors.Canvas, Color.Transparent), startX = collapsed - edge, endX = collapsed),
+                topLeft = Offset(collapsed - edge, 0f), size = Size(edge, size.height))
             val p = progress.value
             if (p > .01f) {
-                val reach = 220.dp.toPx() * p
-                drawRect(Brush.horizontalGradient(listOf(CinemaColors.Canvas.copy(alpha = .80f * p), Color.Transparent),
-                    startX = plate, endX = plate + reach), topLeft = Offset(plate, 0f), size = Size(reach, size.height))
+                val end = size.width + 420.dp.toPx() * p
+                val c = CinemaColors.Canvas
+                drawRect(Brush.horizontalGradient(0f to c.copy(alpha = p), size.width / end to c.copy(alpha = .97f * p),
+                    (size.width + 160.dp.toPx() * p) / end to c.copy(alpha = .72f * p), 1f to Color.Transparent,
+                    startX = 0f, endX = end), size = Size(end, size.height))
             }
         }) {
         Column(Modifier.fillMaxSize().onFocusChanged { within = it.hasFocus; onFocusWithin(it.hasFocus) }

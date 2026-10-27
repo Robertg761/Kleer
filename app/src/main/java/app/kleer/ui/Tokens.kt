@@ -107,8 +107,10 @@ object CinemaScrims {
     val playerBottom = Brush.verticalGradient(0.00f to Color.Transparent, 0.30f to Color.Black.copy(alpha = .50f), 1.00f to Color.Black.copy(alpha = .92f))
     val detailStart = Brush.horizontalGradient(
         0.00f to c.copy(alpha = .97f), 0.36f to c.copy(alpha = .86f), 0.60f to c.copy(alpha = .38f), 1.00f to c.copy(alpha = .10f))
+    // The TV details hero fills the screen, so the art stays clear through the middle and darkens only where the
+    // next section peeks in.
     val detailBottom = Brush.verticalGradient(
-        0.00f to c.copy(alpha = .10f), 0.55f to c.copy(alpha = .35f), 0.85f to c.copy(alpha = .88f), 1.00f to c)
+        0.00f to c.copy(alpha = .06f), 0.50f to c.copy(alpha = .10f), 0.78f to c.copy(alpha = .55f), 0.92f to c.copy(alpha = .90f), 1.00f to c)
 }
 
 // Legacy names, kept so existing call sites and tests continue to compile.

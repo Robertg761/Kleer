@@ -355,8 +355,11 @@ import app.kleer.imports.*
                                         // The window grants the first focusable (the rail) default focus; only a real key
                                         // press means the user chose the rail.
                                         userKeyed = false
-                                        while (attempts++ < 150 && !contentHasFocus && !userKeyed) {
-                                            runCatching { contentFocus.requestFocus() }
+                                        // Keep watching after the first success: focus taken while Home is still loading sits
+                                        // on a placeholder, and when the loaded hero replaces it the window hands focus to
+                                        // the first focusable, the rail.
+                                        while (attempts++ < 150 && !userKeyed) {
+                                            if (!contentHasFocus) runCatching { contentFocus.requestFocus() }
                                             delay(100)
                                         }
                                         if (!contentHasFocus && !railHasFocus && !userKeyed) runCatching { railFocus.getValue(section).requestFocus() }

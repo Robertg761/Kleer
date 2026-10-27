@@ -55,6 +55,8 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -455,12 +457,25 @@ private fun BadgeGroup(title: String, labels: List<String>, tone: BadgeTone) {
     }
 }
 
-/** Deterministic monogram tile. Addons expose no logo to the app, so the provider name picks a stable tint. */
+/**
+ * The addon's own logo when its manifest has one, on a neutral plate; otherwise, or while it fails, a deterministic
+ * monogram whose tint comes from the provider name.
+ */
 @Composable
-private fun AddonTile(name: String, size: Dp, dimmed: Boolean = false) {
+private fun AddonTile(name: String, size: Dp, dimmed: Boolean = false, logo: String? = null) {
+    var logoFailed by remember(logo) { mutableStateOf(false) }
+    val shape = if (size >= 56.dp) CinemaShapes.L else CinemaShapes.M
+    if (logo != null && !logoFailed) {
+        Box(Modifier.size(size).graphicsLayer { alpha = if (dimmed) .55f else 1f }.clip(shape).background(CinemaColors.Surface3)
+            .border(1.dp, CinemaColors.Outline, shape).padding(size / 8), contentAlignment = Alignment.Center) {
+            CinemaArtwork(logo, name, Modifier.fillMaxSize(), shape = RectangleShape, showName = false, fit = true,
+                onFailed = { logoFailed = true })
+        }
+        return
+    }
     val hue = addonHue(name)
     val alpha = if (dimmed) .55f else 1f
-    Box(Modifier.size(size).clip(if (size >= 56.dp) CinemaShapes.L else CinemaShapes.M)
+    Box(Modifier.size(size).clip(shape)
         .background(Brush.linearGradient(listOf(Color.hsv(hue, .50f, .40f).copy(alpha = alpha), Color.hsv((hue + 28f) % 360f, .58f, .24f).copy(alpha = alpha)),
             Offset.Zero, Offset(size.value * 2f, size.value * 2f)))
         .border(1.dp, Color.hsv(hue, .45f, .70f).copy(alpha = .35f * alpha), if (size >= 56.dp) CinemaShapes.L else CinemaShapes.M),
@@ -480,19 +495,15 @@ private fun InstalledAddonRow(addon: AddonInfo, name: String, television: Boolea
     Column(modifier.clip(CinemaShapes.L).background(CinemaColors.Surface1).border(1.dp, CinemaColors.Outline, CinemaShapes.L)
         .padding(start = 16.dp, end = 12.dp, top = 14.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            AddonTile(addon.name, 48.dp, dimmed = !addon.enabled)
+            AddonTile(addon.name, 52.dp, dimmed = !addon.enabled, logo = addon.logo)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 AddonText(addon.displayName, television, style = CinemaStyle.TitleM, maxLines = 1,
                     modifier = Modifier)
                 if (addon.localLabel != null) AddonText("${addon.name}", television, muted = true,
                     style = CinemaStyle.Caption, maxLines = 1)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    val center = Modifier.align(Alignment.CenterVertically)
-                    CinemaBadge(if (addon.enabled) "Enabled" else "Disabled", center, tone = if (addon.enabled) BadgeTone.Accent else BadgeTone.Neutral)
-                    CinemaText(catalogSummary(addon.catalogs.size), center, style = CinemaStyle.Caption, color = CinemaColors.TextTertiary,
-                        maxLines = 1, tabular = true)
-                    addon.types.map(::typeLabel).distinct().forEach { CinemaBadge(it, center) }
-                }
+                // One quiet line: the switch already shows on or off, so the state is spelled out only when off.
+                CinemaText(addonSummary(addon.enabled, addon.catalogs.size, addon.types), style = CinemaStyle.BodyS,
+                    color = if (addon.enabled) CinemaColors.TextTertiary else CinemaColors.Warning, maxLines = 1)
             }
             AddonSwitch(addon.enabled, "${if (addon.enabled) "Disable" else "Enable"} $name", onToggle)
         }

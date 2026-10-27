@@ -28,6 +28,10 @@ internal fun catalogSummary(count: Int): String = when (count) {
     else -> "$count catalogs"
 }
 
+/** One quiet line under an installed addon's name: state only when off, then catalogs and content types. */
+internal fun addonSummary(enabled: Boolean, catalogs: Int, types: List<String>): String =
+    (listOfNotNull("Off".takeIf { !enabled }, catalogSummary(catalogs)) + types.map(::typeLabel).distinct()).joinToString(" · ")
+
 /** Stable per provider name, so every configuration of one provider shares a tint. */
 internal fun addonHue(name: String): Float = (abs(name.trim().lowercase(Locale.ROOT).hashCode().toLong()) % 360L).toFloat()
 

@@ -71,9 +71,10 @@ data class AddonExtra(val name: String, val required: Boolean = false, val optio
 data class AddonCatalog(val id: String, val type: String, val name: String,
     val extraNames: List<String> = emptyList(), val requiredExtras: List<String> = emptyList(),
     val extra: List<AddonExtra> = emptyList()) { override fun toString() = "AddonCatalog([private])" }
+/** [logo] is the manifest's own artwork, HTTPS only; null when the addon declares none. */
 data class AddonInfo(val key: String, val manifestId: String, val name: String, val types: List<String>,
     val catalogs: List<AddonCatalog>, val enabled: Boolean = true, val supportsConfiguration: Boolean = false,
-    val localLabel: String? = null) {
+    val localLabel: String? = null, val logo: String? = null) {
     val displayName: String get() = localLabel?.takeIf { it.isNotBlank() } ?: name
     override fun toString() = "AddonInfo([private])"
 }

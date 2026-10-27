@@ -4,7 +4,11 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
+import app.kleer.R
+import androidx.compose.ui.text.ExperimentalTextApi
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.sp
@@ -27,9 +31,19 @@ enum class CinemaStyle { Display, Headline, TitleL, TitleM, TitleS, BodyL, BodyM
     }
 }
 
+/**
+ * Manrope (OFL, `res/font/manrope.ttf`): one variable file, 200 to 800 on the weight axis. The axis must be set per
+ * [Font]: without it every weight renders the file's default instance, ExtraLight. Black clamps to 800.
+ */
+@OptIn(ExperimentalTextApi::class)
+val Manrope = FontFamily(listOf(FontWeight.Normal, FontWeight.Medium, FontWeight.SemiBold, FontWeight.Bold,
+    FontWeight.ExtraBold, FontWeight.Black).map { weight ->
+    Font(R.font.manrope, weight, variationSettings = FontVariation.Settings(FontVariation.weight(weight.weight.coerceAtMost(800))))
+})
+
 private val Trim = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None)
 private fun ts(size: Int, line: Int, weight: FontWeight, track: Float = 0f) = TextStyle(
-    fontFamily = FontFamily.SansSerif, fontSize = size.sp, lineHeight = line.sp, fontWeight = weight,
+    fontFamily = Manrope, fontSize = size.sp, lineHeight = line.sp, fontWeight = weight,
     letterSpacing = track.sp, lineHeightStyle = Trim, platformStyle = PlatformTextStyle(includeFontPadding = false))
 
 val PhoneTypography = CinemaTypography(

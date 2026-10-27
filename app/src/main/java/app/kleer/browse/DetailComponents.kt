@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+
 package app.kleer.browse
 
 import androidx.compose.animation.animateContentSize
@@ -28,6 +30,7 @@ import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.lazy.LazyListState
 import app.kleer.core.MediaItem
 import app.kleer.core.SafeDiagnostics
@@ -65,6 +68,19 @@ internal fun Modifier.lookupText(label: String) = semantics { text = AnnotatedSt
     }
 }
 
+/**
+ * Compose's TV default pivots every focused child to 30% from the top, which dragged the details hero's buttons
+ * up and cut its art. Here a child already in view stays put, one below the fold pivots as before, and one above
+ * lands low on the screen, so going back up to the actions shows the whole hero again.
+ */
+internal object DetailScroll : BringIntoViewSpec {
+    override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float = when {
+        offset >= 0f && offset + size <= containerSize -> 0f
+        offset >= 0f -> offset - containerSize * .3f
+        else -> offset + size - containerSize * .8f
+    }
+}
+
 /** Compact glass pill with an arrow. The visible text stays "Back" (or a caller label) for tests and focus lookups. */
 @Composable internal fun BackPill(label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
     CinemaButton(label, onClick, modifier, variant = ButtonVariant.Glass, size = ButtonSize.Compact,
@@ -81,7 +97,7 @@ internal fun Modifier.lookupText(label: String) = semantics { text = AnnotatedSt
     Box(modifier.fillMaxWidth()) {
         CinemaText(name, Modifier.graphicsLayer { alpha = if (logoReady) 0f else 1f }, style = CinemaStyle.Headline,
             maxLines = 2, semanticHeading = true)
-        if (logo != null) CinemaArtwork(logo, name, Modifier.fillMaxWidth().height(if (tv) 72.dp else 64.dp)
+        if (logo != null) CinemaArtwork(logo, name, Modifier.fillMaxWidth(if (tv) .8f else 1f).height(if (tv) 104.dp else 64.dp)
             .graphicsLayer { alpha = if (logoReady) 1f else 0f }, shape = RectangleShape, showName = false,
             alignment = Alignment.CenterStart, fit = true, onReady = { logoReady = true })
     }

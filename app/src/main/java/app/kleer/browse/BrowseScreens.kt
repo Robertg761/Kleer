@@ -338,7 +338,7 @@ private fun Modifier.topFade(height: Dp): Modifier = drawWithContent {
 }
 
 /**
- * The billboard's actions. A fresh title offers Explore (the details page, where the source is chosen) and a
+ * The billboard's actions. A fresh title offers More info (the details page, where the source is chosen) and a
  * My list toggle; a Continue Watching title offers Resume and More info. The primary keeps one constant focus
  * key across titles so the hero never loses focus when it changes.
  */
@@ -352,9 +352,10 @@ private fun Modifier.topFade(height: Dp): Modifier = drawWithContent {
             size = size, icon = Icons.Default.PlayArrow)
         CinemaButton("More info", { env.onOpen(hero.type, hero.id) }, modifier, variant = ButtonVariant.Glass, size = size, icon = Icons.Default.Info)
     } else {
-        CinemaButton("Explore title", { env.onOpen(hero.type, hero.id) },
-            modifier.then(primary).semantics { contentDescription = SafeDiagnostics.displayText("Explore ${hero.name}") }, variant = ButtonVariant.Primary,
-            size = size, icon = Icons.Default.PlayArrow)
+        // Not Play: it opens the details page, where the source is chosen.
+        CinemaButton("More info", { env.onOpen(hero.type, hero.id) },
+            modifier.then(primary).semantics { contentDescription = SafeDiagnostics.displayText("More info about ${hero.name}") },
+            variant = ButtonVariant.Primary, size = size, icon = Icons.Default.Info)
         val saved = remember(env.state.library, hero.key) { env.state.library.any { it.type == hero.type && it.id == hero.id && it.inLibrary } }
         val description = SafeDiagnostics.displayText(if (saved) "Remove ${hero.name} from my list" else "Add ${hero.name} to my list")
         if (compactSecondary) CinemaIconButton(if (saved) Icons.Default.Check else Icons.Default.Add, description,

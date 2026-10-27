@@ -36,13 +36,13 @@ class TvShellNavigationTest {
         back()
         assertEquals("Back in a TV root section must return Home first", 0, exits())
         action("Home").assertIsFocused()
-        compose.onNodeWithText("Explore title").assertExists()
+        compose.onNodeWithText("More info").assertExists()
         back()
         assertEquals("A second Back from the Home rail may exit", 1, exits())
     }
 
     @Test fun backFromHomeContentReturnsToRailBeforeActivityExit() = shell { exits ->
-        focus("Explore title")
+        focus("More info")
         back()
         assertEquals("Back in Home content must offer the rail before exiting", 0, exits())
         action("Home").assertIsFocused()
@@ -51,7 +51,7 @@ class TvShellNavigationTest {
     }
 
     @Test fun returningHomeWithBackKeepsRailAheadOfSavedContentFocus() = shell { exits ->
-        focus("Explore title")
+        focus("More info")
         activate("Library")
         back()
         assertEquals(0, exits())
@@ -59,13 +59,13 @@ class TvShellNavigationTest {
     }
 
     @Test fun emptyLibraryBrowseHomeReturnsHomeWithRailFocus() = shell {
-        focus("Explore title")
+        focus("More info")
         activate("Library")
         compose.onNode(hasScrollToNodeAction() and SemanticsMatcher.keyIsDefined(
             androidx.compose.ui.semantics.SemanticsProperties.VerticalScrollAxisRange))
             .performScrollToNode(hasText("Browse Home"))
         activate("Browse Home")
-        compose.onNodeWithText("Explore title").assertExists()
+        compose.onNodeWithText("More info").assertExists()
         action("Home").assertIsFocused()
     }
 
@@ -107,32 +107,32 @@ class TvShellNavigationTest {
     @Test fun delayedHomeRowsCannotStealFocusAfterExplicitRailReturn() {
         val driver = Driver()
         shell(driver) {
-            focus("Explore title")
+            focus("More info")
             activate("Library")
             driver.rowsVisible = false
             compose.waitUntil(5_000) { core.state.value.catalogRows.isEmpty() }
             back()
             action("Home").assertIsFocused()
-            compose.onNodeWithText("Explore title").assertDoesNotExist()
+            compose.onNodeWithText("More info").assertDoesNotExist()
             // The destination has finished its entrance and one-frame rail request before
             // the catalog response arrives. Its old focused card must not restore later.
             compose.mainClock.advanceTimeBy(300)
             driver.rowsVisible = true
-            compose.waitUntil(5_000) { compose.onAllNodesWithText("Explore title").fetchSemanticsNodes().isNotEmpty() }
+            compose.waitUntil(5_000) { compose.onAllNodesWithText("More info").fetchSemanticsNodes().isNotEmpty() }
             action("Home").assertIsFocused()
         }
     }
 
     @Test fun freshTvTitleEntryStartsAtPrimaryActionInsteadOfSavedDeepEpisode() = shell(Driver(series = true)) {
-        activate("Explore title")
+        activate("More info")
         focusDeepEpisode()
         back()
-        activate("Explore title")
+        activate("More info")
         compose.onNodeWithContentDescription("Choose an episode of Fixture title").assertIsDisplayed().assertIsFocused()
     }
 
     @Test fun sourceReturnKeepsTvEpisodeFocusWithinTheSameTitleVisit() = shell(Driver(series = true)) {
-        activate("Explore title")
+        activate("More info")
         focusDeepEpisode()
         action("S1 · E7 · Episode 7").performKeyInput { pressKey(Key.DirectionCenter) }
         compose.onNodeWithText("Choose your source").assertExists()
@@ -141,10 +141,10 @@ class TvShellNavigationTest {
     }
 
     @Test fun freshPhoneTitleEntryPreservesItsExistingEpisodeRestoration() = shell(Driver(series = true), television = false) {
-        activate("Explore title")
+        activate("More info")
         focusDeepEpisode()
         back()
-        activate("Explore title")
+        activate("More info")
         action("S1 · E7 · Episode 7").assertIsDisplayed().assertIsFocused()
     }
 
@@ -205,7 +205,7 @@ class TvShellNavigationTest {
                 LaunchedEffect(Unit) { input.requestInputMode(InputMode.Keyboard) }
                 KleerTheme(television) { BrowseShell(core, television, null, {}) }
             }
-            compose.waitUntil(5_000) { compose.onAllNodesWithText("Explore title").fetchSemanticsNodes().isNotEmpty() }
+            compose.waitUntil(5_000) { compose.onAllNodesWithText("More info").fetchSemanticsNodes().isNotEmpty() }
             check { exits }
         } finally { core.close() }
     }

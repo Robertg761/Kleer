@@ -139,7 +139,7 @@ class TvCatalogNavigationTest {
                     }
                 }
             }
-            val hero = compose.onNodeWithText("Explore title")
+            val hero = compose.onNodeWithText("More info")
             hero.performSemanticsAction(SemanticsActions.RequestFocus)
             hero.assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
             assertFocusedPosterBottomOutlineVisible("Card 1")
