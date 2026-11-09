@@ -57,6 +57,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -568,11 +569,22 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                         }
                     }
                     // Compact: time and step buttons share the seek bar's line (seekFocus stays attached either way).
-                    if (compact) CompactSeekRow(8.dp, 160.dp) {
-                        CinemaText(timeLabel, maxLines = 1)
-                        if (active) PlayerAction("−${state.preferences.seekStepMs / 1000}s", { input.seekStep(false) }, enabled = state.canSeekRelative())
-                        SeekControl(input, state, Modifier.layoutId(SEEK_BAR).focusRequester(seekFocus), barHeight = 48.dp)
-                        if (active) PlayerAction("+${state.preferences.seekStepMs / 1000}s", { input.seekStep(true) }, enabled = state.canSeekRelative())
+                    if (compact) {
+                        val display = state.preferences.timeDisplay
+                        val liveTemplate = if (state.live) zeroDigits(timeLabel) else null
+                        val templates = remember(display, duration, liveTemplate, configuration) {
+                            compactTimeTemplates(display, duration, liveTemplate) {
+                                val clock = DateFormat.getTimeFormat(context)
+                                listOf(10, 22).map { hour -> clock.format(java.util.Calendar.getInstance().apply {
+                                    set(java.util.Calendar.HOUR_OF_DAY, hour); set(java.util.Calendar.MINUTE, 0)
+                                }.time) }
+                            }
+                        }
+                        CompactSeekRow(timeLabel, templates, state.sourceGeneration, input.gesture.previewMs != null, 8.dp, 160.dp) {
+                            if (active) PlayerAction("−${state.preferences.seekStepMs / 1000}s", { input.seekStep(false) }, enabled = state.canSeekRelative())
+                            SeekControl(input, state, Modifier.layoutId(SEEK_BAR).focusRequester(seekFocus), barHeight = 48.dp)
+                            if (active) PlayerAction("+${state.preferences.seekStepMs / 1000}s", { input.seekStep(true) }, enabled = state.canSeekRelative())
+                        }
                     } else SeekControl(input, state, Modifier.focusRequester(seekFocus))
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         val ended = state.phase == PlaybackPhase.ENDED
@@ -732,17 +744,40 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                                     // A current choice inside a language list is named here, so nobody has to open lists to find it.
                                     subtitleChoices.firstNotNullOfOrNull { entry -> (entry as? SubtitleEntry.Language)?.tracks?.firstOrNull { it.selected } }
                                         ?.let { PlayerText("Current · ${it.label}") }
-                                    subtitleChoices.forEach { entry -> key(entry.key) { when (entry) {
-                                        is SubtitleEntry.Track -> PlayerAction(entry.track.label, {
-                                            controller.selectSubtitle(entry.track.id); closeAll()
-                                        }, selected = entry.track.selected)
-                                        // A Button, not a radio choice: it opens the language's files.
-                                        is SubtitleEntry.Language -> PlayerAction(entry.summary, {
-                                            tracksScrollPx = choicesScroll.value; openSubtitleLanguage(entry.name)
-                                        }, (if (entry.name == restoreSubtitleLanguage) Modifier.focusRequester(subtitleLanguageFocus) else Modifier)
-                                            .then(if (entry.selected) Modifier.semantics { stateDescription = "Includes the current subtitles" } else Modifier),
-                                            primary = entry.selected)
-                                    } } }
+                                    // Arriving results can regroup the focused row away (a file absorbed into its language,
+                                    // 8 files becoming 9). Out of touch mode Compose gives the lost focus straight to the
+                                    // row nearest the dialog's top; focus follows the file to the row that now holds it.
+                                    var focusedSubtitle by remember { mutableStateOf<SubtitleEntry?>(null) }
+                                    val latestChoices by rememberUpdatedState(subtitleChoices)
+                                    // Computed from the anchor as it was before this regrouping; it stays put until handed on.
+                                    val regrouped = focusedSubtitle?.let { subtitleFocusSuccessor(it, subtitleChoices) }
+                                    val regroupedFocus = remember { FocusRequester() }
+                                    LaunchedEffect(subtitleChoices) {
+                                        val successor = regrouped ?: return@LaunchedEffect
+                                        withFrameNanos {} // the new row is laid out, so focusing it scrolls it into view
+                                        // Not gated on where focus is now: the anchor only outlives its row when that row had focus.
+                                        try { regroupedFocus.requestFocus() } catch (_: IllegalStateException) {}
+                                        // Handed on (its gain set the anchor) or impossible: either way the removed row stops anchoring.
+                                        if (focusedSubtitle?.key != successor.key) focusedSubtitle = null
+                                    }
+                                    subtitleChoices.forEach { entry -> key(entry.key) {
+                                        val tracking = Modifier.onFocusChanged { focus ->
+                                            if (focus.isFocused) focusedSubtitle = subtitleFocusAnchor(focusedSubtitle, entry, latestChoices)
+                                            // Moving away clears it; a row removed by regrouping keeps it (its key is gone).
+                                            else if (focusedSubtitle?.key == entry.key && latestChoices.any { it.key == entry.key }) focusedSubtitle = null
+                                        }.then(if (entry.key == regrouped?.key) Modifier.focusRequester(regroupedFocus) else Modifier)
+                                        when (entry) {
+                                            is SubtitleEntry.Track -> PlayerAction(entry.track.label, {
+                                                controller.selectSubtitle(entry.track.id); closeAll()
+                                            }, tracking, selected = entry.track.selected)
+                                            // A Button, not a radio choice: it opens the language's files.
+                                            is SubtitleEntry.Language -> PlayerAction(entry.summary, {
+                                                tracksScrollPx = choicesScroll.value; openSubtitleLanguage(entry.name)
+                                            }, tracking.then(if (entry.name == restoreSubtitleLanguage) Modifier.focusRequester(subtitleLanguageFocus) else Modifier)
+                                                .then(if (entry.selected) Modifier.semantics { stateDescription = "Includes the current subtitles" } else Modifier),
+                                                primary = entry.selected)
+                                        }
+                                    } }
                                     when {
                                         state.subtitleLoading -> PlayerText("Loading subtitles…")
                                         state.subtitlesSearching -> PlayerText("Searching addon subtitles…")
@@ -850,31 +885,47 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
 private val LocalTelevision = staticCompositionLocalOf { false }
 
 private const val SEEK_BAR = "seek-bar"
+private const val TIME = "time"
+private const val TIME_TEMPLATE = "time-template"
 
 /**
- * The compact seek row: the time (first child), step buttons and the [SEEK_BAR] share one line while the bar keeps
+ * The compact seek row: [time], then [controls] (step buttons around the [SEEK_BAR]) share one line while the bar keeps
  * [minBar]. Large font scales or long time formats move the time to its own line, so the bar never shrinks away.
+ * The time's slot is sized from [templates] and [CompactSeekSlot], so the bar stays put while the label changes;
+ * [held] (a seek gesture in progress) also keeps the line choice. [slotKey] resets the slot (a new source).
  */
 @Composable
-private fun CompactSeekRow(gap: Dp, minBar: Dp, content: @Composable () -> Unit) = Layout(content, Modifier.fillMaxWidth()) { measurables, constraints ->
-    val space = gap.roundToPx()
-    val loose = constraints.copy(minWidth = 0, minHeight = 0)
-    val bar = measurables.first { it.layoutId == SEEK_BAR }
-    val sized = measurables.filter { it !== bar }.map { it.measure(loose) } // the time, then the step buttons
-    val stepsWidth = sized.drop(1).sumOf { it.width + space }
-    val inline = constraints.maxWidth - sized[0].width - space - stepsWidth
-    val oneLine = inline >= minBar.roundToPx()
-    val barWidth = (if (oneLine) inline else constraints.maxWidth - stepsWidth).coerceAtLeast(0)
-    val measuredBar = bar.measure(loose.copy(minWidth = barWidth, maxWidth = barWidth))
-    var next = 0
-    val ordered = measurables.map { if (it === bar) measuredBar else sized[next++] }
-    val row = if (oneLine) ordered else ordered.drop(1)
-    val rowHeight = row.maxOf { it.height }
-    val top = if (oneLine) 0 else sized[0].height
-    layout(constraints.maxWidth, constraints.constrainHeight(top + rowHeight)) {
-        if (!oneLine) sized[0].placeRelative(0, 0)
-        var x = 0
-        row.forEach { it.placeRelative(x, top + (rowHeight - it.height) / 2); x += it.width + space }
+private fun CompactSeekRow(time: String, templates: List<String>, slotKey: Any?, held: Boolean, gap: Dp, minBar: Dp,
+    controls: @Composable () -> Unit) {
+    val memory = remember { CompactSeekSlot() }
+    Layout({
+        // Measured, never placed (so never drawn or announced): the widest the label gets.
+        Column(Modifier.layoutId(TIME_TEMPLATE).clearAndSetSemantics {}) { templates.forEach { CinemaText(it, maxLines = 1) } }
+        CinemaText(time, Modifier.layoutId(TIME), maxLines = 1)
+        controls()
+    }, Modifier.fillMaxWidth()) { measurables, constraints ->
+        val space = gap.roundToPx()
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val template = measurables.first { it.layoutId == TIME_TEMPLATE }.measure(loose)
+        val label = measurables.first { it.layoutId == TIME }.measure(loose)
+        val group = measurables.filter { it.layoutId != TIME && it.layoutId != TIME_TEMPLATE } // −, bar, + (left to right)
+        val bar = group.first { it.layoutId == SEEK_BAR }
+        val steps = group.filter { it !== bar }.map { it.measure(loose) }
+        val stepsWidth = steps.sumOf { it.width + space }
+        val slot = memory.width(listOf(slotKey, templates, density, fontScale), maxOf(template.width, label.width), held)
+        val geometry = memory.geometry(constraints.maxWidth, slot, stepsWidth, space, minBar.roundToPx(),
+            layoutDirection == LayoutDirection.Rtl, held)
+        val measuredBar = bar.measure(loose.copy(minWidth = geometry.barWidth, maxWidth = geometry.barWidth))
+        var next = 0
+        val row = group.map { if (it === bar) measuredBar else steps[next++] }
+        val rowHeight = maxOf(row.maxOf { it.height }, if (geometry.oneLine) label.height else 0)
+        val top = if (geometry.oneLine) 0 else label.height
+        layout(constraints.maxWidth, constraints.constrainHeight(top + rowHeight)) {
+            // The time on the leading side; the group with place, not placeRelative, so RTL does not mirror it.
+            label.placeRelative(0, if (geometry.oneLine) (rowHeight - label.height) / 2 else 0)
+            var x = geometry.groupX
+            row.forEach { it.place(x, top + (rowHeight - it.height) / 2); x += it.width + space }
+        }
     }
 }
 

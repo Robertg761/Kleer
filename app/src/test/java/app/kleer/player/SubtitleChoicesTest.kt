@@ -121,6 +121,60 @@ class SubtitleChoicesTest {
         assertTrue(more.map { it.key }.containsAll(result.map { it.key }))
     }
 
+    @Test fun focusFollowsAFileAbsorbedIntoItsLanguage() {
+        // 8 flat rows become grouped when the ninth arrives: the focused file is now inside "English · N subtitles".
+        val torrent = source(0, "English · Torrent", "eng")
+        val flat = listOf(torrent) + (1..7).map { addon("en$it", "English · Addon ($it)", "eng") }
+        val focused = entries(flat).first { it.key == torrent.id }
+        val grouped = entries(flat + addon("el", "Greek · Addon", "ell"))
+        assertEquals("language:English", subtitleFocusSuccessor(focused, grouped)?.key)
+        // Already grouped: a one-file language row becomes a group when a second file of it arrives.
+        val greek = grouped.first { it.key == "external:addon:k:el" }
+        assertTrue(greek is SubtitleEntry.Track)
+        val later = entries(flat + addon("el", "Greek · Addon", "ell") + addon("el2", "Greek · Addon (2)", "ell"))
+        assertEquals("language:Greek", subtitleFocusSuccessor(greek, later)?.key)
+        assertEquals(2, (subtitleFocusSuccessor(greek, later) as SubtitleEntry.Language).tracks.size)
+    }
+
+    @Test fun focusStaysPutWhileItsRowIsListedAndIsNotInventedForRemovedRows() {
+        val tracks = (1..9).map { addon("en$it", "English · Addon ($it)", "eng") } + addon("el", "Greek · Addon", "ell")
+        val result = entries(tracks)
+        // Rows that survive keep Compose's focus, whatever moved around them.
+        result.forEach { assertNull(subtitleFocusSuccessor(it, entries(tracks + addon("es", "Spanish · Addon", "spa")))) }
+        val greek = result.first { it.key == "external:addon:k:el" }
+        assertNull(subtitleFocusSuccessor(greek, entries(tracks.dropLast(1)))) // its subtitles are gone
+        assertNull(subtitleFocusSuccessor(greek, emptyList()))
+        val embeddedRow = SubtitleEntry.Track(embedded("2:0", "English · Forced", "eng"))
+        assertNull(subtitleFocusSuccessor(embeddedRow, result)) // embedded tracks are never grouped
+    }
+
+    @Test fun focusOnASplitLanguageMovesToItsFirstFile() {
+        val english = (1..9).map { addon("en$it", "English · Addon ($it)", "eng") }
+        val group = entries(english).single()
+        val forced = embedded("2:0", "English · Forced", "eng")
+        // The list shrank below the limit (results replaced): flat rows again, after the embedded track of the same language.
+        val flat = entries(listOf(forced) + english.drop(2))
+        assertEquals(english[2].id, subtitleFocusSuccessor(group, flat)?.key)
+        assertNull(subtitleFocusSuccessor(group, entries(listOf(forced)))) // no file of that language is left
+    }
+
+    @Test fun aRegroupedRowStaysTheAnchorUntilFocusReachesItsSuccessor() {
+        val torrent = source(0, "English · Torrent", "eng")
+        val flat = listOf(embedded("2:0", "English · Forced", "eng"), torrent) + (1..7).map { addon("en$it", "English · Addon ($it)", "eng") }
+        val lost = entries(flat).first { it.key == torrent.id }
+        val grouped = entries(flat + addon("el", "Greek · Addon", "ell"))
+        val forced = grouped.first { it.key == "2:0" }
+        // Compose hands the lost focus to the row nearest the dialog's top: that must not erase where it belongs.
+        assertSame(lost, subtitleFocusAnchor(lost, forced, grouped))
+        // Reaching the language that now holds the file hands the anchor on.
+        val english = grouped.first { it.key == "language:English" }
+        assertSame(english, subtitleFocusAnchor(lost, english, grouped))
+        // Ordinary moves, a first focus, and a removed row with nothing to follow take the newly focused row.
+        assertSame(english, subtitleFocusAnchor(forced, english, grouped))
+        assertSame(forced, subtitleFocusAnchor(null, forced, grouped))
+        assertSame(forced, subtitleFocusAnchor(lost, forced, entries(listOf(embedded("2:0", "English · Forced", "eng")))))
+    }
+
     @Test fun languageNamesComeFromTheLabelPrefix() {
         assertEquals("English", subtitleLanguageName(addon("a", "English · Addon (2)", "eng")))
         assertEquals("Portuguese (Brazil)", subtitleLanguageName(addon("b", "Portuguese (Brazil) · Source", "pob")))

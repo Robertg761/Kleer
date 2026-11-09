@@ -32,6 +32,32 @@ internal fun subtitleVariants(subtitles: List<PlaybackTrack>, language: String?)
     if (language == null) emptyList() else subtitles.filter { it.id.startsWith(EXTERNAL_PREFIX) && subtitleLanguageName(it) == language }
 
 /**
+ * The row that now shows what the focused [entry] showed, when regrouping replaced it: the language a file was absorbed
+ * into, or the first file of a language whose group was split up. Null while [entry] is still listed (its row kept
+ * focus) or once its subtitles are gone.
+ */
+internal fun subtitleFocusSuccessor(entry: SubtitleEntry, entries: List<SubtitleEntry>): SubtitleEntry? {
+    if (entries.any { it.key == entry.key }) return null
+    return when (entry) {
+        is SubtitleEntry.Track -> entries.firstOrNull { it is SubtitleEntry.Language && it.tracks.any { track -> track.id == entry.track.id } }
+        is SubtitleEntry.Language -> entries.firstOrNull {
+            it is SubtitleEntry.Track && it.track.id.startsWith(EXTERNAL_PREFIX) && subtitleLanguageName(it.track) == entry.name
+        }
+    }
+}
+
+/**
+ * The focus anchor once [gained] takes focus. A row that regrouping removed while focused stays the anchor until focus
+ * reaches its successor: out of touch mode Compose hands the lost focus straight to the row nearest the dialog's top,
+ * and that row must not erase where focus belongs.
+ */
+internal fun subtitleFocusAnchor(anchor: SubtitleEntry?, gained: SubtitleEntry, entries: List<SubtitleEntry>): SubtitleEntry {
+    if (anchor == null) return gained
+    val successor = subtitleFocusSuccessor(anchor, entries)
+    return if (successor != null && successor.key != gained.key) anchor else gained
+}
+
+/**
  * Embedded tracks first, as listed. Up to [flatLimit] source/addon subtitles follow in engine order; a longer list
  * is grouped by language (remembered tag, same base language, device languages in order, then alphabetical,
  * untagged last) so the subtitle size and appearance rows stay a few remote presses away.
