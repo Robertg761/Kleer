@@ -107,13 +107,15 @@ internal class KleerLoadErrorPolicy(private val adaptive: Boolean, private val n
     override fun getMinimumLoadableRetryCount(dataType: Int): Int {
         val offline = network?.offlineForMs
         if (offline != null && offline < OFFLINE_GRACE_MS) return Int.MAX_VALUE
+        // Just reconnected: errors counted while offline must not surface before their retry runs.
+        if (offline == null && network?.unsettled == true) return Int.MAX_VALUE
         return super.getMinimumLoadableRetryCount(dataType)
     }
 
     override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
         val error = loadErrorInfo.exception
         val online = network?.online != false
-        if (transportFailure(error, online) != null) return C.TIME_UNSET
+        if (transportFailure(error, network?.unsettled != true) != null) return C.TIME_UNSET
         if (error is HttpDataSource.InvalidResponseCodeException) {
             val status = error.responseCode
             // Addon resolver URLs re-resolve on every request, so one quick retry heals an expired CDN link.

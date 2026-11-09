@@ -77,6 +77,9 @@ class Media3Engine internal constructor(
     private var warnings = emptyList<PlaybackWarning>()
     private var videoOverride: String? = null
     private var bitstreamAudio = false
+    private var bitstreamTracks = 0
+    private var directUrl: String? = null
+    private var liveReconnects = 0
     override val progressReady get() = timelineReady && player != null
     override val positionMs get() = if (progressReady) player!!.currentPosition.coerceAtLeast(0) else preparation.positionMs
     override val bufferedPositionMs get() = if (progressReady) player!!.bufferedPosition.coerceAtLeast(0) else preparation.positionMs
@@ -155,6 +158,7 @@ class Media3Engine internal constructor(
                 )
             } else if (classifyStream(request.selection.stream) == PlaybackSourceKind.DIRECT) {
                 val url = requireNotNull(payload.text("url"))
+                directUrl = url
                 val hints = payload.objectValue("behaviorHints")
                 val headers = hints.objectValue("proxyHeaders").objectValue("request")
                     .mapNotNull { (key, value) -> (value as? JsonPrimitive)?.contentOrNull?.let { key to it } }.toMap()
@@ -205,6 +209,7 @@ class Media3Engine internal constructor(
         player = created
         frameRate.configure(created)
         bitstreamAudio = false
+        bitstreamTracks = 0
         output?.player = created
         created.setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
         created.setHandleAudioBecomingNoisy(true)
@@ -223,7 +228,10 @@ class Media3Engine internal constructor(
             override fun onAudioTrackInitialized(eventTime: AnalyticsListener.EventTime, audioTrackConfig: AudioSink.AudioTrackConfig) {
                 if (generation != token || player !== created) return
                 // Bitstream (passthrough) output to a receiver cannot change speed; keep the user's choice.
-                bitstreamAudio = !Util.isEncodingLinearPcm(audioTrackConfig.encoding)
+                // Count live bitstream AudioTracks: an old track's delayed release (after a seek) must not
+                // clear the flag while its replacement is still bitstreaming.
+                if (!Util.isEncodingLinearPcm(audioTrackConfig.encoding)) bitstreamTracks++
+                bitstreamAudio = bitstreamTracks > 0
                 emitCapabilities(created)
             }
             override fun onLoadError(eventTime: AnalyticsListener.EventTime, loadEventInfo: androidx.media3.exoplayer.source.LoadEventInfo,
@@ -235,7 +243,9 @@ class Media3Engine internal constructor(
                 events?.invoke(EngineEvent.Recovering(true))
             }
             override fun onAudioTrackReleased(eventTime: AnalyticsListener.EventTime, audioTrackConfig: AudioSink.AudioTrackConfig) {
-                if (generation != token || player !== created || !bitstreamAudio) return
+                if (generation != token || player !== created || Util.isEncodingLinearPcm(audioTrackConfig.encoding)) return
+                bitstreamTracks = (bitstreamTracks - 1).coerceAtLeast(0)
+                if (bitstreamTracks > 0 || !bitstreamAudio) return
                 bitstreamAudio = false
                 emitCapabilities(created)
             }
@@ -275,7 +285,8 @@ class Media3Engine internal constructor(
                 if (!active()) return
                 updateTimeline(created)
                 if (!active()) return
-                if (playbackState == Player.STATE_ENDED && direct && isProgressiveLive(created)) {
+                if (playbackState == Player.STATE_ENDED && direct && isProgressiveLive(created, directUrl) && liveReconnects < MAX_LIVE_RECONNECTS) {
+                    liveReconnects++
                     // A live TS/radio stream "ends" when the server drops the connection: reconnect at the head.
                     if (recover(token, created, ErrorDecision(PlaybackFailure.LIVE_STOPPED, ErrorRecovery.LIVE_EDGE))) return
                     fail(token, PlaybackFailure.LIVE_STOPPED)
@@ -317,7 +328,8 @@ class Media3Engine internal constructor(
             override fun onPlayerError(error: PlaybackException) {
                 if (!active()) return
                 torrentFailure(error)?.let { fail(token, it); return }
-                if (direct) transportFailure(error, network.online)?.let { fail(token, it); return }
+                // Right after an outage, DNS/connect errors are leftovers of being offline, not server facts.
+                if (direct) transportFailure(error, !network.unsettled)?.let { fail(token, it); return }
                 val decision = classifyPlaybackError(error.errorCode, httpStatusOf(error), live = created.isCurrentMediaItemLive)
                 if (decision.failure == PlaybackFailure.AUDIO_OUTPUT && !AudioOutputPolicy.passthroughDisabled &&
                     (bitstreamAudio || isBitstreamAudio(created.audioFormat?.sampleMimeType))) {
@@ -400,7 +412,31 @@ class Media3Engine internal constructor(
         // Media3 already retried network loads (and kept buffering through an outage up to the offline
         // grace period). A server-side fault gets one more full attempt; an outage that outlasted the
         // grace period is reported. Decoder and audio-output faults get the full budget.
-        if (decision.failure == PlaybackFailure.NETWORK && !network.online) return false
+        if (decision.failure == PlaybackFailure.NETWORK && !network.online) {
+            // Adaptive loads capture their retry count up front, so an outage can still surface here:
+            // wait for the network (within the offline grace period), then prepare again.
+            val offlineFor = network.offlineForMs ?: 0
+            if (offlineFor >= OFFLINE_GRACE_MS) return false
+            recoveryJob?.cancel()
+            if (!recovering) {
+                recovering = true
+                events?.invoke(EngineEvent.Recovering(true))
+                if (generation != token || player !== created) return true
+            }
+            recoveryJob = scope.launch {
+                while (!network.online && (network.offlineForMs ?: 0) < OFFLINE_GRACE_MS) delay(1_000)
+                if (generation != token || player !== created) return@launch
+                recoveryJob = null
+                if (!network.online) { fail(token, PlaybackFailure.NETWORK); return@launch }
+                delay(500)
+                if (generation != token || player !== created) return@launch
+                try {
+                    if (created.isCurrentMediaItemLive) created.seekToDefaultPosition()
+                    created.prepare()
+                } catch (_: Exception) { fail(token, decision.failure) }
+            }
+            return true
+        }
         val limit = when {
             decision.failure == PlaybackFailure.NETWORK -> 1
             decision.recovery == ErrorRecovery.LIVE_EDGE -> 3
@@ -841,12 +877,14 @@ class Media3Engine internal constructor(
             if (priorControls != null) priorControls.release() else prior.release()
         }
         external = emptyList()
-        recovery = RecoveryBudget(); recovering = false; startResolved = false
+        recovery = RecoveryBudget(); recovering = false; startResolved = false; directUrl = null; liveReconnects = 0
         externalActive = null; externalLoading = null; subtitleDelayMs = 0; manualTextChoice = false
         autoExternalTried = mutableSetOf(); subtitleFailed = false; warnings = emptyList(); videoOverride = null
         metadata = null
     }
     private companion object {
+        /** Reconnects after a progressive live stream "ends" (server drop), per playback. */
+        const val MAX_LIVE_RECONNECTS = 5
         val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         val subtitleLoader by lazy { ExternalSubtitleLoader(subtitleHttpClient) }
     }
@@ -866,14 +904,19 @@ private val progressiveLiveContainers = setOf("video/mp2t", "audio/mpeg", "audio
     "audio/opus", "audio/flac", "video/x-flv", "audio/ac3", "audio/eac3")
 
 @androidx.annotation.OptIn(UnstableApi::class)
-private fun isProgressiveLive(player: ExoPlayer): Boolean {
+private fun isProgressiveLive(player: ExoPlayer, url: String?): Boolean {
     val timeline = player.currentTimeline
     val index = player.currentMediaItemIndex
     if (timeline.isEmpty || index !in 0 until timeline.windowCount) return false
     val window = timeline.getWindow(index, Timeline.Window())
     if (!window.isLive() || window.isSeekable || window.isDynamic) return false
     val container = (player.videoFormat ?: player.audioFormat)?.containerMimeType?.lowercase(Locale.ROOT)
-    return container in progressiveLiveContainers
+    if (container !in progressiveLiveContainers) return false
+    // A chunked on-demand transcode also has no length; only treat video as live when the address
+    // says so (Xtream-style /live/ paths), so a finished file is not replayed from the start.
+    if (player.videoFormat == null) return true
+    val lower = url?.lowercase(Locale.ROOT) ?: return false
+    return "/live/" in lower || "live=" in lower || "/channel" in lower
 }
 
 /** A saved position in the closing moments (or beyond a shorter source's end) restarts the video. */

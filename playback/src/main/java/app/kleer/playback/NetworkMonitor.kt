@@ -13,6 +13,7 @@ import android.os.SystemClock
 internal class NetworkMonitor(context: Context) {
     private val manager = context.applicationContext.getSystemService(ConnectivityManager::class.java)
     @Volatile private var offlineSinceMs: Long? = null
+    @Volatile private var onlineSinceMs: Long? = null
     @Volatile var onChange: ((online: Boolean) -> Unit)? = null
     private var registered = false
     // Networks that have passed Android's Internet validation; losing it then means an outage.
@@ -25,6 +26,13 @@ internal class NetworkMonitor(context: Context) {
     /** Milliseconds the device has been offline, or null while online (or when unknown). */
     val offlineForMs: Long? get() = offlineSinceMs?.let { SystemClock.elapsedRealtime() - it }
     val online: Boolean get() = offlineSinceMs == null
+    /**
+     * Offline, or back online for less than [RECONNECT_SETTLE_MS]. Loads that failed while offline
+     * still carry their error counts and DNS failures for a moment after reconnecting; they must
+     * not be judged as deterministic server problems.
+     */
+    val unsettled: Boolean get() = offlineSinceMs != null ||
+        onlineSinceMs?.let { SystemClock.elapsedRealtime() - it < RECONNECT_SETTLE_MS } == true
 
     fun start() {
         if (registered || manager == null) return
@@ -51,7 +59,7 @@ internal class NetworkMonitor(context: Context) {
         if (handle != null && capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true) everValidated += handle
         val online = isUsable(capabilities, handle != null && handle in everValidated)
         val wasOnline = offlineSinceMs == null
-        if (online) offlineSinceMs = null
+        if (online) { if (!wasOnline) onlineSinceMs = SystemClock.elapsedRealtime(); offlineSinceMs = null }
         else if (wasOnline) offlineSinceMs = SystemClock.elapsedRealtime()
         if (online != wasOnline) onChange?.invoke(online)
     }
@@ -72,3 +80,4 @@ internal class NetworkMonitor(context: Context) {
 
 /** How long loads keep retrying (and the player keeps buffering) while the device is offline. */
 internal const val OFFLINE_GRACE_MS = 3 * 60_000L
+internal const val RECONNECT_SETTLE_MS = 15_000L

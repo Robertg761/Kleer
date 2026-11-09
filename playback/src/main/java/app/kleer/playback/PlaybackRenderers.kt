@@ -177,12 +177,27 @@ internal class FrameRateMatcher(context: Context) {
         player = next
     }
 
+    private var lastRate: Float? = null
+    private var holder: android.view.SurfaceHolder? = null
+    // A recreated surface (screensaver, Home and back) has no frame-rate vote: request it again.
+    private val surfaceCallback = object : android.view.SurfaceHolder.Callback {
+        override fun surfaceCreated(h: android.view.SurfaceHolder) { requested = 0f; lastRate?.let(::apply) }
+        override fun surfaceChanged(h: android.view.SurfaceHolder, format: Int, width: Int, height: Int) {}
+        override fun surfaceDestroyed(h: android.view.SurfaceHolder) { requested = 0f }
+    }
+
     fun attach(next: androidx.media3.ui.PlayerView) {
-        if (view !== next) { clear(); view = next }
+        if (view === next) return
+        clear()
+        holder?.removeCallback(surfaceCallback)
+        view = next
+        holder = if (enabled) (next.videoSurfaceView as? android.view.SurfaceView)?.holder?.also { it.addCallback(surfaceCallback) } else null
     }
 
     fun apply(frameRate: Float?) {
-        if (!enabled || frameRate == null || !frameRate.isFinite() || frameRate < 10f || frameRate > 240f || frameRate == requested) return
+        if (!enabled || frameRate == null || !frameRate.isFinite() || frameRate < 10f || frameRate > 240f) return
+        lastRate = frameRate
+        if (frameRate == requested) return
         player?.setVideoChangeFrameRateStrategy(androidx.media3.common.C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF)
         if (set(frameRate)) requested = frameRate
     }
@@ -190,6 +205,7 @@ internal class FrameRateMatcher(context: Context) {
     fun clear() {
         if (enabled && requested != 0f) set(0f)
         requested = 0f
+        lastRate = null
     }
 
     @android.annotation.SuppressLint("NewApi")
