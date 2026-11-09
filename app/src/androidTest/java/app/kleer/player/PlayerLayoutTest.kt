@@ -5,9 +5,13 @@ import android.view.ViewGroup
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.media3.ui.PlayerView
 import app.kleer.core.*
@@ -77,7 +81,64 @@ class PlayerLayoutTest {
         assertTrue(view.height >= 280 * compose.activity.resources.displayMetrics.density)
     }
 
-    private fun withPlayer(pictureInPicture: Boolean = false, interact: (PlaybackController, LayoutEngine) -> Unit = { _, _ -> }, check: (PlayerView) -> Unit) {
+    @Test fun compactLandscapeKeepsEssentialsOnScreenAndMostOfThePictureClear() = withPlayer(interact = { _, engine ->
+        // 640x288 is a phone in landscape: everything essential is visible without scrolling the panel.
+        for (label in listOf("Pause", "−10s", "+10s", "Audio & subtitles", "Playback settings", "Hide controls")) {
+            compose.onNodeWithText(label).assertIsDisplayed()
+        }
+        compose.onNodeWithContentDescription("Seek position").assertIsDisplayed()
+        compose.onNode(hasText(" / ", substring = true)).assertIsDisplayed() // elapsed / total, beside the seek bar
+        compose.onNodeWithText("Now playing").assertDoesNotExist()
+        compose.waitUntil(5_000) { engine.insetPx > 0 }
+        val density = compose.activity.resources.displayMetrics.density
+        assertTrue("Controls cover ${engine.insetPx / density}dp of 288dp", engine.insetPx <= 288 * .45f * density)
+    }) { view -> assertTrue(view.keepScreenOn) }
+
+    @Test fun compactLandscapeShowsTheTitleWhilePaused() = withPlayer(interact = { controller, engine ->
+        compose.onNodeWithText("Now playing").assertDoesNotExist()
+        compose.runOnIdle { controller.pause(); engine.emit(EngineEvent.Paused) }
+        compose.onNodeWithText("Now playing").assertIsDisplayed()
+        compose.onNodeWithText("Hide controls").assertIsDisplayed()
+    }) { view -> assertFalse(view.keepScreenOn) }
+
+    @Test fun compactLandscapeMovesSecondaryItemsIntoPlaybackSettings() {
+        var next = 0
+        withPlayer(nextEpisodeLabel = "S1:E2", onNextEpisode = { next++ }, interact = { controller, _ ->
+            compose.runOnIdle { controller.sleepTimer.schedule(30 * 60_000L) }
+            // The fixture's 2-minute video never reaches the credits, so mid-episode Next lives in settings.
+            compose.onNodeWithText("Next episode").assertDoesNotExist()
+            compose.onNodeWithText("min remaining", substring = true).assertDoesNotExist()
+            compose.onNode(hasText("Playback settings") and hasClickAction()).performClick()
+            compose.onNodeWithText("Sleep timer · 30 min").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("Next episode · S1:E2").performScrollTo().performClick()
+            compose.runOnIdle { assertEquals(1, next) }
+        }) { }
+    }
+
+    @Test fun compactSeekBarStaysUsableAtLargeFontScales() = withPlayer(fontScale = 2f, interact = { _, _ ->
+        val density = compose.activity.resources.displayMetrics.density
+        val bar = compose.onNodeWithContentDescription("Seek position").fetchSemanticsNode()
+        assertTrue("Seek bar is ${bar.size.width / density}dp wide", bar.size.width >= 160 * density)
+        compose.onNodeWithText("−10s").assertExists()
+        compose.onNodeWithText("+10s").assertExists()
+        compose.onNode(hasText(" / ", substring = true)).assertExists()
+    }) { }
+
+    @Test fun tallWindowsKeepTheRegularLayout() = withPlayer(height = 600.dp, nextEpisodeLabel = "S1:E2", interact = { _, _ ->
+        compose.onNodeWithText("Now playing").assertIsDisplayed()
+        compose.onNodeWithText("Next episode").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("−10s").performScrollTo().assertIsDisplayed()
+    }) { view -> assertTrue(view.keepScreenOn) }
+
+    @Test fun televisionIsNeverCompacted() = withPlayer(television = true, interact = { _, _ ->
+        // Asserted before the TV overlay's inactivity hide (about 5 s).
+        compose.onNodeWithText("Now playing").assertIsDisplayed()
+        compose.onNodeWithText("−10s").assertExists()
+    }) { view -> assertTrue(view.keepScreenOn) }
+
+    private fun withPlayer(pictureInPicture: Boolean = false, television: Boolean = false, height: Dp = 288.dp,
+        fontScale: Float = 1f, nextEpisodeLabel: String? = null, onNextEpisode: () -> Unit = {},
+        interact: (PlaybackController, LayoutEngine) -> Unit = { _, _ -> }, check: (PlayerView) -> Unit) {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         lateinit var controller: PlaybackController
         val engine = LayoutEngine()
@@ -88,8 +149,13 @@ class PlayerLayoutTest {
         }
         try {
             compose.setContent {
-                KleerTheme(false) {
-                    Box(Modifier.requiredSize(640.dp, 288.dp)) { PlayerScreen(controller, {}, pictureInPicture = pictureInPicture) }
+                KleerTheme(television) {
+                    CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
+                        Box(Modifier.requiredSize(640.dp, height)) {
+                            PlayerScreen(controller, {}, television = television, pictureInPicture = pictureInPicture,
+                                nextEpisodeLabel = nextEpisodeLabel, onNextEpisode = onNextEpisode)
+                        }
+                    }
                 }
             }
             compose.waitForIdle()
@@ -109,6 +175,9 @@ class PlayerLayoutTest {
 
     private class LayoutEngine : PlaybackEngine {
         var emit: (EngineEvent) -> Unit = {}
+        /** The overlay height the player reserves above subtitles: how much of the picture the controls cover. */
+        @Volatile var insetPx = -1
+        override fun setSubtitleInset(px: Int) { insetPx = px }
         override val positionMs = 10_000L
         override val durationMs = 120_000L
         override fun prepare(request: PlaybackRequest, listener: (EngineEvent) -> Unit) {

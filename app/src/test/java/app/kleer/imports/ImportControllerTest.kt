@@ -110,6 +110,18 @@ class ImportControllerTest {
             assertNull(controller.state.value.launch); assertEquals(2, services.registers)
         } finally { scope.cancel() }
     }
+    @Test fun aRefusedTorrentSaysWhyAndOtherFailuresStayGeneric() = runBlocking<Unit> {
+        val services = Services(); val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val controller = ImportController(scope, services); controller.pending(input()); controller.open()
+            services.sessions.single().result.completeExceptionally(ImportRefusedException("Blu-ray folder without a main clip")); yield()
+            assertEquals(ImportPhase.FAILED, controller.state.value.phase)
+            assertEquals("Blu-ray folder without a main clip", controller.state.value.message)
+            controller.open()
+            services.sessions.last().result.completeExceptionally(java.io.IOException("native detail")); yield()
+            assertEquals("This torrent could not be opened. Check the input and try again.", controller.state.value.message)
+        } finally { scope.cancel() }
+    }
     @Test fun malformedInputNeverOpensAndReopenPreservesNinetySecondResume() = runBlocking<Unit> {
         val services = Services(); val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         try {

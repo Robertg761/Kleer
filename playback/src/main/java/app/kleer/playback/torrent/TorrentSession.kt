@@ -95,6 +95,7 @@ class TorrentSession internal constructor(
             } catch (e: TorrentSessionException) { fail(e.failure) }
             catch (e: TorrentReadException) { fail(when (e.failure) {
                 TorrentReadFailure.UNSUPPORTED_FORMAT -> TorrentSessionFailure.UNSUPPORTED_FORMAT
+                TorrentReadFailure.DISC_WITHOUT_MAIN -> TorrentSessionFailure.DISC_WITHOUT_MAIN
                 TorrentReadFailure.NO_VIDEO -> TorrentSessionFailure.NO_VIDEO
                 else -> TorrentSessionFailure.INVALID_FILE
             }) }

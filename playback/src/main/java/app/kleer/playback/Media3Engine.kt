@@ -90,6 +90,7 @@ class Media3Engine internal constructor(
     private var autoExternalTried = mutableSetOf<String>()
     private var subtitleFailed = false
     private var warnings = emptyList<PlaybackWarning>()
+    private var rangeIgnored = false
     private var videoOverride: String? = null
     private var bitstreamAudio = false
     private var bitstreamTracks = 0
@@ -189,7 +190,11 @@ class Media3Engine internal constructor(
                 directClient = client
                 directSizeHint = hints.text("videoSize")?.toLongOrNull()?.takeIf { it > 0 }
                 directFilename = hints.text("filename")
-                fun data(container: StreamContainer) = OkHttpDataSource.Factory(client).setUserAgent("Kleer/0.1").also { factory ->
+                // Progressive files only: adaptive segments and the container probe never jump into a file.
+                val detector = RangeIgnoredDetector { scope.launch { if (generation == token) onRangeIgnored() } }
+                val progressiveClient by lazy { client.newBuilder().addInterceptor(detector).build() }
+                fun data(container: StreamContainer) = OkHttpDataSource.Factory(
+                    if (container == StreamContainer.PROGRESSIVE) progressiveClient else client).setUserAgent("Kleer/0.1").also { factory ->
                     // A web page served instead of a progressive file is a dead/expired link, not a format problem.
                     if (container == StreamContainer.PROGRESSIVE) factory.setContentTypePredicate { type ->
                         val mime = type.substringBefore(';').trim().lowercase(Locale.ROOT)
@@ -225,7 +230,8 @@ class Media3Engine internal constructor(
         direct: Boolean, nameHint: String?) {
         if (generation != token) return
         val renderers = KleerRenderersFactory(context, pcmOnly = AudioOutputPolicy.passthroughDisabled)
-        val sources = DefaultMediaSourceFactory(data, kleerExtractors(nameHint))
+        // MKV video tracks declare their frame rate only where TVs can match it; phones keep Media3's default.
+        val sources = DefaultMediaSourceFactory(data, kleerExtractors(nameHint, matroskaFrameRate = frameRate.enabled))
         // Torrent reads keep Media3's defaults; network sources back off longer and fail fast on dead links.
         if (direct) {
             network.start()
@@ -569,6 +575,7 @@ class Media3Engine internal constructor(
     private fun emitTracks() {
         // Source, torrent, then addon subtitles; see orderExternalSubtitles.
         val ordered = orderExternalSubtitles(external, normalizePlaybackLanguage(options.preferredSubtitleLanguage))
+        // The player groups long lists by the text before the first " · " (app SubtitleChoices).
         val externalLabels = externalSubtitleLabels(ordered)
         val externalChoices = ordered.mapIndexed { index, subtitle ->
             PlaybackTrack("external:${subtitle.id}", externalLabels[index],
@@ -623,11 +630,19 @@ class Media3Engine internal constructor(
         if (audio != null && !tracks.isTypeSupported(C.TRACK_TYPE_AUDIO, true)) {
             next += PlaybackWarning(PlaybackWarningKind.AUDIO_UNSUPPORTED, codecDisplayName(audio.sampleMimeType, audio.codecs))
         }
+        if (rangeIgnored && player?.isCurrentMediaItemLive != true) next += PlaybackWarning(PlaybackWarningKind.SLOW_SEEKING)
         if (subtitleFailed) next += PlaybackWarning(PlaybackWarningKind.SUBTITLE_UNAVAILABLE)
         if (next != warnings) {
             warnings = next
             events?.invoke(EngineEvent.Warnings(next))
         }
+    }
+
+    /** Shown once per source while start-up or a seek waits on a server that re-sends the whole file. */
+    private fun onRangeIgnored() {
+        if (rangeIgnored) return
+        rangeIgnored = true
+        updateWarnings()
     }
 
     private fun select(type: Int, id: String?) {
@@ -986,7 +1001,7 @@ class Media3Engine internal constructor(
         torrentSubtitleFiles = emptyMap(); torrentSelection = null
         startupGate.cancel(); startupGate = CompletableDeferred()
         directClient = null; directContainer = null; directSizeHint = null; directFilename = null
-        autoExternalTried = mutableSetOf(); subtitleFailed = false; warnings = emptyList(); videoOverride = null
+        autoExternalTried = mutableSetOf(); subtitleFailed = false; warnings = emptyList(); videoOverride = null; rangeIgnored = false
         metadata = null
     }
     private companion object {
@@ -1049,6 +1064,7 @@ internal fun torrentFailure(error: Throwable): PlaybackFailure? {
                 TorrentSessionFailure.INVALID_FILE, TorrentSessionFailure.INVALID_SOURCE -> PlaybackFailure.TORRENT_FILE
                 TorrentSessionFailure.RELEASE -> PlaybackFailure.TORRENT_RELEASE
                 TorrentSessionFailure.UNSUPPORTED_FORMAT -> PlaybackFailure.FORMAT
+                TorrentSessionFailure.DISC_WITHOUT_MAIN -> PlaybackFailure.DISC_FOLDER
                 TorrentSessionFailure.NO_VIDEO -> PlaybackFailure.TORRENT_NO_VIDEO
                 else -> PlaybackFailure.TORRENT_NATIVE
             }
@@ -1057,6 +1073,7 @@ internal fun torrentFailure(error: Throwable): PlaybackFailure? {
                 TorrentReadFailure.INVALID_FILE, TorrentReadFailure.INVALID_LAYOUT,
                 TorrentReadFailure.INVALID_RANGE, TorrentReadFailure.PIECE_TOO_LARGE -> PlaybackFailure.TORRENT_FILE
                 TorrentReadFailure.UNSUPPORTED_FORMAT -> PlaybackFailure.FORMAT
+                TorrentReadFailure.DISC_WITHOUT_MAIN -> PlaybackFailure.DISC_FOLDER
                 else -> PlaybackFailure.TORRENT_NATIVE
             }
         }

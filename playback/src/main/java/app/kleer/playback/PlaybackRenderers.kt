@@ -22,6 +22,8 @@ import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.extractor.Extractor
 import androidx.media3.extractor.ExtractorsFactory
+import androidx.media3.extractor.mkv.MatroskaExtractor
+import androidx.media3.extractor.text.DefaultSubtitleParserFactory
 import androidx.media3.extractor.text.SubtitleParser
 import androidx.media3.extractor.ts.TsExtractor
 import java.util.Locale
@@ -70,7 +72,18 @@ internal class KleerRenderersFactory(context: Context, private val pcmOnly: Bool
 
 /** Container extensions worth passing to the extractor ordering as a hint. */
 private val hintableExtensions = setOf("mkv", "mk3d", "webm", "mp4", "m4v", "mov", "qt", "f4v", "3gp", "3g2", "avi", "divx",
-    "ts", "m2t", "trp", "tsv", "mpg", "mpeg", "vob", "flv", "mp3", "aac", "ac3", "ec3", "flac", "ogg", "opus", "wav", "m4a")
+    "ts", "m2t", "trp", "tsv", "m2ts", "mts", "mpg", "mpeg", "vob", "flv", "mp3", "aac", "ac3", "ec3", "flac", "ogg", "opus", "wav", "m4a")
+/** Names Blu-ray and AVCHD clips use; Media3 does not know them, so the BDAV extractor is tried first for them. */
+private val bdavExtensions = setOf("m2ts", "mts")
+
+/** High-bitrate transport streams need a wider search window to find their duration. */
+private const val TS_TIMESTAMP_SEARCH_BYTES = TsExtractor.DEFAULT_TIMESTAMP_SEARCH_BYTES * 4
+/**
+ * Blu-ray transport streams reach 48 Mbps (UHD discs 128 Mbps) with PCRs up to 100 ms apart, about 1.6 MB
+ * at worst; a window without a PCR leaves the file without a duration and unseekable. Only the start-up
+ * duration read and each binary-search seek step read this much.
+ */
+internal const val BDAV_TIMESTAMP_SEARCH_BYTES = TsExtractor.DEFAULT_TIMESTAMP_SEARCH_BYTES * 16
 
 internal fun extensionHint(name: String?): String? = name?.substringAfterLast('/')?.substringAfterLast('.', "")
     ?.lowercase(Locale.ROOT)?.takeIf { it in hintableExtensions }
@@ -79,36 +92,72 @@ internal fun extensionHint(name: String?): String? = name?.substringAfterLast('/
  * Extractors are tried in an order derived from the URL and Content-Type. Torrent URIs and opaque
  * debrid/proxy URLs carry neither, so an MP3-headed AVI could be sniffed as audio only. When the URL
  * itself has no usable extension, order the extractors by the file name the source declared.
+ * [matroskaFrameRate] exposes each MKV video track's declared frame rate (see DeclaredFrameRate.kt).
+ * Blu-ray/AVCHD (192-byte packet) transport streams get their own extractor (see Bdav.kt).
  */
 @androidx.annotation.OptIn(UnstableApi::class)
-internal fun kleerExtractors(hintExtension: String?): ExtractorsFactory {
+internal fun kleerExtractors(hintExtension: String?, matroskaFrameRate: Boolean = false): ExtractorsFactory {
     val defaults = DefaultExtractorsFactory()
         // Seek in MP3/ADTS/AMR files that have no seek table instead of reporting them unseekable.
         .setConstantBitrateSeekingEnabled(true)
-        // High-bitrate transport streams need a wider search window to find their duration.
-        .setTsExtractorTimestampSearchBytes(TsExtractor.DEFAULT_TIMESTAMP_SEARCH_BYTES * 4)
-    if (hintExtension == null) return defaults
-    return HintedExtractorsFactory(defaults, hintExtension)
+        .setTsExtractorTimestampSearchBytes(TS_TIMESTAMP_SEARCH_BYTES)
+    return KleerExtractorsFactory(defaults, hintExtension, matroskaFrameRate)
 }
+
+/**
+ * BDAV goes first when the name says .m2ts/.mts and last otherwise: it only claims files whose packets
+ * are 192 bytes apart, so a plain TS named .m2ts still reaches TsExtractor, and an extensionless debrid
+ * link is tried with every default extractor before it.
+ */
+internal fun <T> orderWithBdav(base: List<T>, bdav: T, first: Boolean): List<T> = if (first) listOf(bdav) + base else base + bdav
 
 /**
  * The media source factory configures subtitle transcoding through these setters; a wrapper must
  * forward them, or embedded text tracks would reach the renderer untranscoded and fail playback.
+ * They are also kept here because a substituted MatroskaExtractor and the BDAV extractor must be built the same way.
  */
 @androidx.annotation.OptIn(UnstableApi::class)
-private class HintedExtractorsFactory(private val delegate: DefaultExtractorsFactory, private val hintExtension: String) : ExtractorsFactory {
+internal class KleerExtractorsFactory(private val delegate: ExtractorsFactory, private val hintExtension: String?,
+    private val matroskaFrameRate: Boolean,
+    private val bdav: (textTranscoding: Boolean, SubtitleParser.Factory) -> Extractor = { transcoding, parsers ->
+        BdavExtractor.create(transcoding, parsers, BDAV_TIMESTAMP_SEARCH_BYTES)
+    }) : ExtractorsFactory {
+    // DefaultExtractorsFactory's own defaults; the setters run on the main thread, createExtractors on loaders.
+    @Volatile private var textTranscoding = true
+    @Volatile private var subtitleParserFactory: SubtitleParser.Factory = DefaultSubtitleParserFactory()
+
     override fun experimentalSetTextTrackTranscodingEnabled(textTrackTranscodingEnabled: Boolean): ExtractorsFactory {
         delegate.experimentalSetTextTrackTranscodingEnabled(textTrackTranscodingEnabled)
+        textTranscoding = textTrackTranscodingEnabled
         return this
     }
     override fun setSubtitleParserFactory(subtitleParserFactory: SubtitleParser.Factory): ExtractorsFactory {
         delegate.setSubtitleParserFactory(subtitleParserFactory)
+        this.subtitleParserFactory = subtitleParserFactory
         return this
     }
-    override fun createExtractors(): Array<Extractor> = delegate.createExtractors()
+    override fun createExtractors(): Array<Extractor> =
+        orderWithBdav(substitute(delegate.createExtractors()).asList(), bdav(textTranscoding, subtitleParserFactory),
+            first = hintExtension in bdavExtensions).toTypedArray()
     override fun createExtractors(uri: Uri, responseHeaders: Map<String, List<String>>): Array<Extractor> {
-        val own = extensionHint(uri.lastPathSegment)
-        return delegate.createExtractors(if (own != null) uri else Uri.parse("hint:///media.$hintExtension"), responseHeaders)
+        val named = extensionHint(uri.lastPathSegment)
+        val hinted = if (hintExtension == null || named != null) uri else Uri.parse("hint:///media.$hintExtension")
+        return orderWithBdav(substitute(delegate.createExtractors(hinted, responseHeaders)).asList(),
+            bdav(textTranscoding, subtitleParserFactory), first = (named ?: hintExtension) in bdavExtensions).toTypedArray()
+    }
+
+    /**
+     * Mirrors DefaultExtractorsFactory's `MatroskaExtractor(subtitleParserFactory, matroskaFlags |
+     * (textTrackTranscodingEnabled ? 0 : FLAG_EMIT_RAW_SUBTITLE_DATA))`. Kleer never sets matroskaFlags;
+     * if it starts to, pass them here too. Subclasses (none today) are left alone.
+     */
+    private fun substitute(extractors: Array<Extractor>): Array<Extractor> {
+        if (!matroskaFrameRate) return extractors
+        return Array(extractors.size) { index ->
+            val extractor = extractors[index]
+            if (extractor.javaClass != MatroskaExtractor::class.java) extractor else FrameRateTaggingExtractor(
+                DurationRecordingMatroskaExtractor(subtitleParserFactory, if (textTranscoding) 0 else MatroskaExtractor.FLAG_EMIT_RAW_SUBTITLE_DATA))
+        }
     }
 }
 
@@ -163,23 +212,42 @@ internal class DolbyVisionFallbackVideoRenderer(context: Context, adapterFactory
  * not seamless; the system then follows the user's "Match content frame rate" setting (Never /
  * Seamless only / Always). Media3's default only requests seamless switches, so 24p films judder on
  * 60 Hz output for users who chose "Always". Phones keep Media3's default behaviour.
+ * The rate comes from the container (MP4, MKV DefaultDuration, HLS/DASH manifests) or, when it
+ * declares none, from the timestamps of rendered frames (TS, AVI, MPG).
  */
 @androidx.annotation.OptIn(UnstableApi::class)
 internal class FrameRateMatcher(context: Context) {
     private val television = context.getSystemService(android.app.UiModeManager::class.java)?.currentModeType ==
         android.content.res.Configuration.UI_MODE_TYPE_TELEVISION
-    private val enabled = television && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S
+    internal val enabled = television && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S
+    private val main = Handler(android.os.Looper.getMainLooper())
     private var view: androidx.media3.ui.PlayerView? = null
     private var player: androidx.media3.exoplayer.ExoPlayer? = null
+    private var frameListener: RenderedFrameRateListener? = null
     private var requested = 0f
 
     /** Media3 keeps its seamless-only estimate until the content frame rate is actually known. */
     fun configure(next: androidx.media3.exoplayer.ExoPlayer) {
+        removeFrameListener()
         requested = 0f
+        lastRate = null
+        rateChanges = 0
         player = next
+        if (!enabled) return
+        // The listener reports at most once, on the playback thread; a stale report for a replaced player is dropped.
+        val listener = RenderedFrameRateListener { rate -> main.post { if (player === next) apply(rate) } }
+        try { next.setVideoFrameMetadataListener(listener); frameListener = listener } catch (_: RuntimeException) {}
     }
 
+    private fun removeFrameListener() {
+        val listener = frameListener ?: return
+        frameListener = null
+        try { player?.clearVideoFrameMetadataListener(listener) } catch (_: RuntimeException) {}
+    }
+
+    // The rate this source's display mode was chosen for; kept across view and surface changes.
     private var lastRate: Float? = null
+    private var rateChanges = 0
     private var holder: android.view.SurfaceHolder? = null
     // A recreated surface (screensaver, Home and back) has no frame-rate vote: request it again.
     private val surfaceCallback = object : android.view.SurfaceHolder.Callback {
@@ -190,29 +258,39 @@ internal class FrameRateMatcher(context: Context) {
 
     fun attach(next: androidx.media3.ui.PlayerView) {
         if (view === next) return
-        clear()
+        dropVote()
         holder?.removeCallback(surfaceCallback)
         view = next
         holder = if (enabled) (next.videoSurfaceView as? android.view.SurfaceView)?.holder?.also { it.addCallback(surfaceCallback) } else null
+        // A replacement view keeps the source's rate: its surface callback requests it, or now if the surface exists.
+        if (holder?.surface?.isValid == true) lastRate?.let(::apply)
     }
 
     fun apply(frameRate: Float?) {
         if (!enabled || frameRate == null || !frameRate.isFinite() || frameRate < 10f || frameRate > 240f) return
-        lastRate = frameRate
-        if (frameRate == requested) return
+        val target = frameRateTarget(lastRate, rateChanges, snapFrameRate(frameRate))
+        if (target != lastRate) rateChanges++
+        lastRate = target
+        if (target == requested) return
         player?.setVideoChangeFrameRateStrategy(androidx.media3.common.C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF)
-        if (set(frameRate)) requested = frameRate
+        if (set(target)) requested = target
     }
 
+    /** The source ended: withdraw the vote and forget its rate. */
     fun clear() {
+        dropVote()
+        lastRate = null
+        rateChanges = 0
+    }
+
+    private fun dropVote() {
         if (enabled && requested != 0f) set(0f)
         requested = 0f
-        lastRate = null
     }
 
     /** The view went away: stop listening to its surface so the long-lived holder does not keep us. */
     fun detach() {
-        clear()
+        dropVote()
         holder?.removeCallback(surfaceCallback)
         holder = null
         view = null
@@ -221,7 +299,10 @@ internal class FrameRateMatcher(context: Context) {
     /** Engine released: also drop the player. */
     fun release() {
         detach()
+        removeFrameListener()
         player = null
+        lastRate = null
+        rateChanges = 0
     }
 
     @android.annotation.SuppressLint("NewApi")
@@ -234,4 +315,29 @@ internal class FrameRateMatcher(context: Context) {
             true
         } catch (_: RuntimeException) { false }
     }
+}
+
+/**
+ * The rate a source's display mode should follow when [next] arrives. Each non-seamless switch blanks
+ * a TV for seconds, so a mode that already shows [next] evenly is kept (adaptive renditions such as
+ * 1080p50 / 540p25), and after [MAX_FRAME_RATE_CHANGES] different rates a source keeps its mode.
+ */
+internal fun frameRateTarget(held: Float?, changes: Int, next: Float): Float = when {
+    held == null -> next
+    showsFrameRateEvenly(held, next) || changes >= MAX_FRAME_RATE_CHANGES -> held
+    else -> next
+}
+
+/** The first rate, plus one correction (30 then 60, or a mixed-rate ladder); never an oscillation. */
+internal const val MAX_FRAME_RATE_CHANGES = 2
+
+/**
+ * True when a display mode chosen for [held] fps already shows [next] fps evenly: the same rate or an
+ * exact divisor (30 on 60, 25 on 50, 23.976 on 47.952). 24 on 60 or 23.976 on 24 are not even.
+ */
+internal fun showsFrameRateEvenly(held: Float, next: Float): Boolean {
+    if (!(held > 0f) || !(next > 0f) || !held.isFinite() || !next.isFinite()) return false
+    val ratio = held / next
+    val multiple = kotlin.math.round(ratio)
+    return multiple >= 1f && kotlin.math.abs(ratio - multiple) <= multiple * 0.0002f
 }

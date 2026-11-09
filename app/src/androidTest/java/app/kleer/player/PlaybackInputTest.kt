@@ -321,6 +321,44 @@ class PlaybackInputTest {
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
     }
 
+    @Test fun manyAddonSubtitlesAreGroupedByLanguageAndRestoreFocus() = withPlayer(keyboard = true) { f ->
+        fun emit(selected: Int?) = compose.runOnIdle {
+            f.engine.listener(EngineEvent.Tracks(listOf(PlaybackTrack("audio-en", "English", selected = true, language = "eng")),
+                listOf(PlaybackTrack("2:0", "English · Forced", language = "eng")) +
+                    (1..10).map { PlaybackTrack("external:addon:k:en$it", "English · Addon ($it)", it == selected, "eng") } +
+                    PlaybackTrack("external:addon:k:el", "Greek · Addon", language = "ell")))
+        }
+        fun launcher() = compose.onNode(hasText("Audio & subtitles") and hasClickAction())
+        emit(null)
+        reveal(launcher()).performClick()
+        // Embedded tracks and one-file languages stay direct choices; a long language list is one row.
+        reveal(compose.onNodeWithText("English · Forced"))
+        reveal(compose.onNodeWithText("Greek · Addon"))
+        compose.onNodeWithText("English · Addon (3)").assertDoesNotExist()
+        reveal(compose.onNodeWithText("English · 10 subtitles"))
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Selected))
+            .performClick()
+        compose.onNodeWithText("Subtitles · English").assertExists()
+        reveal(compose.onNodeWithText("English · Addon (1)")).assertIsFocused()
+        compose.onNodeWithText("Greek · Addon").assertDoesNotExist()
+        // Back returns to the language's row, not to the top of Audio & subtitles.
+        reveal(compose.onNodeWithText("Back to Audio & subtitles")).performClick()
+        reveal(compose.onNodeWithText("English · 10 subtitles")).assertIsFocused().performClick()
+        reveal(compose.onNodeWithText("English · Addon (3)")).performClick()
+        compose.runOnIdle { assertEquals("eng", f.controller.state.value.preferences.options.preferredSubtitleLanguage) }
+        compose.onNodeWithText("Subtitles · English").assertDoesNotExist()
+        launcher().assertIsFocused()
+        // The current choice is named outside its language list.
+        emit(3)
+        reveal(launcher()).performClick()
+        reveal(compose.onNodeWithText("Current · English · Addon (3)"))
+        reveal(compose.onNodeWithText("English · 10 subtitles"))
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Includes the current subtitles"))
+        reveal(compose.onNodeWithText("Close")).performClick()
+        launcher().assertIsFocused()
+    }
+
     @Test fun firstTvBackHidesVisibleControlsWithoutLeavingPlayback() = withPlayer(television = true, keyboard = true) { f ->
         compose.onNodeWithText("Pause").performScrollTo().assertIsDisplayed()
         val at = SystemClock.uptimeMillis()

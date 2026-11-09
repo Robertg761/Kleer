@@ -19,6 +19,8 @@ fun normalizePlaybackLanguage(value: String?): String? {
         it.length <= 35 && languageTag.matches(it) && it.substringBefore('-') !in setOf("und", "zxx", "mul")
     }
 }
+/** True when two tags name the same base language (en/eng/en-US, ger/deu, pob/pt-BR); false when either is unknown. */
+fun samePlaybackLanguage(left: String?, right: String?): Boolean = sameLanguage(left, right)
 
 data class PlaybackOptions(
     val speed: Float = 1f,

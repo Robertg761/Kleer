@@ -95,7 +95,34 @@ class PlaybackClassificationTest {
         assertEquals("1080p · HDR10 · HEVC · 5.2 Mbps", trackLabel(scope, java.util.Locale.ENGLISH))
         assertEquals(listOf("English (1)", "French", "English (2)"), disambiguateLabels(listOf("English", "French", "English")))
         assertEquals("DTS-HD", codecDisplayName("audio/vnd.dts.hd"))
+        // Blu-ray placeholder tracks name the codec they carry; other unknown tracks stay unnamed.
+        assertEquals("Dolby TrueHD", codecDisplayName("audio/x-unknown", "audio/true-hd"))
+        assertEquals("VC-1", codecDisplayName("video/x-unknown", "video/wvc1"))
+        assertEquals("DTS-HD", codecDisplayName("audio/x-unknown", "audio/vnd.dts.hd;profile=lbr"))
+        assertNull(codecDisplayName("audio/x-unknown"))
+        assertNull(codecDisplayName("audio/x-unknown", "mp4a.40.2"))
+        assertNull(codecDisplayName("audio/x-unknown", "audio/x-unknown"))
         assertEquals("4K", resolutionDescription(3840, 1600))
+    }
+
+    @Test fun subtitlesParsedDuringExtractionKeepTheirCodecLabel() {
+        fun label(codecs: String?, mime: String = MEDIA3_CUES_MIME_TYPE) =
+            trackLabel(TrackDescription(TrackKind.TEXT, language = "fr", sampleMimeType = mime, codecs = codecs), java.util.Locale.ENGLISH)
+        assertEquals("French · PGS", label("application/pgs"))
+        assertEquals("French · VobSub", label("application/vobsub"))
+        assertEquals("French · DVB", label("application/dvbsubs"))
+        assertEquals("French · PGS", label("application/pgs", mime = "APPLICATION/X-MEDIA3-CUES"))
+        // Text formats get no suffix, transcoded or not.
+        assertEquals("French", label("application/x-subrip"))
+        assertEquals("French", label("text/x-ssa"))
+        assertEquals("French", label(null))
+        assertEquals("French", label("application/x-subrip", mime = "application/x-subrip"))
+        // Outside transcoding, codecs are not a subtitle format and must not be read as one.
+        assertEquals("French", label("application/pgs", mime = "text/vtt"))
+        assertEquals("Closed captions (if broadcast)", trackLabel(TrackDescription(TrackKind.TEXT, sampleMimeType = "application/cea-708",
+            codecs = "application/pgs"), java.util.Locale.ENGLISH))
+        assertEquals("English · CC", trackLabel(TrackDescription(TrackKind.TEXT, language = "en", sampleMimeType = "application/cea-608"),
+            java.util.Locale.ENGLISH))
     }
 
     @Test fun certificateProblemsAreRecognisedThroughWrappers() {

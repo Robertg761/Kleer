@@ -24,6 +24,7 @@ enum class PlaybackFailure(val message: String, val retryable: Boolean = false) 
     TORRENT_NO_VIDEO("This torrent has no playable video. Choose another source."),
     CLEARTEXT_BLOCKED("This source uses an unencrypted http:// link, which this build does not allow. Choose another source."),
     FORMAT("This file format can't be played on this device. Choose another source."),
+    DISC_FOLDER("This torrent is a Blu-ray disc folder without a single main video file, so Kleer can't tell which clips make up the film. Choose another source, such as a remux."),
     AUDIO_OUTPUT("Audio output could not start. Check your speakers, headphones or receiver and try again.", true),
     PROTECTED("This source is copy-protected and can't be played here. Choose another source."),
     NOT_MEDIA("The link returned a web page instead of video. It may have expired or need signing in. Try again or choose a fresh source.", true),
@@ -32,7 +33,7 @@ enum class PlaybackFailure(val message: String, val retryable: Boolean = false) 
     LIVE_STOPPED("The live stream stopped. Try again or choose another source.", true),
     INSECURE_REDIRECT("This source redirected to an unencrypted http:// address, which Kleer blocks. Choose another source."),
 }
-enum class PlaybackWarningKind { AUDIO_UNSUPPORTED, VIDEO_UNSUPPORTED, SUBTITLE_UNAVAILABLE }
+enum class PlaybackWarningKind { AUDIO_UNSUPPORTED, VIDEO_UNSUPPORTED, SUBTITLE_UNAVAILABLE, SLOW_SEEKING }
 /** Non-fatal problems: playback continues, but the user should know why something is missing. */
 data class PlaybackWarning(val kind: PlaybackWarningKind, val format: String? = null) {
     val message: String get() = when (kind) {
@@ -41,6 +42,8 @@ data class PlaybackWarning(val kind: PlaybackWarningKind, val format: String? = 
         PlaybackWarningKind.VIDEO_UNSUPPORTED -> "This device can't display this video" +
             (format?.let { " ($it)" } ?: "") + ". Choose another source."
         PlaybackWarningKind.SUBTITLE_UNAVAILABLE -> "Those subtitles couldn't be loaded. Choose different subtitles."
+        PlaybackWarningKind.SLOW_SEEKING -> "This server can't skip ahead in the file, so starting and seeking can take a long time. " +
+            "Another source may be faster."
     }
 }
 /** Display data for system media surfaces (notification, lock screen, TV Now Playing). */

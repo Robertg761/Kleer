@@ -11,7 +11,7 @@ import kotlinx.serialization.json.contentOrNull
 
 /** Video traits a release name advertises (Torrentio/Comet style "2160p DV HDR10 HEVC"). */
 data class StreamTraits(val dolbyVision: Boolean = false, val hdr10: Boolean = false, val hevc: Boolean = false,
-    val tenBit: Boolean = false, val av1: Boolean = false) {
+    val tenBit: Boolean = false, val av1: Boolean = false, val discRelease: Boolean = false) {
     /** DV without an HDR10 base layer mentioned: usually profile 5, which needs a Dolby Vision decoder. */
     val dolbyVisionOnly: Boolean get() = dolbyVision && !hdr10
 }
@@ -43,6 +43,8 @@ data class DeviceVideoSupport(val dolbyVision: Boolean, val hevc: Boolean, val h
 }
 
 private val tokenSplit = Regex("[^a-z0-9+]+")
+private val discTokens = setOf("bdmv", "bd25", "bd50", "bd66", "bd100")
+private val completeBluray = Regex("complete[ ._-]+(?:uhd[ ._-]+)?blu-?ray")
 
 /** Parse the stream's name, title, description and file name; never fetches anything. */
 fun streamTraits(stream: StreamDescriptor): StreamTraits {
@@ -61,7 +63,9 @@ internal fun streamTraitsFromText(text: String): StreamTraits {
     val hevc = "hevc" in tokens || "x265" in tokens || "h265" in tokens || "h 265" in lower || "h.265" in lower
     val tenBit = "10bit" in tokens || "10 bit" in lower || "10-bit" in lower || "hi10p" in tokens
     val av1 = "av1" in tokens
-    return StreamTraits(dolbyVision, hdr10, hevc, tenBit || hdr10 || dolbyVision, av1)
+    // Full-disc releases: a BDMV folder, played (when one clip dominates) without track languages and with limited audio.
+    val disc = tokens.any { it in discTokens } || completeBluray.containsMatchIn(lower)
+    return StreamTraits(dolbyVision, hdr10, hevc, tenBit || hdr10 || dolbyVision, av1, disc)
 }
 
 /** A short warning for the source list, or null when nothing suggests a problem on this device. */
@@ -70,6 +74,8 @@ fun compatibilityNote(traits: StreamTraits, support: DeviceVideoSupport): String
     traits.dolbyVisionOnly && !support.dolbyVision -> "Dolby Vision only · may show no picture on this device"
     traits.hevc && !support.hevc -> "HEVC video · not supported by this device"
     traits.hevc && traits.tenBit && !support.hevcMain10 -> "10-bit HEVC · may not play on this device"
+    // Not a device limit, but quick resume should still prefer a remux of the same film.
+    traits.discRelease -> "Blu-ray disc folder · audio and languages may be limited"
     else -> null
 }
 
