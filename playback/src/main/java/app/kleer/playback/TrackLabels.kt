@@ -58,7 +58,7 @@ internal fun codecDisplayName(sampleMimeType: String?, codecs: String? = null): 
         "video/divx" -> "DivX"
         "video/3gpp" -> "H.263"
         // Blu-ray placeholder tracks (see Bdav.kt) keep the codec they really carry in codecs.
-        "video/x-unknown", "audio/x-unknown" -> codecs?.takeIf { '/' in it }?.let { codecDisplayName(it) }
+        BD_PLACEHOLDER_MIME, "video/x-unknown", "audio/x-unknown" -> codecs?.takeIf { '/' in it }?.let { codecDisplayName(it) }
         "application/pgs" -> "PGS"
         "application/vobsub" -> "VobSub"
         "application/dvbsubs" -> "DVB"
@@ -70,6 +70,13 @@ internal fun codecDisplayName(sampleMimeType: String?, codecs: String? = null): 
         else -> null
     }
 }
+
+/**
+ * Whether an unsupported video group is worth a warning: a video sample MIME, or a Blu-ray placeholder,
+ * whose sample MIME is deliberately not video (see Bdav.kt). A group without either names no codec.
+ */
+internal fun warnsAsUnsupportedVideo(sampleMimeType: String?): Boolean =
+    sampleMimeType.orEmpty().startsWith("video/") || sampleMimeType == BD_PLACEHOLDER_MIME
 
 internal fun channelDescription(channels: Int): String? = when {
     channels <= 0 -> null

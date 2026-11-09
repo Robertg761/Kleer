@@ -223,75 +223,58 @@ internal class FrameRateMatcher(context: Context) {
     internal val enabled = television && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S
     private val main = Handler(android.os.Looper.getMainLooper())
     private var view: androidx.media3.ui.PlayerView? = null
-    private var player: androidx.media3.exoplayer.ExoPlayer? = null
     private var frameListener: RenderedFrameRateListener? = null
-    private var requested = 0f
+    // Its source is the current player; the bookkeeping lives apart from Android (see FrameRateVote).
+    private val votes = FrameRateVote<androidx.media3.exoplayer.ExoPlayer>(enabled, ::vote)
 
     /** Media3 keeps its seamless-only estimate until the content frame rate is actually known. */
     fun configure(next: androidx.media3.exoplayer.ExoPlayer) {
         removeFrameListener()
-        requested = 0f
-        lastRate = null
-        rateChanges = 0
-        player = next
+        votes.begin(next)
         if (!enabled) return
-        // The listener reports at most once, on the playback thread; a stale report for a replaced player is dropped.
-        val listener = RenderedFrameRateListener { rate -> main.post { if (player === next) apply(rate) } }
+        // The listener reports at most once, on the playback thread; a report for a replaced or cleared player is dropped.
+        val listener = RenderedFrameRateListener { rate -> main.post { votes.report(next, rate) } }
         try { next.setVideoFrameMetadataListener(listener); frameListener = listener } catch (_: RuntimeException) {}
     }
 
     private fun removeFrameListener() {
         val listener = frameListener ?: return
         frameListener = null
-        try { player?.clearVideoFrameMetadataListener(listener) } catch (_: RuntimeException) {}
+        try { votes.source?.clearVideoFrameMetadataListener(listener) } catch (_: RuntimeException) {}
     }
 
-    // The rate this source's display mode was chosen for; kept across view and surface changes.
-    private var lastRate: Float? = null
-    private var rateChanges = 0
     private var holder: android.view.SurfaceHolder? = null
     // A recreated surface (screensaver, Home and back) has no frame-rate vote: request it again.
     private val surfaceCallback = object : android.view.SurfaceHolder.Callback {
-        override fun surfaceCreated(h: android.view.SurfaceHolder) { requested = 0f; lastRate?.let(::apply) }
+        override fun surfaceCreated(h: android.view.SurfaceHolder) { votes.surfaceLost(); votes.renew() }
         override fun surfaceChanged(h: android.view.SurfaceHolder, format: Int, width: Int, height: Int) {}
-        override fun surfaceDestroyed(h: android.view.SurfaceHolder) { requested = 0f }
+        override fun surfaceDestroyed(h: android.view.SurfaceHolder) { votes.surfaceLost() }
     }
 
     fun attach(next: androidx.media3.ui.PlayerView) {
         if (view === next) return
-        dropVote()
+        votes.withdraw()
         holder?.removeCallback(surfaceCallback)
         view = next
         holder = if (enabled) (next.videoSurfaceView as? android.view.SurfaceView)?.holder?.also { it.addCallback(surfaceCallback) } else null
         // A replacement view keeps the source's rate: its surface callback requests it, or now if the surface exists.
-        if (holder?.surface?.isValid == true) lastRate?.let(::apply)
+        if (holder?.surface?.isValid == true) votes.renew()
     }
 
-    fun apply(frameRate: Float?) {
-        if (!enabled || frameRate == null || !frameRate.isFinite() || frameRate < 10f || frameRate > 240f) return
-        val target = frameRateTarget(lastRate, rateChanges, snapFrameRate(frameRate))
-        if (target != lastRate) rateChanges++
-        lastRate = target
-        if (target == requested) return
-        player?.setVideoChangeFrameRateStrategy(androidx.media3.common.C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF)
-        if (set(target)) requested = target
-    }
+    fun apply(frameRate: Float?) = votes.apply(frameRate)
 
-    /** The source ended: withdraw the vote and forget its rate. */
+    /**
+     * The source ended: withdraw the vote, forget its rate and let go of its player. A rate report the
+     * player posted just before (or during) its release then finds no source and cannot vote again.
+     */
     fun clear() {
-        dropVote()
-        lastRate = null
-        rateChanges = 0
-    }
-
-    private fun dropVote() {
-        if (enabled && requested != 0f) set(0f)
-        requested = 0f
+        removeFrameListener()
+        votes.end()
     }
 
     /** The view went away: stop listening to its surface so the long-lived holder does not keep us. */
     fun detach() {
-        dropVote()
+        votes.withdraw()
         holder?.removeCallback(surfaceCallback)
         holder = null
         view = null
@@ -300,10 +283,12 @@ internal class FrameRateMatcher(context: Context) {
     /** Engine released: also drop the player. */
     fun release() {
         detach()
-        removeFrameListener()
-        player = null
-        lastRate = null
-        rateChanges = 0
+        clear()
+    }
+
+    private fun vote(rate: Float): Boolean {
+        if (rate != 0f) votes.source?.setVideoChangeFrameRateStrategy(androidx.media3.common.C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF)
+        return set(rate)
     }
 
     @android.annotation.SuppressLint("NewApi")
@@ -315,6 +300,61 @@ internal class FrameRateMatcher(context: Context) {
                 android.view.Surface.CHANGE_FRAME_RATE_ALWAYS)
             true
         } catch (_: RuntimeException) { false }
+    }
+}
+
+/**
+ * The display-mode vote of [FrameRateMatcher], kept apart from Android so source switches are
+ * unit-testable. Only reports from [source] (the current player) count; [vote] asks the surface for a
+ * rate (0 withdraws it) and says whether the surface took it.
+ */
+internal class FrameRateVote<P : Any>(private val enabled: Boolean, private val vote: (Float) -> Boolean) {
+    var source: P? = null
+        private set
+    // The rate this source's display mode was chosen for; kept across view and surface changes.
+    private var lastRate: Float? = null
+    private var rateChanges = 0
+    private var requested = 0f
+
+    /** A new player. A vote still standing is withdrawn first: a source that never reports a rate must not keep the last mode. */
+    fun begin(next: P) {
+        withdraw()
+        forget()
+        source = next
+    }
+
+    /** The source ended: withdraw its vote and forget it, so reports its player still has queued are dropped. */
+    fun end() {
+        withdraw()
+        forget()
+        source = null
+    }
+
+    /** A rate measured on [from]'s rendered frames, posted from the playback thread. */
+    fun report(from: P, rate: Float) { if (from === source) apply(rate) }
+
+    fun apply(frameRate: Float?) {
+        if (!enabled || source == null || frameRate == null || !frameRate.isFinite() || frameRate < 10f || frameRate > 240f) return
+        val target = frameRateTarget(lastRate, rateChanges, snapFrameRate(frameRate))
+        if (target != lastRate) rateChanges++
+        lastRate = target
+        if (target != requested && vote(target)) requested = target
+    }
+
+    /** The surface was destroyed or recreated, and its vote with it. */
+    fun surfaceLost() { requested = 0f }
+
+    /** Ask again for the source's rate: a recreated surface or a new view. */
+    fun renew() { lastRate?.let(::apply) }
+
+    fun withdraw() {
+        if (enabled && requested != 0f) vote(0f)
+        requested = 0f
+    }
+
+    private fun forget() {
+        lastRate = null
+        rateChanges = 0
     }
 }
 

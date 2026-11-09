@@ -1,5 +1,6 @@
 package app.kleer.playback
 
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import org.junit.Assert.*
 import org.junit.Test
@@ -96,12 +97,20 @@ class PlaybackClassificationTest {
         assertEquals(listOf("English (1)", "French", "English (2)"), disambiguateLabels(listOf("English", "French", "English")))
         assertEquals("DTS-HD", codecDisplayName("audio/vnd.dts.hd"))
         // Blu-ray placeholder tracks name the codec they carry; other unknown tracks stay unnamed.
+        assertEquals("PCM", codecDisplayName(BD_PLACEHOLDER_MIME, MimeTypes.AUDIO_RAW))
+        assertEquals("VC-1", codecDisplayName(BD_PLACEHOLDER_MIME, MimeTypes.VIDEO_VC1))
+        assertEquals("DTS-HD", codecDisplayName(BD_PLACEHOLDER_MIME, MimeTypes.AUDIO_DTS_EXPRESS))
+        assertNull(codecDisplayName(BD_PLACEHOLDER_MIME))
+        assertNull(codecDisplayName(BD_PLACEHOLDER_MIME, BD_PLACEHOLDER_MIME))
         assertEquals("Dolby TrueHD", codecDisplayName("audio/x-unknown", "audio/true-hd"))
         assertEquals("VC-1", codecDisplayName("video/x-unknown", "video/wvc1"))
         assertEquals("DTS-HD", codecDisplayName("audio/x-unknown", "audio/vnd.dts.hd;profile=lbr"))
         assertNull(codecDisplayName("audio/x-unknown"))
         assertNull(codecDisplayName("audio/x-unknown", "mp4a.40.2"))
         assertNull(codecDisplayName("audio/x-unknown", "audio/x-unknown"))
+        // An unsupported video group is reported for a video MIME or a placeholder, not for a group naming no codec.
+        assertTrue(warnsAsUnsupportedVideo(MimeTypes.VIDEO_H265)); assertTrue(warnsAsUnsupportedVideo(BD_PLACEHOLDER_MIME))
+        assertFalse(warnsAsUnsupportedVideo(null)); assertFalse(warnsAsUnsupportedVideo(MimeTypes.APPLICATION_M3U8))
         assertEquals("4K", resolutionDescription(3840, 1600))
     }
 

@@ -91,16 +91,28 @@ fun selectTorrentFile(layout: TorrentLayout, explicitIndex: Int?, filenameHint: 
     episodeFile(candidates, episode)?.let { return it }
     val best = candidates.maxByOrNull { it.size }
     val largestUnplayable = unplayable.maxByOrNull { it.size }
-    // A disc without a main clip weighs in with all its clips: the film is most likely there.
-    val largestSplitDisc = discs.filter { clips -> clips.none { it in mains } }.maxOfOrNull { clips -> clips.sumOf { it.size } }
+    val splitDiscs = discs.filter { clips -> clips.none { it in mains } }
+    if (best != null && splitDiscs.any { splitFilmOutweighs(it, best) }) throw discWithoutMain()
     // A small playable file next to a much larger unplayable one is a sample or extra, not the video.
-    if (best != null && largestSplitDisc != null && largestSplitDisc > best.size * 4) throw discWithoutMain()
     if (best != null && largestUnplayable != null && largestUnplayable.size > best.size * 4) throw unsupportedFormat()
     return best ?: when {
-        largestSplitDisc != null -> throw discWithoutMain()
+        splitDiscs.isNotEmpty() -> throw discWithoutMain()
         unplayable.isNotEmpty() -> throw unsupportedFormat()
         else -> throw TorrentReadException(TorrentReadFailure.NO_VIDEO, "Torrent contains no recognized video file")
     }
+}
+
+/**
+ * Whether a disc without a main clip, weighed with all its clips, more likely holds the film than [best].
+ * A sample, trailer or extra file is a fraction of a film: the split disc wins at four times its size.
+ * Another disc's main clip is film-sized itself, so the split disc needs twice its size or one fragment
+ * larger than it (a bonus disc next to a seamless-branched film); a theatrical cut next to a split
+ * extended cut, or a 2D disc next to a 3D one, still plays.
+ */
+private fun splitFilmOutweighs(split: List<TorrentFile>, best: TorrentFile): Boolean {
+    val total = split.sumOf { it.size }
+    if (!isDiscClip(best)) return total > best.size * 4
+    return total > best.size * 2 || split.any { it.size > best.size }
 }
 
 private fun filterMustInclude(files: List<TorrentFile>, patterns: List<String>): List<TorrentFile> {
