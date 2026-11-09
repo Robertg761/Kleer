@@ -6,6 +6,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.*
 import org.junit.Assert.*
 import org.junit.Test
@@ -38,6 +40,66 @@ class TorrentSubtitleReadTest {
         assertFalse(loaded.isCompleted)
         advanceTimeBy(2); runCurrent()
         assertTrue(loaded.await().exceptionOrNull() is SubtitlePayloadException)
+    }
+
+    @Test fun timeSpentPausedDoesNotCountAgainstTheReadBudget() = runTest {
+        val paused = MutableStateFlow(false)
+        val fetch = torrentSubtitleBytes(CompletableDeferred(Unit), file, { _, _, _ -> awaitCancellation() }, paused = paused, clock = testTimeSource)
+        val loaded = async { runCatching { fetch() } }
+        advanceTimeBy(30_000); runCurrent()
+        paused.value = true; runCurrent()
+        advanceTimeBy(600_000); runCurrent() // A long pause on TV: the torrent reads nothing meanwhile.
+        assertFalse(loaded.isCompleted)
+        paused.value = false; runCurrent()
+        advanceTimeBy(59_999); runCurrent()
+        assertFalse("30 s before the pause plus 60 s after it", loaded.isCompleted)
+        advanceTimeBy(2); runCurrent()
+        assertEquals("Subtitle read timed out", loaded.await().exceptionOrNull()?.message)
+    }
+
+    @Test fun aSubtitleChosenWhilePausedGetsTheWholeBudgetAfterResuming() = runTest {
+        val paused = MutableStateFlow(true)
+        val bytes = CompletableDeferred<ByteArray>()
+        val fetch = torrentSubtitleBytes(CompletableDeferred(Unit), file, { _, _, _ -> bytes.await() }, paused = paused, clock = testTimeSource)
+        val loaded = async { fetch() }
+        advanceTimeBy(3_600_000); runCurrent()
+        assertFalse(loaded.isCompleted)
+        paused.value = false; runCurrent()
+        advanceTimeBy(89_000); runCurrent()
+        bytes.complete(ByteArray(64) { 1 })
+        assertEquals(64, loaded.await().bytes.size)
+    }
+
+    @Test fun anAutomaticChoiceGetsAShortBudget() = runTest {
+        val fetch = torrentSubtitleBytes(CompletableDeferred(Unit), file, { _, _, _ -> awaitCancellation() }, AUTOMATIC_TORRENT_SUBTITLE_TIMEOUT_MS)
+        val loaded = async { runCatching { fetch() } }
+        advanceTimeBy(19_999); runCurrent()
+        assertFalse(loaded.isCompleted)
+        advanceTimeBy(2); runCurrent()
+        assertTrue(loaded.await().exceptionOrNull() is SubtitlePayloadException)
+        assertTrue(AUTOMATIC_TORRENT_SUBTITLE_TIMEOUT_MS < TORRENT_SUBTITLE_TIMEOUT_MS)
+    }
+
+    @Test fun unpausedTimeoutReturnsResultsAndErrorsAndCountsEveryRunningStretch() = runTest {
+        val paused = MutableStateFlow(false)
+        assertEquals("hash", withUnpausedTimeoutOrNull(120_000, paused, testTimeSource) { delay(1_000); "hash" })
+        assertNull(withUnpausedTimeoutOrNull(120_000, paused, testTimeSource) { null as String? })
+        val failure = runCatching { withUnpausedTimeoutOrNull(120_000, paused, testTimeSource) { error("swarm failed") } }
+        assertEquals("swarm failed", failure.exceptionOrNull()?.message)
+        // Paused and resumed several times: only the running stretches add up to the budget.
+        val started = currentTime
+        val result = async { withUnpausedTimeoutOrNull(120_000, paused, testTimeSource) { awaitCancellation() } }
+        repeat(4) {
+            advanceTimeBy(20_000); runCurrent()
+            paused.value = true; runCurrent()
+            advanceTimeBy(500_000); runCurrent()
+            paused.value = false; runCurrent()
+        }
+        assertFalse("80 s of 120 s used", result.isCompleted)
+        advanceTimeBy(40_001); runCurrent()
+        assertTrue(result.isCompleted)
+        assertNull(result.await())
+        assertEquals(4 * 520_000L + 40_001L, currentTime - started)
     }
 
     @Test fun aStoppedTorrentIsAFailedLoadButCallerCancellationPropagates() = runTest {

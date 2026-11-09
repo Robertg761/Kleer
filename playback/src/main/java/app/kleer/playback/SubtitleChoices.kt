@@ -5,7 +5,9 @@ import java.util.Locale
 /** Where a Kleer-rendered subtitle comes from, in menu and automatic-choice order. */
 internal enum class SubtitleTier { SOURCE, TORRENT, ADDON }
 
-internal val ExternalSubtitle.tier: SubtitleTier get() = when {
+internal val ExternalSubtitle.tier: SubtitleTier get() = subtitleTier(id)
+
+internal fun subtitleTier(id: String): SubtitleTier = when {
     id.startsWith("stream:") -> SubtitleTier.SOURCE
     id.startsWith("torrent:") -> SubtitleTier.TORRENT
     else -> SubtitleTier.ADDON
@@ -13,12 +15,13 @@ internal val ExternalSubtitle.tier: SubtitleTier get() = when {
 
 /**
  * Source subtitles first as the source listed them, then files inside the torrent, then addon subtitles.
- * Torrent and addon entries are ordered by remembered language, device language, then language name;
- * the sort is stable, so each language keeps the torrent match ranking or the addon's own ranking.
+ * Torrent and addon entries are ordered by remembered language (its regional variant first), device language,
+ * then language name; the sort is stable, so each language keeps the torrent match ranking or the addon's own ranking.
  */
 internal fun orderExternalSubtitles(subtitles: List<ExternalSubtitle>, preferred: String?,
     deviceLanguage: String = Locale.getDefault().language): List<ExternalSubtitle> {
-    val comparator = compareByDescending<ExternalSubtitle> { preferred != null && sameLanguage(it.language, preferred) }
+    val comparator = compareByDescending<ExternalSubtitle> { preferred != null && sameVariant(it.language, preferred) }
+        .thenByDescending { preferred != null && sameLanguage(it.language, preferred) }
         .thenByDescending { sameLanguage(it.language, deviceLanguage) }
         .thenBy { languageDisplayName(it.language) ?: "￿" }
     return subtitles.filter { it.tier == SubtitleTier.SOURCE } +
@@ -49,14 +52,25 @@ internal fun fileLabel(name: String): String? {
     return clean.substring(0, end).trim().takeIf { it.isNotEmpty() }
 }
 
+/** Automatic attempts per tier: slow torrent reads cannot use up the tries an addon subtitle needs. */
+internal const val MAX_AUTOMATIC_TRIES_PER_TIER = 3
+
 /**
- * The subtitle to show automatically in [preferred]: source, then torrent, then addon subtitles, each in
- * list order, skipping forced files (signs only) and those already tried.
+ * The subtitle to show automatically in [preferred]: source, then torrent, then addon subtitles, skipping forced
+ * files (signs only), those already [tried] and tiers tried [MAX_AUTOMATIC_TRIES_PER_TIER] times. Within a tier, in
+ * list order: full subtitles in the preferred regional variant ("zh-Hant", "pt-BR"), then in the base language,
+ * then SDH ones the same way. After a torrent file failed ([torrentFailed]: usually a slow swarm), the other
+ * torrent files wait until no addon subtitle is left.
  */
-internal fun automaticExternalCandidate(subtitles: List<ExternalSubtitle>, preferred: String, tried: Set<String>): ExternalSubtitle? =
-    SubtitleTier.entries.firstNotNullOfOrNull { tier ->
-        subtitles.firstOrNull { it.tier == tier && !it.forced && it.id !in tried && sameLanguage(it.language, preferred) }
+internal fun automaticExternalCandidate(subtitles: List<ExternalSubtitle>, preferred: String, tried: Set<String>,
+    torrentFailed: Boolean = false): ExternalSubtitle? {
+    val tiers = if (torrentFailed) SubtitleTier.entries.sortedBy { it == SubtitleTier.TORRENT } else SubtitleTier.entries
+    return tiers.firstNotNullOfOrNull { tier ->
+        if (tried.count { subtitleTier(it) == tier } >= MAX_AUTOMATIC_TRIES_PER_TIER) return@firstNotNullOfOrNull null
+        subtitles.filter { it.tier == tier && !it.forced && it.id !in tried && sameLanguage(it.language, preferred) }
+            .minWithOrNull(compareBy<ExternalSubtitle> { it.hearingImpaired }.thenBy { !sameVariant(it.language, preferred) })
     }
+}
 
 /**
  * Adds an addon emission to the current list; nothing is ever removed and source/torrent entries keep their
