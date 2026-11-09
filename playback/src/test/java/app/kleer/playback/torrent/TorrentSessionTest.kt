@@ -343,6 +343,33 @@ class TorrentSessionTest {
    assertEquals(13..132,f.backend.readAhead)
   } finally {f.cleanup()}
  }
+ // A tick between two backend calls must never see the stopped reader's range beside the windows left.
+ @Test fun cancelReaderSendsTheRangeBeforeTheWindows() = runTest {
+  val root=Files.createTempDirectory("session-test").toFile()
+  val fake=FakeBackend()
+  val calls=mutableListOf<String>()
+  var windows=emptyMap<Long,IntRange>()
+  var sent: IntRange?=null
+  val stale=mutableListOf<String>() // Recorded, not thrown: cancelReader ignores backend failures.
+  fun check() { sent?.let { r -> if (windows.values.none { it.last+1==r.first }) stale += "$windows with $r" } }
+  val backend=object: TorrentBackend by fake {
+   override fun prioritize(ranges: Map<Long,IntRange>) { windows=ranges; calls += "windows $ranges"; check() }
+   override fun readAhead(range: IntRange?) { sent=range; calls += "range $range"; check() }
+  }
+  val session=TorrentSession(TorrentSource.magnet("magnet:?xt=urn:btih:opaque",null),TorrentStorage(root){Long.MAX_VALUE},backend).also{it.start()}
+  try {
+   fake.events.metadata(movie, hash); session.setPlaybackRate(mib.toLong())
+   session.prioritize(1,0,8); session.prioritize(1,4,12)
+   session.prioritize(3,500,508) // Newest, so primary: no range until it advances.
+   session.cancelReader(3) // Reader 1 is primary again.
+   assertEquals(13..132,sent)
+   calls.clear()
+   session.cancelReader(1)
+   assertEquals(listOf("range null","windows {}"),calls)
+   assertNull(sent); assertTrue(windows.isEmpty())
+   assertEquals(emptyList<String>(),stale)
+  } finally { session.close(); root.deleteRecursively() }
+ }
  @Test fun terminalSessionForwardsNothing() = runTest {
   val f=Fixture()
   try {

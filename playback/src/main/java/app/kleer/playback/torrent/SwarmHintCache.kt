@@ -33,6 +33,20 @@ internal class SwarmHintCache<M : Any>(private val maxEntries: Int = 3, private 
 
 internal data class Endpoint(val host: String, val port: Int)
 
+/** One of the torrent's connections, as LibtorrentBackend reads it from PeerInfo. */
+internal class PeerConnection(val ip: String, val established: Boolean, val outgoing: Boolean, val bittorrent: Boolean,
+                              val downSpeed: Int, val totalDownload: Long)
+
+/**
+ * The peers a reopen should dial, those sending payload first. Only established BitTorrent connections we opened:
+ * their remote port is the peer's listen port. An inbound peer's is its ephemeral source port, and a web or HTTP
+ * seed's is a web server's, so dialling either as a BitTorrent peer only fails and spends start-up connection slots.
+ */
+internal fun peerHints(connections: List<PeerConnection>): List<Endpoint> = connections
+    .filter { it.established && it.outgoing && it.bittorrent }
+    .sortedByDescending { if (it.downSpeed > 0) 2 else if (it.totalDownload > 0) 1 else 0 }
+    .mapNotNull { parseEndpoint(it.ip) }
+
 /** libtorrent4j's PeerInfo.ip(): "tcp://1.2.3.4:6881" or "tcp://[2001:db8::1]:6881" (the prefix is optional). */
 internal fun parseEndpoint(text: String): Endpoint? {
     val value = text.removePrefix("tcp://")
