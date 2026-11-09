@@ -23,6 +23,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -246,7 +247,7 @@ internal fun rememberSeekInputOwner(controller: PlaybackController): SeekInputOw
 }
 
 @Composable
-internal fun SeekControl(owner: SeekInputOwner, state: PlaybackState, modifier: Modifier = Modifier) {
+internal fun SeekControl(owner: SeekInputOwner, state: PlaybackState, modifier: Modifier = Modifier, barHeight: Dp = 64.dp) {
     val duration = state.knownDuration()
     val position = owner.gesture.previewMs ?: state.positionMs
     val fraction = duration?.let { (position.coerceIn(0, it).toDouble() / it).toFloat() } ?: 0f
@@ -254,7 +255,8 @@ internal fun SeekControl(owner: SeekInputOwner, state: PlaybackState, modifier: 
     val buffered = duration?.let { (state.bufferedPositionMs.coerceIn(0, it).toDouble() / it).toFloat() } ?: 0f
     val enabled = state.canSeekRelative()
     val color = if (enabled) Color(0xFF77E2BB) else Color.Gray
-    Box(modifier.fillMaxWidth().height(64.dp)
+    // 48dp (compact phone landscape) still meets the minimum touch target; the track is drawn centred.
+    Box(modifier.fillMaxWidth().height(barHeight)
         .border(3.dp, if (owner.focused) Color.White else Color.Transparent)
         .semantics {
             contentDescription = "Seek position"

@@ -116,6 +116,13 @@ class SubtitlePayloadTest {
         assertEquals("German", languageDisplayName("ger", Locale.ENGLISH))
         assertEquals("Portuguese (Brazil)", languageDisplayName("pob", Locale.ENGLISH))
         assertNull(languageDisplayName("und", Locale.ENGLISH))
+        // The public wrapper the player's subtitle grouping uses.
+        assertTrue(samePlaybackLanguage("en-US", "eng"))
+        assertTrue(samePlaybackLanguage("pob", "pt-BR"))
+        assertTrue(samePlaybackLanguage("ger", "de-AT"))
+        assertFalse(samePlaybackLanguage("und", "und"))
+        assertFalse(samePlaybackLanguage(null, "en"))
+        assertFalse(samePlaybackLanguage("en", null))
     }
 }
 

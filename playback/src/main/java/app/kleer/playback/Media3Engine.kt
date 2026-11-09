@@ -542,6 +542,7 @@ class Media3Engine internal constructor(
             compareByDescending<ExternalSubtitle> { preferred != null && sameLanguage(it.language, preferred) }
                 .thenByDescending { sameLanguage(it.language, deviceLanguage) }
                 .thenBy { languageDisplayName(it.language) ?: "\uFFFF" })
+        // The player groups long lists by the text before the first " · " (app SubtitleChoices).
         val externalLabels = disambiguateLabels(ordered.map { subtitle ->
             val language = languageDisplayName(subtitle.language) ?: subtitle.language.takeIf { it.isNotBlank() && it.length <= 32 } ?: "Unknown language"
             if (subtitle.id.startsWith("stream:")) "$language · Source" else "$language · Addon"
