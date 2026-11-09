@@ -662,11 +662,9 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                 }
                 fun focusCurrent(selected: Boolean): Modifier =
                     if (selected) Modifier.focusRequester(currentChoiceFocus) else Modifier
-                // False once a removed row took focus with it (nothing in the dialog is focused).
-                var dialogHasFocus by remember { mutableStateOf(false) }
                 Surface(shape = RoundedCornerShape(20.dp),
                     color = if (television) androidx.tv.material3.MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surface) {
-                    Column(Modifier.fillMaxWidth().heightIn(max = 480.dp).onFocusChanged { dialogHasFocus = it.hasFocus }.padding(20.dp),
+                    Column(Modifier.fillMaxWidth().heightIn(max = 480.dp).padding(20.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Column(Modifier.weight(1f, fill = false).verticalScroll(choicesScroll),
                             verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -747,22 +745,24 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                                     subtitleChoices.firstNotNullOfOrNull { entry -> (entry as? SubtitleEntry.Language)?.tracks?.firstOrNull { it.selected } }
                                         ?.let { PlayerText("Current · ${it.label}") }
                                     // Arriving results can regroup the focused row away (a file absorbed into its language,
-                                    // 8 files becoming 9): focus follows it to the row that now holds it, instead of
-                                    // the next D-pad press restarting at the top of the dialog.
+                                    // 8 files becoming 9). Out of touch mode Compose gives the lost focus straight to the
+                                    // row nearest the dialog's top; focus follows the file to the row that now holds it.
                                     var focusedSubtitle by remember { mutableStateOf<SubtitleEntry?>(null) }
                                     val latestChoices by rememberUpdatedState(subtitleChoices)
+                                    // Computed from the anchor as it was before this regrouping; it stays put until handed on.
                                     val regrouped = focusedSubtitle?.let { subtitleFocusSuccessor(it, subtitleChoices) }
                                     val regroupedFocus = remember { FocusRequester() }
                                     LaunchedEffect(subtitleChoices) {
-                                        if (regrouped == null) return@LaunchedEffect
-                                        withFrameNanos {} // the old row has left and taken focus with it; the new one is laid out
-                                        // Only when focus went nowhere: a user who moved on keeps their place.
-                                        if (dialogHasFocus) focusedSubtitle = null
-                                        else try { regroupedFocus.requestFocus() } catch (_: IllegalStateException) {}
+                                        val successor = regrouped ?: return@LaunchedEffect
+                                        withFrameNanos {} // the new row is laid out, so focusing it scrolls it into view
+                                        // Not gated on where focus is now: the anchor only outlives its row when that row had focus.
+                                        try { regroupedFocus.requestFocus() } catch (_: IllegalStateException) {}
+                                        // Handed on (its gain set the anchor) or impossible: either way the removed row stops anchoring.
+                                        if (focusedSubtitle?.key != successor.key) focusedSubtitle = null
                                     }
                                     subtitleChoices.forEach { entry -> key(entry.key) {
                                         val tracking = Modifier.onFocusChanged { focus ->
-                                            if (focus.isFocused) focusedSubtitle = entry
+                                            if (focus.isFocused) focusedSubtitle = subtitleFocusAnchor(focusedSubtitle, entry, latestChoices)
                                             // Moving away clears it; a row removed by regrouping keeps it (its key is gone).
                                             else if (focusedSubtitle?.key == entry.key && latestChoices.any { it.key == entry.key }) focusedSubtitle = null
                                         }.then(if (entry.key == regrouped?.key) Modifier.focusRequester(regroupedFocus) else Modifier)

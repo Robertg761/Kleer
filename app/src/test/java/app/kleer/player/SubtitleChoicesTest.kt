@@ -158,6 +158,23 @@ class SubtitleChoicesTest {
         assertNull(subtitleFocusSuccessor(group, entries(listOf(forced)))) // no file of that language is left
     }
 
+    @Test fun aRegroupedRowStaysTheAnchorUntilFocusReachesItsSuccessor() {
+        val torrent = source(0, "English · Torrent", "eng")
+        val flat = listOf(embedded("2:0", "English · Forced", "eng"), torrent) + (1..7).map { addon("en$it", "English · Addon ($it)", "eng") }
+        val lost = entries(flat).first { it.key == torrent.id }
+        val grouped = entries(flat + addon("el", "Greek · Addon", "ell"))
+        val forced = grouped.first { it.key == "2:0" }
+        // Compose hands the lost focus to the row nearest the dialog's top: that must not erase where it belongs.
+        assertSame(lost, subtitleFocusAnchor(lost, forced, grouped))
+        // Reaching the language that now holds the file hands the anchor on.
+        val english = grouped.first { it.key == "language:English" }
+        assertSame(english, subtitleFocusAnchor(lost, english, grouped))
+        // Ordinary moves, a first focus, and a removed row with nothing to follow take the newly focused row.
+        assertSame(english, subtitleFocusAnchor(forced, english, grouped))
+        assertSame(forced, subtitleFocusAnchor(null, forced, grouped))
+        assertSame(forced, subtitleFocusAnchor(lost, forced, entries(listOf(embedded("2:0", "English · Forced", "eng")))))
+    }
+
     @Test fun languageNamesComeFromTheLabelPrefix() {
         assertEquals("English", subtitleLanguageName(addon("a", "English · Addon (2)", "eng")))
         assertEquals("Portuguese (Brazil)", subtitleLanguageName(addon("b", "Portuguese (Brazil) · Source", "pob")))

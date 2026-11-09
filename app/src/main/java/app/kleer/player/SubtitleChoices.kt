@@ -47,6 +47,17 @@ internal fun subtitleFocusSuccessor(entry: SubtitleEntry, entries: List<Subtitle
 }
 
 /**
+ * The focus anchor once [gained] takes focus. A row that regrouping removed while focused stays the anchor until focus
+ * reaches its successor: out of touch mode Compose hands the lost focus straight to the row nearest the dialog's top,
+ * and that row must not erase where focus belongs.
+ */
+internal fun subtitleFocusAnchor(anchor: SubtitleEntry?, gained: SubtitleEntry, entries: List<SubtitleEntry>): SubtitleEntry {
+    if (anchor == null) return gained
+    val successor = subtitleFocusSuccessor(anchor, entries)
+    return if (successor != null && successor.key != gained.key) anchor else gained
+}
+
+/**
  * Embedded tracks first, as listed. Up to [flatLimit] source/addon subtitles follow in engine order; a longer list
  * is grouped by language (remembered tag, same base language, device languages in order, then alphabetical,
  * untagged last) so the subtitle size and appearance rows stay a few remote presses away.

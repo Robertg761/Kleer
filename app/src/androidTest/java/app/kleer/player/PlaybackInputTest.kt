@@ -359,6 +359,31 @@ class PlaybackInputTest {
         launcher().assertIsFocused()
     }
 
+    @Test fun arrivingSubtitlesThatRegroupTheFocusedRowHandFocusToItsLanguage() = withPlayer(keyboard = true) { f ->
+        fun emit(english: Int, greek: Int) = compose.runOnIdle {
+            f.engine.listener(EngineEvent.Tracks(listOf(PlaybackTrack("audio-en", "English", selected = true, language = "eng")),
+                (1..english).map { PlaybackTrack("external:addon:k:en$it", "English · Addon ($it)", language = "eng") } +
+                    (1..greek).map { PlaybackTrack("external:addon:k:el$it", "Greek · Addon ($it)", language = "ell") }))
+        }
+        emit(english = 7, greek = 1)
+        reveal(compose.onNode(hasText("Audio & subtitles") and hasClickAction())).performClick()
+        reveal(compose.onNodeWithText("English · Addon (7)")).performSemanticsAction(SemanticsActions.RequestFocus)
+        compose.onNodeWithText("English · Addon (7)").assertIsFocused()
+        // The ninth file groups the list: the focused file is absorbed into its language, which takes the focus
+        // (not the row Compose picks near the top of the dialog when the focused one leaves).
+        emit(english = 8, greek = 1)
+        compose.onNodeWithText("English · Addon (7)").assertDoesNotExist()
+        reveal(compose.onNodeWithText("English · 8 subtitles")).assertIsFocused()
+        // Already grouped: a one-file language row becomes a group when its second file arrives.
+        reveal(compose.onNodeWithText("Greek · Addon (1)")).performSemanticsAction(SemanticsActions.RequestFocus)
+        compose.onNodeWithText("Greek · Addon (1)").assertIsFocused()
+        emit(english = 8, greek = 2)
+        reveal(compose.onNodeWithText("Greek · 2 subtitles")).assertIsFocused()
+        // Results that only reorder rows leave focus where it is.
+        emit(english = 9, greek = 2)
+        compose.onNodeWithText("Greek · 2 subtitles").assertIsFocused()
+    }
+
     @Test fun firstTvBackHidesVisibleControlsWithoutLeavingPlayback() = withPlayer(television = true, keyboard = true) { f ->
         compose.onNodeWithText("Pause").performScrollTo().assertIsDisplayed()
         val at = SystemClock.uptimeMillis()
