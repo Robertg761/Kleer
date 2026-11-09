@@ -11,12 +11,15 @@ class PieceReaderTest {
     private class BytesSource(private val pieces: Map<Int, ByteArray>) : VerifiedPieceSource {
         val reads = mutableListOf<Pair<Long, Int>>()
         val priorities = mutableMapOf<Long, IntRange>()
+        val calls = mutableListOf<Triple<Long, Int, Int>>()
         val cancelled = mutableListOf<Long>()
         override suspend fun readVerifiedPiece(readerId: Long, index: Int): ByteArray {
             reads += readerId to index
             return pieces[index] ?: awaitCancellation()
         }
-        override fun prioritize(readerId: Long, firstPiece: Int, lastPiece: Int) { priorities[readerId] = firstPiece..lastPiece }
+        override fun prioritize(readerId: Long, firstPiece: Int, lastPiece: Int) {
+            calls += Triple(readerId, firstPiece, lastPiece); priorities[readerId] = firstPiece..lastPiece
+        }
         override fun cancelReader(readerId: Long) { priorities.remove(readerId); cancelled += readerId }
     }
     private fun layout(piece: Int = 4, total: Long = 10, offset: Long = 2, size: Long = 7) =
@@ -169,6 +172,49 @@ class PieceReaderTest {
         assertEquals(0L,reader.seek(0)); assertEquals(0,reader.read(ByteArray(0),0,0))
         assertEquals(-1,reader.read(ByteArray(1),0,1)); assertTrue(source.reads.isEmpty()); assertTrue(source.priorities.isEmpty())
         try { reader.read(ByteArray(1),Int.MAX_VALUE,1); fail("Accepted bad destination") } catch (_: IllegalArgumentException) { }
+        reader.close()
+    }
+
+    // Extractors read a few bytes at a time; each grant re-posts every window piece's native priority and deadline.
+    @Test fun prioritizesOncePerPieceCrossingNotPerRead() = runTest {
+        val source=BytesSource(mapOf(0 to byteArrayOf(10,11,12,13), 1 to byteArrayOf(14,15,16,17), 2 to byteArrayOf(18,19)))
+        val reader=reader(layout(),source); reader.seek(0)
+        val output=ByteArray(1); val bytes=mutableListOf<Byte>()
+        while (reader.read(output,0,1)==1) bytes+=output[0]
+        assertEquals(listOf<Byte>(12,13,14,15,16,17,18),bytes)
+        val id=source.calls.first().first
+        assertEquals(listOf(Triple(id,0,2),Triple(id,1,2),Triple(id,2,2)),source.calls)
+        reader.close()
+    }
+    // Seek always replaces the reader id, so the same window must be granted again under the new id.
+    @Test fun seekToSameWindowReprioritizesUnderNewReaderId() = runTest {
+        val source=BytesSource(mapOf(0 to byteArrayOf(10,11,12,13)))
+        val reader=reader(layout(),source); val output=ByteArray(1)
+        reader.seek(0); reader.read(output,0,1)
+        reader.seek(1); reader.read(output,0,1)
+        assertEquals(13,output[0].toInt())
+        val (first,second)=source.calls
+        assertEquals(2,source.calls.size); assertNotEquals(first.first,second.first)
+        assertEquals(Triple(second.first,0,2),second)
+        assertEquals(listOf(first.first),source.cancelled); assertEquals(mapOf(second.first to 0..2),source.priorities)
+        reader.close()
+    }
+    // A refused grant (reader limit, low storage) must not be remembered as sent.
+    @Test fun failedPrioritizeIsRetriedOnNextRead() = runTest {
+        val pieces=BytesSource(mapOf(0 to byteArrayOf(10,11,12,13), 1 to byteArrayOf(14,15,16,17)))
+        var refusals=1
+        val source=object: VerifiedPieceSource by pieces {
+            override fun prioritize(readerId: Long, firstPiece: Int, lastPiece: Int) {
+                if (firstPiece==1 && refusals-- > 0) throw TorrentSessionException(TorrentSessionFailure.LIMIT)
+                pieces.prioritize(readerId,firstPiece,lastPiece)
+            }
+        }
+        val reader=reader(layout(),source); reader.seek(0)
+        val output=ByteArray(2)
+        assertEquals(2,reader.read(output,0,2))
+        try { reader.read(output,0,1); fail("Refused grant must fail the read") } catch (e: TorrentSessionException) { assertEquals(TorrentSessionFailure.LIMIT,e.failure) }
+        assertEquals(1,reader.read(output,0,1)); assertEquals(14,output[0].toInt())
+        assertEquals(listOf(0..2,1..2),pieces.calls.map { it.second..it.third })
         reader.close()
     }
 

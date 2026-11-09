@@ -2,11 +2,11 @@ package app.kleer.playback.torrent
 
 import java.io.File
 import java.net.URLEncoder
-import java.util.ArrayDeque
 import kotlinx.coroutines.*
 import org.libtorrent4j.*
 import org.libtorrent4j.alerts.*
 import org.libtorrent4j.swig.settings_pack
+import org.libtorrent4j.swig.alert as SwigAlert
 
 /** Pinned 2.1.0-39 adapter. No alert or borrowed SWIG member crosses an alert callback. */
 internal class LibtorrentBackend(
@@ -32,9 +32,10 @@ internal class LibtorrentBackend(
     private var selection: TorrentSelection? = null
     private var priorities = emptySet<Int>()
     private var ranges = emptyMap<Long, IntRange>()
-    private val queued = mutableMapOf<Int, ArrayDeque<Long>>()
-    private data class Flight(val ticket: Long, var cancelled: Boolean = false)
-    private val flights = mutableMapOf<Int, Flight>()
+    private val reads = ReadDispatcher(::monotonicMs)
+    // Requests, verified pieces and finished reads wake the poll; the 250 ms tick remains the fallback.
+    private val poller = WakeablePoller(250, ::monotonicMs)
+    private var storageOk = false // Poll coroutine only: result of the last periodic storage check.
     private var lastProgress = System.nanoTime()
     private var lastProgressReport = 0L
     private var lastDownloaded = 0L
@@ -73,9 +74,15 @@ internal class LibtorrentBackend(
                         when (alert) {
                             is AddTorrentAlert -> {
                                 if (alert.error().isError) events.failure(TorrentSessionFailure.INVALID_SOURCE)
-                                else synchronized(monitor) { if (!stopped) added = true }
+                                else { synchronized(monitor) { if (!stopped) added = true }; poller.wake() }
                             }
                             is ReadPieceAlert -> readAlert(alert)
+                            // A verified piece a reader waits for is read now, not at the next tick.
+                            is PieceFinishedAlert -> {
+                                val index = alert.pieceIndex()
+                                synchronized(monitor) { if (!stopped && reads.isQueued(index)) poller.wake() }
+                            }
+                            is MetadataReceivedAlert -> poller.wake()
                             is TorrentPausedAlert -> acknowledgeDrain()
                             // A full disk is a storage problem the user can fix, not an unreadable torrent.
                             is FileErrorAlert -> events.failure(if (alert.error().value == ENOSPC) TorrentSessionFailure.STORAGE
@@ -88,19 +95,34 @@ internal class LibtorrentBackend(
                 }
             })
             manager.start(SessionParams(boundedSettings(settings())))
+            quietAlerts()
             manager.swig().async_add_torrent(params.swig())
             scope.launch {
-                while (isActive) {
-                    try { poll() } catch (_: Exception) { events.failure(TorrentSessionFailure.NATIVE) }
-                    delay(250)
+                poller.run { periodic ->
+                    try { poll(periodic) } catch (_: Exception) { events.failure(TorrentSessionFailure.NATIVE) }
                 }
             }
         } catch (e: TorrentSessionException) { throw e }
         catch (_: Exception) { invalidSource() }
     }
 
-    private fun poll() {
-        if (!events.checkStorage()) return
+    /** SessionManager.start forces alert_mask to every non-log category; applySettings afterwards does not. */
+    private fun quietAlerts() {
+        val key = settings_pack.int_types.alert_mask.swigValue()
+        // Two alerts per 16 KiB block (plus upload/request traffic) that nothing consumes, each cast and
+        // dispatched on the alert thread, and each a chance to overflow the queue and drop a ReadPieceAlert.
+        // Every category we consume (status, storage, error, piece progress) stays, as do peer/connect.
+        val quiet = SwigAlert.block_progress_notification.or_(SwigAlert.upload_notification)
+            .or_(SwigAlert.incoming_request_notification).to_int()
+        // An optimisation only: failing to apply it must not fail the source.
+        try { manager.settings()?.let { manager.applySettings(SettingsPack().setInteger(key, it.getInteger(key) and quiet.inv())) } }
+        catch (_: Exception) { }
+    }
+
+    private fun poll(periodic: Boolean) {
+        // Only on the tick: reading verified pieces writes nothing, and metadata selection checks space itself.
+        if (periodic) storageOk = events.checkStorage()
+        if (!storageOk) return
         var metadata: TorrentLayout? = null
         var canonicalInfoHash: String? = null
         var stalled: Boolean? = null
@@ -114,28 +136,29 @@ internal class LibtorrentBackend(
                 if (paused) beginDrain()
             }
             val current = handle ?: return
-            val status = current.status()
-            if (status.errorCode().isError) nativeError = true
-            if (!metadataSent && status.hasMetadata()) {
-                val info = current.torrentFile() ?: return
-                validatePaths(info, directory)
-                val files = info.files()
-                metadata = TorrentLayout(info.pieceLength(), info.totalSize(), (0 until files.numFiles()).map {
-                    TorrentFile(it, files.filePath(it), files.fileOffset(it), files.fileSize(it))
-                }).also { it.validate() }
-                // Native default_dont_download remains set; do not grant a single piece until select+prioritize.
-                canonicalInfoHash = info.infoHash().toHex()
-                metadataSent = true
-            }
-            if (!paused && !drainPending && !nativePaused && selection != null && flights.isEmpty()) {
-                for ((index, tickets) in queued) {
-                    if (tickets.isNotEmpty() && index !in flights && current.havePiece(index)) {
-                        flights[index] = Flight(tickets.removeFirst())
-                        current.readPiece(index)
-                        break // One native read buffer, including cancelled-flight tombstones.
-                    }
+            // status() is a synchronous native round trip: once per tick, and on wakes until metadata.
+            val status = if (periodic || !metadataSent) current.status() else null
+            if (status != null) {
+                if (status.errorCode().isError) nativeError = true
+                if (!metadataSent && status.hasMetadata()) {
+                    val info = current.torrentFile() ?: return
+                    validatePaths(info, directory)
+                    val files = info.files()
+                    metadata = TorrentLayout(info.pieceLength(), info.totalSize(), (0 until files.numFiles()).map {
+                        TorrentFile(it, files.filePath(it), files.fileOffset(it), files.fileSize(it))
+                    }).also { it.validate() }
+                    // Native default_dont_download remains set; do not grant a single piece until select+prioritize.
+                    canonicalInfoHash = info.infoHash().toHex()
+                    metadataSent = true
                 }
             }
+            if (!paused && !drainPending && !nativePaused && selection != null) {
+                // One native read buffer, including cancelled-flight tombstones. havePiece guards every
+                // issue: read_piece on a missing piece fails the torrent.
+                reads.overdue(current::havePiece)?.let(current::readPiece)
+                reads.next(current::havePiece)?.let(current::readPiece)
+            }
+            if (!periodic || status == null) return@synchronized
             // Refund verified pieces right after this poll's successful storage check (see TorrentWriteBudget).
             val budget = writeBudget
             if (budget != null && selection != null && !drainPending && !nativePaused) {
@@ -149,7 +172,7 @@ internal class LibtorrentBackend(
             }
             val downloaded = status.totalPayloadDownload()
             if (downloaded != lastDownloaded) { lastProgress = System.nanoTime(); lastDownloaded = downloaded }
-            val waiting = !metadataSent || queued.values.any { it.isNotEmpty() } || flights.isNotEmpty()
+            val waiting = !metadataSent || reads.waiting
             stalled = waiting && (System.nanoTime() - lastProgress) / 1_000_000 >= stalledAfterMs
         }
         if (nativeError) events.failure(TorrentSessionFailure.NATIVE)
@@ -164,17 +187,20 @@ internal class LibtorrentBackend(
         synchronized(monitor) {
             if (stopped) return
             val index = alert.piece()
-            val flight = flights.remove(index) ?: return
-            if (flight.cancelled) return
-            val layout = selection?.layout ?: return
-            val expected = minOf(layout.pieceLength.toLong(), layout.totalSize - index.toLong() * layout.pieceLength)
-            if (alert.error().isError || expected <= 0 || expected > MAX_PIECE_BYTES || alert.size().toLong() != expected || alert.bufferPtr() == 0L) {
-                failure = true
-            } else {
-                // Never dispatch an alert, buffer pointer or borrowed handle to a coroutine/executor.
-                delivery = Triple(flight.ticket, index, NativePieceCopy.copy(alert.bufferPtr(), alert.size()))
+            // Null for a stray duplicate or a tombstone: either way nothing is delivered.
+            val ticket = reads.complete(index)
+            val layout = selection?.layout
+            if (ticket != null && layout != null) {
+                val expected = minOf(layout.pieceLength.toLong(), layout.totalSize - index.toLong() * layout.pieceLength)
+                if (alert.error().isError || expected <= 0 || expected > MAX_PIECE_BYTES || alert.size().toLong() != expected || alert.bufferPtr() == 0L) {
+                    failure = true
+                } else {
+                    // Never dispatch an alert, buffer pointer or borrowed handle to a coroutine/executor.
+                    delivery = Triple(ticket, index, NativePieceCopy.copy(alert.bufferPtr(), alert.size()))
+                }
             }
         }
+        poller.wake() // The read slot may be free: issue the next queued read now.
         if (failure) events.failure(TorrentSessionFailure.NATIVE)
         delivery?.let { events.piece(it.first, it.second, it.third) }
     }
@@ -237,19 +263,17 @@ internal class LibtorrentBackend(
                 else applyPriorities() // Newest ranges win after the acknowledged fence, never stale ranges.
             }
         }
+        poller.wake() // Reads held behind the fence can be issued now.
     }
 
     override fun request(ticket: Long, index: Int) = synchronized(monitor) {
         if (stopped) return@synchronized
-        queued.getOrPut(index) { ArrayDeque() }.addLast(ticket)
+        reads.enqueue(ticket, index)
         lastProgress = System.nanoTime()
+        poller.wake() // A piece already on disk is read now, not at the next tick.
     }
-    override fun cancelRequest(ticket: Long) = synchronized(monitor) {
-        queued.values.forEach { it.remove(ticket) }
-        queued.entries.removeAll { it.value.isEmpty() }
-        // Preserve the flight tombstone until its callback arrives, so an old alert cannot fill a new read.
-        flights.values.firstOrNull { it.ticket == ticket }?.cancelled = true
-    }
+    // A cancelled flight stays a tombstone until its callback arrives, so an old alert cannot fill a new read.
+    override fun cancelRequest(ticket: Long) = synchronized(monitor) { reads.cancel(ticket) }
     override fun pause() = synchronized(monitor) { paused = true; if (!stopped) beginDrain(); Unit }
     override fun resume() = synchronized(monitor) {
         if (!stopped) {
@@ -259,11 +283,12 @@ internal class LibtorrentBackend(
                 else applyPriorities()
             }
             lastProgress = System.nanoTime()
+            poller.wake()
         }
         Unit
     }
     override fun stop() {
-        synchronized(monitor) { stopped = true; paused = true; handle?.pause(); queued.clear(); flights.clear() }
+        synchronized(monitor) { stopped = true; paused = true; handle?.pause(); reads.clear() }
         scope.cancel()
         // Do NOT hold monitor: stop joins the listener thread. Successful return is storage release.
         synchronized(monitor) {
@@ -288,6 +313,7 @@ internal class LibtorrentBackend(
         }
     }
     private fun invalidSource(): Nothing = throw TorrentSessionException(TorrentSessionFailure.INVALID_SOURCE)
+    private fun monotonicMs() = System.nanoTime() / 1_000_000
 
     companion object {
         private const val ENOSPC = 28
@@ -314,6 +340,16 @@ internal class LibtorrentBackend(
             setInteger(settings_pack.int_types.max_web_seed_connections.swigValue(), 4)
             setInteger(settings_pack.int_types.urlseed_pipeline_size.swigValue(), 1)
             setInteger(settings_pack.int_types.urlseed_max_request_bytes.swigValue(), 256 * 1024)
+            // Magnets put every tr= in its own tier, and by default only the first working tier is
+            // announced: one dead tracker first in an addon's list serialises peer discovery behind its
+            // timeout. Announce to every tracker in every tier at once.
+            setBoolean(settings_pack.bool_types.announce_to_all_tiers.swigValue(), true)
+            setBoolean(settings_pack.bool_types.announce_to_all_trackers.swigValue(), true)
+            // Zero suppresses 'stopped' announces. Kleer never seeds, and the session destructor would
+            // otherwise wait on dead trackers before the next episode, retry or source switch can start.
+            setInteger(settings_pack.int_types.stop_tracker_timeout.swigValue(), 0)
+            // Headroom against dropped alerts; a dropped ReadPieceAlert waits for ReadDispatcher's reissue.
+            setInteger(settings_pack.int_types.alert_queue_size.swigValue(), 10_000)
         }
         private fun productionSettings() = SettingsPack().apply {
             // App playback never needs NAT configuration changes or local service announcements.

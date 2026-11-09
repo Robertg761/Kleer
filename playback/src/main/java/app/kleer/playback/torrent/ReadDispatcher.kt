@@ -1,0 +1,80 @@
+package app.kleer.playback.torrent
+
+import java.util.ArrayDeque
+
+/**
+ * LibtorrentBackend's native read queue. Not thread-safe: always used under the backend monitor.
+ * At most one flight exists, so libtorrent holds one piece-sized read buffer at a time. A cancelled
+ * flight stays as a tombstone until its alert arrives, so an old alert cannot fill a newer read.
+ * ReadPieceAlert names only a piece index, which is why tickets are attributed here.
+ */
+internal class ReadDispatcher(
+    private val nowMs: () -> Long,
+    private val reissueAfterMs: Long = 15_000,
+    private val maxReissues: Int = 2,
+) {
+    private class Flight(val index: Int, val ticket: Long, var issuedAt: Long) {
+        var cancelled = false
+        var reissues = 0
+    }
+    // Insertion order is request order; an index leaves the map as soon as its last ticket does.
+    private val queued = LinkedHashMap<Int, ArrayDeque<Long>>()
+    private var flight: Flight? = null
+
+    /** Something is waiting on native work, for stall detection. */
+    val waiting: Boolean get() = queued.isNotEmpty() || flight != null
+
+    fun enqueue(ticket: Long, index: Int) { queued.getOrPut(index) { ArrayDeque() }.addLast(ticket) }
+
+    fun cancel(ticket: Long) {
+        val iterator = queued.values.iterator()
+        while (iterator.hasNext()) { val tickets = iterator.next(); tickets.remove(ticket); if (tickets.isEmpty()) iterator.remove() }
+        flight?.takeIf { it.ticket == ticket }?.cancelled = true
+    }
+
+    fun isQueued(index: Int): Boolean = index in queued
+
+    /**
+     * The piece to read now, or null. Only when no flight exists: the oldest queued index whose piece
+     * [have] confirms. [have] guards the issue, since read_piece on a missing piece fails the torrent.
+     */
+    fun next(have: (Int) -> Boolean): Int? {
+        if (flight != null) return null
+        val iterator = queued.entries.iterator()
+        while (iterator.hasNext()) {
+            val (index, tickets) = iterator.next()
+            if (!have(index)) continue
+            val ticket = tickets.removeFirst()
+            if (tickets.isEmpty()) iterator.remove()
+            flight = Flight(index, ticket, nowMs())
+            return index
+        }
+        return null
+    }
+
+    /** Settles the flight for [index]: its ticket, or null when none is in flight or it was cancelled. */
+    fun complete(index: Int): Long? {
+        val current = flight?.takeIf { it.index == index } ?: return null
+        flight = null
+        return if (current.cancelled) null else current.ticket
+    }
+
+    /**
+     * A flight whose alert is overdue (a full alert queue drops alerts) would hold the single read
+     * slot forever, so its read is issued again. A duplicate alert then finds no flight, or a newer
+     * flight for the same index that wants the same verified bytes. A tombstone is reissued only
+     * while it blocks queued reads; nobody waits on it otherwise.
+     */
+    fun overdue(have: (Int) -> Boolean): Int? {
+        val current = flight ?: return null
+        val now = nowMs()
+        if (current.reissues >= maxReissues || now - current.issuedAt < reissueAfterMs) return null
+        if (current.cancelled && queued.isEmpty()) return null
+        if (!have(current.index)) return null
+        current.issuedAt = now
+        current.reissues++
+        return current.index
+    }
+
+    fun clear() { queued.clear(); flight = null }
+}
