@@ -129,11 +129,21 @@ internal fun trackLabel(track: TrackDescription, locale: Locale = Locale.getDefa
             if (track.commentary) parts += "Commentary"
             if (language != null) customLabel?.takeUnless { label -> parts.any { it.equals(label, true) } || isRedundantSubtitleLabel(label) }
                 ?.let(parts::add)
-            codecDisplayName(track.sampleMimeType)?.takeIf { it in setOf("PGS", "VobSub", "DVB", "CC") }?.let(parts::add)
+            codecDisplayName(subtitleFormat(track))?.takeIf { it in setOf("PGS", "VobSub", "DVB", "CC") }?.let(parts::add)
         }
     }
     return parts.joinToString(" · ")
 }
+
+/** Media3's MIME type for subtitles parsed during extraction (MimeTypes.APPLICATION_MEDIA3_CUES). */
+internal const val MEDIA3_CUES_MIME_TYPE = "application/x-media3-cues"
+
+/**
+ * Embedded subtitles are parsed during extraction: the track then reads as Media3 cues and keeps
+ * its original format (PGS, VobSub, DVB...) in codecs.
+ */
+internal fun subtitleFormat(track: TrackDescription): String? =
+    if (track.sampleMimeType.equals(MEDIA3_CUES_MIME_TYPE, ignoreCase = true)) track.codecs else track.sampleMimeType
 
 private fun isRedundantSubtitleLabel(label: String): Boolean {
     val normalized = label.lowercase(Locale.ROOT)

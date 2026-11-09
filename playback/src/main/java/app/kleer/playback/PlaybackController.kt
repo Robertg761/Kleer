@@ -31,7 +31,7 @@ enum class PlaybackFailure(val message: String, val retryable: Boolean = false) 
     LIVE_STOPPED("The live stream stopped. Try again or choose another source.", true),
     INSECURE_REDIRECT("This source redirected to an unencrypted http:// address, which Kleer blocks. Choose another source."),
 }
-enum class PlaybackWarningKind { AUDIO_UNSUPPORTED, VIDEO_UNSUPPORTED, SUBTITLE_UNAVAILABLE }
+enum class PlaybackWarningKind { AUDIO_UNSUPPORTED, VIDEO_UNSUPPORTED, SUBTITLE_UNAVAILABLE, SLOW_SEEKING }
 /** Non-fatal problems: playback continues, but the user should know why something is missing. */
 data class PlaybackWarning(val kind: PlaybackWarningKind, val format: String? = null) {
     val message: String get() = when (kind) {
@@ -40,6 +40,8 @@ data class PlaybackWarning(val kind: PlaybackWarningKind, val format: String? = 
         PlaybackWarningKind.VIDEO_UNSUPPORTED -> "This device can't display this video" +
             (format?.let { " ($it)" } ?: "") + ". Choose another source."
         PlaybackWarningKind.SUBTITLE_UNAVAILABLE -> "Those subtitles couldn't be loaded. Choose different subtitles."
+        PlaybackWarningKind.SLOW_SEEKING -> "This server can't skip ahead in the file, so starting and seeking can take a long time. " +
+            "Another source may be faster."
     }
 }
 /** Display data for system media surfaces (notification, lock screen, TV Now Playing). */
