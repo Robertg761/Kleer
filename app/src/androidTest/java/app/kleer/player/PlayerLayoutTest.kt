@@ -63,6 +63,8 @@ class PlayerLayoutTest {
     @Test fun hiddenControlsCanBeRevealed() = withPlayer(interact = { _, _ ->
         compose.onNodeWithText("Hide controls").performClick()
         compose.onNodeWithContentDescription("Show controls").performClick()
+        // A single tap reveals the controls once the double-tap (seek) window has passed.
+        compose.mainClock.advanceTimeBy(android.view.ViewConfiguration.getDoubleTapTimeout() + 50L)
         compose.onNodeWithText("Hide controls").assertIsDisplayed()
     }) { view -> assertTrue(view.keepScreenOn) }
 

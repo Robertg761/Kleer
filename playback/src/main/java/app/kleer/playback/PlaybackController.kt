@@ -528,6 +528,10 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         if (mutableState.value.phase != PlaybackPhase.ENDED) return
         activeSelection?.let { play(it.withResume(0), activeMetadata) }
     }
+    /** Episodes started by autoplay since anyone last touched the player; the UI asks "Still watching?". */
+    var unattendedAutoplays = 0
+    /** Title/episode of the current source, for in-player headers (imports have no catalog title). */
+    val currentMetadata: PlaybackMetadata? get() = activeMetadata
     /** The current (or just finished) stream's binge group, used to keep the release for the next episode. */
     val currentBingeGroup: String? get() = activeSelection?.stream?.let(::streamBingeGroup)
     /**

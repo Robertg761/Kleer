@@ -62,7 +62,7 @@ import app.kleer.playback.*
 import java.util.Date
 import kotlinx.coroutines.delay
 
-private enum class PlayerSelector { SETTINGS, TRACKS, SLEEP, SPEED, PICTURE, SEEK, TIME }
+private enum class PlayerSelector { SETTINGS, TRACKS, SLEEP, SPEED, PICTURE, SEEK, TIME, SYNC }
 private val speedPresets = listOf(.5f, .75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
 private val seekSteps = listOf(5_000L, 10_000L, 20_000L, 30_000L, 60_000L)
 private fun PlaybackState.canChooseSpeed(): Boolean =
@@ -73,6 +73,13 @@ private val mint = Color(0xFF77E2BB)
 /** Live playback this far behind the edge offers "Go live". */
 private const val BEHIND_LIVE_MS = 30_000L
 private const val NEXT_EPISODE_COUNTDOWN_S = 10
+private const val MAX_UNATTENDED_AUTOPLAYS = 3
+private val playerMediaKeys = setOf(KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+    KeyEvent.KEYCODE_MEDIA_STOP, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, KeyEvent.KEYCODE_MEDIA_REWIND,
+    KeyEvent.KEYCODE_MEDIA_SKIP_FORWARD, KeyEvent.KEYCODE_MEDIA_SKIP_BACKWARD,
+    KeyEvent.KEYCODE_MEDIA_STEP_FORWARD, KeyEvent.KEYCODE_MEDIA_STEP_BACKWARD)
+/** True while a player screen is composed; auto-enter picture-in-picture is only armed then. */
+object PlayerPresence { val shown = kotlinx.coroutines.flow.MutableStateFlow(false) }
 internal fun subtitleDelayLabel(delayMs: Long): String = when {
     delayMs == 0L -> "In sync"
     else -> String.format(java.util.Locale.ROOT, "%+.2f s %s", delayMs / 1000.0, if (delayMs > 0) "later" else "earlier")
@@ -82,11 +89,12 @@ internal fun formatRate(bytesPerSecond: Long): String = when {
     else -> "${(bytesPerSecond / 1_000).coerceAtLeast(0)} KB/s"
 }
 /** What the loading indicator says; null when nothing is loading. */
-internal fun PlaybackState.busyStatus(swarmEmpty: Boolean = false): String? {
+internal fun PlaybackState.swarmSummary(): String? = torrentPeers?.let { peers ->
+    listOfNotNull("$peers ${if (peers == 1) "peer" else "peers"}", torrentRateBps?.takeIf { it > 0 }?.let(::formatRate)).joinToString(" · ")
+}
+internal fun PlaybackState.busyStatus(swarmEmpty: Boolean = false, includeSwarm: Boolean = true): String? {
     if (failure != null || phase !in setOf(PlaybackPhase.RESOLVING, PlaybackPhase.BUFFERING)) return null
-    val swarm = torrentPeers?.let { peers ->
-        listOfNotNull("$peers ${if (peers == 1) "peer" else "peers"}", torrentRateBps?.takeIf { it > 0 }?.let(::formatRate)).joinToString(" · ")
-    }
+    val swarm = if (includeSwarm) swarmSummary() else null
     fun withSwarm(text: String) = swarm?.let { "$text · $it" } ?: text
     return when {
         reconnecting -> "Connection interrupted — reconnecting…"
@@ -114,9 +122,14 @@ private fun TimeDisplay.label(): String = when (this) {
 fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, modifier: Modifier = Modifier,
     television: Boolean = false, wallClockMs: () -> Long = System::currentTimeMillis, title: String = "",
     nextEpisodeLabel: String? = null, onNextEpisode: () -> Unit = {},
-    pictureInPicture: Boolean = false, onPictureInPicture: (() -> Unit)? = null) {
+    pictureInPicture: Boolean = false, onPictureInPicture: (() -> Unit)? = null,
+    onRefreshSources: (() -> Unit)? = null, onStopPlayback: (() -> Unit)? = null) {
     val state by controller.state.collectAsState()
     val input = rememberSeekInputOwner(controller)
+    DisposableEffect(Unit) {
+        PlayerPresence.shown.value = true
+        onDispose { PlayerPresence.shown.value = false }
+    }
     val sourceFocus = remember { FocusRequester() }
     val launcherFocus = remember { PlayerSelector.entries.associateWith { FocusRequester() } }
     var selector by remember { mutableStateOf<PlayerSelector?>(null) }
@@ -158,8 +171,9 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
         selector = kind
     }
     fun closeAll(restore: Boolean = true) {
+        if (selector == PlayerSelector.SYNC) controlsVisible = true
         restoreFocus = if (restore) when (selector) {
-            PlayerSelector.TRACKS -> PlayerSelector.TRACKS
+            PlayerSelector.TRACKS, PlayerSelector.SYNC -> PlayerSelector.TRACKS
             else -> PlayerSelector.SETTINGS
         } else null
         selector = null
@@ -184,6 +198,11 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
     BackHandler(television && active && controlsVisible && !controlsLocked && selector == null && !pictureInPicture) {
         controlsVisible = false
     }
+    // Locked controls ignore Back/edge swipes too; otherwise a stray gesture would stop playback.
+    var lockHint by remember { mutableStateOf(false) }
+    BackHandler(controlsLocked && !pictureInPicture) { lockHint = true }
+    LaunchedEffect(lockHint) { if (lockHint) { delay(2_000); lockHint = false } }
+    BackHandler(selector == PlayerSelector.SYNC && !pictureInPicture) { closeAll() }
     val speedAvailable = state.canChooseSpeed()
     val position = input.gesture.previewMs ?: state.positionMs
     val duration = state.knownDuration()
@@ -210,16 +229,14 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
             oldBehavior?.let { bars.systemBarsBehavior = it }
         }
     }
-    // Phones: a landscape video plays in landscape even with rotation locked (restored on exit).
+    // Phones: a landscape video plays in landscape even with rotation locked. The shell restores the
+    // orientation after playback (and keeps it across autoplay to the next episode).
     val hostActivity = remember(context) { generateSequence(context) { (it as? ContextWrapper)?.baseContext }.filterIsInstance<Activity>().firstOrNull() }
-    DisposableEffect(hostActivity, television) {
-        val original = hostActivity?.requestedOrientation
-        onDispose { if (!television && original != null) hostActivity.requestedOrientation = original }
-    }
-    LaunchedEffect(state.videoAspect, pictureInPicture, television) {
+    val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+    LaunchedEffect(state.videoAspect, pictureInPicture, television, configuration.smallestScreenWidthDp) {
         val activity = hostActivity ?: return@LaunchedEffect
         val aspect = state.videoAspect ?: return@LaunchedEffect
-        if (television || pictureInPicture || activity.isInMultiWindowMode) return@LaunchedEffect
+        if (television || pictureInPicture || activity.isInMultiWindowMode || configuration.smallestScreenWidthDp >= 600) return@LaunchedEffect
         activity.requestedOrientation = if (aspect >= 1f) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
             else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
     }
@@ -234,17 +251,31 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
     }
     val inputMode = LocalInputModeManager.current.inputMode
     val accessibility = remember(context) { context.getSystemService(Context.ACCESSIBILITY_SERVICE) as AccessibilityManager }
+    // Only a screen reader keeps controls up; other accessibility services (remote remappers,
+    // launchers, autofill) must not. Follow TalkBack being switched on or off mid-playback.
+    var touchExploration by remember { mutableStateOf(accessibility.isTouchExplorationEnabled) }
+    DisposableEffect(accessibility) {
+        val listener = AccessibilityManager.TouchExplorationStateChangeListener { touchExploration = it }
+        accessibility.addTouchExplorationStateChangeListener(listener)
+        onDispose { accessibility.removeTouchExplorationStateChangeListener(listener) }
+    }
+    // Respect the system "Time to take action" setting.
+    val hideDelayMs = remember(accessibility) {
+        if (android.os.Build.VERSION.SDK_INT >= 29) accessibility.getRecommendedTimeoutMillis(5_000,
+            AccessibilityManager.FLAG_CONTENT_CONTROLS or AccessibilityManager.FLAG_CONTENT_TEXT).toLong() else 5_000L
+    }
     // Inactivity hides the TV overlay too; each remote press restarts its clock.
-    LaunchedEffect(controlsVisible, state.phase, selector, lastInteraction, input.focused, input.gesture.previewMs, inputMode) {
+    LaunchedEffect(controlsVisible, state.phase, selector, lastInteraction, input.focused, input.gesture.previewMs, inputMode, touchExploration) {
         if (controlsVisible && (television || inputMode == InputMode.Touch && !input.focused) &&
-            !accessibility.isEnabled && selector == null && input.gesture.previewMs == null && state.phase == PlaybackPhase.PLAYING) {
-            delay(5_000)
+            !touchExploration && selector == null && input.gesture.previewMs == null && state.phase == PlaybackPhase.PLAYING) {
+            delay(hideDelayMs)
             controlsVisible = false
         }
     }
     // Keep subtitles above the visible controls (and back at the bottom once they hide).
-    LaunchedEffect(controlsVisible, controlsLocked, pictureInPicture, controlsHeightPx) {
-        controller.setSubtitleInset(if (controlsVisible && !controlsLocked && !pictureInPicture) controlsHeightPx else 0)
+    val syncOpen = selector == PlayerSelector.SYNC
+    LaunchedEffect(controlsVisible, controlsLocked, pictureInPicture, controlsHeightPx, syncOpen) {
+        controller.setSubtitleInset(if (controlsVisible && !controlsLocked && !pictureInPicture && !syncOpen) controlsHeightPx else 0)
     }
     DisposableEffect(controller) { onDispose { controller.setSubtitleInset(0) } }
     // A new warning (unsupported audio/video, unavailable subtitles) must be seen, not hidden behind idle controls.
@@ -258,15 +289,41 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
             resumeDismissedFor = state.sourceGeneration
         }
     }
-    val autoNext = nextEpisodeLabel != null && state.phase == PlaybackPhase.ENDED &&
-        nextCancelledFor != state.sourceGeneration && !accessibility.isTouchExplorationEnabled
+    // No autoplay while a sleep timer runs, and none after several episodes with nobody touching anything.
+    val stillWatching = controller.unattendedAutoplays >= MAX_UNATTENDED_AUTOPLAYS
+    // Leaving the app (other than into PiP) pauses the countdown rather than starting an episode unseen.
+    val lifecycleState by androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
+    val visible = lifecycleState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
+    val autoNext = visible && nextEpisodeLabel != null && state.phase == PlaybackPhase.ENDED &&
+        nextCancelledFor != state.sourceGeneration && !touchExploration && sleepRemaining == null && !stillWatching
     val latestNext by rememberUpdatedState(onNextEpisode)
     LaunchedEffect(autoNext, state.sourceGeneration) {
         nextCountdown = null
         if (!autoNext) return@LaunchedEffect
         for (remaining in NEXT_EPISODE_COUNTDOWN_S downTo 1) { nextCountdown = remaining; delay(1_000) }
         nextCountdown = null
+        controller.unattendedAutoplays++
         latestNext()
+    }
+    // During the credits, offer the next episode without waiting for the very last frame.
+    var creditsDismissedFor by remember { mutableLongStateOf(-1L) }
+    val creditsNext = nextEpisodeLabel != null && !state.live && duration != null && creditsDismissedFor != state.sourceGeneration &&
+        state.phase in setOf(PlaybackPhase.PLAYING, PlaybackPhase.PAUSED, PlaybackPhase.BUFFERING) &&
+        duration - position <= maxOf(30_000L, duration / 40) && duration > 5 * 60_000L
+    val creditsFocus = remember { FocusRequester() }
+    BackHandler(creditsNext && !controlsVisible && !pictureInPicture && selector == null) { creditsDismissedFor = state.sourceGeneration }
+    // Before the first frame "Cancel" leaves; afterwards a rebuffer must not offer to exit playback.
+    var firstFrameFor by remember { mutableLongStateOf(-1L) }
+    LaunchedEffect(state.sourceGeneration, state.phase) {
+        if (state.phase == PlaybackPhase.PLAYING || state.phase == PlaybackPhase.PAUSED && state.positionMs > 0) firstFrameFor = state.sourceGeneration
+    }
+    val beforeFirstFrame = firstFrameFor != state.sourceGeneration
+    // Remote focus follows the situation: Next episode or Replay at the end, Try again after a failure.
+    LaunchedEffect(state.phase, state.failure, controlsVisible, selector) {
+        if (controlsVisible && selector == null && !pictureInPicture && (television || inputMode == InputMode.Keyboard) &&
+            state.phase in setOf(PlaybackPhase.ENDED, PlaybackPhase.FAILED)) {
+            try { sourceFocus.requestFocus() } catch (_: IllegalStateException) {}
+        }
     }
     LaunchedEffect(seekFeedback) { if (seekFeedback != null) { delay(650); seekFeedback = null } }
     fun doubleTapSeek(x: Float, width: Int) {
@@ -308,6 +365,7 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
         BoxWithConstraints(modifier.fillMaxSize().background(Color.Black)
             .onPreviewKeyEvent { event ->
                 lastInteraction = SystemClock.uptimeMillis()
+                controller.unattendedAutoplays = 0
                 val code = event.nativeKeyEvent.keyCode
                 when {
                     pictureInPicture || selector != null -> false
@@ -316,12 +374,12 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                         if (event.type == KeyEventType.KeyDown) { toggleCaptions(); controlsVisible = true }
                         true
                     }
-                    KeyEvent.isMediaSessionKey(code) || code == KeyEvent.KEYCODE_MEDIA_SKIP_FORWARD ||
-                        code == KeyEvent.KEYCODE_MEDIA_SKIP_BACKWARD || code == KeyEvent.KEYCODE_MEDIA_STEP_FORWARD ||
-                        code == KeyEvent.KEYCODE_MEDIA_STEP_BACKWARD -> {
+                    // (KeyEvent.isMediaSessionKey is API 31+; minSdk is 28.)
+                    code in playerMediaKeys -> {
                         // Act once per press; consume the release too so the system does not act again.
-                        if (event.type != KeyEventType.KeyDown) true
-                        else if (event.nativeKeyEvent.repeatCount > 0 && code !in setOf(KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, KeyEvent.KEYCODE_MEDIA_REWIND)) true
+                        // One action per press: held ⏩/⏪ must not flood seeks (the seek bar handles holds itself).
+                        if (event.type != KeyEventType.KeyDown) !(input.focused && code in setOf(KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, KeyEvent.KEYCODE_MEDIA_REWIND))
+                        else if (event.nativeKeyEvent.repeatCount > 0) !(input.focused && code in setOf(KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, KeyEvent.KEYCODE_MEDIA_REWIND))
                         else mediaKey(code).also { if (it) controlsVisible = true }
                     }
                     else -> false
@@ -331,7 +389,7 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                 awaitPointerEventScope {
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Initial)
-                        if (event.changes.any { it.pressed }) lastInteraction = SystemClock.uptimeMillis()
+                        if (event.changes.any { it.pressed }) { lastInteraction = SystemClock.uptimeMillis(); controller.unattendedAutoplays = 0 }
                     }
                 }
             }) {
@@ -357,6 +415,35 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                         .background(Color.Black.copy(alpha = .55f), RoundedCornerShape(24.dp)).padding(horizontal = 16.dp, vertical = 8.dp)
                         .clearAndSetSemantics {})
             }
+            if (lockHint && controlsLocked && !pictureInPicture) {
+                Text("Controls locked · tap Unlock controls", color = Color.White, modifier = Modifier.align(Alignment.Center)
+                    .background(Color.Black.copy(alpha = .6f), RoundedCornerShape(8.dp)).padding(horizontal = 12.dp, vertical = 6.dp))
+            }
+            if (creditsNext && !controlsVisible && !controlsLocked && !pictureInPicture && selector == null) {
+                if (television) LaunchedEffect(Unit) { if (input.gesture.previewMs == null) try { creditsFocus.requestFocus() } catch (_: IllegalStateException) {} }
+                PlayerAction("Next episode ▸", onNextEpisode, Modifier.align(Alignment.BottomEnd).padding(24.dp).focusRequester(creditsFocus),
+                    primary = true)
+            }
+            if (syncOpen && !pictureInPicture) {
+                // Non-modal: the subtitles being adjusted stay visible below the strip.
+                val syncFocus = remember { FocusRequester() }
+                LaunchedEffect(Unit) { try { syncFocus.requestFocus() } catch (_: IllegalStateException) {} }
+                Column(Modifier.align(Alignment.TopCenter).fillMaxWidth()
+                    .background(Color.Black.copy(alpha = .78f)).padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    PlayerText("Subtitle timing · ${subtitleDelayLabel(state.subtitleDelayMs)}",
+                        Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        PlayerAction("−1 s", { controller.adjustSubtitleDelay(-1_000) })
+                        PlayerAction("−0.25 s", { controller.adjustSubtitleDelay(-250) }, Modifier.focusRequester(syncFocus))
+                        PlayerAction("+0.25 s", { controller.adjustSubtitleDelay(250) })
+                        PlayerAction("+1 s", { controller.adjustSubtitleDelay(1_000) })
+                        PlayerAction("Reset timing", { controller.setSubtitleDelay(0) }, enabled = state.subtitleDelayMs != 0L)
+                        PlayerAction("Done", { closeAll() }, primary = true)
+                    }
+                    PlayerText("Choose + when subtitles appear too early, − when they appear too late.")
+                }
+            }
             if (pictureInPicture) {
                 // The system owns PiP controls; only a small status keeps a stalled/failed window explicable.
                 when {
@@ -365,6 +452,8 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                     state.phase == PlaybackPhase.FAILED -> Text("Playback stopped", color = Color.White,
                         modifier = Modifier.align(Alignment.Center).background(Color.Black.copy(alpha = .6f)).padding(6.dp))
                 }
+            } else if (syncOpen) {
+                // The timing strip replaces the controls while open.
             } else if (controlsLocked) {
                 Box(Modifier.fillMaxSize().clickable {})
                 PlayerAction("Unlock controls", { controlsLocked = false; controlsVisible = true },
@@ -374,13 +463,21 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                 if (television) Box(Modifier.fillMaxSize().focusRequester(revealFocus)
                     // Left/right while hidden seeks one step and reveals the seek bar for further presses.
                     .onPreviewKeyEvent { event ->
-                        val forward = when (event.key) { Key.DirectionRight -> true; Key.DirectionLeft -> false; else -> return@onPreviewKeyEvent false }
-                        if (event.type == KeyEventType.KeyDown && controller.state.value.canSeekRelative()) {
-                            input.seekStep(forward)
-                            focusSeekOnReveal = true
-                            controlsVisible = true
+                        when (event.key) {
+                            Key.DirectionRight, Key.DirectionLeft -> {
+                                // Start the seek bar's progressive gesture now; it continues once the bar has focus.
+                                if (controller.state.value.canSeekRelative()) {
+                                    input.adoptKeyPress(event.nativeKeyEvent)
+                                    if (event.type == KeyEventType.KeyDown) { focusSeekOnReveal = true; controlsVisible = true }
+                                }
+                                true
+                            }
+                            Key.DirectionUp, Key.DirectionDown, Key.Menu, Key.Info -> {
+                                if (event.type == KeyEventType.KeyDown) controlsVisible = true
+                                true
+                            }
+                            else -> false
                         }
-                        true
                     }
                     .clickable(role = Role.Button, onClickLabel = "Show controls") { controlsVisible = true }
                     .semantics { contentDescription = "Show controls" })
@@ -428,11 +525,13 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                         state.phase == PlaybackPhase.IDLE -> "Playback stopped"
                         state.phase == PlaybackPhase.PAUSED -> "Paused"
                         state.phase == PlaybackPhase.ENDED -> "Playback ended"
-                        else -> state.busyStatus(swarmEmpty)?.let { if (it == "Starting playback…") "Resolving source…" else it }
+                        else -> state.busyStatus(swarmEmpty, includeSwarm = false)?.let { if (it == "Starting playback…") "Resolving source…" else it }
                     }
                     status?.let { message -> PlayerText(message, if (state.failure != null || state.reconnecting || swarmEmpty ||
                         state.phase == PlaybackPhase.ENDED || state.sourceStatus == TorrentPlaybackStatus.STALLED)
                         Modifier.semantics { liveRegion = LiveRegionMode.Polite } else Modifier) }
+                    // Peers and speed change every second: shown, but outside the announced live region.
+                    if (state.failure == null) state.swarmSummary()?.let { PlayerText(it) }
                     state.warnings.forEach { warning ->
                         PlayerText(warning.message, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                     }
@@ -451,6 +550,11 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                     }
                     SeekControl(input, state, Modifier.focusRequester(seekFocus))
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        val ended = state.phase == PlaybackPhase.ENDED
+                        val refreshable = onRefreshSources != null && state.phase == PlaybackPhase.FAILED &&
+                            state.failure in setOf(PlaybackFailure.EXPIRED, PlaybackFailure.NOT_MEDIA, PlaybackFailure.HOST_NOT_FOUND)
+                        if (ended && nextEpisodeLabel != null) PlayerAction("Next episode", onNextEpisode, Modifier.focusRequester(sourceFocus), primary = true)
+                        if (refreshable) PlayerAction("Refresh sources", { onRefreshSources?.invoke() }, Modifier.focusRequester(sourceFocus), primary = true)
                         if (active) {
                             PlayerAction(if (state.playWhenReady) "Pause" else "Play", {
                                 if (controller.state.value.playWhenReady) controller.pause() else controller.resume()
@@ -460,11 +564,14 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                             if (behindLive) PlayerAction("Go live", { controller.seekToLiveEdge() })
                         }
                         val canRetry = state.phase == PlaybackPhase.FAILED && state.failure?.retryable == true
-                        if (canRetry) PlayerAction("Try again", { controller.retry() }, Modifier.focusRequester(sourceFocus), primary = true)
-                        if (!active) PlayerAction("Choose another source", onChooseSource, if (canRetry) Modifier else Modifier.focusRequester(sourceFocus))
-                        if (state.phase == PlaybackPhase.ENDED) PlayerAction("Replay from beginning", { controller.replay() }, primary = true)
-                        if (state.phase in setOf(PlaybackPhase.RESOLVING, PlaybackPhase.BUFFERING)) PlayerAction("Cancel", onChooseSource)
-                        if (nextEpisodeLabel != null) PlayerAction("Next episode", onNextEpisode, primary = state.phase == PlaybackPhase.ENDED)
+                        if (canRetry) PlayerAction("Try again", { controller.retry() }, if (refreshable) Modifier else Modifier.focusRequester(sourceFocus),
+                            primary = !refreshable)
+                        if (ended) PlayerAction("Replay from beginning", { controller.replay() },
+                            if (nextEpisodeLabel == null) Modifier.focusRequester(sourceFocus) else Modifier, primary = nextEpisodeLabel == null)
+                        if (!active) PlayerAction("Choose another source", onChooseSource,
+                            if (canRetry || refreshable || ended) Modifier else Modifier.focusRequester(sourceFocus))
+                        if (beforeFirstFrame && state.phase in setOf(PlaybackPhase.RESOLVING, PlaybackPhase.BUFFERING)) PlayerAction("Cancel", onChooseSource)
+                        if (nextEpisodeLabel != null && !ended) PlayerAction("Next episode", onNextEpisode)
                         PlayerAction("Playback settings", { open(PlayerSelector.SETTINGS) },
                             Modifier.focusRequester(launcherFocus.getValue(PlayerSelector.SETTINGS)))
                         PlayerAction("Audio & subtitles", { open(PlayerSelector.TRACKS) },
@@ -472,6 +579,8 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                     }
                     if (state.phase == PlaybackPhase.ENDED && nextEpisodeLabel != null) {
                         PlayerText("Up next · $nextEpisodeLabel")
+                        if (stillWatching) PlayerText("Still watching? Choose Next episode to continue.")
+                        else if (sleepRemaining != null) PlayerText("The sleep timer is on, so the next episode won't start by itself.")
                         nextCountdown?.let { seconds ->
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 PlayerText("Playing in $seconds s", Modifier.align(Alignment.CenterVertically))
@@ -484,7 +593,7 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                 }
             }
         }
-        if (!pictureInPicture) selector?.let { kind ->
+        if (!pictureInPicture) selector?.takeIf { it != PlayerSelector.SYNC }?.let { kind ->
             Dialog(onDismissRequest = ::close) {
                 val currentChoiceFocus = remember(kind) { FocusRequester() }
                 LaunchedEffect(kind) {
@@ -512,6 +621,7 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                                 PlayerSelector.PICTURE -> "Picture size"
                                 PlayerSelector.SEEK -> "Seeking"
                                 PlayerSelector.TIME -> "Time display"
+                                PlayerSelector.SYNC -> "Subtitle timing"
                             })
                             when (kind) {
                                 PlayerSelector.SETTINGS -> {
@@ -534,7 +644,7 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                                         closeAll(false); onPictureInPicture()
                                     }, enabled = state.phase != PlaybackPhase.RESOLVING)
                                     PlayerAction("Choose another source", { closeAll(false); onChooseSource() })
-                                    PlayerAction("Stop playback", { closeAll(false); onChooseSource() })
+                                    PlayerAction("Stop playback", { closeAll(false); (onStopPlayback ?: onChooseSource)() })
                                 }
                                 PlayerSelector.TRACKS -> {
                                     if (state.video.isNotEmpty()) {
@@ -559,23 +669,17 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                                     PlayerAction("Automatic subtitles", {
                                         controller.selectSubtitleAutomatically()
                                     }, selected = state.preferences.options.subtitlesEnabled && state.subtitles.none { it.selected })
-                                    state.subtitles.forEach { track -> PlayerAction(track.label, {
+                                    state.subtitles.forEach { track -> key(track.id) { PlayerAction(track.label, {
                                         controller.selectSubtitle(track.id); closeAll()
-                                    }, selected = track.selected) }
+                                    }, selected = track.selected) } }
                                     when {
                                         state.subtitleLoading -> PlayerText("Loading subtitles…")
                                         state.subtitlesSearching -> PlayerText("Searching addon subtitles…")
                                     }
                                     if (state.subtitles.any { it.selected && it.id.startsWith("external:") }) {
-                                        PlayerText("Subtitle timing · ${subtitleDelayLabel(state.subtitleDelayMs)}")
-                                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            PlayerAction("−1 s", { controller.adjustSubtitleDelay(-1_000) })
-                                            PlayerAction("−0.25 s", { controller.adjustSubtitleDelay(-250) })
-                                            PlayerAction("+0.25 s", { controller.adjustSubtitleDelay(250) })
-                                            PlayerAction("+1 s", { controller.adjustSubtitleDelay(1_000) })
-                                            PlayerAction("Reset timing", { controller.setSubtitleDelay(0) }, enabled = state.subtitleDelayMs != 0L)
-                                        }
-                                        PlayerText("Choose + when subtitles appear too early, − when they appear too late.")
+                                        PlayerAction("Subtitle timing · ${subtitleDelayLabel(state.subtitleDelayMs)}", {
+                                            selector = PlayerSelector.SYNC; controlsVisible = false
+                                        })
                                     }
                                     PlayerText("Subtitle size")
                                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -637,6 +741,7 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                                         Switch(checked = state.preferences.progressiveSeeking, onCheckedChange = null)
                                     }
                                 }
+                                PlayerSelector.SYNC -> Unit // Rendered as a non-modal strip over the video.
                                 PlayerSelector.TIME -> TimeDisplay.entries.forEach { display ->
                                     val selected = state.preferences.timeDisplay == display
                                     PlayerAction(display.label(), { accept { it.copy(timeDisplay = display) } },

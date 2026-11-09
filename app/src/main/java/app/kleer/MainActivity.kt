@@ -73,8 +73,10 @@ class MainActivity : ComponentActivity() {
                 if (core != null && controller != null && supportsPictureInPicture()) {
                     // Re-send PiP params when playback starts/stops and when the real video shape is known,
                     // so auto-enter and an open PiP window use the video's aspect ratio.
-                    controller.state.map { (it.playWhenReady && it.phase in setOf(PlaybackPhase.PLAYING, PlaybackPhase.BUFFERING)) to it.videoAspect }
-                        .distinctUntilChanged().collect { (playing, aspect) -> updateAutoPictureInPicture(playing, aspect) }
+                    // Only while the player screen is shown: never shrink the browse UI into an empty PiP window.
+                    kotlinx.coroutines.flow.combine(controller.state, app.kleer.player.PlayerPresence.shown) { state, shown ->
+                        (shown && state.playWhenReady && state.phase in setOf(PlaybackPhase.PLAYING, PlaybackPhase.BUFFERING)) to state.videoAspect
+                    }.distinctUntilChanged().collect { (playing, aspect) -> updateAutoPictureInPicture(playing, aspect) }
                 }
             }
             KleerTheme(television) {
@@ -82,7 +84,7 @@ class MainActivity : ComponentActivity() {
                 if (ready != null) {
                     if (television) TvShell(ready, pending.addon, pending::consumeAddon, pending.imported, pending::consumeImport, openPlayerRequest)
                     else PhoneShell(ready, pending.addon, pending::consumeAddon, pending.imported, pending::consumeImport, openPlayerRequest,
-                        pictureInPicture, if (packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) ::enterMiniPlayer else null)
+                        pictureInPicture, if (packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) { { enterMiniPlayer() } } else null)
                 } else Column(Modifier.fillMaxSize().background(CinemaBackground).padding(if (television) 48.dp else 24.dp), verticalArrangement = Arrangement.Center) {
                     CinemaText("KLEER", heading = true)
                     Spacer(Modifier.height(20.dp))
@@ -128,15 +130,16 @@ class MainActivity : ComponentActivity() {
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         // Before Android 12, enter PiP manually when the user leaves during playback.
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && autoPictureInPicture && !isInPictureInPictureMode) enterMiniPlayer()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && autoPictureInPicture && !isInPictureInPictureMode) enterMiniPlayer(quiet = true)
     }
-    private fun enterMiniPlayer() {
+    /** [quiet]: the automatic Home path must not toast when the user turned PiP off for Kleer. */
+    private fun enterMiniPlayer(quiet: Boolean = false) {
         if (playback?.state?.value?.phase !in setOf(PlaybackPhase.PLAYING, PlaybackPhase.PAUSED, PlaybackPhase.BUFFERING)) return
         if (findVideo(window.decorView) == null) return
         try {
-            if (!enterPictureInPictureMode(pictureInPictureParams())) Toast.makeText(this, "Picture in picture is unavailable. Check this app’s system settings.", Toast.LENGTH_LONG).show()
+            if (!enterPictureInPictureMode(pictureInPictureParams()) && !quiet) Toast.makeText(this, "Picture in picture is unavailable. Check this app’s system settings.", Toast.LENGTH_LONG).show()
         } catch (_: IllegalStateException) {
-            Toast.makeText(this, "Picture in picture is unavailable right now.", Toast.LENGTH_LONG).show()
+            if (!quiet) Toast.makeText(this, "Picture in picture is unavailable right now.", Toast.LENGTH_LONG).show()
         }
     }
     override fun onPictureInPictureModeChanged(inPictureInPicture: Boolean, newConfig: Configuration) {

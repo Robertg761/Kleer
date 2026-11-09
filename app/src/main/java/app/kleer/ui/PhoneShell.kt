@@ -126,7 +126,11 @@ import app.kleer.imports.*
     fun leavePlayer() {
         if (imports.hasPlayback) { returnImport(); pane = "imports" }
         else if (state.details != null && state.videoId != null) {
-            stopPlaybackForSourcePicker(player, model); pane = "streams"
+            // A dead link usually means every cached link from that addon is stale: fetch fresh ones.
+            val stale = player.state.value.failure in setOf(PlaybackFailure.EXPIRED, PlaybackFailure.NOT_MEDIA)
+            stopPlaybackForSourcePicker(player, model)
+            if (stale) model.retryStreams()
+            pane = "streams"
         } else {
             // Notification return may create a fresh Activity while the service owns playback.
             player.stop(); pane = "root"
@@ -143,6 +147,15 @@ import app.kleer.imports.*
         }
     }
     BackHandler(pane != "root", ::back)
+    // The player may turn a phone to landscape; restore free rotation once playback (and any autoplay
+    // hand-off through "preparing") is over.
+    val shellActivity = androidx.compose.ui.platform.LocalContext.current.let { context ->
+        generateSequence(context) { (it as? android.content.ContextWrapper)?.baseContext }.filterIsInstance<android.app.Activity>().firstOrNull()
+    }
+    val inPlayback = pane == "player" || pane == "preparing"
+    LaunchedEffect(inPlayback) {
+        if (!inPlayback && !television) shellActivity?.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+    }
     fun open(type: String, id: String) {
         quick.cancel()
         if (type == "other" && id.startsWith("kleer-import:")) { pane = "imports"; imports.reopen(id) }
@@ -187,7 +200,14 @@ import app.kleer.imports.*
                     }
                     imports.clearPlayback(); player.play(selection, playbackMetadata(state.details, selection)); pane = "player" } }
                 "player" -> PlayerScreen(player, onChooseSource = ::leavePlayer,
-                    television = television, title = if (imports.hasPlayback) "" else buildString {
+                    onRefreshSources = if (imports.hasPlayback || state.details == null || state.videoId == null) null else {
+                        { stopPlaybackForSourcePicker(player, model); model.retryStreams(); pane = "streams" }
+                    },
+                    onStopPlayback = {
+                        if (imports.hasPlayback) { returnImport(); pane = "imports" }
+                        else { player.stop(); pane = if (state.details != null) "details" else "root" }
+                    },
+                    television = television, title = if (imports.hasPlayback) player.currentMetadata?.title.orEmpty() else buildString {
                         append(state.details?.name.orEmpty())
                         state.details?.videos?.firstOrNull { it.id == state.videoId }?.let { append(" · "); append(episodeLabel(it)) }
                     }, nextEpisodeLabel = if (imports.hasPlayback) null else nextEpisode(state.details, state.videoId)?.let(::episodeLabel),

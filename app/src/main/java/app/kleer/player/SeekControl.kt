@@ -8,6 +8,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -59,7 +60,9 @@ internal class SeekInputOwner(
     private fun nextId(): Long? = if (sequence == Long.MAX_VALUE) null else ++sequence
     private fun available(key: Boolean = false): Boolean = !disposed && !selectorOpen &&
         windowFocused && view.hasWindowFocus() &&
-        lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && (!key || focused)
+        lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && (!key || focused || adopted)
+    // A remote press that started while the controls were hidden continues as a normal seek gesture.
+    private var adopted = false
 
     private fun context(key: Boolean = false): SeekGestureContext {
         val current = controller.state.value
@@ -81,6 +84,18 @@ internal class SeekInputOwner(
     fun focusChanged(hasFocus: Boolean) {
         if (!hasFocus && focused) cancel()
         focused = hasFocus
+        if (hasFocus) adopted = false
+    }
+
+    /**
+     * Left/Right pressed while the controls are hidden: start the same progressive gesture the seek
+     * bar uses (preview while held, commit on release) before focus has moved to the bar.
+     */
+    fun adoptKeyPress(event: KeyEvent): Boolean {
+        adopted = true
+        val handled = nativeKey(event)
+        if (event.action == KeyEvent.ACTION_UP) adopted = false
+        return handled
     }
 
     fun windowFocusChanged(hasFocus: Boolean) {
@@ -256,6 +271,14 @@ internal fun SeekControl(owner: SeekInputOwner, state: PlaybackState, modifier: 
         .onFocusChanged { owner.focusChanged(it.isFocused) }
         .onPreviewKeyEvent { owner.nativeKey(it.nativeKeyEvent) }
         .focusable(enabled)
+        // Tapping a point on the bar jumps there.
+        .pointerInput(owner) {
+            detectTapGestures(onTap = { offset ->
+                val inset = SeekTrackInset.roundToPx()
+                val trackWidth = size.width - inset * 2
+                if (trackWidth > 0) owner.setProgress(((offset.x - inset) / trackWidth).coerceIn(0f, 1f))
+            })
+        }
         // Position/clock updates must not restart the pointer detector during a drag.
         .pointerInput(owner) {
             var dragId: Long? = null
