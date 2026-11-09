@@ -51,4 +51,17 @@ class TorrentSelectionTest {
         assertTrue(isSupportedVideoFile(TorrentFile(0, "a.divx", 0, 1)))
         assertFalse(isSupportedVideoFile(TorrentFile(0, "a.rmvb", 0, 1)))
     }
+
+    @Test fun episodeAndFileMustIncludePickTheRequestedEpisodeFromAPack() {
+        val pack = TorrentLayout(8, 600, listOf(TorrentFile(0, "Show.S02E04.mkv", 0, 200),
+            TorrentFile(1, "Show.S02E05.720p[x].mkv", 200, 150), TorrentFile(2, "extras/Show.2x06.mkv", 350, 100),
+            TorrentFile(3, "Show.S12E05.mkv", 450, 150)))
+        assertEquals(1, selectTorrentFile(pack, null, episode = 2 to 5).index)
+        assertEquals(2, selectTorrentFile(pack, null, episode = 2 to 6).index)
+        assertEquals(0, selectTorrentFile(pack, null, episode = 7 to 1).index) // no match: largest
+        assertEquals(3, selectTorrentFile(pack, null, mustInclude = listOf("/s12e05/i")).index)
+        assertEquals(1, selectTorrentFile(pack, null, mustInclude = listOf("S02E05")).index)
+        assertEquals(1, selectTorrentFile(pack, null, mustInclude = listOf("720p[")).index) // invalid regex: substring
+        assertEquals(0, selectTorrentFile(pack, null, mustInclude = listOf("nothing")).index) // no match: ignore filter
+    }
 }

@@ -7,12 +7,14 @@ package app.kleer.playback.torrent
  */
 internal class TorrentWriteBudget(private val layout: TorrentLayout, private val limitBytes: Long = TorrentSession.MAX_WINDOW_BYTES) {
     private val reserved = mutableSetOf<Int>()
+    // Hash-verified pieces are never written again; they are not charged when windows include them.
+    private val verified = mutableSetOf<Int>()
     private var bytes = 0L
     private var draining = false
 
     fun reserve(pieces: Set<Int>): Boolean {
         if (draining) return false
-        val added = pieces - reserved
+        val added = pieces - reserved - verified
         var additional = 0L
         for (piece in added) {
             val start = piece.toLong() * layout.pieceLength
@@ -23,6 +25,25 @@ internal class TorrentWriteBudget(private val layout: TorrentLayout, private val
         reserved.addAll(added)
         bytes += additional
         return true
+    }
+
+    /**
+     * Release the credit of reserved pieces that passed their hash check. Call only right after a
+     * successful free-space check: their bytes are already on disk and counted by that check, and no
+     * further writes can reach them. Unfinished pieces (including abandoned seeks) keep their credit
+     * until a pause fence. Without this, every 64 MiB of playback forced a fence that disconnects all
+     * peers. Returns the number of pieces released.
+     */
+    fun releaseVerified(isVerified: (Int) -> Boolean): Int {
+        if (draining) return 0
+        val done = reserved.filter(isVerified)
+        for (piece in done) {
+            val start = piece.toLong() * layout.pieceLength
+            bytes -= minOf(layout.pieceLength.toLong(), layout.totalSize - start)
+            reserved.remove(piece)
+            if (verified.size < MAX_VERIFIED) verified.add(piece)
+        }
+        return done.size
     }
 
     fun beginDrain(): Boolean {
@@ -38,5 +59,5 @@ internal class TorrentWriteBudget(private val layout: TorrentLayout, private val
         return true
     }
 
-    private companion object { const val MAX_RESERVATIONS = 4096 }
+    private companion object { const val MAX_RESERVATIONS = 4096; const val MAX_VERIFIED = 1_048_576 }
 }

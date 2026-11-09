@@ -42,6 +42,7 @@ class MainActivity : ComponentActivity() {
     private var television = false
     /** True while video is playing on a phone that supports PiP: leaving the app enters PiP instead. */
     private var autoPictureInPicture = false
+    private var videoAspect: Float? = null
     private val pending by lazy { ViewModelProvider(this)[PendingInputs::class.java] }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -70,8 +71,10 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(core) {
                 val controller = playback
                 if (core != null && controller != null && supportsPictureInPicture()) {
-                    controller.state.map { it.playWhenReady && it.phase in setOf(PlaybackPhase.PLAYING, PlaybackPhase.BUFFERING) }
-                        .distinctUntilChanged().collect(::updateAutoPictureInPicture)
+                    // Re-send PiP params when playback starts/stops and when the real video shape is known,
+                    // so auto-enter and an open PiP window use the video's aspect ratio.
+                    controller.state.map { (it.playWhenReady && it.phase in setOf(PlaybackPhase.PLAYING, PlaybackPhase.BUFFERING)) to it.videoAspect }
+                        .distinctUntilChanged().collect { (playing, aspect) -> updateAutoPictureInPicture(playing, aspect) }
                 }
             }
             KleerTheme(television) {
@@ -94,10 +97,12 @@ class MainActivity : ComponentActivity() {
         }
     }
     private fun supportsPictureInPicture() = !television && packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
-    private fun updateAutoPictureInPicture(playing: Boolean) {
+    private fun updateAutoPictureInPicture(playing: Boolean, aspect: Float?) {
         autoPictureInPicture = playing
-        // Android 12+ animates into PiP from the Home gesture when auto-enter is set ahead of time.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        videoAspect = aspect
+        // Android 12+ animates into PiP from the Home gesture when auto-enter is set ahead of time;
+        // updating params while in PiP also resizes the open window to the video's shape.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S || isInPictureInPictureMode) {
             try { setPictureInPictureParams(pictureInPictureParams(autoEnter = playing)) } catch (_: Exception) {}
         }
     }
@@ -109,10 +114,12 @@ class MainActivity : ComponentActivity() {
     private fun pictureInPictureParams(autoEnter: Boolean? = null): PictureInPictureParams {
         val view = findVideo(window.decorView)
         val size = view?.player?.videoSize
-        val ratio = size?.takeIf { it.height > 0 && it.width > 0 }?.let { it.width * it.pixelWidthHeightRatio / it.height } ?: (16f / 9f)
+        val ratio = videoAspect ?: size?.takeIf { it.height > 0 && it.width > 0 }?.let { it.width * it.pixelWidthHeightRatio / it.height } ?: (16f / 9f)
         val params = PictureInPictureParams.Builder().setAspectRatio(Rational((ratio.coerceIn(0.42f, 2.38f) * 1000).toInt(), 1000))
         val bounds = Rect()
-        if (view != null && view.getGlobalVisibleRect(bounds)) params.setSourceRectHint(bounds)
+        // The hint is the visible picture (letterboxed surface), not the whole player view.
+        val picture = view?.videoSurfaceView ?: view
+        if (picture != null && picture.getGlobalVisibleRect(bounds)) params.setSourceRectHint(bounds)
         if (autoEnter != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             params.setAutoEnterEnabled(autoEnter).setSeamlessResizeEnabled(true)
         }
@@ -139,8 +146,15 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         // Video must not keep playing unseen: pause when PiP is dismissed, on Home/TV Home and on screen off.
         // The media notification can still resume audio deliberately.
-        if (!isChangingConfigurations) playback?.pause()
+        if (!isChangingConfigurations) {
+            playback?.setForeground(false)
+            playback?.pauseForBackground()
+        }
         super.onStop()
+    }
+    override fun onStart() {
+        super.onStart()
+        playback?.setForeground(true)
     }
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)

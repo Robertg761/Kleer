@@ -5,7 +5,7 @@ import app.kleer.playback.classifyTransportUrl
 import java.io.IOException
 import kotlinx.serialization.json.*
 
-enum class TorrentSessionFailure { INVALID_SOURCE, INVALID_FILE, NATIVE, STORAGE, CLOSED, RELEASE, LIMIT }
+enum class TorrentSessionFailure { INVALID_SOURCE, INVALID_FILE, NATIVE, STORAGE, CLOSED, RELEASE, LIMIT, UNSUPPORTED_FORMAT, NO_VIDEO }
 /** Never attach native exceptions: their messages may contain tracker credentials or file paths. */
 class TorrentSessionException(val failure: TorrentSessionFailure) : IOException(when (failure) {
     TorrentSessionFailure.INVALID_SOURCE -> "The torrent source is invalid."
@@ -15,12 +15,20 @@ class TorrentSessionException(val failure: TorrentSessionFailure) : IOException(
     TorrentSessionFailure.CLOSED -> "Torrent playback was stopped."
     TorrentSessionFailure.RELEASE -> "The previous torrent could not be released."
     TorrentSessionFailure.LIMIT -> "The torrent exceeds the playback resource limit."
+    TorrentSessionFailure.UNSUPPORTED_FORMAT -> "The torrent's video format is not playable."
+    TorrentSessionFailure.NO_VIDEO -> "The torrent contains no playable video."
 })
 
 /** Transport values are preserved verbatim until consumed at the native boundary. */
 sealed class TorrentSource(val fileIndex: Int?) {
     /** Addon behaviorHints.filename: display metadata used only to choose among the torrent's own files. */
     var filenameHint: String? = null
+        internal set
+    /** Stremio fileMustInclude: patterns that the chosen file's path must match (season packs). */
+    var fileMustInclude: List<String> = emptyList()
+        internal set
+    /** Season and episode the user asked for, to pick the right file from a pack without fileIdx. */
+    var episodeHint: Pair<Int, Int>? = null
         internal set
     class InfoHash internal constructor(val infoHash: String, sources: List<String>, fileIndex: Int?) : TorrentSource(fileIndex) {
         val sources: List<String> = sources.toList()
@@ -43,7 +51,11 @@ sealed class TorrentSource(val fileIndex: Int?) {
             }
             val hint = ((payload["behaviorHints"] as? JsonObject)?.get("filename") as? JsonPrimitive)
                 ?.takeIf { it.isString }?.content?.takeIf { it.length <= 512 }
-            return parse(payload, index).also { if (it.fileIndex == null) it.filenameHint = hint }
+            val mustInclude = (payload["fileMustInclude"] as? JsonArray).orEmpty().take(8)
+                .mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content?.takeIf { s -> s.isNotBlank() && s.length <= 256 } }
+            return parse(payload, index).also {
+                if (it.fileIndex == null) { it.filenameHint = hint; it.fileMustInclude = mustInclude }
+            }
         }
         private fun parse(payload: JsonObject, index: Int?): TorrentSource {
             val transportUrl = (payload["url"] as? JsonPrimitive)?.takeIf { it.isString }?.content

@@ -20,6 +20,7 @@ enum class PlaybackFailure(val message: String, val retryable: Boolean = false) 
     TORRENT_FILE("The selected torrent file is unavailable. Choose another source."),
     TORRENT_NATIVE("This torrent could not be read. Retry or choose another source.", true),
     TORRENT_RELEASE("The previous torrent could not be stopped safely. Restart Kleer before retrying."),
+    TORRENT_NO_VIDEO("This torrent has no playable video. Choose another source."),
     CLEARTEXT_BLOCKED("This source uses an unencrypted http:// link, which this build does not allow. Choose another source."),
     FORMAT("This file format can't be played on this device. Choose another source."),
     AUDIO_OUTPUT("Audio output could not start. Check your speakers, headphones or receiver and try again.", true),
@@ -62,7 +63,13 @@ data class PlaybackState(val phase: PlaybackPhase = PlaybackPhase.IDLE, val posi
     /** Applies to addon/source subtitles, which Kleer renders itself. Positive values show text later. */
     val subtitleDelayMs: Long = 0, val subtitleLoading: Boolean = false, val subtitlesSearching: Boolean = false,
     /** Saved position this source started from; zero when it started from the beginning or live edge. */
-    val startedFromMs: Long = 0)
+    val startedFromMs: Long = 0,
+    /** Torrent swarm: connected peers and payload download rate; null for other sources. */
+    val torrentPeers: Int? = null, val torrentRateBps: Long? = null,
+    /** Paused with the player released (app in the background); Play restarts the source here. */
+    val parked: Boolean = false,
+    /** Displayed width/height of the video once known (PiP shape, phone orientation). */
+    val videoAspect: Float? = null)
 sealed interface EngineEvent {
     /** [persist] is false when the output forced this speed (bitstream audio); the user's choice stays saved. */
     data class Parameters(val speed: Float, val persist: Boolean = true) : EngineEvent
@@ -77,11 +84,14 @@ sealed interface EngineEvent {
         val video: List<PlaybackTrack> = emptyList(), val qualityAutomatic: Boolean = true) : EngineEvent
     class Failed(val failure: PlaybackFailure) : EngineEvent
     class SourceStatus(val status: TorrentPlaybackStatus) : EngineEvent
+    /** Torrent swarm statistics while loading/playing. */
+    class SourceProgress(val peers: Int, val rateBytesPerSecond: Long) : EngineEvent
     class PlayIntent(val playWhenReady: Boolean) : EngineEvent
     class Warnings(val warnings: List<PlaybackWarning>) : EngineEvent
     /** The engine is waiting out a transient error (network, decoder, audio route) before re-preparing. */
     class Recovering(val active: Boolean) : EngineEvent
     class SubtitleStatus(val loading: Boolean, val delayMs: Long) : EngineEvent
+    class VideoAspect(val aspect: Float) : EngineEvent
     /** The engine changed the requested start (restart near the end, live edge). */
     class StartPosition(val positionMs: Long) : EngineEvent
 }
@@ -115,6 +125,8 @@ interface PlaybackEngine {
     fun selectVideo(trackId: String?) {}
     fun setSubtitleDelay(delayMs: Long) {}
     fun seekToLiveEdge() {}
+    /** Do not start playing when ready, but keep preparing (and keep a torrent swarm running). */
+    fun holdStart() = pause()
     /** Pixels at the bottom of the video view covered by controls; subtitles move above them. */
     fun setSubtitleInset(px: Int) {}
     /** Distance behind the live edge, or null for on-demand media or when unknown. */
@@ -148,6 +160,7 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
     private var activeMetadata: PlaybackMetadata? = null
     private var audioRestarted = false
     private var subtitleInsetPx = 0
+    private var foreground = true
     private var desiredPlaying = true
     private var lastProgress: CoreCommand.ReportPlayback? = null
     private var finalReportAcknowledgment: Deferred<CoreCommandResult>? = null
@@ -239,6 +252,7 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         }
     }
     fun seekBy(deltaMs: Long) {
+        if (mutableState.value.parked) { seekTo(mutableState.value.positionMs + deltaMs); return }
         val current = engine
         val position = if (current?.progressReady == true) current.positionMs else mutableState.value.positionMs
         val duration = current?.takeIf { it.progressReady }?.durationMs?.takeIf { it > 0 }
@@ -334,6 +348,11 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
     }
     private fun onEvent(event: EngineEvent) {
         if (event == EngineEvent.Stopped) { stop(); return }
+        if (event is EngineEvent.Failed && !foreground && activeSelection != null && !desiredPlaying &&
+            (event.failure.retryable || event.failure == PlaybackFailure.CODEC)) {
+            // Hidden and paused (e.g. another app took the decoder): show a resumable pause on return.
+            park(); return
+        }
         if (event is EngineEvent.Failed || event == EngineEvent.Ended) {
             updatePosition()
             val restartForAudio = event is EngineEvent.Failed && event.failure == PlaybackFailure.AUDIO_OUTPUT && !audioRestarted
@@ -378,6 +397,8 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
             is EngineEvent.StartPosition -> mutableState.value.copy(startedFromMs = event.positionMs.coerceAtLeast(0),
                 positionMs = event.positionMs.coerceAtLeast(0))
             is EngineEvent.SourceStatus -> mutableState.value.copy(sourceStatus = event.status)
+            is EngineEvent.VideoAspect -> mutableState.value.copy(videoAspect = event.aspect.takeIf { it.isFinite() && it > 0f })
+            is EngineEvent.SourceProgress -> mutableState.value.copy(torrentPeers = event.peers, torrentRateBps = event.rateBytesPerSecond)
             is EngineEvent.PlayIntent -> mutableState.value.copy(playWhenReady = event.playWhenReady,
                 phase = when {
                     !event.playWhenReady -> PlaybackPhase.PAUSED
@@ -450,6 +471,11 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         work.start()
     }
     fun resume() {
+        if (mutableState.value.parked) {
+            val parked = mutableState.value
+            activeSelection?.let { play(it.withResume(if (parked.live) 0 else parked.positionMs), activeMetadata) }
+            return
+        }
         if (mutableState.value.phase in setOf(PlaybackPhase.IDLE, PlaybackPhase.FAILED, PlaybackPhase.ENDED)) return
         val token = generation
         val current = engine
@@ -467,6 +493,22 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
     }
     /** The current (or just finished) stream's binge group, used to keep the release for the next episode. */
     val currentBingeGroup: String? get() = activeSelection?.stream?.let(::streamBingeGroup)
+    /**
+     * Release the player but keep the source, position and metadata, presenting a paused player.
+     * Used when Android stops the background service: returning to Kleer shows the same video paused
+     * at the same place instead of "Playback stopped". Progress is saved like a stop.
+     */
+    fun park() {
+        val current = mutableState.value
+        if (current.parked) return
+        if (current.phase in setOf(PlaybackPhase.IDLE, PlaybackPhase.FAILED, PlaybackPhase.ENDED) || activeSelection == null) { stop(); return }
+        updatePosition()
+        val position = mutableState.value
+        clear(endService = true, retained = position.copy(phase = PlaybackPhase.PAUSED, playWhenReady = false, parked = true,
+            reconnecting = false, subtitleLoading = false, subtitlesSearching = false, failure = null, sourceStatus = null))
+    }
+    /** App visibility: failures while hidden and paused park instead of showing an error on return. */
+    fun setForeground(visible: Boolean) { foreground = visible }
     /** Restart a failed source where it stopped. Only offered for [PlaybackFailure.retryable] failures. */
     fun retry() {
         val current = mutableState.value
@@ -496,7 +538,7 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         if (generation == token && engine === current) updatePosition()
     }
     fun pause() {
-        if (mutableState.value.phase in setOf(PlaybackPhase.IDLE, PlaybackPhase.FAILED, PlaybackPhase.ENDED)) return
+        if (mutableState.value.parked || mutableState.value.phase in setOf(PlaybackPhase.IDLE, PlaybackPhase.FAILED, PlaybackPhase.ENDED)) return
         val token = generation
         val current = engine
         desiredPlaying = false
@@ -506,6 +548,12 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         mutableState.value = mutableState.value.copy(phase = PlaybackPhase.PAUSED); report(); updatePosition()
     }
     fun seekTo(positionMs: Long) {
+        if (mutableState.value.parked) {
+            // No player: remember where to restart.
+            val parked = mutableState.value
+            if (!parked.live) mutableState.value = parked.copy(positionMs = seekTarget(positionMs, 0, parked.durationMs.takeIf { it > 0 }))
+            return
+        }
         if (mutableState.value.phase in setOf(PlaybackPhase.IDLE, PlaybackPhase.FAILED, PlaybackPhase.ENDED) ||
             mutableState.value.seekability == Seekability.UNSEEKABLE) return
         val token = generation
@@ -516,6 +564,24 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         if (generation != token || engine !== current) return
         mutableState.value = mutableState.value.copy(positionMs = target)
         report(seek = true); updatePosition()
+    }
+    /**
+     * Leaving the screen: stop playing, but let a source that is still starting (torrent metadata,
+     * first pieces) keep loading so it is ready when the user returns.
+     */
+    fun pauseForBackground() {
+        val current = mutableState.value
+        if (current.parked || current.phase in setOf(PlaybackPhase.IDLE, PlaybackPhase.FAILED, PlaybackPhase.ENDED)) return
+        val engine = engine
+        if (engine != null && !engine.progressReady) {
+            val token = generation
+            desiredPlaying = false
+            mutableState.value = current.copy(playWhenReady = false)
+            engine.holdStart()
+            if (generation == token && this.engine === engine) mutableState.value = mutableState.value.copy(phase = PlaybackPhase.PAUSED)
+            return
+        }
+        pause()
     }
     /** Capture the current position before stop clears the player and invalidates its callbacks. */
     fun stopForSourcePicker(): Long {

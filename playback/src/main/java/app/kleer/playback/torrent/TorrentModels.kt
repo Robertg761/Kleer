@@ -38,10 +38,12 @@ fun isSupportedVideoFile(file: TorrentFile): Boolean = file.size > 0 && file.ext
 internal fun isUnplayableVideoFile(file: TorrentFile): Boolean = file.size > 0 && file.extension() in unplayableVideoExtensions
 
 /**
- * An explicit index wins. Otherwise an addon's filename hint picks the matching file (season packs
- * without fileIdx), then the largest playable video (skipping samples by size).
+ * An explicit index wins. Otherwise Stremio's fileMustInclude narrows the candidates, an addon's
+ * filename hint or the requested episode picks the matching file (season packs without fileIdx),
+ * then the largest playable video (skipping samples by size).
  */
-fun selectTorrentFile(layout: TorrentLayout, explicitIndex: Int?, filenameHint: String? = null): TorrentFile {
+fun selectTorrentFile(layout: TorrentLayout, explicitIndex: Int?, filenameHint: String? = null,
+    mustInclude: List<String> = emptyList(), episode: Pair<Int, Int>? = null): TorrentFile {
     layout.validate()
     if (explicitIndex != null) {
         val file = layout.files.firstOrNull { it.index == explicitIndex }
@@ -50,10 +52,34 @@ fun selectTorrentFile(layout: TorrentLayout, explicitIndex: Int?, filenameHint: 
             ?: throw TorrentReadException(TorrentReadFailure.INVALID_FILE, "Explicit torrent file index is invalid")
     }
     val playable = layout.files.filter(::isSupportedVideoFile)
-    hintedFile(playable, filenameHint)?.let { return it }
-    return playable.maxByOrNull { it.size }
+    val candidates = filterMustInclude(playable, mustInclude).ifEmpty { playable }
+    hintedFile(candidates, filenameHint)?.let { return it }
+    episodeFile(candidates, episode)?.let { return it }
+    return candidates.maxByOrNull { it.size }
         ?: if (layout.files.any(::isUnplayableVideoFile)) throw unsupportedFormat()
         else throw TorrentReadException(TorrentReadFailure.NO_VIDEO, "Torrent contains no recognized video file")
+}
+
+private fun filterMustInclude(files: List<TorrentFile>, patterns: List<String>): List<TorrentFile> {
+    if (patterns.isEmpty()) return files
+    val matchers = patterns.map { raw ->
+        // Accept "/pattern/flags" (JavaScript style), a plain regex, or a literal substring.
+        val body = Regex("^/(.*)/([a-z]*)$").matchEntire(raw)?.groupValues?.get(1) ?: raw
+        val regex = try { Regex(body, RegexOption.IGNORE_CASE) } catch (_: Exception) { null }
+        return@map { path: String -> regex?.containsMatchIn(path) ?: path.contains(raw, ignoreCase = true) }
+    }
+    return files.filter { file -> matchers.any { it(file.path) } }
+}
+
+private fun episodeFile(files: List<TorrentFile>, episode: Pair<Int, Int>?): TorrentFile? {
+    val (season, number) = episode ?: return null
+    val patterns = listOf(
+        Regex("(?i)(?<![0-9a-z])s0*$season[ ._-]*e0*$number(?![0-9])"),
+        Regex("(?i)(?<![0-9])0*${season}x0*$number(?![0-9])"),
+        Regex("(?i)season[ ._-]*0*$season.*episode[ ._-]*0*$number(?![0-9])"),
+    )
+    return files.filter { file -> val name = file.path.substringAfterLast('/'); patterns.any { it.containsMatchIn(name) } }
+        .maxByOrNull { it.size }
 }
 
 private fun unsupportedFormat() = TorrentReadException(TorrentReadFailure.UNSUPPORTED_FORMAT, "Torrent video format is not playable")

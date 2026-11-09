@@ -77,14 +77,25 @@ internal fun subtitleDelayLabel(delayMs: Long): String = when {
     delayMs == 0L -> "In sync"
     else -> String.format(java.util.Locale.ROOT, "%+.2f s %s", delayMs / 1000.0, if (delayMs > 0) "later" else "earlier")
 }
+internal fun formatRate(bytesPerSecond: Long): String = when {
+    bytesPerSecond >= 1_000_000 -> String.format(java.util.Locale.ROOT, "%.1f MB/s", bytesPerSecond / 1_000_000.0)
+    else -> "${(bytesPerSecond / 1_000).coerceAtLeast(0)} KB/s"
+}
 /** What the loading indicator says; null when nothing is loading. */
-internal fun PlaybackState.busyStatus(): String? = when {
-    failure != null || phase !in setOf(PlaybackPhase.RESOLVING, PlaybackPhase.BUFFERING) -> null
-    reconnecting -> "Connection interrupted — reconnecting…"
-    sourceStatus == TorrentPlaybackStatus.FINDING_PEERS -> "Finding torrent peers…"
-    sourceStatus == TorrentPlaybackStatus.STALLED -> "Waiting for torrent peers…"
-    phase == PlaybackPhase.RESOLVING -> "Starting playback…"
-    else -> "Buffering…"
+internal fun PlaybackState.busyStatus(swarmEmpty: Boolean = false): String? {
+    if (failure != null || phase !in setOf(PlaybackPhase.RESOLVING, PlaybackPhase.BUFFERING)) return null
+    val swarm = torrentPeers?.let { peers ->
+        listOfNotNull("$peers ${if (peers == 1) "peer" else "peers"}", torrentRateBps?.takeIf { it > 0 }?.let(::formatRate)).joinToString(" · ")
+    }
+    fun withSwarm(text: String) = swarm?.let { "$text · $it" } ?: text
+    return when {
+        reconnecting -> "Connection interrupted — reconnecting…"
+        swarmEmpty -> "Nobody is sharing this torrent right now. You can keep waiting or choose another source."
+        sourceStatus == TorrentPlaybackStatus.FINDING_PEERS -> withSwarm("Finding torrent peers…")
+        sourceStatus == TorrentPlaybackStatus.STALLED -> withSwarm("Waiting for torrent peers…")
+        phase == PlaybackPhase.RESOLVING -> "Starting playback…"
+        else -> withSwarm("Buffering…")
+    }
 }
 private fun VideoFit.label(): String = when (this) {
     VideoFit.FIT -> "Fit"
@@ -123,6 +134,13 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
     var nextCancelledFor by remember { mutableLongStateOf(-1L) }
     var nextCountdown by remember { mutableStateOf<Int?>(null) }
     var seekFeedback by remember { mutableStateOf<Pair<Boolean, Long>?>(null) }
+    var swarmEmpty by remember { mutableStateOf(false) }
+    val waitingForPeers = state.sourceStatus in setOf(TorrentPlaybackStatus.FINDING_PEERS, TorrentPlaybackStatus.STALLED) &&
+        (state.torrentPeers ?: 0) == 0 && state.phase in setOf(PlaybackPhase.RESOLVING, PlaybackPhase.BUFFERING)
+    LaunchedEffect(state.sourceGeneration, waitingForPeers) {
+        swarmEmpty = false
+        if (waitingForPeers) { delay(45_000); swarmEmpty = true }
+    }
     LaunchedEffect(state.phase) {
         if (state.phase in setOf(PlaybackPhase.IDLE, PlaybackPhase.FAILED, PlaybackPhase.ENDED, PlaybackPhase.RESOLVING, PlaybackPhase.PAUSED)) {
             controlsVisible = true; controlsLocked = false
@@ -192,6 +210,19 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
             oldBehavior?.let { bars.systemBarsBehavior = it }
         }
     }
+    // Phones: a landscape video plays in landscape even with rotation locked (restored on exit).
+    val hostActivity = remember(context) { generateSequence(context) { (it as? ContextWrapper)?.baseContext }.filterIsInstance<Activity>().firstOrNull() }
+    DisposableEffect(hostActivity, television) {
+        val original = hostActivity?.requestedOrientation
+        onDispose { if (!television && original != null) hostActivity.requestedOrientation = original }
+    }
+    LaunchedEffect(state.videoAspect, pictureInPicture, television) {
+        val activity = hostActivity ?: return@LaunchedEffect
+        val aspect = state.videoAspect ?: return@LaunchedEffect
+        if (television || pictureInPicture || activity.isInMultiWindowMode) return@LaunchedEffect
+        activity.requestedOrientation = if (aspect >= 1f) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+    }
     val time = when (state.preferences.timeDisplay) {
         TimeDisplay.ELAPSED_TOTAL -> "${formatPlaybackTime(position)} / ${formatPlaybackTime(duration)}"
         TimeDisplay.REMAINING -> "Remaining ${formatPlaybackTime(remainingTimeMs(position, duration))}"
@@ -244,6 +275,31 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
         input.seekStep(forward)
         seekFeedback = forward to SystemClock.uptimeMillis()
     }
+    /**
+     * Remote/headset media keys. The media session handles them in the background; on the player
+     * screen they are handled here so they also work while no session exists (a torrent still
+     * starting, a failure, the end of a video) instead of starting another app's music.
+     */
+    fun mediaKey(code: Int): Boolean {
+        val current = controller.state.value
+        when (code) {
+            KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> when {
+                current.phase == PlaybackPhase.FAILED && current.failure?.retryable == true -> controller.retry()
+                current.phase == PlaybackPhase.ENDED -> controller.replay()
+                code == KeyEvent.KEYCODE_MEDIA_PLAY -> controller.resume()
+                code == KeyEvent.KEYCODE_MEDIA_PAUSE -> controller.pause()
+                current.playWhenReady -> controller.pause()
+                else -> controller.resume()
+            }
+            KeyEvent.KEYCODE_MEDIA_STOP -> controller.pause()
+            KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, KeyEvent.KEYCODE_MEDIA_SKIP_FORWARD, KeyEvent.KEYCODE_MEDIA_STEP_FORWARD ->
+                if (input.focused) return false else input.seekStep(true)
+            KeyEvent.KEYCODE_MEDIA_REWIND, KeyEvent.KEYCODE_MEDIA_SKIP_BACKWARD, KeyEvent.KEYCODE_MEDIA_STEP_BACKWARD ->
+                if (input.focused) return false else input.seekStep(false)
+            else -> return false
+        }
+        return true
+    }
     fun toggleCaptions() {
         if (controller.state.value.preferences.options.subtitlesEnabled) controller.selectSubtitle(null)
         else controller.selectSubtitleAutomatically()
@@ -252,11 +308,24 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
         BoxWithConstraints(modifier.fillMaxSize().background(Color.Black)
             .onPreviewKeyEvent { event ->
                 lastInteraction = SystemClock.uptimeMillis()
-                // The remote's CC key toggles subtitles without opening a menu.
-                if (event.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_CAPTIONS && active && selector == null && !pictureInPicture) {
-                    if (event.type == KeyEventType.KeyDown) { toggleCaptions(); controlsVisible = true }
-                    true
-                } else false
+                val code = event.nativeKeyEvent.keyCode
+                when {
+                    pictureInPicture || selector != null -> false
+                    // The remote's CC key toggles subtitles without opening a menu.
+                    code == KeyEvent.KEYCODE_CAPTIONS && active -> {
+                        if (event.type == KeyEventType.KeyDown) { toggleCaptions(); controlsVisible = true }
+                        true
+                    }
+                    KeyEvent.isMediaSessionKey(code) || code == KeyEvent.KEYCODE_MEDIA_SKIP_FORWARD ||
+                        code == KeyEvent.KEYCODE_MEDIA_SKIP_BACKWARD || code == KeyEvent.KEYCODE_MEDIA_STEP_FORWARD ||
+                        code == KeyEvent.KEYCODE_MEDIA_STEP_BACKWARD -> {
+                        // Act once per press; consume the release too so the system does not act again.
+                        if (event.type != KeyEventType.KeyDown) true
+                        else if (event.nativeKeyEvent.repeatCount > 0 && code !in setOf(KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, KeyEvent.KEYCODE_MEDIA_REWIND)) true
+                        else mediaKey(code).also { if (it) controlsVisible = true }
+                    }
+                    else -> false
+                }
             }
             .pointerInput(Unit) {
                 awaitPointerEventScope {
@@ -272,7 +341,7 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                 onRelease = { it.keepScreenOn = false; controller.detachVideo(it); if (videoView === it) videoView = null },
                 modifier = Modifier.fillMaxSize())
             // Loading is visible even with hidden controls; screen readers hear the status in the controls.
-            state.busyStatus()?.takeIf { !pictureInPicture }?.let { status ->
+            state.busyStatus(swarmEmpty)?.takeIf { !pictureInPicture }?.let { status ->
                 Column(Modifier.align(Alignment.Center).clearAndSetSemantics {}, horizontalAlignment = Alignment.CenterHorizontally) {
                     CircularProgressIndicator(Modifier.size(56.dp), color = mint, strokeWidth = 4.dp)
                     if (!controlsVisible || controlsLocked) {
@@ -289,7 +358,13 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                         .clearAndSetSemantics {})
             }
             if (pictureInPicture) {
-                // The system owns PiP controls; leave the video unobstructed.
+                // The system owns PiP controls; only a small status keeps a stalled/failed window explicable.
+                when {
+                    state.busyStatus(swarmEmpty) != null -> CircularProgressIndicator(Modifier.align(Alignment.Center).size(28.dp),
+                        color = mint, strokeWidth = 3.dp)
+                    state.phase == PlaybackPhase.FAILED -> Text("Playback stopped", color = Color.White,
+                        modifier = Modifier.align(Alignment.Center).background(Color.Black.copy(alpha = .6f)).padding(6.dp))
+                }
             } else if (controlsLocked) {
                 Box(Modifier.fillMaxSize().clickable {})
                 PlayerAction("Unlock controls", { controlsLocked = false; controlsVisible = true },
@@ -353,9 +428,9 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                         state.phase == PlaybackPhase.IDLE -> "Playback stopped"
                         state.phase == PlaybackPhase.PAUSED -> "Paused"
                         state.phase == PlaybackPhase.ENDED -> "Playback ended"
-                        else -> state.busyStatus()?.let { if (it == "Starting playback…") "Resolving source…" else it }
+                        else -> state.busyStatus(swarmEmpty)?.let { if (it == "Starting playback…") "Resolving source…" else it }
                     }
-                    status?.let { message -> PlayerText(message, if (state.failure != null || state.reconnecting ||
+                    status?.let { message -> PlayerText(message, if (state.failure != null || state.reconnecting || swarmEmpty ||
                         state.phase == PlaybackPhase.ENDED || state.sourceStatus == TorrentPlaybackStatus.STALLED)
                         Modifier.semantics { liveRegion = LiveRegionMode.Polite } else Modifier) }
                     state.warnings.forEach { warning ->

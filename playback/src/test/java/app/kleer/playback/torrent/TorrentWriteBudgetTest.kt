@@ -53,4 +53,25 @@ class TorrentWriteBudgetTest {
         }
         assertTrue(fences > 1000)
     }
+
+    @Test fun verifiedPiecesReleaseTheirCreditWithoutAFenceAndAreNeverChargedAgain() {
+        val budget = TorrentWriteBudget(layout, 65_536)
+        assertTrue(budget.reserve(setOf(0, 1, 2, 3)))
+        assertFalse(budget.reserve(setOf(4)))
+        assertEquals(2, budget.releaseVerified { it < 2 }) // pieces 0 and 1 passed their hash check
+        assertTrue(budget.reserve(setOf(0, 1, 2, 3, 4, 5))) // verified pieces in the window are free
+        assertFalse(budget.reserve(setOf(6)))
+        assertTrue(budget.beginDrain())
+        assertEquals(0, budget.releaseVerified { true }) // no refunds while a fence is pending
+        assertTrue(budget.acknowledgeDrain())
+    }
+    @Test fun linearPlaybackNeverNeedsAFenceWhenPiecesComplete() {
+        val budget = TorrentWriteBudget(layout, 65_536)
+        val done = mutableSetOf<Int>()
+        for (start in 0 until 96) {
+            assertTrue("window at $start", budget.reserve((start..start + 3).toSet()))
+            done += start
+            budget.releaseVerified { it in done }
+        }
+    }
 }

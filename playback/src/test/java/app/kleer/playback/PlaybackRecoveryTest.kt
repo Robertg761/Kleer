@@ -203,4 +203,71 @@ class PlaybackRecoveryTest {
         assertEquals(listOf(listOf("a"), listOf("a", "b")), engine.batches)
         assertFalse(controller.state.value.subtitlesSearching)
     }
+
+    @Test fun parkingKeepsThePlaceAndPlayRestartsThere() = runTest {
+        val engines = mutableListOf<Engine>()
+        val commands = mutableListOf<CoreCommand>()
+        val stopped = mutableListOf<Unit>()
+        val controller = PlaybackController(backgroundScope, { Engine().also(engines::add) }, { commands += it; CoreCommandResult.Success },
+            onStopped = { stopped += Unit })
+        val metadata = PlaybackMetadata("Movie")
+        controller.play(selection(), metadata); runCurrent()
+        engines[0].positionMs = 47_000
+        engines[0].listener(EngineEvent.Playing)
+        controller.pause()
+        controller.park(); runCurrent()
+        assertTrue(engines[0].released)
+        assertEquals(1, stopped.size)
+        assertTrue(commands.last() is CoreCommand.StopPlayback)
+        with(controller.state.value) {
+            assertEquals(PlaybackPhase.PAUSED, phase); assertTrue(parked); assertEquals(47_000L, positionMs); assertNull(failure)
+        }
+        controller.pause(); controller.seekBy(10_000)
+        assertEquals(57_000L, controller.state.value.positionMs)
+        controller.resume(); runCurrent()
+        assertEquals(2, engines.size)
+        assertEquals(57_000L, engines[1].request!!.resumeMs)
+        assertSame(metadata, engines[1].request!!.metadata)
+        assertFalse(controller.state.value.parked)
+    }
+
+    @Test fun parkingAFinishedOrIdlePlayerSimplyStops() = runTest {
+        val engine = Engine()
+        val controller = PlaybackController(backgroundScope, { engine }, { CoreCommandResult.Success })
+        controller.park()
+        assertEquals(PlaybackPhase.IDLE, controller.state.value.phase)
+        assertFalse(controller.state.value.parked)
+    }
+
+    @Test fun retryableFailureWhileHiddenAndPausedParksInsteadOfShowingAnError() = runTest {
+        val engines = mutableListOf<Engine>()
+        val controller = PlaybackController(backgroundScope, { Engine().also(engines::add) }, { CoreCommandResult.Success })
+        controller.play(selection()); runCurrent()
+        engines[0].positionMs = 12_000
+        engines[0].listener(EngineEvent.Playing)
+        controller.setForeground(false); controller.pauseForBackground()
+        engines[0].listener(EngineEvent.Failed(PlaybackFailure.CODEC)); runCurrent()
+        assertTrue(controller.state.value.parked)
+        assertNull(controller.state.value.failure)
+        controller.setForeground(true)
+        controller.resume(); runCurrent()
+        assertEquals(12_000L, engines[1].request!!.resumeMs)
+        engines[1].listener(EngineEvent.Failed(PlaybackFailure.CODEC)); runCurrent()
+        assertEquals("visible failures are still shown", PlaybackFailure.CODEC, controller.state.value.failure)
+    }
+
+    @Test fun backgroundPauseLetsAStartingSourceKeepLoading() = runTest {
+        val held = mutableListOf<String>()
+        val engine = object : PlaybackEngine by Engine() {
+            override var progressReady = false
+            override fun pause() { held += "pause" }
+            override fun holdStart() { held += "hold" }
+        }
+        val controller = PlaybackController(backgroundScope, { engine }, { CoreCommandResult.Success })
+        controller.play(selection()); runCurrent()
+        controller.pauseForBackground()
+        assertEquals(listOf("hold"), held)
+        assertFalse(controller.state.value.playWhenReady)
+        assertEquals(PlaybackPhase.PAUSED, controller.state.value.phase)
+    }
 }

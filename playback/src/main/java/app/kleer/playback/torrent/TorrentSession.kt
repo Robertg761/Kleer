@@ -9,6 +9,7 @@ import java.util.concurrent.atomic.AtomicLong
 class TorrentSelection(val layout: TorrentLayout, val file: TorrentFile, val canonicalInfoHash: String) {
  override fun toString() = "TorrentSelection([private])"
 }
+data class TorrentProgress(val peers: Int, val seeds: Int, val rateBytesPerSecond: Long)
 sealed interface TorrentSessionState {
  data object FindingPeers: TorrentSessionState
  data object Buffering: TorrentSessionState
@@ -25,6 +26,8 @@ internal interface TorrentBackend {
   fun stalled(stalled: Boolean)
   fun failure(failure: TorrentSessionFailure)
   fun checkStorage(): Boolean
+  /** Swarm statistics, about once a second. */
+  fun progress(peers: Int, seeds: Int, rateBytesPerSecond: Long) {}
  }
  fun start(source: TorrentSource,directory: File,events: Events)
  fun select(selection: TorrentSelection)
@@ -45,6 +48,9 @@ class TorrentSession internal constructor(
     private val closeMutex = Mutex()
     private val mutableState = MutableStateFlow<TorrentSessionState>(TorrentSessionState.FindingPeers)
     val state: StateFlow<TorrentSessionState> = mutableState.asStateFlow()
+    private val mutableProgress = MutableStateFlow<TorrentProgress?>(null)
+    /** Connected peers and download speed, for "is anyone sharing this?" feedback while loading. */
+    val progress: StateFlow<TorrentProgress?> = mutableProgress.asStateFlow()
     private val ready = CompletableDeferred<TorrentSelection>()
     private var selection: TorrentSelection? = null
     private var terminal = false
@@ -59,14 +65,19 @@ class TorrentSession internal constructor(
             if (terminal || selection != null) return@synchronized
             try {
                 if (!canonicalInfoHash.matches(Regex("[0-9a-f]{40}"))) throw TorrentSessionException(TorrentSessionFailure.INVALID_SOURCE)
-                val selected = TorrentSelection(layout, selectTorrentFile(layout, source.fileIndex, source.filenameHint), canonicalInfoHash)
+                val selected = TorrentSelection(layout, selectTorrentFile(layout, source.fileIndex, source.filenameHint,
+                    source.fileMustInclude, source.episodeHint), canonicalInfoHash)
                 storage.checkSpace()
                 backend.select(selected)
                 selection = selected
                 mutableState.value = if (paused) TorrentSessionState.Paused else TorrentSessionState.Buffering
                 ready.complete(selected)
             } catch (e: TorrentSessionException) { fail(e.failure) }
-            catch (_: TorrentReadException) { fail(TorrentSessionFailure.INVALID_FILE) }
+            catch (e: TorrentReadException) { fail(when (e.failure) {
+                TorrentReadFailure.UNSUPPORTED_FORMAT -> TorrentSessionFailure.UNSUPPORTED_FORMAT
+                TorrentReadFailure.NO_VIDEO -> TorrentSessionFailure.NO_VIDEO
+                else -> TorrentSessionFailure.INVALID_FILE
+            }) }
             catch (_: Exception) { fail(TorrentSessionFailure.NATIVE) }
             Unit
         }
@@ -95,6 +106,9 @@ class TorrentSession internal constructor(
             }
         }
         override fun failure(failure: TorrentSessionFailure) = synchronized(monitor) { fail(failure) }
+        override fun progress(peers: Int, seeds: Int, rateBytesPerSecond: Long) {
+            if (!terminal) mutableProgress.value = TorrentProgress(peers.coerceAtLeast(0), seeds.coerceAtLeast(0), rateBytesPerSecond)
+        }
         override fun checkStorage(): Boolean = synchronized(monitor) {
             if (terminal) false
             else try { storage.checkSpace(); true }

@@ -53,6 +53,7 @@ class Media3Engine internal constructor(
     private var session: TorrentSession? = null
     private var metadata: PlaybackMetadata? = null
     private val sourceStates = PlaybackSourceObserver(scope)
+    private val sourceProgress = PlaybackSourceObserver(scope)
     private val network = NetworkMonitor(context)
     private val frameRate = FrameRateMatcher(context)
     private val preparation = PlaybackPreparation<TorrentSession, TorrentSelection>(scope, { it.cancel() }, { it.close() })
@@ -116,7 +117,9 @@ class Media3Engine internal constructor(
                 val source = when (val origin = imported?.source) {
                     is ImportedSource.Magnet -> TorrentSource.magnet(origin.uri, imported.fileIndex)
                     is ImportedSource.Torrent -> TorrentSource.localTorrent(origin.bytes(), imported.fileIndex)
-                    null -> TorrentSource.fromDescriptor(request.selection.stream)
+                    null -> TorrentSource.fromDescriptor(request.selection.stream).also { torrent ->
+                        if (torrent.fileIndex == null) torrent.episodeHint = episodeOf(request.selection.videoId)
+                    }
                 }
                 listener(EngineEvent.SourceStatus(TorrentPlaybackStatus.FINDING_PEERS))
                 if (generation != token) return
@@ -128,6 +131,10 @@ class Media3Engine internal constructor(
                         if (!preparation.playWhenReady) captured.pause()
                         sourceStates.observe(captured.state) { state ->
                             if (generation == token && session === captured) onSourceState(state, token)
+                        }
+                        sourceProgress.observe(captured.progress) { progress ->
+                            if (generation == token && session === captured && progress != null)
+                                events?.invoke(EngineEvent.SourceProgress(progress.peers, progress.rateBytesPerSecond))
                         }
                     },
                     resolve = { captured -> captured.awaitReady() },
@@ -202,7 +209,8 @@ class Media3Engine internal constructor(
         created.setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
         created.setHandleAudioBecomingNoisy(true)
         // Keep Wi-Fi awake while audio continues from the notification with the screen off.
-        if (direct) created.setWakeMode(C.WAKE_MODE_NETWORK) else created.setWakeMode(C.WAKE_MODE_LOCAL)
+        // Torrents need the Wi-Fi lock too: peers keep sending while the screen is off.
+        created.setWakeMode(C.WAKE_MODE_NETWORK)
         // Re-select tracks when outputs change (HDMI receiver, Bluetooth), e.g. passthrough to PCM.
         (created.trackSelector as? DefaultTrackSelector)?.let { selector ->
             selector.setParameters(selector.buildUponParameters().setAllowInvalidateSelectionsOnRendererCapabilitiesChange(true))
@@ -291,7 +299,13 @@ class Media3Engine internal constructor(
                     events?.invoke(if (isPlaying) EngineEvent.Playing else EngineEvent.Paused)
                 }
             }
-            override fun onVideoSizeChanged(videoSize: VideoSize) { if (active()) frameRate.apply(created.videoFormat?.frameRate) }
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                if (!active()) return
+                frameRate.apply(created.videoFormat?.frameRate)
+                if (videoSize.width > 0 && videoSize.height > 0) {
+                    events?.invoke(EngineEvent.VideoAspect(videoSize.width * videoSize.pixelWidthHeightRatio / videoSize.height))
+                }
+            }
             override fun onTracksChanged(tracks: Tracks) {
                 if (!active()) return
                 frameRate.apply(created.videoFormat?.frameRate)
@@ -447,6 +461,7 @@ class Media3Engine internal constructor(
         val failedGeneration = ++generation
         events = null
         sourceStates.close()
+        sourceProgress.close()
         preparation.release() // Settle blocked readers now; keep trusted player progress for callback.
         session = null
         try { callback?.invoke(EngineEvent.Failed(failure)) }
@@ -657,6 +672,8 @@ class Media3Engine internal constructor(
     }
     override fun play() = control { preparation.play(); session?.resume(); player?.play() }
     override fun pause() = control { preparation.pause(); session?.pause(); player?.pause() }
+    /** Keep the torrent swarm running while not playing (start-up in the background). */
+    override fun holdStart() = control { preparation.pause(); player?.pause() }
     override fun seekTo(positionMs: Long) = control {
         preparation.seekTo(positionMs); player?.seekTo(preparation.positionMs)
         overlay.update()
@@ -801,6 +818,7 @@ class Media3Engine internal constructor(
         preparation.release()
         session = null
         sourceStates.close()
+        sourceProgress.close()
         probeJob?.cancel(); probeJob = null
         network.stop()
         recoveryJob?.cancel(); recoveryJob = null
@@ -828,6 +846,15 @@ class Media3Engine internal constructor(
         val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         val subtitleLoader by lazy { ExternalSubtitleLoader(subtitleHttpClient) }
     }
+}
+
+/** "tt0903747:2:5" → season 2, episode 5. Only IMDb-style series ids carry a season. */
+internal fun episodeOf(videoId: String): Pair<Int, Int>? {
+    val parts = videoId.split(':')
+    if (parts.size != 3 || !parts[0].startsWith("tt")) return null
+    val season = parts[1].toIntOrNull()?.takeIf { it in 0..999 } ?: return null
+    val episode = parts[2].toIntOrNull()?.takeIf { it in 1..9_999 } ?: return null
+    return season to episode
 }
 
 /** Progressive live (MPEG-TS over HTTP, internet radio): the server closing the stream is a disconnect, not an end. */
@@ -860,10 +887,13 @@ internal fun torrentFailure(error: Throwable): PlaybackFailure? {
                 TorrentSessionFailure.STORAGE -> PlaybackFailure.TORRENT_STORAGE
                 TorrentSessionFailure.INVALID_FILE, TorrentSessionFailure.INVALID_SOURCE -> PlaybackFailure.TORRENT_FILE
                 TorrentSessionFailure.RELEASE -> PlaybackFailure.TORRENT_RELEASE
+                TorrentSessionFailure.UNSUPPORTED_FORMAT -> PlaybackFailure.FORMAT
+                TorrentSessionFailure.NO_VIDEO -> PlaybackFailure.TORRENT_NO_VIDEO
                 else -> PlaybackFailure.TORRENT_NATIVE
             }
             is TorrentReadException -> return when (cause.failure) {
-                TorrentReadFailure.INVALID_FILE, TorrentReadFailure.INVALID_LAYOUT, TorrentReadFailure.NO_VIDEO,
+                TorrentReadFailure.NO_VIDEO -> PlaybackFailure.TORRENT_NO_VIDEO
+                TorrentReadFailure.INVALID_FILE, TorrentReadFailure.INVALID_LAYOUT,
                 TorrentReadFailure.INVALID_RANGE, TorrentReadFailure.PIECE_TOO_LARGE -> PlaybackFailure.TORRENT_FILE
                 TorrentReadFailure.UNSUPPORTED_FORMAT -> PlaybackFailure.FORMAT
                 else -> PlaybackFailure.TORRENT_NATIVE

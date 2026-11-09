@@ -36,6 +36,7 @@ internal class LibtorrentBackend(
     private data class Flight(val ticket: Long, var cancelled: Boolean = false)
     private val flights = mutableMapOf<Int, Flight>()
     private var lastProgress = System.nanoTime()
+    private var lastProgressReport = 0L
     private var lastDownloaded = 0L
     private lateinit var directory: File
 
@@ -76,7 +77,12 @@ internal class LibtorrentBackend(
                             }
                             is ReadPieceAlert -> readAlert(alert)
                             is TorrentPausedAlert -> acknowledgeDrain()
-                            is TorrentErrorAlert, is FileErrorAlert, is MetadataFailedAlert -> events.failure(TorrentSessionFailure.NATIVE)
+                            // A full disk is a storage problem the user can fix, not an unreadable torrent.
+                            is FileErrorAlert -> events.failure(if (alert.error().value == ENOSPC) TorrentSessionFailure.STORAGE
+                                else TorrentSessionFailure.NATIVE)
+                            is TorrentErrorAlert -> events.failure(TorrentSessionFailure.NATIVE)
+                            // One peer's bad metadata is retried with other peers by libtorrent; not fatal.
+                            is MetadataFailedAlert -> Unit
                         }
                     } catch (_: Throwable) { events.failure(TorrentSessionFailure.NATIVE) }
                 }
@@ -99,6 +105,7 @@ internal class LibtorrentBackend(
         var canonicalInfoHash: String? = null
         var stalled: Boolean? = null
         var nativeError = false
+        var progress: Triple<Int, Int, Long>? = null
         synchronized(monitor) {
             if (stopped || !added) return
             if (handle == null) {
@@ -129,12 +136,24 @@ internal class LibtorrentBackend(
                     }
                 }
             }
+            // Refund verified pieces right after this poll's successful storage check (see TorrentWriteBudget).
+            val budget = writeBudget
+            if (budget != null && selection != null && !drainPending && !nativePaused) {
+                val have = current.status(TorrentHandle.QUERY_PIECES).pieces()
+                budget.releaseVerified { it < have.size() && have.getBit(it) }
+            }
+            val now = System.nanoTime()
+            if (now - lastProgressReport >= 1_000_000_000L) {
+                lastProgressReport = now
+                progress = Triple(status.numPeers(), status.numSeeds(), status.downloadPayloadRate().toLong().coerceAtLeast(0))
+            }
             val downloaded = status.totalPayloadDownload()
             if (downloaded != lastDownloaded) { lastProgress = System.nanoTime(); lastDownloaded = downloaded }
             val waiting = !metadataSent || queued.values.any { it.isNotEmpty() } || flights.isNotEmpty()
             stalled = waiting && (System.nanoTime() - lastProgress) / 1_000_000 >= stalledAfterMs
         }
         if (nativeError) events.failure(TorrentSessionFailure.NATIVE)
+        progress?.let { (peers, seeds, rate) -> events.progress(peers, seeds, rate) }
         metadata?.let { events.metadata(it, checkNotNull(canonicalInfoHash)) }
         stalled?.let(events::stalled)
     }
@@ -271,6 +290,7 @@ internal class LibtorrentBackend(
     private fun invalidSource(): Nothing = throw TorrentSessionException(TorrentSessionFailure.INVALID_SOURCE)
 
     companion object {
+        private const val ENOSPC = 28
         private fun boundedSettings(pack: SettingsPack) = pack.apply {
             // A zero-demand playback torrent is FINISHED, not a seed we want to announce to peers.
             // Avoid dialing a seed only to discard it as upload-to-upload before the first window;
