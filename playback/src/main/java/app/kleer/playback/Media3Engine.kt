@@ -89,6 +89,7 @@ class Media3Engine internal constructor(
      * playlist/manifest refresh, so this works without EXT-X-PROGRAM-DATE-TIME (most IPTV) and is 0
      * at the live edge. Null for on-demand media and for unseekable live streams.
      */
+    override val playWhenReadyNow: Boolean? get() = player?.playWhenReady
     override val liveOffsetMs: Long? get() {
         val current = player?.takeIf { progressReady && it.isCurrentMediaItemLive } ?: return null
         val timeline = current.currentTimeline
@@ -131,7 +132,7 @@ class Media3Engine internal constructor(
                     opened = { captured ->
                         if (generation != token) throw CancellationException()
                         session = captured
-                        if (!preparation.playWhenReady) captured.pause()
+                        if (!preparation.playWhenReady && !request.keepLoading) captured.pause()
                         sourceStates.observe(captured.state) { state ->
                             if (generation == token && session === captured) onSourceState(state, token)
                         }

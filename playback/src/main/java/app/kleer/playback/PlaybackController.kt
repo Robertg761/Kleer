@@ -100,7 +100,9 @@ class ExternalSubtitle(val id: String, val language: String, val url: String) {
 }
 class PlaybackRequest(val selection: SelectedStream, val subtitles: List<ExternalSubtitle>,
     val resumeMs: Long = selection.resumeMs, val playWhenReady: Boolean = true,
-    val options: PlaybackOptions = PlaybackOptions(), val metadata: PlaybackMetadata? = null) {
+    val options: PlaybackOptions = PlaybackOptions(), val metadata: PlaybackMetadata? = null,
+    /** Not playing, but keep the source (torrent swarm) loading: the app was left during start-up. */
+    val keepLoading: Boolean = false) {
     override fun toString() = "PlaybackRequest([private])"
 }
 interface PlaybackEngine {
@@ -127,6 +129,8 @@ interface PlaybackEngine {
     fun seekToLiveEdge() {}
     /** The user is choosing subtitles now; preference changes must not trigger automatic choices. */
     fun noteManualSubtitleChoice() {}
+    /** The player's actual play intent after play()/pause(), or null when there is no player yet. */
+    val playWhenReadyNow: Boolean? get() = null
     /** Do not start playing when ready, but keep preparing (and keep a torrent swarm running). */
     fun holdStart() = pause()
     /** Pixels at the bottom of the video view covered by controls; subtitles move above them. */
@@ -136,6 +140,7 @@ interface PlaybackEngine {
     fun release()
 }
 const val MAX_SUBTITLE_DELAY_MS = 600_000L
+private const val END_GUARD_MS = 2_000L
 
 /** Call from the owner scope's dispatcher (Android uses Main.immediate). */
 class PlaybackController(private val scope: CoroutineScope, private val factory: () -> PlaybackEngine,
@@ -162,6 +167,10 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
     private var activeMetadata: PlaybackMetadata? = null
     private var audioRestarted = false
     private var subtitleInsetPx = 0
+    /** What the core holds as this video's resume offset; null until this playback has synced it. */
+    private var coreOffsetMs: Long? = null
+    private var lastPeriodicReport: Pair<Long, PlaybackPhase>? = null
+    private var backgroundHold = false
     private var foreground = true
     private var desiredPlaying = true
     private var lastProgress: CoreCommand.ReportPlayback? = null
@@ -258,12 +267,18 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         val current = engine
         val position = if (current?.progressReady == true) current.positionMs else mutableState.value.positionMs
         val duration = current?.takeIf { it.progressReady }?.durationMs?.takeIf { it > 0 }
-        seekTo(seekTarget(position, deltaMs, duration))
+        var target = seekTarget(position, deltaMs, duration)
+        // A forward step past the end would end the video (and start autoplay); stop just short of it.
+        if (deltaMs > 0 && duration != null && duration > END_GUARD_MS && target > duration - END_GUARD_MS)
+            target = maxOf(position, duration - END_GUARD_MS)
+        seekTo(target)
     }
     fun play(selection: SelectedStream, metadata: PlaybackMetadata? = null) {
         // A retry of the same stream keeps its one automatic audio-output restart spent.
         if (activeSelection?.stream !== selection.stream) audioRestarted = false
         clear(endService = false)
+        coreOffsetMs = null
+        lastPeriodicReport = null
         finalReportAcknowledgment = null
         val token = generation
         val payload = selection.stream.payload
@@ -278,6 +293,7 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         activeSelection = selection
         activeMetadata = metadata
         desiredPlaying = true
+        backgroundHold = false
         mutableState.value = withProgressStatus(PlaybackState(PlaybackPhase.RESOLVING, selection.resumeMs, playWhenReady = true, preferences = mutableState.value.preferences, effectiveSpeed = mutableState.value.effectiveSpeed, sourceGeneration = generation,
             startedFromMs = selection.resumeMs.coerceAtLeast(0)))
         resolving = scope.launch {
@@ -303,7 +319,7 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
                 created.setSubtitleInset(subtitleInsetPx)
                 if (generation != token || engine !== created) return@launch
                 val request = PlaybackRequest(selection, streamSubtitles(selection.stream), mutableState.value.positionMs,
-                    desiredPlaying, mutableState.value.preferences.options, metadata)
+                    desiredPlaying, mutableState.value.preferences.options, metadata, keepLoading = backgroundHold)
                 val applied = EngineOptions(request.options, applying = true)
                 engineOptions = applied
                 try {
@@ -332,7 +348,13 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
                         delay(500)
                         if (generation != token || engine !== created) break
                         updatePosition()
-                        if (++samples == 10) { samples = 0; report() }
+                        if (++samples == 10) {
+                            samples = 0
+                            // Each report rewrites the encrypted library; skip unchanged paused/buffering states.
+                            val snapshot = mutableState.value.positionMs to mutableState.value.phase
+                            if (snapshot.second == PlaybackPhase.PLAYING || snapshot != lastPeriodicReport) report()
+                            lastPeriodicReport = snapshot
+                        }
                     }
                 }
             } catch (cancelled: CancellationException) {
@@ -349,7 +371,8 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
             retained = mutableState.value.copy(phase = PlaybackPhase.FAILED, failure = PlaybackFailure.CORE_STARTUP, playWhenReady = false))
     }
     private fun onEvent(event: EngineEvent) {
-        if (event == EngineEvent.Stopped) { stop(); return }
+        // A system STOP (notification dismissed, remote stop) keeps the video's place like a park.
+        if (event == EngineEvent.Stopped) { park(); return }
         if (event is EngineEvent.Failed && !foreground && activeSelection != null && !desiredPlaying &&
             (event.failure.retryable || event.failure == PlaybackFailure.CODEC)) {
             // Hidden and paused (e.g. another app took the decoder): show a resumable pause on return.
@@ -417,10 +440,15 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         live: Boolean = mutableState.value.live): Deferred<CoreCommandResult>? = engine?.takeIf { it.progressReady }?.let {
         // A live window position is meaningless later: never save a resume point for live streams.
         val duration = if (live) 0 else it.durationMs.coerceAtLeast(0)
-        // Without a known duration the core cannot judge "watched": report as a seek, which keeps the
-        // resume offset but never adds watch time (it would otherwise mark the video watched in seconds).
-        val report = CoreCommand.ReportPlayback(if (live) 0 else it.positionMs.coerceAtLeast(0),
-            duration, paused, seek || duration == 0L, ended && !live)
+        val position = if (live) 0 else it.positionMs.coerceAtLeast(0)
+        // The core's TimeChanged only moves the saved offset forward. The first report of a playback
+        // (Start over, restart near the end, a shorter source) and any backward move are sent as a
+        // Seek, which sets it exactly. Without a known duration the core cannot judge "watched"
+        // either: a Seek keeps the resume offset without adding watch time.
+        val synced = coreOffsetMs?.let { offset -> position >= offset } == true
+        val asSeek = seek || duration == 0L || !synced
+        coreOffsetMs = if (asSeek) position else maxOf(coreOffsetMs ?: 0, position)
+        val report = CoreCommand.ReportPlayback(position, duration, paused, asSeek, ended && !live)
         lastProgress = report
         send(report, token)
     }
@@ -482,9 +510,16 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         val token = generation
         val current = engine
         desiredPlaying = true
+        backgroundHold = false
         mutableState.value = mutableState.value.copy(playWhenReady = true)
         current?.play()
         if (generation != token || engine !== current) return
+        if (current?.playWhenReadyNow == false) {
+            // The system refused to play (audio focus held by a call or another app): stay paused honestly.
+            desiredPlaying = false
+            mutableState.value = mutableState.value.copy(playWhenReady = false, phase = PlaybackPhase.PAUSED)
+            return
+        }
         if (current?.progressReady != true) mutableState.value = mutableState.value.copy(
             phase = if (mutableState.value.capabilitiesKnown) PlaybackPhase.BUFFERING else PlaybackPhase.RESOLVING)
     }
@@ -544,6 +579,7 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         val token = generation
         val current = engine
         desiredPlaying = false
+        backgroundHold = false
         mutableState.value = mutableState.value.copy(playWhenReady = false)
         current?.pause()
         if (generation != token || engine !== current) return
@@ -575,6 +611,13 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         val current = mutableState.value
         if (current.parked || current.phase in setOf(PlaybackPhase.IDLE, PlaybackPhase.FAILED, PlaybackPhase.ENDED)) return
         val engine = engine
+        if (engine == null && current.phase == PlaybackPhase.RESOLVING) {
+            // Still asking the core: start the source held (loading, not playing).
+            desiredPlaying = false
+            backgroundHold = true
+            mutableState.value = current.copy(playWhenReady = false, phase = PlaybackPhase.PAUSED)
+            return
+        }
         if (engine != null && !engine.progressReady) {
             val token = generation
             desiredPlaying = false
@@ -647,7 +690,9 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         return acknowledged?.await() ?: CoreCommandResult.Success
     }
     private fun clear(endService: Boolean, retained: PlaybackState? = null, ended: Boolean = false) {
-        sleepTimer.schedule(null)
+        // Ending, failing or parking keeps a running sleep timer (it also holds back autoplay);
+        // stopping or changing videos clears it.
+        if (retained == null) sleepTimer.schedule(null)
         val priorToken = generation
         generation++
         engineOptions = null
