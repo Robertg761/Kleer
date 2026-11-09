@@ -95,6 +95,13 @@ class PlaybackClassificationTest {
         assertEquals("1080p · HDR10 · HEVC · 5.2 Mbps", trackLabel(scope, java.util.Locale.ENGLISH))
         assertEquals(listOf("English (1)", "French", "English (2)"), disambiguateLabels(listOf("English", "French", "English")))
         assertEquals("DTS-HD", codecDisplayName("audio/vnd.dts.hd"))
+        // Blu-ray placeholder tracks name the codec they carry; other unknown tracks stay unnamed.
+        assertEquals("Dolby TrueHD", codecDisplayName("audio/x-unknown", "audio/true-hd"))
+        assertEquals("VC-1", codecDisplayName("video/x-unknown", "video/wvc1"))
+        assertEquals("DTS-HD", codecDisplayName("audio/x-unknown", "audio/vnd.dts.hd;profile=lbr"))
+        assertNull(codecDisplayName("audio/x-unknown"))
+        assertNull(codecDisplayName("audio/x-unknown", "mp4a.40.2"))
+        assertNull(codecDisplayName("audio/x-unknown", "audio/x-unknown"))
         assertEquals("4K", resolutionDescription(3840, 1600))
     }
 

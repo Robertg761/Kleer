@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.lifecycle.ViewModel
 import app.kleer.core.*
 import app.kleer.playback.torrent.*
+import app.kleer.playback.PlaybackFailure
 import app.kleer.playback.PlaybackRuntime
 import kotlinx.coroutines.*
 
@@ -24,8 +25,12 @@ private class AndroidImportServices(private val context: Context, private val co
         val session = TorrentSessionCoordinator.shared.open(context.cacheDir, torrent)
         return object : ImportSession {
             override suspend fun ready(): ImportResolution {
-                val selected = session.awaitReady()
-                val files = importFiles(selected.layout.files)
+                val selected = try { session.awaitReady() } catch (error: TorrentSessionException) {
+                    // A Blu-ray folder without a main clip opened fine; say why nothing can be chosen from it.
+                    if (error.failure == TorrentSessionFailure.DISC_WITHOUT_MAIN) throw ImportRefusedException(PlaybackFailure.DISC_FOLDER.message)
+                    throw error
+                }
+                val files = importFiles(selected.layout.files, selected.file.index)
                 return ImportResolution(selected.canonicalInfoHash, files, selected.file.index)
             }
             override fun isStalled() = session.state.value == TorrentSessionState.Stalled
@@ -49,10 +54,17 @@ private class AndroidImportServices(private val context: Context, private val co
     override suspend fun awaitPlaybackStop() = PlaybackRuntime.controller(context, core).awaitStopped()
 }
 
-/** Preserve folder context for matching basenames, but never interpret it as a filesystem path. */
-internal fun importFiles(files: List<TorrentFile>): List<ImportFile> = files.filter(::isSupportedVideoFile).map { file ->
-    val safe = SafeDiagnostics.displayText(file.path.replace('\\', '/'))
-        .split('/').filter { it.isNotBlank() && it != "." && it != ".." }.joinToString("/")
-        .filterNot { it.isISOControl() }.takeLast(512).ifBlank { "Video ${file.index + 1}" }
-    ImportFile(file.index, safe, file.size)
+/**
+ * Preserve folder context for matching basenames, but never interpret it as a filesystem path.
+ * A Blu-ray folder lists only its main clip (not its menus and extras); the file the session selected
+ * is always listed, as it is the default choice.
+ */
+internal fun importFiles(files: List<TorrentFile>, selectedIndex: Int? = null): List<ImportFile> {
+    val listed = listableVideoFiles(files).toSet()
+    return files.filter { it in listed || (it.index == selectedIndex && isSupportedVideoFile(it)) }.map { file ->
+        val safe = SafeDiagnostics.displayText(file.path.replace('\\', '/'))
+            .split('/').filter { it.isNotBlank() && it != "." && it != ".." }.joinToString("/")
+            .filterNot { it.isISOControl() }.takeLast(512).ifBlank { "Video ${file.index + 1}" }
+        ImportFile(file.index, safe, file.size)
+    }
 }

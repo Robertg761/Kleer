@@ -27,4 +27,18 @@ class ImportFileLabelsTest {
         assertEquals(listOf(0, 4), choices.map { it.index })
         assertEquals(listOf("MP4 · 1.5 MB", "MKV · 2 MB"), choices.map { it.detail })
     }
+    @Test fun aBlurayFolderListsOnlyItsMainClipBesideOrdinaryVideos() {
+        val files = listOf(
+            TorrentFile(0, "Movie/BDMV/STREAM/00001.m2ts", 0, 200_000_000),
+            TorrentFile(1, "Movie/BDMV/STREAM/00800.m2ts", 200_000_000, 30_000_000_000),
+            TorrentFile(2, "Movie/BDMV/STREAM/00002.m2ts", 30_200_000_000, 150_000_000),
+            TorrentFile(3, "Movie/BDMV/CLIPINF/00800.clpi", 30_350_000_000, 1_000),
+            TorrentFile(4, "Extras/Making of.mkv", 30_350_001_000, 900_000_000))
+        val choices = importFiles(files, selectedIndex = 1)
+        assertEquals(listOf(1, 4), choices.map { it.index })
+        assertEquals("M2TS · 30 GB", choices.first().detail)
+        // The selected file is always listed, even a clip the addon or the user picked by index.
+        assertEquals(listOf(0, 1, 4), importFiles(files, selectedIndex = 0).map { it.index })
+        assertEquals(listOf(1, 4), importFiles(files, selectedIndex = 3).map { it.index })
+    }
 }

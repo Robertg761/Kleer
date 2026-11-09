@@ -971,6 +971,7 @@ internal fun torrentFailure(error: Throwable): PlaybackFailure? {
                 TorrentSessionFailure.INVALID_FILE, TorrentSessionFailure.INVALID_SOURCE -> PlaybackFailure.TORRENT_FILE
                 TorrentSessionFailure.RELEASE -> PlaybackFailure.TORRENT_RELEASE
                 TorrentSessionFailure.UNSUPPORTED_FORMAT -> PlaybackFailure.FORMAT
+                TorrentSessionFailure.DISC_WITHOUT_MAIN -> PlaybackFailure.DISC_FOLDER
                 TorrentSessionFailure.NO_VIDEO -> PlaybackFailure.TORRENT_NO_VIDEO
                 else -> PlaybackFailure.TORRENT_NATIVE
             }
@@ -979,6 +980,7 @@ internal fun torrentFailure(error: Throwable): PlaybackFailure? {
                 TorrentReadFailure.INVALID_FILE, TorrentReadFailure.INVALID_LAYOUT,
                 TorrentReadFailure.INVALID_RANGE, TorrentReadFailure.PIECE_TOO_LARGE -> PlaybackFailure.TORRENT_FILE
                 TorrentReadFailure.UNSUPPORTED_FORMAT -> PlaybackFailure.FORMAT
+                TorrentReadFailure.DISC_WITHOUT_MAIN -> PlaybackFailure.DISC_FOLDER
                 else -> PlaybackFailure.TORRENT_NATIVE
             }
         }

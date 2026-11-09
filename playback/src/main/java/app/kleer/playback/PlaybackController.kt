@@ -23,6 +23,7 @@ enum class PlaybackFailure(val message: String, val retryable: Boolean = false) 
     TORRENT_NO_VIDEO("This torrent has no playable video. Choose another source."),
     CLEARTEXT_BLOCKED("This source uses an unencrypted http:// link, which this build does not allow. Choose another source."),
     FORMAT("This file format can't be played on this device. Choose another source."),
+    DISC_FOLDER("This torrent is a Blu-ray disc folder without a single main video file, so Kleer can't tell which clips make up the film. Choose another source, such as a remux."),
     AUDIO_OUTPUT("Audio output could not start. Check your speakers, headphones or receiver and try again.", true),
     PROTECTED("This source is copy-protected and can't be played here. Choose another source."),
     NOT_MEDIA("The link returned a web page instead of video. It may have expired or need signing in. Try again or choose a fresh source.", true),

@@ -72,7 +72,18 @@ internal class KleerRenderersFactory(context: Context, private val pcmOnly: Bool
 
 /** Container extensions worth passing to the extractor ordering as a hint. */
 private val hintableExtensions = setOf("mkv", "mk3d", "webm", "mp4", "m4v", "mov", "qt", "f4v", "3gp", "3g2", "avi", "divx",
-    "ts", "m2t", "trp", "tsv", "mpg", "mpeg", "vob", "flv", "mp3", "aac", "ac3", "ec3", "flac", "ogg", "opus", "wav", "m4a")
+    "ts", "m2t", "trp", "tsv", "m2ts", "mts", "mpg", "mpeg", "vob", "flv", "mp3", "aac", "ac3", "ec3", "flac", "ogg", "opus", "wav", "m4a")
+/** Names Blu-ray and AVCHD clips use; Media3 does not know them, so the BDAV extractor is tried first for them. */
+private val bdavExtensions = setOf("m2ts", "mts")
+
+/** High-bitrate transport streams need a wider search window to find their duration. */
+private const val TS_TIMESTAMP_SEARCH_BYTES = TsExtractor.DEFAULT_TIMESTAMP_SEARCH_BYTES * 4
+/**
+ * Blu-ray transport streams reach 48 Mbps (UHD discs 128 Mbps) with PCRs up to 100 ms apart, about 1.6 MB
+ * at worst; a window without a PCR leaves the file without a duration and unseekable. Only the start-up
+ * duration read and each binary-search seek step read this much.
+ */
+internal const val BDAV_TIMESTAMP_SEARCH_BYTES = TsExtractor.DEFAULT_TIMESTAMP_SEARCH_BYTES * 16
 
 internal fun extensionHint(name: String?): String? = name?.substringAfterLast('/')?.substringAfterLast('.', "")
     ?.lowercase(Locale.ROOT)?.takeIf { it in hintableExtensions }
@@ -82,26 +93,35 @@ internal fun extensionHint(name: String?): String? = name?.substringAfterLast('/
  * debrid/proxy URLs carry neither, so an MP3-headed AVI could be sniffed as audio only. When the URL
  * itself has no usable extension, order the extractors by the file name the source declared.
  * [matroskaFrameRate] exposes each MKV video track's declared frame rate (see DeclaredFrameRate.kt).
+ * Blu-ray/AVCHD (192-byte packet) transport streams get their own extractor (see Bdav.kt).
  */
 @androidx.annotation.OptIn(UnstableApi::class)
 internal fun kleerExtractors(hintExtension: String?, matroskaFrameRate: Boolean = false): ExtractorsFactory {
     val defaults = DefaultExtractorsFactory()
         // Seek in MP3/ADTS/AMR files that have no seek table instead of reporting them unseekable.
         .setConstantBitrateSeekingEnabled(true)
-        // High-bitrate transport streams need a wider search window to find their duration.
-        .setTsExtractorTimestampSearchBytes(TsExtractor.DEFAULT_TIMESTAMP_SEARCH_BYTES * 4)
-    if (hintExtension == null && !matroskaFrameRate) return defaults
+        .setTsExtractorTimestampSearchBytes(TS_TIMESTAMP_SEARCH_BYTES)
     return KleerExtractorsFactory(defaults, hintExtension, matroskaFrameRate)
 }
 
 /**
+ * BDAV goes first when the name says .m2ts/.mts and last otherwise: it only claims files whose packets
+ * are 192 bytes apart, so a plain TS named .m2ts still reaches TsExtractor, and an extensionless debrid
+ * link is tried with every default extractor before it.
+ */
+internal fun <T> orderWithBdav(base: List<T>, bdav: T, first: Boolean): List<T> = if (first) listOf(bdav) + base else base + bdav
+
+/**
  * The media source factory configures subtitle transcoding through these setters; a wrapper must
  * forward them, or embedded text tracks would reach the renderer untranscoded and fail playback.
- * They are also kept here because a substituted MatroskaExtractor must be built the same way.
+ * They are also kept here because a substituted MatroskaExtractor and the BDAV extractor must be built the same way.
  */
 @androidx.annotation.OptIn(UnstableApi::class)
 internal class KleerExtractorsFactory(private val delegate: ExtractorsFactory, private val hintExtension: String?,
-    private val matroskaFrameRate: Boolean) : ExtractorsFactory {
+    private val matroskaFrameRate: Boolean,
+    private val bdav: (textTranscoding: Boolean, SubtitleParser.Factory) -> Extractor = { transcoding, parsers ->
+        BdavExtractor.create(transcoding, parsers, BDAV_TIMESTAMP_SEARCH_BYTES)
+    }) : ExtractorsFactory {
     // DefaultExtractorsFactory's own defaults; the setters run on the main thread, createExtractors on loaders.
     @Volatile private var textTranscoding = true
     @Volatile private var subtitleParserFactory: SubtitleParser.Factory = DefaultSubtitleParserFactory()
@@ -116,10 +136,14 @@ internal class KleerExtractorsFactory(private val delegate: ExtractorsFactory, p
         this.subtitleParserFactory = subtitleParserFactory
         return this
     }
-    override fun createExtractors(): Array<Extractor> = substitute(delegate.createExtractors())
+    override fun createExtractors(): Array<Extractor> =
+        orderWithBdav(substitute(delegate.createExtractors()).asList(), bdav(textTranscoding, subtitleParserFactory),
+            first = hintExtension in bdavExtensions).toTypedArray()
     override fun createExtractors(uri: Uri, responseHeaders: Map<String, List<String>>): Array<Extractor> {
-        val hinted = if (hintExtension == null || extensionHint(uri.lastPathSegment) != null) uri else Uri.parse("hint:///media.$hintExtension")
-        return substitute(delegate.createExtractors(hinted, responseHeaders))
+        val named = extensionHint(uri.lastPathSegment)
+        val hinted = if (hintExtension == null || named != null) uri else Uri.parse("hint:///media.$hintExtension")
+        return orderWithBdav(substitute(delegate.createExtractors(hinted, responseHeaders)).asList(),
+            bdav(textTranscoding, subtitleParserFactory), first = (named ?: hintExtension) in bdavExtensions).toTypedArray()
     }
 
     /**

@@ -5,7 +5,8 @@ import app.kleer.playback.classifyTransportUrl
 import java.io.IOException
 import kotlinx.serialization.json.*
 
-enum class TorrentSessionFailure { INVALID_SOURCE, INVALID_FILE, NATIVE, STORAGE, CLOSED, RELEASE, LIMIT, UNSUPPORTED_FORMAT, NO_VIDEO }
+enum class TorrentSessionFailure { INVALID_SOURCE, INVALID_FILE, NATIVE, STORAGE, CLOSED, RELEASE, LIMIT, UNSUPPORTED_FORMAT, NO_VIDEO,
+    DISC_WITHOUT_MAIN }
 /** Never attach native exceptions: their messages may contain tracker credentials or file paths. */
 class TorrentSessionException(val failure: TorrentSessionFailure) : IOException(when (failure) {
     TorrentSessionFailure.INVALID_SOURCE -> "The torrent source is invalid."
@@ -17,6 +18,7 @@ class TorrentSessionException(val failure: TorrentSessionFailure) : IOException(
     TorrentSessionFailure.LIMIT -> "The torrent exceeds the playback resource limit."
     TorrentSessionFailure.UNSUPPORTED_FORMAT -> "The torrent's video format is not playable."
     TorrentSessionFailure.NO_VIDEO -> "The torrent contains no playable video."
+    TorrentSessionFailure.DISC_WITHOUT_MAIN -> "The torrent is a Blu-ray folder without a single main video file."
 })
 
 /** Transport values are preserved verbatim until consumed at the native boundary. */

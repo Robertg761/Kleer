@@ -5,7 +5,6 @@ import androidx.media3.common.DataReader
 import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.ParsableByteArray
-import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.extractor.Extractor
 import androidx.media3.extractor.ExtractorInput
 import androidx.media3.extractor.ExtractorOutput
@@ -157,8 +156,12 @@ class DeclaredFrameRateTest {
 
         val untouched = KleerExtractorsFactory(delegate, "mkv", matroskaFrameRate = false).createExtractors()
         assertTrue(untouched[0].javaClass == MatroskaExtractor::class.java)
-        assertTrue(kleerExtractors(null) is DefaultExtractorsFactory)
-        assertTrue(kleerExtractors(null, matroskaFrameRate = false) is DefaultExtractorsFactory)
+        assertSame(other, untouched[1])
+        assertTrue(untouched[2] is BdavExtractor) // Blu-ray clips are always sniffed, last unless named .m2ts/.mts
+        assertEquals(3, untouched.size)
+        // Always wrapped now: the BDAV extractor must be offered even without a name hint (extensionless debrid links).
+        assertTrue(kleerExtractors(null) is KleerExtractorsFactory)
+        assertTrue(kleerExtractors(null, matroskaFrameRate = false) is KleerExtractorsFactory)
         assertTrue(kleerExtractors(null, matroskaFrameRate = true) is KleerExtractorsFactory)
         assertTrue(kleerExtractors("avi") is KleerExtractorsFactory)
     }

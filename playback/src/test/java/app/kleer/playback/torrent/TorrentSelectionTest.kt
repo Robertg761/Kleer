@@ -45,9 +45,11 @@ class TorrentSelectionTest {
         assertEquals(1, selectTorrentFile(mixed, null).index)
         val explicit = assertThrows(TorrentReadException::class.java) { selectTorrentFile(mixed, 0) }
         assertEquals(TorrentReadFailure.UNSUPPORTED_FORMAT, explicit.failure)
+        // Blu-ray clips play since the BDAV extractor; a lone disc clip is its disc's main clip.
         val disc = TorrentLayout(8, 300, listOf(TorrentFile(0, "BDMV/STREAM/00800.m2ts", 0, 300)))
-        assertEquals(TorrentReadFailure.UNSUPPORTED_FORMAT,
-            assertThrows(TorrentReadException::class.java) { selectTorrentFile(disc, null) }.failure)
+        assertEquals(0, selectTorrentFile(disc, null).index)
+        val image = TorrentLayout(8, 300, listOf(TorrentFile(0, "Movie.iso", 0, 300)))
+        assertEquals(TorrentReadFailure.UNSUPPORTED_FORMAT, assertThrows(TorrentReadException::class.java) { selectTorrentFile(image, null) }.failure)
         assertTrue(isSupportedVideoFile(TorrentFile(0, "a.divx", 0, 1)))
         assertFalse(isSupportedVideoFile(TorrentFile(0, "a.rmvb", 0, 1)))
     }
@@ -68,9 +70,67 @@ class TorrentSelectionTest {
     @Test fun aSampleIsNotPlayedInPlaceOfAnUnplayableMainVideo() {
         val layout = TorrentLayout(8, 2_000, listOf(TorrentFile(0, "Movie.2009.wmv", 0, 1_900), TorrentFile(1, "Sample/movie-sample.mkv", 1_900, 100)))
         assertEquals(TorrentReadFailure.UNSUPPORTED_FORMAT, assertThrows(TorrentReadException::class.java) { selectTorrentFile(layout, null) }.failure)
+        // A loose .m2ts is an ordinary playable video now (it used to be refused as unplayable).
         val named = TorrentLayout(8, 2_000, listOf(TorrentFile(0, "Movie.m2ts", 0, 1_000), TorrentFile(1, "Trailer.mp4", 1_000, 900)))
+        assertEquals(0, selectTorrentFile(named, null, "Movie.m2ts").index)
+        assertEquals(0, selectTorrentFile(named, null).index)
+        val image = TorrentLayout(8, 2_000, listOf(TorrentFile(0, "Movie.iso", 0, 1_000), TorrentFile(1, "Trailer.mp4", 1_000, 900)))
         assertEquals(TorrentReadFailure.UNSUPPORTED_FORMAT,
-            assertThrows(TorrentReadException::class.java) { selectTorrentFile(named, null, "Movie.m2ts") }.failure)
-        assertEquals(1, selectTorrentFile(named, null).index) // comparable sizes: the playable file is fine
+            assertThrows(TorrentReadException::class.java) { selectTorrentFile(image, null, "Movie.iso") }.failure)
+        assertEquals(1, selectTorrentFile(image, null).index) // comparable sizes: the playable file is fine
+    }
+
+    private fun layout(vararg files: Pair<String, Long>): TorrentLayout {
+        var offset = 0L
+        return TorrentLayout(16 shl 20, files.sumOf { it.second }, files.mapIndexed { index, (path, size) -> TorrentFile(index, path, offset, size).also { offset += size } })
+    }
+    private fun failure(layout: TorrentLayout, hint: String? = null) =
+        assertThrows(TorrentReadException::class.java) { selectTorrentFile(layout, null, hint) }.failure
+    private val gb = 1_000_000_000L
+
+    @Test fun aBlurayFolderPlaysOnlyADominantMainClip() {
+        val extras = (1..12).map { "Movie/BDMV/STREAM/%05d.m2ts".format(it) to (100L + it * 15) * 1_000_000 }
+        val dominant = layout(*(extras + ("Movie/BDMV/STREAM/00800.m2ts" to 30 * gb)).toTypedArray())
+        assertEquals("Movie/BDMV/STREAM/00800.m2ts", selectTorrentFile(dominant, null).path)
+        // Seamless branching: no clip holds 70% of the disc. Never play a fragment, nor a trailer instead.
+        val split = layout("BDMV/STREAM/00001.m2ts" to 10 * gb, "BDMV/STREAM/00002.m2ts" to 9 * gb, "BDMV/STREAM/00003.m2ts" to 8 * gb)
+        assertEquals(TorrentReadFailure.DISC_WITHOUT_MAIN, failure(split))
+        val withTrailer = layout("BDMV/STREAM/00001.m2ts" to 10 * gb, "BDMV/STREAM/00002.m2ts" to 9 * gb,
+            "BDMV/STREAM/00003.m2ts" to 8 * gb, "Trailer.mkv" to 300_000_000)
+        assertEquals(TorrentReadFailure.DISC_WITHOUT_MAIN, failure(withTrailer))
+        // The disc's total weighs in: a 2 GB bonus clip of disc 2 does not stand in for a 15 GB split film on disc 1.
+        val bonus = layout("Disc1/BDMV/STREAM/00001.m2ts" to 6 * gb, "Disc1/BDMV/STREAM/00002.m2ts" to 5 * gb,
+            "Disc1/BDMV/STREAM/00003.m2ts" to 4 * gb, "Disc2/BDMV/STREAM/00010.m2ts" to 2 * gb, "Disc2/BDMV/STREAM/00011.m2ts" to 100_000_000)
+        assertEquals(TorrentReadFailure.DISC_WITHOUT_MAIN, failure(bonus))
+        // The addon's explicit index or a hint naming a clip is honoured, main or not.
+        assertEquals(1, selectTorrentFile(split, 1).index)
+        assertEquals(2, selectTorrentFile(split, null, "00003.m2ts").index)
+        assertEquals("Movie/BDMV/STREAM/00001.m2ts", selectTorrentFile(dominant, null, "00001.m2ts").path)
+        // A comparable remux next to a split disc is fine.
+        val remux = layout("BDMV/STREAM/00001.m2ts" to 5 * gb, "BDMV/STREAM/00002.m2ts" to 4 * gb, "Movie.REMUX.mkv" to 20 * gb)
+        assertEquals(2, selectTorrentFile(remux, null).index)
+    }
+
+    @Test fun discLayoutsAreRecognisedWhereverTheyLive() {
+        val withSample = layout("Movie/BDMV/STREAM/00800.m2ts" to 20 * gb, "Movie/BDMV/STREAM/00001.m2ts" to gb / 2, "Sample/sample.mkv" to 50_000_000)
+        assertEquals(0, selectTorrentFile(withSample, null).index)
+        val twoDiscs = layout("Disc1/BDMV/STREAM/00800.m2ts" to 25 * gb, "Disc1/BDMV/STREAM/00001.m2ts" to gb,
+            "Disc2/BDMV/STREAM/00010.m2ts" to 8 * gb, "Disc2/BDMV/STREAM/00011.m2ts" to gb / 2)
+        assertEquals(0, selectTorrentFile(twoDiscs, null).index)
+        assertEquals(setOf(0, 2), discMainFeatures(twoDiscs.files).map { it.index }.toSet())
+        val lower = layout("movie/bdmv/stream/00800.M2TS" to 20 * gb, "movie/bdmv/stream/00001.m2ts" to 10 * gb)
+        assertEquals(TorrentReadFailure.DISC_WITHOUT_MAIN, failure(lower)) // 67%: not dominant
+        val avchd = layout("PRIVATE/AVCHD/BDMV/STREAM/00000.MTS" to 4 * gb, "PRIVATE/AVCHD/BDMV/STREAM/00001.MTS" to 200_000_000)
+        assertEquals(0, selectTorrentFile(avchd, null).index)
+        assertTrue(isDiscClip(TorrentFile(0, "PRIVATE/AVCHD/BDMV/STREAM/00000.MTS", 0, 1)))
+        assertTrue(isDiscClip(TorrentFile(0, "Disc\\BDMV\\STREAM\\00000.m2ts", 0, 1)))
+        assertFalse(isDiscClip(TorrentFile(0, "Movie.m2ts", 0, 1)))
+        assertFalse(isDiscClip(TorrentFile(0, "BDMV/STREAM/SSIF/00800.ssif", 0, 1)))
+        assertFalse(isDiscClip(TorrentFile(0, "NOTBDMV/STREAM/00800.m2ts", 0, 1)))
+        // An episode disc (similar clips) is refused unless the addon names one.
+        val episodes = layout("BDMV/STREAM/00001.m2ts" to 2 * gb, "BDMV/STREAM/00002.m2ts" to 2 * gb, "BDMV/STREAM/00003.m2ts" to 2 * gb)
+        assertEquals(TorrentReadFailure.DISC_WITHOUT_MAIN, failure(episodes))
+        assertEquals(listOf("Movie/BDMV/STREAM/00800.m2ts", "Sample/sample.mkv"), listableVideoFiles(withSample.files).map { it.path })
+        assertEquals(emptyList<TorrentFile>(), listableVideoFiles(episodes.files))
     }
 }

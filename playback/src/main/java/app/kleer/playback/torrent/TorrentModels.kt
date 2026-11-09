@@ -7,7 +7,9 @@ import java.util.Locale
 data class TorrentFile(val index: Int, val path: String, val offset: Long, val size: Long)
 data class TorrentLayout(val pieceLength: Int, val totalSize: Long, val files: List<TorrentFile>)
 
-enum class TorrentReadFailure { INVALID_LAYOUT, PIECE_TOO_LARGE, INVALID_FILE, NO_VIDEO, INVALID_RANGE, INVALID_PIECE, CLOSED, UNSUPPORTED_FORMAT }
+enum class TorrentReadFailure { INVALID_LAYOUT, PIECE_TOO_LARGE, INVALID_FILE, NO_VIDEO, INVALID_RANGE, INVALID_PIECE, CLOSED, UNSUPPORTED_FORMAT,
+    /** A Blu-ray folder whose film is not one dominant clip (seamless branching, an episode disc). */
+    DISC_WITHOUT_MAIN }
 class TorrentReadException(val failure: TorrentReadFailure, message: String) : IOException(message)
 
 internal const val MAX_PIECE_BYTES = 32 * 1024 * 1024
@@ -27,20 +29,45 @@ internal fun TorrentLayout.validate() {
 }
 private fun invalidLayout(): Nothing = throw TorrentReadException(TorrentReadFailure.INVALID_LAYOUT, "Invalid torrent file or piece layout")
 
-/** Containers Media3's progressive extractors can demux. */
+/** Containers Media3's progressive extractors (and Kleer's BDAV extractor for Blu-ray/AVCHD clips) can demux. */
 private val playableVideoExtensions = setOf("mkv", "mk3d", "webm", "mp4", "m4v", "mov", "qt", "f4v", "3gp", "3g2", "avi", "divx",
-    "ts", "m2t", "trp", "tsv", "mpg", "mpeg", "vob", "flv")
-/** Recognisable video files that Android's player cannot read (ASF, RealMedia, Theora, BDAV 192-byte TS, disc images). */
-private val unplayableVideoExtensions = setOf("wmv", "asf", "rm", "rmvb", "ogv", "ogm", "m2ts", "mts", "iso", "evo")
+    "ts", "m2t", "trp", "tsv", "m2ts", "mts", "mpg", "mpeg", "vob", "flv")
+/** Recognisable video files that Android's player cannot read (ASF, RealMedia, Theora, disc images, HD DVD). */
+private val unplayableVideoExtensions = setOf("wmv", "asf", "rm", "rmvb", "ogv", "ogm", "iso", "evo")
 
 private fun TorrentFile.extension() = path.substringAfterLast('/').substringAfterLast('.', "").lowercase(Locale.ROOT)
 fun isSupportedVideoFile(file: TorrentFile): Boolean = file.size > 0 && file.extension() in playableVideoExtensions
 internal fun isUnplayableVideoFile(file: TorrentFile): Boolean = file.size > 0 && file.extension() in unplayableVideoExtensions
 
+/** A clip of a Blu-ray (BDMV/STREAM) or AVCHD (PRIVATE/AVCHD/BDMV/STREAM) folder; 3D .ssif files are not playable anyway. */
+private val discClip = Regex("(?i)(?:^|/)BDMV/STREAM/[^/]+\\.(?:m2ts|mts)$")
+internal fun isDiscClip(file: TorrentFile): Boolean = discClip.containsMatchIn(file.path.replace('\\', '/'))
+/** The folder holding a clip's BDMV directory: one disc of a (possibly multi-disc) release. */
+private fun discRoot(file: TorrentFile): String = file.path.replace('\\', '/').lowercase(Locale.ROOT).substringBeforeLast("bdmv/stream/")
+
+/**
+ * A disc folder holds dozens of clips (menus, trailers, extras) and may split its film across several
+ * by seamless branching, which only the MPLS playlist describes. Its largest clip is taken as the film
+ * only when it holds at least 70% of the disc's clip bytes; otherwise the disc has no main clip.
+ */
+private fun discClipsByDisc(files: List<TorrentFile>): Collection<List<TorrentFile>> =
+    files.filter { isSupportedVideoFile(it) && isDiscClip(it) }.groupBy(::discRoot).values
+private fun mainClip(clips: List<TorrentFile>): TorrentFile? =
+    clips.maxByOrNull { it.size }?.takeIf { main -> main.size * 10 >= clips.sumOf { it.size } * 7 }
+internal fun discMainFeatures(files: List<TorrentFile>): Set<TorrentFile> = discClipsByDisc(files).mapNotNull(::mainClip).toSet()
+
+/** Videos worth offering in a file list: a disc folder contributes only its main clip, if it has one. */
+fun listableVideoFiles(files: List<TorrentFile>): List<TorrentFile> {
+    val mains = discMainFeatures(files)
+    return files.filter { isSupportedVideoFile(it) && (!isDiscClip(it) || it in mains) }
+}
+
 /**
  * An explicit index wins. Otherwise Stremio's fileMustInclude narrows the candidates, an addon's
  * filename hint or the requested episode picks the matching file (season packs without fileIdx),
- * then the largest playable video (skipping samples by size).
+ * then the largest playable video (skipping samples by size). Only a disc folder's main clip is ever
+ * picked without an index or a hint naming the clip; a disc without one is refused rather than playing
+ * a fragment, a menu or an extra in the film's place.
  */
 fun selectTorrentFile(layout: TorrentLayout, explicitIndex: Int?, filenameHint: String? = null,
     mustInclude: List<String> = emptyList(), episode: Pair<Int, Int>? = null): TorrentFile {
@@ -53,17 +80,27 @@ fun selectTorrentFile(layout: TorrentLayout, explicitIndex: Int?, filenameHint: 
     }
     val playable = layout.files.filter(::isSupportedVideoFile)
     val unplayable = layout.files.filter(::isUnplayableVideoFile)
-    val candidates = filterMustInclude(playable, mustInclude).ifEmpty { playable }
-    hintedFile(candidates, filenameHint)?.let { return it }
+    // An addon hint naming one clip of a disc folder (00800.m2ts) is followed like any other.
+    hintedFile(filterMustInclude(playable, mustInclude).ifEmpty { playable }, filenameHint)?.let { return it }
     // The addon named a file this device cannot play: say so instead of playing something else.
     if (hintedFile(unplayable, filenameHint) != null) throw unsupportedFormat()
+    val discs = discClipsByDisc(layout.files)
+    val mains = discs.mapNotNull(::mainClip).toSet()
+    val ordinary = playable.filter { !isDiscClip(it) || it in mains }
+    val candidates = filterMustInclude(ordinary, mustInclude).ifEmpty { ordinary }
     episodeFile(candidates, episode)?.let { return it }
     val best = candidates.maxByOrNull { it.size }
     val largestUnplayable = unplayable.maxByOrNull { it.size }
+    // A disc without a main clip weighs in with all its clips: the film is most likely there.
+    val largestSplitDisc = discs.filter { clips -> clips.none { it in mains } }.maxOfOrNull { clips -> clips.sumOf { it.size } }
     // A small playable file next to a much larger unplayable one is a sample or extra, not the video.
+    if (best != null && largestSplitDisc != null && largestSplitDisc > best.size * 4) throw discWithoutMain()
     if (best != null && largestUnplayable != null && largestUnplayable.size > best.size * 4) throw unsupportedFormat()
-    return best ?: if (unplayable.isNotEmpty()) throw unsupportedFormat()
-        else throw TorrentReadException(TorrentReadFailure.NO_VIDEO, "Torrent contains no recognized video file")
+    return best ?: when {
+        largestSplitDisc != null -> throw discWithoutMain()
+        unplayable.isNotEmpty() -> throw unsupportedFormat()
+        else -> throw TorrentReadException(TorrentReadFailure.NO_VIDEO, "Torrent contains no recognized video file")
+    }
 }
 
 private fun filterMustInclude(files: List<TorrentFile>, patterns: List<String>): List<TorrentFile> {
@@ -89,6 +126,7 @@ private fun episodeFile(files: List<TorrentFile>, episode: Pair<Int, Int>?): Tor
 }
 
 private fun unsupportedFormat() = TorrentReadException(TorrentReadFailure.UNSUPPORTED_FORMAT, "Torrent video format is not playable")
+private fun discWithoutMain() = TorrentReadException(TorrentReadFailure.DISC_WITHOUT_MAIN, "Blu-ray folder has no single main clip")
 
 private fun hintedFile(candidates: List<TorrentFile>, hint: String?): TorrentFile? {
     val name = hint?.substringAfterLast('/')?.substringAfterLast('\\')?.trim()?.lowercase(Locale.ROOT)

@@ -31,6 +31,22 @@ class StreamCompatibilityTest {
         assertNull(compatibilityNote(streamTraitsFromText("1080p x264"), phone))
     }
 
+    @Test fun fullDiscReleasesAreFlaggedAndQuickResumePrefersARemux() {
+        val note = "Blu-ray disc folder · audio and languages may be limited"
+        assertEquals(note, compatibilityNote(streamTraitsFromText("Movie 2160p COMPLETE UHD BLURAY"), DeviceVideoSupport.Permissive))
+        assertEquals(note, compatibilityNote(streamTraitsFromText("Movie.2010.COMPLETE.BLURAY-GRP"), DeviceVideoSupport.Permissive))
+        assertEquals(note, compatibilityNote(streamTraitsFromText("Movie 1080p BDMV BD50"), DeviceVideoSupport.Permissive))
+        assertEquals(note, compatibilityNote(streamTraitsFromText("Movie Complete Blu-ray AVC DTS-HD"), DeviceVideoSupport.Permissive))
+        assertNull(compatibilityNote(streamTraitsFromText("Movie BluRay REMUX 2160p"), DeviceVideoSupport.Permissive))
+        assertNull(compatibilityNote(streamTraitsFromText("Movie 1080p BluRay x264 complete series"), DeviceVideoSupport.Permissive))
+        // A device limit is the more useful note when both apply.
+        assertEquals("AV1 video · not supported by this device", compatibilityNote(streamTraitsFromText("BDMV AV1"), phone))
+        val disc = stream("Movie 2160p COMPLETE UHD BLURAY")
+        val remux = stream("Movie 2160p BluRay REMUX HDR10")
+        val compatible = { s: StreamDescriptor -> compatibilityNote(streamTraits(s), DeviceVideoSupport.Permissive) == null }
+        assertSame(remux, chooseStream(listOf(disc, remux), { it }, null, compatible))
+    }
+
     @Test fun chooseKeepsBingeGroupThenCompatibilityThenProviderOrder() {
         val dv = stream("4k DV", binge = "torrentio|4k|DV")
         val hdr = stream("4k HDR", binge = "torrentio|4k|HDR")

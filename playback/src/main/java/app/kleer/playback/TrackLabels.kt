@@ -57,7 +57,8 @@ internal fun codecDisplayName(sampleMimeType: String?, codecs: String? = null): 
         "video/wvc1", "video/vc1" -> "VC-1"
         "video/divx" -> "DivX"
         "video/3gpp" -> "H.263"
-        "video/x-unknown", "audio/x-unknown" -> null
+        // Blu-ray placeholder tracks (see Bdav.kt) keep the codec they really carry in codecs.
+        "video/x-unknown", "audio/x-unknown" -> codecs?.takeIf { '/' in it }?.let { codecDisplayName(it) }
         "application/pgs" -> "PGS"
         "application/vobsub" -> "VobSub"
         "application/dvbsubs" -> "DVB"
