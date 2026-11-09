@@ -5,6 +5,7 @@ import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.atomic.AtomicLong
+import org.libtorrent4j.TorrentInfo
 
 class TorrentSelection(val layout: TorrentLayout, val file: TorrentFile, val canonicalInfoHash: String) {
  override fun toString() = "TorrentSelection([private])"
@@ -40,6 +41,8 @@ internal interface TorrentBackend {
  fun cancelRequest(ticket: Long)
  fun pause()
  fun resume()
+ /** The default network or its addresses changed. Must not block or call native code on the caller's thread. */
+ fun networkChanged() {}
  fun stop()
 }
 /** Each read has a ticket in addition to its reader generation; native alerts never identify readers. */
@@ -57,7 +60,7 @@ class TorrentSession internal constructor(
     val progress: StateFlow<TorrentProgress?> = mutableProgress.asStateFlow()
     private val ready = CompletableDeferred<TorrentSelection>()
     private var selection: TorrentSelection? = null
-    private var terminal = false
+    @Volatile private var terminal = false // Read without the monitor only by networkChanged.
     private var paused = false
     private var released = false
     private val ranges = mutableMapOf<Long, IntRange>()
@@ -252,6 +255,12 @@ class TorrentSession internal constructor(
         }
     }
 
+    /**
+     * Best-effort and never terminal; forwarded while paused too. Lock-free so the main thread can call it:
+     * the backend only records the request, and its own poll reopens sockets and re-announces.
+     */
+    fun networkChanged() { if (!terminal) try { backend.networkChanged() } catch (_: Exception) { } }
+
     /** Synchronous UI-safe invalidation. Native stop/join is exclusively in close(). */
     fun cancel() = synchronized(monitor) {
         terminal = true
@@ -364,7 +373,12 @@ class TorrentSessionCoordinator internal constructor(
 
     companion object {
         val shared: TorrentSessionCoordinator by lazy {
-            TorrentSessionCoordinator { root, source -> TorrentSession(source, TorrentStorage(root), LibtorrentBackend()) }
+            val hints = SwarmHintCache<TorrentInfo>()
+            TorrentSessionCoordinator { root, source ->
+                // Outside torrent-playback, so storage cleanup and release never touch it.
+                val dht = DhtStateStore(File(root, "torrent-network/dht-state"))
+                TorrentSession(source, TorrentStorage(root), LibtorrentBackend(dhtState = dht, hints = hints))
+            }
         }
     }
 }

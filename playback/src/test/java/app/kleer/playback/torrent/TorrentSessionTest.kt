@@ -25,6 +25,7 @@ class TorrentSessionTest {
   val cancelled = mutableListOf<Long>()
   var stopEntered: CountDownLatch? = null
   var stopGate: CountDownLatch? = null
+  var networkChanges = 0
   override fun start(source: TorrentSource,directory: File,events: TorrentBackend.Events) { this.events=events }
   override fun select(selection: TorrentSelection) { selected=selection }
   override fun prioritize(ranges: Map<Long,IntRange>) { this.ranges=ranges }
@@ -34,6 +35,7 @@ class TorrentSessionTest {
   override fun cancelRequest(ticket: Long) { cancelled += ticket }
   override fun pause() { paused=true }
   override fun resume() { paused=false }
+  override fun networkChanged() { networkChanges++ }
   override fun stop() { stopEntered?.countDown(); check(stopGate?.await(5,TimeUnit.SECONDS) != false); if(stopFails) error("private tracker secret"); stopped=true }
  }
  private class Fixture(index: Int? = null) {
@@ -270,5 +272,28 @@ class TorrentSessionTest {
     assertEquals(TorrentSessionFailure.NATIVE,error.failure)
    } finally {g.cleanup()}
   }} finally {f.cleanup()}
+ }
+ @Test fun networkChangeReachesBackendWhileActiveOrPausedButNotAfterCancelOrFailure() = runTest {
+  val f=Fixture()
+  try {
+   f.session.networkChanged(); assertEquals(1,f.backend.networkChanges) // Still finding peers: re-announce matters most.
+   f.backend.events.metadata(layout, "0123456789abcdef0123456789abcdef01234567")
+   f.session.networkChanged(); assertEquals(2,f.backend.networkChanges)
+   f.session.pause(); f.session.networkChanged(); assertEquals(3,f.backend.networkChanges)
+   assertEquals(TorrentSessionState.Paused,f.session.state.value) // Best-effort: never a state change.
+   f.session.cancel(); f.session.networkChanged(); assertEquals(3,f.backend.networkChanges)
+   val g=Fixture()
+   try {
+    g.backend.events.failure(TorrentSessionFailure.NATIVE); g.session.networkChanged()
+    assertEquals(0,g.backend.networkChanges)
+   } finally {g.cleanup()}
+  } finally {f.cleanup()}
+ }
+ @Test fun backendNetworkChangeFailureIsNeverTerminal() = runTest {
+  val root=Files.createTempDirectory("session-test").toFile()
+  val backend=object: TorrentBackend by FakeBackend() { override fun networkChanged() = error("native") }
+  val session=TorrentSession(TorrentSource.magnet("magnet:?xt=urn:btih:opaque",null),TorrentStorage(root){Long.MAX_VALUE},backend).also{it.start()}
+  try { session.networkChanged(); assertEquals(TorrentSessionState.FindingPeers,session.state.value) }
+  finally { session.close(); root.deleteRecursively() }
  }
 }

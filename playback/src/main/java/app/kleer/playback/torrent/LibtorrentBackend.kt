@@ -5,7 +5,12 @@ import java.net.URLEncoder
 import kotlinx.coroutines.*
 import org.libtorrent4j.*
 import org.libtorrent4j.alerts.*
+import org.libtorrent4j.swig.bdecode_node
+import org.libtorrent4j.swig.error_code
+import org.libtorrent4j.swig.peer_info
+import org.libtorrent4j.swig.session_params
 import org.libtorrent4j.swig.settings_pack
+import org.libtorrent4j.swig.torrent_info
 import org.libtorrent4j.swig.alert as SwigAlert
 
 /** Pinned 2.1.0-39 adapter. No alert or borrowed SWIG member crosses an alert callback. */
@@ -14,6 +19,9 @@ internal class LibtorrentBackend(
     private val configure: (AddTorrentParams) -> Unit = {},
     private val stalledAfterMs: Long = 15_000,
     private val manager: SessionManager = SessionManager(),
+    // Production wiring (TorrentSessionCoordinator.shared): a warm DHT, and metadata/peers of recent torrents.
+    private val dhtState: DhtStateStore? = null,
+    private val hints: SwarmHintCache<TorrentInfo>? = null,
 ) : TorrentBackend {
     private val monitor = Any()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -42,32 +50,22 @@ internal class LibtorrentBackend(
     private var lastProgressReport = 0L
     private var lastDownloaded = 0L
     private lateinit var directory: File
+    private val reopen = ReopenThrottle(::monotonicMs)
+    private var hintKey: String? = null // InfoHash/Magnet sources with [hints]: the info-hash hints are kept under.
+    private var metadataFromHints = false
+    private var plainParams: AddTorrentParams? = null // The source without hints, for retryWithoutHints.
+    private var lastPeerHint = System.nanoTime()
 
     override fun start(source: TorrentSource, directory: File, events: TorrentBackend.Events) {
         this.events = events
         this.directory = directory
         try {
-            val params = when (source) {
-                is TorrentSource.InfoHash -> {
-                    // Keep descriptor values opaque in core; validate only at the transport boundary.
-                    if (!source.infoHash.matches(Regex("[a-fA-F0-9]{40}|[a-zA-Z2-7]{32}"))) invalidSource()
-                    val trackers = source.sources.map { it.removePrefix("tracker:") }.filter { it.startsWith("http://") || it.startsWith("https://") || it.startsWith("udp://") || it.startsWith("wss://") || it.startsWith("ws://") }
-                    AddTorrentParams.parseMagnetUri("magnet:?xt=urn:btih:" + source.infoHash + trackers.joinToString("") { "&tr=" + URLEncoder.encode(it, "UTF-8") })
-                }
-                is TorrentSource.Magnet -> AddTorrentParams.parseMagnetUri(source.uri)
-                is TorrentSource.LocalTorrent -> AddTorrentParams().apply {
-                    val info = TorrentInfo(source.bytes())
-                    validatePaths(info, directory)
-                    setTorrentInfo(info)
-                    filePriorities(Array(info.numFiles()) { Priority.IGNORE })
-                }
+            val params = sourceParams(source, directory)
+            if (source !is TorrentSource.LocalTorrent && hints != null && applyHints(hints, params, directory)) {
+                plainParams = sourceParams(source, directory).also(::finishParams)
             }
             hash = params.torrentInfo?.infoHash() ?: params.infoHashes.best
-            params.setSavePath(directory.absolutePath)
-            params.setStorageMode(StorageMode.STORAGE_MODE_SPARSE)
-            params.setFlags(params.flags.and_(TorrentFlags.PAUSED.or_(TorrentFlags.AUTO_MANAGED).inv())
-                .or_(TorrentFlags.DEFAULT_DONT_DOWNLOAD))
-            configure(params)
+            finishParams(params)
             manager.addListener(object : AlertListener {
                 override fun types(): IntArray? = null
                 override fun alert(alert: Alert<*>) {
@@ -75,8 +73,8 @@ internal class LibtorrentBackend(
                     try {
                         when (alert) {
                             is AddTorrentAlert -> {
-                                if (alert.error().isError) events.failure(TorrentSessionFailure.INVALID_SOURCE)
-                                else { synchronized(monitor) { if (!stopped) added = true }; poller.wake() }
+                                if (!alert.error().isError) { synchronized(monitor) { if (!stopped) added = true }; poller.wake() }
+                                else if (!retryWithoutHints()) events.failure(TorrentSessionFailure.INVALID_SOURCE)
                             }
                             is ReadPieceAlert -> readAlert(alert)
                             // A verified piece a reader waits for is read now, not at the next tick.
@@ -96,7 +94,7 @@ internal class LibtorrentBackend(
                     } catch (_: Throwable) { events.failure(TorrentSessionFailure.NATIVE) }
                 }
             })
-            manager.start(SessionParams(boundedSettings(settings())))
+            manager.start(sessionParams())
             quietAlerts()
             manager.swig().async_add_torrent(params.swig())
             scope.launch {
@@ -106,6 +104,91 @@ internal class LibtorrentBackend(
             }
         } catch (e: TorrentSessionException) { throw e }
         catch (_: Exception) { invalidSource() }
+    }
+
+    private fun sourceParams(source: TorrentSource, directory: File): AddTorrentParams = when (source) {
+        is TorrentSource.InfoHash -> {
+            // Keep descriptor values opaque in core; validate only at the transport boundary.
+            if (!source.infoHash.matches(Regex("[a-fA-F0-9]{40}|[a-zA-Z2-7]{32}"))) invalidSource()
+            val trackers = source.sources.map { it.removePrefix("tracker:") }.filter { it.startsWith("http://") || it.startsWith("https://") || it.startsWith("udp://") || it.startsWith("wss://") || it.startsWith("ws://") }
+            AddTorrentParams.parseMagnetUri("magnet:?xt=urn:btih:" + source.infoHash + trackers.joinToString("") { "&tr=" + URLEncoder.encode(it, "UTF-8") })
+        }
+        is TorrentSource.Magnet -> AddTorrentParams.parseMagnetUri(source.uri)
+        is TorrentSource.LocalTorrent -> AddTorrentParams().apply {
+            val info = TorrentInfo(source.bytes())
+            validatePaths(info, directory)
+            setTorrentInfo(info)
+            filePriorities(Array(info.numFiles()) { Priority.IGNORE })
+        }
+    }
+
+    private fun finishParams(params: AddTorrentParams) {
+        params.setSavePath(directory.absolutePath)
+        params.setStorageMode(StorageMode.STORAGE_MODE_SPARSE)
+        params.setFlags(params.flags.and_(TorrentFlags.PAUSED.or_(TorrentFlags.AUTO_MANAGED).inv())
+            .or_(TorrentFlags.DEFAULT_DONT_DOWNLOAD))
+        configure(params)
+    }
+
+    /** Settings always come from [settings]; a saved file contributes the DHT node id and nodes only. */
+    private fun sessionParams(): SessionParams {
+        val params = SessionParams(boundedSettings(settings()))
+        dhtState?.load()?.let { saved -> try { restoreDht(params, saved) } catch (_: Exception) { } }
+        return params
+    }
+
+    // Explicit deletes keep each owner reachable while a pointer borrowed from it is in use.
+    private fun restoreDht(params: SessionParams, saved: ByteArray) {
+        val buffer = Vectors.bytes2byte_vector(saved)
+        val node = bdecode_node()
+        val error = error_code()
+        try {
+            // A torn or corrupt file fails here, and the DHT bootstraps from its router nodes as before.
+            if (bdecode_node.bdecode(buffer, node, error) != 0) return
+            val loaded = session_params.read_session_params(node, SessionHandle.SAVE_DHT_STATE)
+            try { params.swig().setDht_state(loaded.getDht_state()) } finally { loaded.delete() }
+        } finally { node.delete(); buffer.delete(); error.delete() }
+    }
+
+    /**
+     * Reopening a recent torrent: its verified metadata (no metadata round with peers) and the peers that
+     * served it. Keyed by this source's info-hash; any miss or bad entry means the usual discovery.
+     * Returns whether cached metadata went into [params].
+     */
+    private fun applyHints(cache: SwarmHintCache<TorrentInfo>, params: AddTorrentParams, directory: File): Boolean {
+        val key = params.infoHashes.best.toHex()
+        hintKey = key
+        cache.metadata(key)?.let { info ->
+            try {
+                // Only an exact info-hash match: libtorrent would refuse a mismatch, and another torrent's
+                // metadata must never be used. (A hybrid v1/v2 opened by its v1 hash is never cached at all.)
+                if (info.infoHash().toHex() != key) invalidSource()
+                validatePaths(info, directory)
+                val ignored = Array(info.numFiles()) { Priority.IGNORE }
+                params.setTorrentInfo(info) // Copied natively: the cached object stays independent.
+                metadataFromHints = true
+                params.filePriorities(ignored) // default_dont_download also covers a failure here.
+            } catch (_: Exception) { if (!metadataFromHints) cache.remove(key) }
+        }
+        try {
+            val known = cache.peers(key).mapNotNull { runCatching { TcpEndpoint(it.host, it.port) }.getOrNull() }
+            if (known.isNotEmpty()) params.peers(params.peers() + known)
+        } catch (_: Exception) { }
+        return metadataFromHints
+    }
+
+    /**
+     * libtorrent refused the add with cached metadata (not expected: the info-hash was checked). Forget this
+     * torrent's hints and add the plain source once, so neither this open nor a retry fails because of them.
+     */
+    private fun retryWithoutHints(): Boolean {
+        val plain = synchronized(monitor) {
+            if (stopped) return false
+            plainParams.also { plainParams = null; metadataFromHints = false }
+        } ?: return false
+        hintKey?.let { hints?.remove(it) }
+        manager.swig()?.async_add_torrent(plain.swig()) ?: return false
+        return true
     }
 
     /** SessionManager.start forces alert_mask to every non-log category; applySettings afterwards does not. */
@@ -138,6 +221,7 @@ internal class LibtorrentBackend(
                 if (paused) beginDrain()
             }
             val current = handle ?: return
+            if (reopen.due()) reconnect(current)
             // status() is a synchronous native round trip: once per tick, and on wakes until metadata.
             val status = if (periodic || !metadataSent) current.status() else null
             if (status != null) {
@@ -150,8 +234,11 @@ internal class LibtorrentBackend(
                         TorrentFile(it, files.filePath(it), files.fileOffset(it), files.fileSize(it))
                     }).also { it.validate() }
                     // Native default_dont_download remains set; do not grant a single piece until select+prioritize.
-                    canonicalInfoHash = info.infoHash().toHex()
+                    val canonical = info.infoHash().toHex()
+                    canonicalInfoHash = canonical
                     metadataSent = true
+                    rememberMetadata(info, canonical)
+                    capturePeers(current) // The peers that just served metadata.
                 }
             }
             if (!paused && !drainPending && !nativePaused && selection != null) {
@@ -170,6 +257,7 @@ internal class LibtorrentBackend(
                 if (!paused && (backgroundWanted - priorities - lowPriorities).isNotEmpty()) applyPriorities(refreshUrgent = false)
             }
             val now = System.nanoTime()
+            if (now - lastPeerHint >= PEER_HINT_INTERVAL_NS) { lastPeerHint = now; capturePeers(current) }
             if (now - lastProgressReport >= 1_000_000_000L) {
                 lastProgressReport = now
                 progress = Triple(status.numPeers(), status.numSeeds(), status.downloadPayloadRate().toLong().coerceAtLeast(0))
@@ -183,6 +271,48 @@ internal class LibtorrentBackend(
         progress?.let { (peers, seeds, rate) -> events.progress(peers, seeds, rate) }
         metadata?.let { events.metadata(it, checkNotNull(canonicalInfoHash)) }
         stalled?.let(events::stalled)
+    }
+
+    /**
+     * After a default-network or address change: listen, DHT and uTP sockets bound to the old address are
+     * reopened (libtorrent's netlink notifier is unavailable to apps on Android 11+), and peers lost while
+     * offline are looked for now, not at the next tracker (often 30 min) or DHT (15 min) interval. Every
+     * call here is an asynchronous post. Best-effort, and lastProgress stays untouched: the stall label
+     * stays honest.
+     */
+    private fun reconnect(current: TorrentHandle) {
+        try {
+            manager.reopenNetworkSockets()
+            // A paused or fenced torrent announces natively when it resumes.
+            if (!paused && !drainPending && !nativePaused) {
+                current.forceReannounce(0, -1, TorrentHandle.IGNORE_MIN_INTERVAL)
+                current.forceDHTAnnounce()
+            }
+        } catch (_: Exception) { }
+    }
+
+    /** Under monitor, before the session can stop: [info] is borrowed, so the cache gets an owned deep copy. */
+    private fun rememberMetadata(info: TorrentInfo, canonical: String) {
+        val cache = hints ?: return
+        // Only metadata a reopen of this same source can use; one from the cache is already there.
+        if (canonical != hintKey || metadataFromHints) return
+        // Piece hashes and file entries dominate a torrent_info's native memory.
+        if (info.numPieces() > MAX_HINT_PIECES || info.numFiles() > MAX_HINT_FILES) return
+        try { cache.putMetadata(canonical, TorrentInfo(torrent_info(info.swig()))) } catch (_: Exception) { }
+    }
+
+    /** Established peers, those sending payload first. Empty while paused or offline: earlier ones are kept. */
+    private fun capturePeers(current: TorrentHandle) {
+        val key = hintKey ?: return
+        val cache = hints ?: return
+        if (paused || drainPending || nativePaused) return
+        try {
+            val halfOpen = peer_info.connecting.or_(peer_info.handshake).to_int()
+            val peers = current.peerInfo().filter { (it.flags() and halfOpen) == 0 }
+                .sortedByDescending { if (it.downSpeed() > 0) 2 else if (it.totalDownload() > 0) 1 else 0 }
+                .mapNotNull { parseEndpoint(it.ip()) }
+            cache.putPeers(key, peers)
+        } catch (_: Exception) { }
     }
 
     private fun readAlert(alert: ReadPieceAlert) {
@@ -299,6 +429,8 @@ internal class LibtorrentBackend(
     }
     // A cancelled flight stays a tombstone until its callback arrives, so an old alert cannot fill a new read.
     override fun cancelRequest(ticket: Long) = synchronized(monitor) { reads.cancel(ticket) }
+    // No monitor and no native call on the caller's (main) thread: the poll reopens, throttled.
+    override fun networkChanged() { reopen.request(); poller.wake() }
     override fun pause() = synchronized(monitor) { paused = true; if (!stopped) beginDrain(); Unit }
     override fun resume() = synchronized(monitor) {
         if (!stopped) {
@@ -316,15 +448,37 @@ internal class LibtorrentBackend(
         synchronized(monitor) { stopped = true; paused = true; handle?.pause(); reads.clear() }
         scope.cancel()
         // Do NOT hold monitor: stop joins the listener thread. Successful return is storage release.
-        synchronized(monitor) {
+        val retry = synchronized(monitor) {
             if (releaseConfirmed) return
             // stop() clears its Java session field before invoking the native destructor. A prior
             // throw after that point must not turn a retry's no-op return into a false release ack.
             if (releaseUncertain && !manager.isRunning) throw TorrentSessionException(TorrentSessionFailure.RELEASE)
+            releaseUncertain
         }
+        if (!retry) saveDhtState()
         try { manager.stop() }
         catch (error: Throwable) { synchronized(monitor) { releaseUncertain = true }; throw error }
         synchronized(monitor) { releaseConfirmed = true; handle = null; hash = null }
+    }
+
+    /**
+     * Off the monitor and before the destructor, on the closing IO thread. Only a table with real nodes
+     * is kept, so an offline or very short session never replaces a good one.
+     */
+    private fun saveDhtState() {
+        val store = dhtState ?: return
+        try {
+            val session = manager.swig() ?: return
+            if (!session.is_dht_running()) return
+            val state = session.session_state(SessionHandle.SAVE_DHT_STATE)
+            try {
+                val dht = state.getDht_state()
+                if (dht.getNodes().size + dht.getNodes6().size < MIN_SAVED_DHT_NODES) return
+                val buffer = session_params.write_session_params_buf(state, SessionHandle.SAVE_DHT_STATE)
+                try { if (buffer.size in 1..store.maxBytes) store.save(Vectors.byte_vector2bytes(buffer)) }
+                finally { buffer.delete() }
+            } finally { state.delete() }
+        } catch (_: Throwable) { } // Optional: nothing here may turn into a failed release.
     }
 
     private fun validatePaths(info: TorrentInfo, root: File) {
@@ -342,6 +496,11 @@ internal class LibtorrentBackend(
 
     companion object {
         private const val ENOSPC = 28
+        private const val MIN_SAVED_DHT_NODES = 8
+        private const val PEER_HINT_INTERVAL_NS = 10_000_000_000L
+        // About 2.5 MiB of v1 piece hashes; a 200 GB season pack in 4 MiB pieces has 51,200.
+        private const val MAX_HINT_PIECES = 131_072
+        private const val MAX_HINT_FILES = 10_000
         private fun boundedSettings(pack: SettingsPack) = pack.apply {
             // A zero-demand playback torrent is FINISHED, not a seed we want to announce to peers.
             // Avoid dialing a seed only to discard it as upload-to-upload before the first window;

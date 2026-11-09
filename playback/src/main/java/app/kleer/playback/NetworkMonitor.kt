@@ -2,6 +2,7 @@ package app.kleer.playback
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.os.SystemClock
@@ -15,11 +16,21 @@ internal class NetworkMonitor(context: Context) {
     @Volatile private var offlineSinceMs: Long? = null
     @Volatile private var onlineSinceMs: Long? = null
     @Volatile var onChange: ((online: Boolean) -> Unit)? = null
+    /**
+     * A new default network, the default back after an outage, or new addresses on it: sockets bound to
+     * the old address are dead. Called on the ConnectivityManager callback thread.
+     */
+    @Volatile var onRouteChange: (() -> Unit)? = null
+    private val routes = DefaultRouteTracker()
     private var registered = false
     // Networks that have passed Android's Internet validation; losing it then means an outage.
     private val everValidated = java.util.Collections.synchronizedSet(HashSet<Long>())
     private val callback = object : ConnectivityManager.NetworkCallback() {
         override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) = update(network, capabilities)
+        override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) {
+            val addresses = properties.linkAddresses.mapNotNullTo(HashSet()) { it.address?.hostAddress }
+            if (routes.addresses(network.networkHandle, addresses)) routeChanged()
+        }
         override fun onLost(network: Network) = update(network, null)
     }
 
@@ -36,6 +47,7 @@ internal class NetworkMonitor(context: Context) {
 
     fun start() {
         if (registered || manager == null) return
+        routes.reset() // The first observation of each start is a baseline, not a change.
         try {
             val active = manager.activeNetwork
             update(active, active?.let(manager::getNetworkCapabilities))
@@ -49,6 +61,7 @@ internal class NetworkMonitor(context: Context) {
 
     fun stop() {
         onChange = null
+        onRouteChange = null
         if (!registered) return
         registered = false
         try { manager?.unregisterNetworkCallback(callback) } catch (_: Exception) {}
@@ -62,7 +75,11 @@ internal class NetworkMonitor(context: Context) {
         if (online) { if (!wasOnline) onlineSinceMs = SystemClock.elapsedRealtime(); offlineSinceMs = null }
         else if (wasOnline) offlineSinceMs = SystemClock.elapsedRealtime()
         if (online != wasOnline) onChange?.invoke(online)
+        if (routes.network(handle, online)) routeChanged()
     }
+
+    // An exception here would be thrown on the ConnectivityManager thread; the reopen is best-effort.
+    private fun routeChanged() { try { onRouteChange?.invoke() } catch (_: Exception) { } }
 
     private companion object {
         /**

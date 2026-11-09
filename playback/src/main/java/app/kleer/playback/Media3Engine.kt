@@ -143,6 +143,10 @@ class Media3Engine internal constructor(
                 }
                 listener(EngineEvent.SourceStatus(TorrentPlaybackStatus.FINDING_PEERS))
                 if (generation != token) return
+                // libtorrent cannot see a Wi-Fi/cellular handover or new addresses itself on Android 11+.
+                // Main owns [session]; networkChanged only records the request, the backend's poll reopens.
+                network.onRouteChange = { scope.launch { if (generation == token) session?.networkChanged() } }
+                network.start()
                 preparation.start(request.resumeMs,
                     acquire = { openTorrent(context.cacheDir, source) },
                     opened = { captured ->
