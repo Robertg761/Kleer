@@ -7,11 +7,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.media3.ui.PlayerView
 import app.kleer.core.*
@@ -116,12 +119,32 @@ class PlayerLayoutTest {
     }
 
     @Test fun compactSeekBarStaysUsableAtLargeFontScales() = withPlayer(fontScale = 2f, interact = { _, _ ->
-        val density = compose.activity.resources.displayMetrics.density
-        val bar = compose.onNodeWithContentDescription("Seek position").fetchSemanticsNode()
-        assertTrue("Seek bar is ${bar.size.width / density}dp wide", bar.size.width >= 160 * density)
-        compose.onNodeWithText("−10s").assertExists()
-        compose.onNodeWithText("+10s").assertExists()
-        compose.onNode(hasText(" / ", substring = true)).assertExists()
+        // '0:10 / 2:00' at twice the font size still leaves the bar 160dp beside it: one line.
+        val row = compactSeekRow()
+        assertTrue("Seek bar is ${row.bar.width / row.density}dp wide", row.bar.width >= 160 * row.density)
+        assertOnTheBarsLine(row, row.time)
+        assertTrue("The time leads the row", row.time.right <= row.minus.left)
+        assertLeftToRight(row)
+    }) { }
+
+    @Test fun compactSeekRowMovesTheTimeToItsOwnLineBeforeTheBarGetsTooNarrow() = withPlayer(width = 560.dp, fontScale = 2f,
+        durationMs = 2 * 3_600_000L, interact = { _, _ ->
+        // '0:10 / 2:00:00' at twice the font size: beside the bar it would leave it under 160dp.
+        val row = compactSeekRow()
+        assertTrue("This fixture must need the fallback: inline the bar would be ${(row.bar.width - row.time.width) / row.density - 8}dp",
+            row.bar.width - row.time.width - 8 * row.density < 160 * row.density)
+        assertTrue("The time ${row.time} sits above the bar ${row.bar}", row.time.bottom <= row.bar.top)
+        assertTrue("Seek bar is ${row.bar.width / row.density}dp wide", row.bar.width >= 160 * row.density)
+        assertLeftToRight(row)
+    }) { }
+
+    @Test fun compactSeekRowKeepsTheTimelineLeftToRightInRightToLeftLayouts() = withPlayer(layoutDirection = LayoutDirection.Rtl,
+        interact = { _, _ ->
+        // −10s stays beside the bar's start (its left edge, where the fill begins); the time moves to the leading side.
+        val row = compactSeekRow()
+        assertLeftToRight(row)
+        assertOnTheBarsLine(row, row.time)
+        assertTrue("The time ${row.time} leads (right side) after +10s ${row.plus}", row.time.left >= row.plus.right)
     }) { }
 
     @Test fun tallWindowsKeepTheRegularLayout() = withPlayer(height = 600.dp, nextEpisodeLabel = "S1:E2", interact = { _, _ ->
@@ -136,12 +159,33 @@ class PlayerLayoutTest {
         compose.onNodeWithText("−10s").assertExists()
     }) { view -> assertTrue(view.keepScreenOn) }
 
+    private class CompactSeekRowBounds(val density: Float, val time: Rect, val minus: Rect, val bar: Rect, val plus: Rect)
+
+    private fun compactSeekRow() = CompactSeekRowBounds(compose.activity.resources.displayMetrics.density,
+        compose.onNode(hasText(" / ", substring = true)).fetchSemanticsNode().boundsInRoot,
+        compose.onNodeWithText("−10s").fetchSemanticsNode().boundsInRoot,
+        compose.onNodeWithContentDescription("Seek position").fetchSemanticsNode().boundsInRoot,
+        compose.onNodeWithText("+10s").fetchSemanticsNode().boundsInRoot)
+
+    /** [part] shares the bar's line: its vertical centre is within the bar's height. */
+    private fun assertOnTheBarsLine(row: CompactSeekRowBounds, part: Rect) =
+        assertTrue("$part is not on the bar's line ${row.bar}", part.center.y in row.bar.top..row.bar.bottom)
+
+    /** −10s, the bar and +10s read left to right on one line, like the seek bar's own fill and drag mapping. */
+    private fun assertLeftToRight(row: CompactSeekRowBounds) {
+        assertTrue("−10s ${row.minus} is left of the bar ${row.bar}", row.minus.right <= row.bar.left)
+        assertTrue("+10s ${row.plus} is right of the bar ${row.bar}", row.plus.left >= row.bar.right)
+        assertOnTheBarsLine(row, row.minus)
+        assertOnTheBarsLine(row, row.plus)
+    }
+
     private fun withPlayer(pictureInPicture: Boolean = false, television: Boolean = false, height: Dp = 288.dp,
-        fontScale: Float = 1f, nextEpisodeLabel: String? = null, onNextEpisode: () -> Unit = {},
+        width: Dp = 640.dp, fontScale: Float = 1f, layoutDirection: LayoutDirection = LayoutDirection.Ltr,
+        durationMs: Long = 120_000L, nextEpisodeLabel: String? = null, onNextEpisode: () -> Unit = {},
         interact: (PlaybackController, LayoutEngine) -> Unit = { _, _ -> }, check: (PlayerView) -> Unit) {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         lateinit var controller: PlaybackController
-        val engine = LayoutEngine()
+        val engine = LayoutEngine(durationMs)
         compose.runOnUiThread {
             controller = PlaybackController(scope, { engine }, { CoreCommandResult.Success })
             controller.play(SelectedStream("movie", "layout-fixture", StreamDescriptor("fixture",
@@ -150,8 +194,9 @@ class PlayerLayoutTest {
         try {
             compose.setContent {
                 KleerTheme(television) {
-                    CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
-                        Box(Modifier.requiredSize(640.dp, height)) {
+                    CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale),
+                        LocalLayoutDirection provides layoutDirection) {
+                        Box(Modifier.requiredSize(width, height)) {
                             PlayerScreen(controller, {}, television = television, pictureInPicture = pictureInPicture,
                                 nextEpisodeLabel = nextEpisodeLabel, onNextEpisode = onNextEpisode)
                         }
@@ -173,13 +218,12 @@ class PlayerLayoutTest {
         }
     }
 
-    private class LayoutEngine : PlaybackEngine {
+    private class LayoutEngine(override val durationMs: Long) : PlaybackEngine {
         var emit: (EngineEvent) -> Unit = {}
         /** The overlay height the player reserves above subtitles: how much of the picture the controls cover. */
         @Volatile var insetPx = -1
         override fun setSubtitleInset(px: Int) { insetPx = px }
         override val positionMs = 10_000L
-        override val durationMs = 120_000L
         override fun prepare(request: PlaybackRequest, listener: (EngineEvent) -> Unit) {
             emit = listener
             listener(EngineEvent.Capabilities(true, Seekability.SEEKABLE))
