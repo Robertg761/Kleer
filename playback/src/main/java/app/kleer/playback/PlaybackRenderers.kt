@@ -25,7 +25,6 @@ import androidx.media3.extractor.ExtractorsFactory
 import androidx.media3.extractor.mkv.MatroskaExtractor
 import androidx.media3.extractor.text.DefaultSubtitleParserFactory
 import androidx.media3.extractor.text.SubtitleParser
-import androidx.media3.extractor.ts.TsExtractor
 import java.util.Locale
 
 /**
@@ -76,14 +75,16 @@ private val hintableExtensions = setOf("mkv", "mk3d", "webm", "mp4", "m4v", "mov
 /** Names Blu-ray and AVCHD clips use; Media3 does not know them, so the BDAV extractor is tried first for them. */
 private val bdavExtensions = setOf("m2ts", "mts")
 
+/** Media3 1.5.1's TsExtractor.DEFAULT_TIMESTAMP_SEARCH_BYTES (600 packets of 188 bytes), which is unstable API. */
+private const val MEDIA3_TS_TIMESTAMP_SEARCH_BYTES = 600 * 188
 /** High-bitrate transport streams need a wider search window to find their duration. */
-private const val TS_TIMESTAMP_SEARCH_BYTES = TsExtractor.DEFAULT_TIMESTAMP_SEARCH_BYTES * 4
+private const val TS_TIMESTAMP_SEARCH_BYTES = MEDIA3_TS_TIMESTAMP_SEARCH_BYTES * 4
 /**
  * Blu-ray transport streams reach 48 Mbps (UHD discs 128 Mbps) with PCRs up to 100 ms apart, about 1.6 MB
  * at worst; a window without a PCR leaves the file without a duration and unseekable. Only the start-up
  * duration read and each binary-search seek step read this much.
  */
-internal const val BDAV_TIMESTAMP_SEARCH_BYTES = TsExtractor.DEFAULT_TIMESTAMP_SEARCH_BYTES * 16
+internal const val BDAV_TIMESTAMP_SEARCH_BYTES = MEDIA3_TS_TIMESTAMP_SEARCH_BYTES * 16
 
 internal fun extensionHint(name: String?): String? = name?.substringAfterLast('/')?.substringAfterLast('.', "")
     ?.lowercase(Locale.ROOT)?.takeIf { it in hintableExtensions }
