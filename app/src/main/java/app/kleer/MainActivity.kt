@@ -10,6 +10,7 @@ import android.view.ViewGroup
 import android.widget.Toast
 import android.content.Intent
 import android.content.res.Configuration
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -31,11 +32,16 @@ import app.kleer.playback.PlaybackRuntime
 import androidx.media3.ui.PlayerView
 import app.kleer.ui.*
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 class MainActivity : ComponentActivity() {
     private var openPlayerRequest by mutableIntStateOf(0)
     private var pictureInPicture by mutableStateOf(false)
     private var playback: PlaybackController? = null
+    private var television = false
+    /** True while video is playing on a phone that supports PiP: leaving the app enters PiP instead. */
+    private var autoPictureInPicture = false
     private val pending by lazy { ViewModelProvider(this)[PendingInputs::class.java] }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -43,6 +49,7 @@ class MainActivity : ComponentActivity() {
         if (intent.action == app.kleer.playback.PlaybackRuntime.ACTION_OPEN_PLAYER) openPlayerRequest++
         if (savedInstanceState == null) pending.accept(intent)
         val television = getSystemService(UiModeManager::class.java).currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
+        this.television = television
         setContent {
             var core by remember { mutableStateOf<CoreFacade?>(null) }
             var failed by remember { mutableStateOf(false) }
@@ -58,6 +65,13 @@ class MainActivity : ComponentActivity() {
                 }
                 catch (cancelled: CancellationException) { throw cancelled }
                 catch (_: Exception) { failed = true }
+            }
+            LaunchedEffect(core) {
+                val controller = playback
+                if (core != null && controller != null && supportsPictureInPicture()) {
+                    controller.state.map { it.playWhenReady && it.phase in setOf(PlaybackPhase.PLAYING, PlaybackPhase.BUFFERING) }
+                        .distinctUntilChanged().collect(::updateAutoPictureInPicture)
+                }
             }
             KleerTheme(television) {
                 val ready = core
@@ -78,21 +92,41 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+    private fun supportsPictureInPicture() = !television && packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+    private fun updateAutoPictureInPicture(playing: Boolean) {
+        autoPictureInPicture = playing
+        // Android 12+ animates into PiP from the Home gesture when auto-enter is set ahead of time.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            try { setPictureInPictureParams(pictureInPictureParams(autoEnter = playing)) } catch (_: Exception) {}
+        }
+    }
+    private fun findVideo(view: View): PlayerView? = when (view) {
+        is PlayerView -> view
+        is ViewGroup -> (0 until view.childCount).firstNotNullOfOrNull { findVideo(view.getChildAt(it)) }
+        else -> null
+    }
+    private fun pictureInPictureParams(autoEnter: Boolean? = null): PictureInPictureParams {
+        val view = findVideo(window.decorView)
+        val size = view?.player?.videoSize
+        val ratio = size?.takeIf { it.height > 0 && it.width > 0 }?.let { it.width * it.pixelWidthHeightRatio / it.height } ?: (16f / 9f)
+        val params = PictureInPictureParams.Builder().setAspectRatio(Rational((ratio.coerceIn(0.42f, 2.38f) * 1000).toInt(), 1000))
+        val bounds = Rect()
+        if (view != null && view.getGlobalVisibleRect(bounds)) params.setSourceRectHint(bounds)
+        if (autoEnter != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            params.setAutoEnterEnabled(autoEnter).setSeamlessResizeEnabled(true)
+        }
+        return params.build()
+    }
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        // Before Android 12, enter PiP manually when the user leaves during playback.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && autoPictureInPicture && !isInPictureInPictureMode) enterMiniPlayer()
+    }
     private fun enterMiniPlayer() {
         if (playback?.state?.value?.phase !in setOf(PlaybackPhase.PLAYING, PlaybackPhase.PAUSED, PlaybackPhase.BUFFERING)) return
-        fun findVideo(view: View): PlayerView? = when (view) {
-            is PlayerView -> view
-            is ViewGroup -> (0 until view.childCount).firstNotNullOfOrNull { findVideo(view.getChildAt(it)) }
-            else -> null
-        }
-        val view = findVideo(window.decorView) ?: return
-        val size = view.player?.videoSize
-        val ratio = size?.takeIf { it.height > 0 }?.let { it.width * it.pixelWidthHeightRatio / it.height } ?: (16f / 9f)
-        val bounds = Rect()
-        val params = PictureInPictureParams.Builder().setAspectRatio(Rational((ratio.coerceIn(0.42f, 2.38f) * 1000).toInt(), 1000))
-        if (view.getGlobalVisibleRect(bounds)) params.setSourceRectHint(bounds)
+        if (findVideo(window.decorView) == null) return
         try {
-            if (!enterPictureInPictureMode(params.build())) Toast.makeText(this, "Picture in picture is unavailable. Check this app’s system settings.", Toast.LENGTH_LONG).show()
+            if (!enterPictureInPictureMode(pictureInPictureParams())) Toast.makeText(this, "Picture in picture is unavailable. Check this app’s system settings.", Toast.LENGTH_LONG).show()
         } catch (_: IllegalStateException) {
             Toast.makeText(this, "Picture in picture is unavailable right now.", Toast.LENGTH_LONG).show()
         }
@@ -102,7 +136,9 @@ class MainActivity : ComponentActivity() {
         pictureInPicture = inPictureInPicture
     }
     override fun onStop() {
-        if (pictureInPicture) playback?.pause()
+        // Video must not keep playing unseen: pause when PiP is dismissed, on Home/TV Home and on screen off.
+        // The media notification can still resume audio deliberately.
+        if (!isChangingConfigurations) playback?.pause()
         super.onStop()
     }
     override fun onNewIntent(intent: Intent) {

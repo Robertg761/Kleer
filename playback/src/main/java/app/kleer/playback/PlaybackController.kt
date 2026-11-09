@@ -6,19 +6,44 @@ import kotlinx.coroutines.flow.*
 
 enum class Seekability { UNKNOWN, SEEKABLE, UNSEEKABLE }
 enum class PlaybackPhase { IDLE, RESOLVING, BUFFERING, PLAYING, PAUSED, ENDED, FAILED }
-enum class PlaybackFailure(val message: String) {
+/** [retryable] failures offer "Try again", which restarts the same source at the saved position. */
+enum class PlaybackFailure(val message: String, val retryable: Boolean = false) {
     UNSUPPORTED_NZB("Usenet playback is not supported in this build."),
     UNSUPPORTED_SOURCE("This source is not supported in this build."),
     MISSING_IDENTITY("Return to the title and choose this episode again."),
-    EXPIRED("This link expired. Choose a fresh source."),
-    NETWORK("The source could not be reached. Try another source."),
+    EXPIRED("This link expired or is no longer available. Try again or choose a fresh source.", true),
+    NETWORK("The source could not be reached. Check your connection and try again, or choose another source.", true),
     CODEC("This device cannot decode this source. Choose another source."),
-    CORE_STARTUP("Playback history could not start. Retry this source."),
-    SOURCE("This source could not be played. Choose another source."),
-    TORRENT_STORAGE("There is not enough storage for this torrent. Free some space and retry."),
+    CORE_STARTUP("Playback history could not start. Retry this source.", true),
+    SOURCE("This source could not be played. Try again or choose another source.", true),
+    TORRENT_STORAGE("There is not enough storage for this torrent. Free some space and retry.", true),
     TORRENT_FILE("The selected torrent file is unavailable. Choose another source."),
-    TORRENT_NATIVE("This torrent could not be read. Retry or choose another source."),
-    TORRENT_RELEASE("The previous torrent could not be stopped safely. Restart Kleer before retrying.")
+    TORRENT_NATIVE("This torrent could not be read. Retry or choose another source.", true),
+    TORRENT_RELEASE("The previous torrent could not be stopped safely. Restart Kleer before retrying."),
+    CLEARTEXT_BLOCKED("This source uses an unencrypted http:// link, which this build does not allow. Choose another source."),
+    FORMAT("This file format can't be played on this device. Choose another source."),
+    AUDIO_OUTPUT("Audio output could not start. Check your speakers, headphones or receiver and try again.", true),
+    PROTECTED("This source is copy-protected and can't be played here. Choose another source."),
+    NOT_MEDIA("The link returned a web page instead of video. It may have expired or need signing in. Try again or choose a fresh source.", true),
+    HOST_NOT_FOUND("The source's server could not be found. It may be offline or blocked on this network. Choose another source.", true),
+    SECURE_CONNECTION("A secure connection to the source failed. Check the device's date and time, or choose another source.", true),
+    LIVE_STOPPED("The live stream stopped. Try again or choose another source.", true),
+    INSECURE_REDIRECT("This source redirected to an unencrypted http:// address, which Kleer blocks. Choose another source."),
+}
+enum class PlaybackWarningKind { AUDIO_UNSUPPORTED, VIDEO_UNSUPPORTED, SUBTITLE_UNAVAILABLE }
+/** Non-fatal problems: playback continues, but the user should know why something is missing. */
+data class PlaybackWarning(val kind: PlaybackWarningKind, val format: String? = null) {
+    val message: String get() = when (kind) {
+        PlaybackWarningKind.AUDIO_UNSUPPORTED -> "This device can't play this video's audio" +
+            (format?.let { " ($it)" } ?: "") + ". Try another audio track or source."
+        PlaybackWarningKind.VIDEO_UNSUPPORTED -> "This device can't display this video" +
+            (format?.let { " ($it)" } ?: "") + ". Choose another source."
+        PlaybackWarningKind.SUBTITLE_UNAVAILABLE -> "Those subtitles couldn't be loaded. Choose different subtitles."
+    }
+}
+/** Display data for system media surfaces (notification, lock screen, TV Now Playing). */
+class PlaybackMetadata(val title: String? = null, val subtitle: String? = null, val artworkUrl: String? = null) {
+    override fun toString() = "PlaybackMetadata([private])"
 }
 enum class TorrentPlaybackStatus { FINDING_PEERS, BUFFERING, READY, STALLED, PAUSED }
 data class PlaybackTrack(val id: String, val label: String, val selected: Boolean = false, val language: String? = null)
@@ -28,27 +53,44 @@ data class PlaybackState(val phase: PlaybackPhase = PlaybackPhase.IDLE, val posi
     val sourceStatus: TorrentPlaybackStatus? = null, val playWhenReady: Boolean = false,
     val preferences: PlaybackPreferences = PlaybackPreferences(), val effectiveSpeed: Float = 1f,
     val canSetSpeed: Boolean = false, val seekability: Seekability = Seekability.UNKNOWN,
-    val bufferedPositionMs: Long = 0, val sourceGeneration: Long = 0, val capabilitiesKnown: Boolean = false)
+    val bufferedPositionMs: Long = 0, val sourceGeneration: Long = 0, val capabilitiesKnown: Boolean = false,
+    /** Live stream: no saved progress; [liveOffsetMs] is the distance behind the live edge when known. */
+    val live: Boolean = false, val liveOffsetMs: Long? = null,
+    /** Adaptive quality choices (empty for single-rendition sources) and whether quality is automatic. */
+    val video: List<PlaybackTrack> = emptyList(), val qualityAutomatic: Boolean = true,
+    val warnings: List<PlaybackWarning> = emptyList(), val reconnecting: Boolean = false,
+    /** Applies to addon/source subtitles, which Kleer renders itself. Positive values show text later. */
+    val subtitleDelayMs: Long = 0, val subtitleLoading: Boolean = false, val subtitlesSearching: Boolean = false,
+    /** Saved position this source started from; zero when it started from the beginning or live edge. */
+    val startedFromMs: Long = 0)
 sealed interface EngineEvent {
-    data class Parameters(val speed: Float) : EngineEvent
-    data class Capabilities(val canSetSpeed: Boolean, val seekability: Seekability) : EngineEvent
+    /** [persist] is false when the output forced this speed (bitstream audio); the user's choice stays saved. */
+    data class Parameters(val speed: Float, val persist: Boolean = true) : EngineEvent
+    data class Capabilities(val canSetSpeed: Boolean, val seekability: Seekability, val live: Boolean = false) : EngineEvent
     data object PositionDiscontinuity : EngineEvent
     data object Buffering : EngineEvent
     data object Playing : EngineEvent
     data object Paused : EngineEvent
     data object Ended : EngineEvent
     data object Stopped : EngineEvent
-    class Tracks(val audio: List<PlaybackTrack>, val subtitles: List<PlaybackTrack>) : EngineEvent
+    class Tracks(val audio: List<PlaybackTrack>, val subtitles: List<PlaybackTrack>,
+        val video: List<PlaybackTrack> = emptyList(), val qualityAutomatic: Boolean = true) : EngineEvent
     class Failed(val failure: PlaybackFailure) : EngineEvent
     class SourceStatus(val status: TorrentPlaybackStatus) : EngineEvent
     class PlayIntent(val playWhenReady: Boolean) : EngineEvent
+    class Warnings(val warnings: List<PlaybackWarning>) : EngineEvent
+    /** The engine is waiting out a transient error (network, decoder, audio route) before re-preparing. */
+    class Recovering(val active: Boolean) : EngineEvent
+    class SubtitleStatus(val loading: Boolean, val delayMs: Long) : EngineEvent
+    /** The engine changed the requested start (restart near the end, live edge). */
+    class StartPosition(val positionMs: Long) : EngineEvent
 }
 class ExternalSubtitle(val id: String, val language: String, val url: String) {
     override fun toString() = "ExternalSubtitle([private])"
 }
 class PlaybackRequest(val selection: SelectedStream, val subtitles: List<ExternalSubtitle>,
     val resumeMs: Long = selection.resumeMs, val playWhenReady: Boolean = true,
-    val options: PlaybackOptions = PlaybackOptions()) {
+    val options: PlaybackOptions = PlaybackOptions(), val metadata: PlaybackMetadata? = null) {
     override fun toString() = "PlaybackRequest([private])"
 }
 interface PlaybackEngine {
@@ -69,8 +111,18 @@ interface PlaybackEngine {
     fun selectAudioAutomatically() {}
     fun selectSubtitleAutomatically() {}
     fun addSubtitles(tracks: List<ExternalSubtitle>) {}
+    /** Null restores automatic (adaptive) quality. */
+    fun selectVideo(trackId: String?) {}
+    fun setSubtitleDelay(delayMs: Long) {}
+    fun seekToLiveEdge() {}
+    /** Pixels at the bottom of the video view covered by controls; subtitles move above them. */
+    fun setSubtitleInset(px: Int) {}
+    /** Distance behind the live edge, or null for on-demand media or when unknown. */
+    val liveOffsetMs: Long? get() = null
     fun release()
 }
+const val MAX_SUBTITLE_DELAY_MS = 600_000L
+
 /** Call from the owner scope's dispatcher (Android uses Main.immediate). */
 class PlaybackController(private val scope: CoroutineScope, private val factory: () -> PlaybackEngine,
     private val dispatch: suspend (CoreCommand) -> CoreCommandResult,
@@ -93,6 +145,9 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
     private var subtitleJob: Job? = null
     private var retryJob: Job? = null
     private var activeSelection: SelectedStream? = null
+    private var activeMetadata: PlaybackMetadata? = null
+    private var audioRestarted = false
+    private var subtitleInsetPx = 0
     private var desiredPlaying = true
     private var lastProgress: CoreCommand.ReportPlayback? = null
     private var finalReportAcknowledgment: Deferred<CoreCommandResult>? = null
@@ -189,7 +244,9 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         val duration = current?.takeIf { it.progressReady }?.durationMs?.takeIf { it > 0 }
         seekTo(seekTarget(position, deltaMs, duration))
     }
-    fun play(selection: SelectedStream) {
+    fun play(selection: SelectedStream, metadata: PlaybackMetadata? = null) {
+        // A retry of the same stream keeps its one automatic audio-output restart spent.
+        if (activeSelection?.stream !== selection.stream) audioRestarted = false
         clear(endService = false)
         finalReportAcknowledgment = null
         val token = generation
@@ -203,8 +260,10 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         }
         if (failure != null) { mutableState.value = withProgressStatus(PlaybackState(PlaybackPhase.FAILED, selection.resumeMs, failure = failure, preferences = mutableState.value.preferences, effectiveSpeed = mutableState.value.effectiveSpeed, sourceGeneration = generation)); onStopped(); return }
         activeSelection = selection
+        activeMetadata = metadata
         desiredPlaying = true
-        mutableState.value = withProgressStatus(PlaybackState(PlaybackPhase.RESOLVING, selection.resumeMs, playWhenReady = true, preferences = mutableState.value.preferences, effectiveSpeed = mutableState.value.effectiveSpeed, sourceGeneration = generation))
+        mutableState.value = withProgressStatus(PlaybackState(PlaybackPhase.RESOLVING, selection.resumeMs, playWhenReady = true, preferences = mutableState.value.preferences, effectiveSpeed = mutableState.value.effectiveSpeed, sourceGeneration = generation,
+            startedFromMs = selection.resumeMs.coerceAtLeast(0)))
         resolving = scope.launch {
             val started = send(CoreCommand.StartPlayback(selection, selection.metaId ?: selection.videoId), token).await()
             if (generation != token) return@launch
@@ -225,8 +284,10 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
                 if (generation != token || engine !== created) return@launch
                 videoView?.let { (created as? Media3Engine)?.attachVideo(it) }
                 if (generation != token || engine !== created) return@launch
+                created.setSubtitleInset(subtitleInsetPx)
+                if (generation != token || engine !== created) return@launch
                 val request = PlaybackRequest(selection, streamSubtitles(selection.stream), mutableState.value.positionMs,
-                    desiredPlaying, mutableState.value.preferences.options)
+                    desiredPlaying, mutableState.value.preferences.options, metadata)
                 val applied = EngineOptions(request.options, applying = true)
                 engineOptions = applied
                 try {
@@ -238,10 +299,16 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
                 applyPendingOptions(created, token)
                 if (generation != token || engine !== created) return@launch
                 subtitleJob = scope.launch {
-                    val tracks = try { subtitleResolver.resolve(selection.type, selection.videoId, selection.stream) }
-                        catch (cancelled: CancellationException) { throw cancelled }
-                        catch (_: Exception) { emptyList() }
-                    if (generation == token && engine === created) created.addSubtitles(tracks)
+                    if (generation == token && engine === created) mutableState.value = mutableState.value.copy(subtitlesSearching = true)
+                    try {
+                        subtitleResolver.updates(selection.type, selection.videoId, selection.stream).collect { tracks ->
+                            if (generation == token && engine === created && tracks.isNotEmpty()) created.addSubtitles(tracks)
+                        }
+                    } catch (cancelled: CancellationException) { throw cancelled }
+                    catch (_: Exception) { }
+                    finally {
+                        if (generation == token && engine === created) mutableState.value = mutableState.value.copy(subtitlesSearching = false)
+                    }
                 }
                 ticker = scope.launch {
                     var samples = 0
@@ -269,29 +336,47 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         if (event == EngineEvent.Stopped) { stop(); return }
         if (event is EngineEvent.Failed || event == EngineEvent.Ended) {
             updatePosition()
+            val restartForAudio = event is EngineEvent.Failed && event.failure == PlaybackFailure.AUDIO_OUTPUT && !audioRestarted
             clear(endService = true, retained = mutableState.value.copy(
                 phase = if (event is EngineEvent.Failed) PlaybackPhase.FAILED else PlaybackPhase.ENDED,
-                failure = (event as? EngineEvent.Failed)?.failure, playWhenReady = false), ended = event == EngineEvent.Ended)
+                failure = (event as? EngineEvent.Failed)?.failure, playWhenReady = false,
+                reconnecting = false, subtitleLoading = false), ended = event == EngineEvent.Ended)
+            if (restartForAudio) {
+                // Audio output failed to start (often a receiver refusing bitstream audio): try once more.
+                audioRestarted = true
+                val token = generation
+                scope.launch { if (generation == token) retry() }
+            }
             return
         }
         if (event is EngineEvent.PlayIntent) desiredPlaying = event.playWhenReady
         if (event == EngineEvent.Playing) desiredPlaying = true
         mutableState.value = when (event) {
-            is EngineEvent.Parameters -> if (event.speed.isFinite() && event.speed > 0f) {
+            is EngineEvent.Parameters -> if (event.speed.isFinite() && event.speed > 0f && !event.persist) {
+                mutableState.value.copy(effectiveSpeed = event.speed)
+            } else if (event.speed.isFinite() && event.speed > 0f) {
                 // Actual speed feedback does not acknowledge a fit choice still awaiting application.
                 engineOptions?.let { it.applied = it.applied.copy(speed = event.speed) }
                 mutableState.value.copy(effectiveSpeed = event.speed,
                     preferences = mutableState.value.preferences.copy(options = mutableState.value.preferences.options.copy(speed = event.speed)))
             } else mutableState.value
-            is EngineEvent.Capabilities -> mutableState.value.copy(canSetSpeed = event.canSetSpeed, seekability = event.seekability, capabilitiesKnown = true)
+            is EngineEvent.Capabilities -> mutableState.value.copy(canSetSpeed = event.canSetSpeed, seekability = event.seekability,
+                capabilitiesKnown = true, live = event.live, liveOffsetMs = if (event.live) mutableState.value.liveOffsetMs else null)
             EngineEvent.PositionDiscontinuity -> mutableState.value
             EngineEvent.Buffering -> mutableState.value.copy(phase = if (desiredPlaying) PlaybackPhase.BUFFERING else PlaybackPhase.PAUSED)
-            EngineEvent.Playing -> mutableState.value.copy(phase = PlaybackPhase.PLAYING, playWhenReady = true)
+            EngineEvent.Playing -> mutableState.value.copy(phase = PlaybackPhase.PLAYING, playWhenReady = true, reconnecting = false)
             EngineEvent.Paused -> mutableState.value.copy(phase = PlaybackPhase.PAUSED)
             EngineEvent.Ended -> mutableState.value.copy(phase = PlaybackPhase.ENDED)
             EngineEvent.Stopped -> mutableState.value
             is EngineEvent.Failed -> mutableState.value.copy(phase = PlaybackPhase.FAILED, failure = event.failure)
-            is EngineEvent.Tracks -> mutableState.value.copy(audio = event.audio, subtitles = event.subtitles)
+            is EngineEvent.Tracks -> mutableState.value.copy(audio = event.audio, subtitles = event.subtitles,
+                video = event.video, qualityAutomatic = event.qualityAutomatic)
+            is EngineEvent.Warnings -> mutableState.value.copy(warnings = event.warnings)
+            is EngineEvent.Recovering -> mutableState.value.copy(reconnecting = event.active,
+                phase = if (event.active && desiredPlaying) PlaybackPhase.BUFFERING else mutableState.value.phase)
+            is EngineEvent.SubtitleStatus -> mutableState.value.copy(subtitleLoading = event.loading, subtitleDelayMs = event.delayMs)
+            is EngineEvent.StartPosition -> mutableState.value.copy(startedFromMs = event.positionMs.coerceAtLeast(0),
+                positionMs = event.positionMs.coerceAtLeast(0))
             is EngineEvent.SourceStatus -> mutableState.value.copy(sourceStatus = event.status)
             is EngineEvent.PlayIntent -> mutableState.value.copy(playWhenReady = event.playWhenReady,
                 phase = when {
@@ -303,9 +388,16 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         updatePosition()
         if (event == EngineEvent.Paused || event is EngineEvent.PlayIntent && !event.playWhenReady) report()
     }
-    private fun updatePosition() { engine?.takeIf { it.progressReady }?.let { mutableState.value = mutableState.value.copy(positionMs = it.positionMs.coerceAtLeast(0), durationMs = it.durationMs.coerceAtLeast(0), bufferedPositionMs = it.bufferedPositionMs.coerceAtLeast(0)) } }
-    private fun report(seek: Boolean = false, ended: Boolean = false, paused: Boolean = mutableState.value.phase != PlaybackPhase.PLAYING, token: Long = generation): Deferred<CoreCommandResult>? = engine?.takeIf { it.progressReady }?.let {
-        val report = CoreCommand.ReportPlayback(it.positionMs.coerceAtLeast(0), it.durationMs.coerceAtLeast(0), paused, seek, ended)
+    private fun updatePosition() { engine?.takeIf { it.progressReady }?.let { mutableState.value = mutableState.value.copy(positionMs = it.positionMs.coerceAtLeast(0), durationMs = it.durationMs.coerceAtLeast(0), bufferedPositionMs = it.bufferedPositionMs.coerceAtLeast(0),
+        liveOffsetMs = if (mutableState.value.live) it.liveOffsetMs?.coerceAtLeast(0) else null) } }
+    private fun report(seek: Boolean = false, ended: Boolean = false, paused: Boolean = mutableState.value.phase != PlaybackPhase.PLAYING, token: Long = generation,
+        live: Boolean = mutableState.value.live): Deferred<CoreCommandResult>? = engine?.takeIf { it.progressReady }?.let {
+        // A live window position is meaningless later: never save a resume point for live streams.
+        val duration = if (live) 0 else it.durationMs.coerceAtLeast(0)
+        // Without a known duration the core cannot judge "watched": report as a seek, which keeps the
+        // resume offset but never adds watch time (it would otherwise mark the video watched in seconds).
+        val report = CoreCommand.ReportPlayback(if (live) 0 else it.positionMs.coerceAtLeast(0),
+            duration, paused, seek || duration == 0L, ended && !live)
         lastProgress = report
         send(report, token)
     }
@@ -371,7 +463,37 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
     /** A completed video is a fresh viewing session, even if its prior report is still being saved. */
     fun replay() {
         if (mutableState.value.phase != PlaybackPhase.ENDED) return
-        activeSelection?.let { play(it.withResume(0)) }
+        activeSelection?.let { play(it.withResume(0), activeMetadata) }
+    }
+    /** The current (or just finished) stream's binge group, used to keep the release for the next episode. */
+    val currentBingeGroup: String? get() = activeSelection?.stream?.let(::streamBingeGroup)
+    /** Restart a failed source where it stopped. Only offered for [PlaybackFailure.retryable] failures. */
+    fun retry() {
+        val current = mutableState.value
+        if (current.phase != PlaybackPhase.FAILED || current.failure?.retryable != true) return
+        val selection = activeSelection ?: return
+        play(selection.withResume(if (current.live) 0 else current.positionMs), activeMetadata)
+    }
+    /** Null returns to automatic adaptive quality. */
+    fun selectVideo(trackId: String?) {
+        if (mutableState.value.phase in setOf(PlaybackPhase.IDLE, PlaybackPhase.FAILED, PlaybackPhase.ENDED)) return
+        engine?.selectVideo(trackId)
+    }
+    fun setSubtitleDelay(delayMs: Long) {
+        if (mutableState.value.phase in setOf(PlaybackPhase.IDLE, PlaybackPhase.FAILED, PlaybackPhase.ENDED)) return
+        engine?.setSubtitleDelay(delayMs.coerceIn(-MAX_SUBTITLE_DELAY_MS, MAX_SUBTITLE_DELAY_MS))
+    }
+    fun adjustSubtitleDelay(deltaMs: Long) = setSubtitleDelay(mutableState.value.subtitleDelayMs + deltaMs)
+    fun setSubtitleInset(px: Int) {
+        subtitleInsetPx = px.coerceAtLeast(0)
+        engine?.setSubtitleInset(subtitleInsetPx)
+    }
+    fun seekToLiveEdge() {
+        if (!mutableState.value.live || mutableState.value.phase in setOf(PlaybackPhase.IDLE, PlaybackPhase.FAILED, PlaybackPhase.ENDED)) return
+        val token = generation
+        val current = engine ?: return
+        current.seekToLiveEdge()
+        if (generation == token && engine === current) updatePosition()
     }
     fun pause() {
         if (mutableState.value.phase in setOf(PlaybackPhase.IDLE, PlaybackPhase.FAILED, PlaybackPhase.ENDED)) return
@@ -472,7 +594,7 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         val previous = mutableState.value
         mutableState.value = withProgressStatus((retained ?: PlaybackState(
             preferences = previous.preferences, effectiveSpeed = previous.effectiveSpeed)).copy(sourceGeneration = generation))
-        report(paused = true, ended = ended, token = outcomeToken)?.let { finalReportAcknowledgment = it }
+        report(paused = true, ended = ended, token = outcomeToken, live = previous.live)?.let { finalReportAcknowledgment = it }
         engine?.release(); engine = null
         val report = finalReportAcknowledgment
         val stop = send(CoreCommand.StopPlayback, outcomeToken)
@@ -483,7 +605,7 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         }
         shutdownAcknowledgment = acknowledged
         acknowledged.start()
-        if (!endService) { activeSelection = null; lastProgress = null }
+        if (!endService) { activeSelection = null; activeMetadata = null; lastProgress = null }
         if (endService) onStopped()
     }
 }

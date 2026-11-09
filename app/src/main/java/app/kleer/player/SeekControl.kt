@@ -235,6 +235,8 @@ internal fun SeekControl(owner: SeekInputOwner, state: PlaybackState, modifier: 
     val duration = state.knownDuration()
     val position = owner.gesture.previewMs ?: state.positionMs
     val fraction = duration?.let { (position.coerceIn(0, it).toDouble() / it).toFloat() } ?: 0f
+    // How much is already downloaded ahead of the playhead (debrid/HTTP buffer or torrent read-ahead).
+    val buffered = duration?.let { (state.bufferedPositionMs.coerceIn(0, it).toDouble() / it).toFloat() } ?: 0f
     val enabled = state.canSeekRelative()
     val color = if (enabled) Color(0xFF77E2BB) else Color.Gray
     Box(modifier.fillMaxWidth().height(64.dp)
@@ -284,6 +286,7 @@ internal fun SeekControl(owner: SeekInputOwner, state: PlaybackState, modifier: 
         Canvas(Modifier.fillMaxSize().padding(horizontal = SeekTrackInset)) {
             val y = size.height / 2
             drawLine(Color.DarkGray, Offset(0f, y), Offset(size.width, y), 4.dp.toPx())
+            if (enabled && buffered > fraction) drawLine(Color.Gray, Offset(size.width * fraction, y), Offset(size.width * buffered, y), 4.dp.toPx())
             drawLine(color, Offset(0f, y), Offset(size.width * fraction, y), 4.dp.toPx())
             drawCircle(color, 7.dp.toPx(), Offset(size.width * fraction, y))
         }

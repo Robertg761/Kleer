@@ -31,4 +31,24 @@ class TorrentSelectionTest {
         )
         for (candidate in invalid) assertThrows(TorrentReadException::class.java) { selectTorrentFile(candidate, null) }
     }
+
+    @Test fun filenameHintPicksTheNamedEpisodeInASeasonPack() {
+        val pack = TorrentLayout(8, 400, listOf(TorrentFile(0, "Show/Show.S01E01.1080p.mkv", 0, 150),
+            TorrentFile(1, "Show/Show.S01E02.1080p.mkv", 150, 120), TorrentFile(2, "Show/Show.S01E03.1080p.mkv", 270, 130)))
+        assertEquals(1, selectTorrentFile(pack, null, "Show.S01E02.1080p.mkv").index)
+        assertEquals(1, selectTorrentFile(pack, null, "show.s01e02.1080p.MP4").index) // same stem, different container
+        assertEquals(0, selectTorrentFile(pack, null, "Other.S09E09.mkv").index) // unmatched hint: largest
+        assertEquals(2, selectTorrentFile(pack, 2, "Show.S01E02.1080p.mkv").index) // explicit index wins
+    }
+    @Test fun unplayableContainersAreNeverAutoSelectedAndFailPrecisely() {
+        val mixed = TorrentLayout(8, 300, listOf(TorrentFile(0, "movie.wmv", 0, 200), TorrentFile(1, "movie.mkv", 200, 100)))
+        assertEquals(1, selectTorrentFile(mixed, null).index)
+        val explicit = assertThrows(TorrentReadException::class.java) { selectTorrentFile(mixed, 0) }
+        assertEquals(TorrentReadFailure.UNSUPPORTED_FORMAT, explicit.failure)
+        val disc = TorrentLayout(8, 300, listOf(TorrentFile(0, "BDMV/STREAM/00800.m2ts", 0, 300)))
+        assertEquals(TorrentReadFailure.UNSUPPORTED_FORMAT,
+            assertThrows(TorrentReadException::class.java) { selectTorrentFile(disc, null) }.failure)
+        assertTrue(isSupportedVideoFile(TorrentFile(0, "a.divx", 0, 1)))
+        assertFalse(isSupportedVideoFile(TorrentFile(0, "a.rmvb", 0, 1)))
+    }
 }

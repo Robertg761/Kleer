@@ -1,0 +1,154 @@
+package app.kleer.playback
+
+import java.util.Locale
+
+/** Plain description of a media track, decoupled from Media3's Format so labelling is unit-testable. */
+internal data class TrackDescription(
+    val type: TrackKind,
+    val language: String? = null,
+    val label: String? = null,
+    val sampleMimeType: String? = null,
+    val codecs: String? = null,
+    val channelCount: Int = -1,
+    val width: Int = -1,
+    val height: Int = -1,
+    val bitrate: Int = -1,
+    val frameRate: Float = -1f,
+    val forced: Boolean = false,
+    val default: Boolean = false,
+    val commentary: Boolean = false,
+    val describesVideo: Boolean = false,
+    val hearingImpaired: Boolean = false,
+    val hdr: String? = null,
+)
+
+internal enum class TrackKind { AUDIO, TEXT, VIDEO }
+
+/** Short codec names users recognise from release names and receiver displays. */
+internal fun codecDisplayName(sampleMimeType: String?, codecs: String? = null): String? {
+    val mime = sampleMimeType?.lowercase(Locale.ROOT) ?: return null
+    val codec = codecs?.lowercase(Locale.ROOT).orEmpty()
+    return when (mime) {
+        "audio/mp4a-latm" -> "AAC"
+        "audio/ac3" -> "Dolby Digital"
+        "audio/eac3" -> if ("ec+3" in codec || "ec-3.joc" in codec) "Dolby Atmos" else "Dolby Digital+"
+        "audio/eac3-joc" -> "Dolby Atmos"
+        "audio/ac4" -> "Dolby AC-4"
+        "audio/true-hd" -> "Dolby TrueHD"
+        "audio/vnd.dts" -> "DTS"
+        "audio/vnd.dts.hd", "audio/vnd.dts.hd;profile=lbr" -> "DTS-HD"
+        "audio/vnd.dts.uhd;profile=p2" -> "DTS:X"
+        "audio/opus" -> "Opus"
+        "audio/vorbis" -> "Vorbis"
+        "audio/flac" -> "FLAC"
+        "audio/alac" -> "ALAC"
+        "audio/mpeg", "audio/mpeg-l1", "audio/mpeg-l2" -> "MP3"
+        "audio/raw" -> "PCM"
+        "audio/3gpp", "audio/amr-wb" -> "AMR"
+        "video/dolby-vision" -> "Dolby Vision"
+        "video/hevc" -> "HEVC"
+        "video/avc" -> "H.264"
+        "video/av01" -> "AV1"
+        "video/x-vnd.on2.vp9" -> "VP9"
+        "video/x-vnd.on2.vp8" -> "VP8"
+        "video/mp4v-es" -> "MPEG-4"
+        "video/mpeg2" -> "MPEG-2"
+        "video/mpeg" -> "MPEG"
+        "video/wvc1", "video/vc1" -> "VC-1"
+        "video/divx" -> "DivX"
+        "video/3gpp" -> "H.263"
+        "video/x-unknown", "audio/x-unknown" -> null
+        "application/pgs" -> "PGS"
+        "application/vobsub" -> "VobSub"
+        "application/dvbsubs" -> "DVB"
+        "text/x-ssa" -> "SSA"
+        "application/x-subrip" -> "SRT"
+        "text/vtt" -> "WebVTT"
+        "application/ttml+xml" -> "TTML"
+        "application/cea-608", "application/cea-708" -> "CC"
+        else -> null
+    }
+}
+
+internal fun channelDescription(channels: Int): String? = when {
+    channels <= 0 -> null
+    channels == 1 -> "Mono"
+    channels == 2 -> "Stereo"
+    channels == 3 -> "2.1"
+    channels == 6 -> "5.1"
+    channels == 7 -> "6.1"
+    channels == 8 -> "7.1"
+    else -> "$channels ch"
+}
+
+/** Common resolution class; uses width too so 1920×800 scope films still read as 1080p. */
+internal fun resolutionDescription(width: Int, height: Int): String? {
+    if (height <= 0 && width <= 0) return null
+    val classes = listOf(4320 to 7680, 2160 to 3840, 1440 to 2560, 1080 to 1920, 720 to 1280, 576 to 1024, 480 to 854, 360 to 640, 240 to 426)
+    val byHeight = classes.firstOrNull { height >= it.first * 0.9 }
+    val byWidth = classes.firstOrNull { width >= it.second * 0.9 }
+    val chosen = listOfNotNull(byHeight, byWidth).maxByOrNull { it.first } ?: return if (height > 0) "${height}p" else null
+    return when (chosen.first) { 4320 -> "8K"; 2160 -> "4K"; else -> "${chosen.first}p" }
+}
+
+private fun bitrateDescription(bitrate: Int): String? = when {
+    bitrate <= 0 -> null
+    bitrate >= 1_000_000 -> String.format(Locale.ROOT, "%.1f Mbps", bitrate / 1_000_000.0)
+    else -> "${bitrate / 1_000} kbps"
+}
+
+/** One line per track, e.g. "English · 5.1 · Dolby Atmos · Commentary". */
+internal fun trackLabel(track: TrackDescription, locale: Locale = Locale.getDefault()): String {
+    val language = languageDisplayName(track.language, locale)
+    val customLabel = track.label?.trim()?.takeIf { it.isNotEmpty() && it.length <= 80 && !it.equals(language, true) &&
+        !it.equals(track.language, true) }
+    val parts = mutableListOf<String>()
+    when (track.type) {
+        TrackKind.VIDEO -> {
+            resolutionDescription(track.width, track.height)?.let(parts::add)
+            track.hdr?.let(parts::add)
+            codecDisplayName(track.sampleMimeType, track.codecs)?.takeIf { it != track.hdr }?.let(parts::add)
+            bitrateDescription(track.bitrate)?.let(parts::add)
+            customLabel?.let(parts::add)
+            if (parts.isEmpty()) parts += "Video"
+        }
+        TrackKind.AUDIO -> {
+            parts += language ?: customLabel ?: "Unknown language"
+            channelDescription(track.channelCount)?.let(parts::add)
+            codecDisplayName(track.sampleMimeType, track.codecs)?.let(parts::add)
+            if (track.commentary) parts += "Commentary"
+            if (track.describesVideo) parts += "Audio description"
+            if (language != null) customLabel?.takeUnless { label -> parts.any { it.equals(label, true) } }?.let(parts::add)
+        }
+        TrackKind.TEXT -> {
+            val closedCaptions = track.sampleMimeType?.lowercase(Locale.ROOT) in setOf("application/cea-608", "application/cea-708")
+            if (closedCaptions && language == null && customLabel == null) return "Closed captions (if broadcast)"
+            parts += language ?: customLabel ?: "Unknown language"
+            if (track.forced) parts += "Forced"
+            if (track.hearingImpaired) parts += "SDH"
+            if (track.commentary) parts += "Commentary"
+            if (language != null) customLabel?.takeUnless { label -> parts.any { it.equals(label, true) } || isRedundantSubtitleLabel(label) }
+                ?.let(parts::add)
+            codecDisplayName(track.sampleMimeType)?.takeIf { it in setOf("PGS", "VobSub", "DVB", "CC") }?.let(parts::add)
+        }
+    }
+    return parts.joinToString(" · ")
+}
+
+private fun isRedundantSubtitleLabel(label: String): Boolean {
+    val normalized = label.lowercase(Locale.ROOT)
+    return normalized in setOf("forced", "sdh", "subtitles", "subtitle", "full", "cc")
+}
+
+/** Append (2), (3)... to otherwise identical labels so every choice is distinguishable. */
+internal fun disambiguateLabels(labels: List<String>): List<String> {
+    val totals = labels.groupingBy { it }.eachCount()
+    val seen = mutableMapOf<String, Int>()
+    return labels.map { label ->
+        if ((totals[label] ?: 0) < 2) label else {
+            val index = (seen[label] ?: 0) + 1
+            seen[label] = index
+            "$label ($index)"
+        }
+    }
+}

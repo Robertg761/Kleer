@@ -19,6 +19,9 @@ class TorrentSessionException(val failure: TorrentSessionFailure) : IOException(
 
 /** Transport values are preserved verbatim until consumed at the native boundary. */
 sealed class TorrentSource(val fileIndex: Int?) {
+    /** Addon behaviorHints.filename: display metadata used only to choose among the torrent's own files. */
+    var filenameHint: String? = null
+        internal set
     class InfoHash internal constructor(val infoHash: String, sources: List<String>, fileIndex: Int?) : TorrentSource(fileIndex) {
         val sources: List<String> = sources.toList()
     }
@@ -38,6 +41,11 @@ sealed class TorrentSource(val fileIndex: Int?) {
                 is JsonPrimitive -> raw.intOrNull?.takeIf { !raw.isString && it >= 0 } ?: invalid()
                 else -> invalid()
             }
+            val hint = ((payload["behaviorHints"] as? JsonObject)?.get("filename") as? JsonPrimitive)
+                ?.takeIf { it.isString }?.content?.takeIf { it.length <= 512 }
+            return parse(payload, index).also { if (it.fileIndex == null) it.filenameHint = hint }
+        }
+        private fun parse(payload: JsonObject, index: Int?): TorrentSource {
             val transportUrl = (payload["url"] as? JsonPrimitive)?.takeIf { it.isString }?.content
             // A malformed optional URL must not hide native core's torrent fallback.
             // Accepted HTTP/unsupported URLs still take precedence and are rejected by this torrent-only parser.

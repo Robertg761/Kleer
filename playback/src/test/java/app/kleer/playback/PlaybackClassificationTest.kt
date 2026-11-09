@@ -1,0 +1,100 @@
+package app.kleer.playback
+
+import androidx.media3.common.PlaybackException
+import org.junit.Assert.*
+import org.junit.Test
+
+class PlaybackClassificationTest {
+    @Test fun httpStatusesMapToActionableFailures() {
+        for (status in listOf(401, 403, 404, 410)) assertEquals(ErrorDecision(PlaybackFailure.EXPIRED, ErrorRecovery.NONE),
+            classifyPlaybackError(PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS, status))
+        for (status in listOf(429, 500, 502, 503, 504, 522)) assertEquals(ErrorRecovery.REPREPARE,
+            classifyPlaybackError(PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS, status).recovery)
+        assertEquals(PlaybackFailure.SOURCE, classifyPlaybackError(PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS, 416).failure)
+    }
+
+    @Test fun liveSegmentsThatRotatedOutRejoinTheEdge() {
+        assertEquals(ErrorDecision(PlaybackFailure.EXPIRED, ErrorRecovery.LIVE_EDGE),
+            classifyPlaybackError(PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS, 404, live = true))
+        assertEquals(ErrorRecovery.LIVE_EDGE, classifyPlaybackError(PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS, 410, live = true).recovery)
+        assertEquals(ErrorRecovery.NONE, classifyPlaybackError(PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS, 403, live = true).recovery)
+    }
+
+    @Test fun errorCodesMapToRecoveryAndMessages() {
+        assertEquals(ErrorRecovery.LIVE_EDGE, classifyPlaybackError(PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW, null).recovery)
+        assertEquals(ErrorDecision(PlaybackFailure.NETWORK, ErrorRecovery.REPREPARE),
+            classifyPlaybackError(PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED, null))
+        assertEquals(PlaybackFailure.CLEARTEXT_BLOCKED, classifyPlaybackError(PlaybackException.ERROR_CODE_IO_CLEARTEXT_NOT_PERMITTED, null).failure)
+        assertEquals(PlaybackFailure.FORMAT, classifyPlaybackError(PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED, null).failure)
+        assertEquals(ErrorDecision(PlaybackFailure.CODEC, ErrorRecovery.REPREPARE),
+            classifyPlaybackError(PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED, null))
+        assertEquals(ErrorDecision(PlaybackFailure.CODEC, ErrorRecovery.NONE),
+            classifyPlaybackError(PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED, null))
+        assertEquals(PlaybackFailure.AUDIO_OUTPUT, classifyPlaybackError(PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED, null).failure)
+        assertEquals(PlaybackFailure.PROTECTED, classifyPlaybackError(PlaybackException.ERROR_CODE_DRM_LICENSE_ACQUISITION_FAILED, null).failure)
+        assertEquals(PlaybackFailure.SOURCE, classifyPlaybackError(PlaybackException.ERROR_CODE_UNSPECIFIED, null).failure)
+    }
+
+    @Test fun recoveryBudgetBacksOffResetsAndHonoursLimits() {
+        val budget = RecoveryBudget(maxAttempts = 3, resetAfterMs = 60_000)
+        assertEquals(500L, budget.nextDelayMs(0))
+        assertEquals(2_000L, budget.nextDelayMs(1_000))
+        assertNull("online server faults get one extra attempt", budget.nextDelayMs(2_000, limit = 1))
+        assertEquals(5_000L, budget.nextDelayMs(3_000))
+        assertNull(budget.nextDelayMs(4_000))
+        assertEquals("a later, unrelated incident starts over", 500L, budget.nextDelayMs(70_000))
+    }
+
+    @Test fun loadRetryBackoffAndRetryAfter() {
+        assertEquals(listOf(1_000L, 2_000L, 4_000L, 8_000L, 8_000L), (1..5).map(::backoffMs))
+        assertEquals(3_000L, retryAfterMs(listOf("3")))
+        assertEquals(15_000L, retryAfterMs(listOf("3600")))
+        assertNull(retryAfterMs(listOf("Wed, 21 Oct 2015 07:28:00 GMT")))
+        assertNull(retryAfterMs(null))
+    }
+
+    @Test fun restartThresholdCoversCreditsAndShorterSources() {
+        assertFalse(shouldRestartFrom(0, 7_200_000))
+        assertFalse(shouldRestartFrom(3_600_000, 7_200_000))
+        assertTrue(shouldRestartFrom(7_000_000, 7_200_000)) // last 3.3 minutes of a 2 h film
+        assertFalse(shouldRestartFrom(6_800_000, 7_200_000))
+        assertTrue(shouldRestartFrom(7_300_000, 7_200_000)) // beyond a shorter source's end
+        assertTrue(shouldRestartFrom(1_300_000, 1_320_000)) // last 20 s of a 22 min episode
+        assertFalse(shouldRestartFrom(1_250_000, 1_320_000))
+        assertTrue(shouldRestartFrom(55_000, 60_000)) // ten-second minimum on short clips
+    }
+
+    @Test fun containerHintsAndSniffing() {
+        assertEquals(StreamContainer.HLS, containerFromHints("https://cdn.test/live/master.m3u8?token=x", null, null))
+        assertEquals(StreamContainer.DASH, containerFromHints("https://cdn.test/a/manifest.mpd", null, null))
+        assertEquals(StreamContainer.SMOOTH, containerFromHints("https://cdn.test/v.ism/Manifest", null, null))
+        assertEquals(StreamContainer.PROGRESSIVE, containerFromHints("https://cdn.test/d/ABC/Movie.2020.mkv", null, null))
+        assertEquals(StreamContainer.HLS, containerFromHints("https://proxy.test/stream/abc", "application/vnd.apple.mpegurl", null))
+        assertEquals(StreamContainer.HLS, containerFromHints("https://proxy.test/play?id=1&format=m3u8", null, null))
+        assertEquals(StreamContainer.PROGRESSIVE, containerFromHints("https://debrid.test/dl/token", null, "Movie.2020.1080p.mkv"))
+        assertNull(containerFromHints("https://debrid.test/dl/token", null, null))
+        assertEquals(StreamContainer.HLS, containerFromResponse("application/octet-stream", "#EXTM3U\n#EXT-X-VERSION:3".toByteArray()))
+        assertEquals(StreamContainer.HLS, containerFromResponse("audio/x-mpegurl; charset=utf-8", ByteArray(0)))
+        assertEquals(StreamContainer.DASH, containerFromResponse("text/xml", "<?xml version=\"1.0\"?>\n<MPD xmlns=\"urn:mpeg:dash\">".toByteArray()))
+        assertEquals(StreamContainer.PROGRESSIVE, containerFromResponse("video/x-matroska", byteArrayOf(0x1A, 0x45, 0xDF.toByte(), 0xA3.toByte())))
+    }
+
+    @Test fun trackLabelsDescribeLanguageChannelsCodecAndRoles() {
+        val english51 = TrackDescription(TrackKind.AUDIO, language = "en", sampleMimeType = "audio/eac3", codecs = "ec+3", channelCount = 6)
+        assertEquals("English · 5.1 · Dolby Atmos", trackLabel(english51, java.util.Locale.ENGLISH))
+        val commentary = TrackDescription(TrackKind.AUDIO, language = "eng", label = "Director's commentary",
+            sampleMimeType = "audio/mp4a-latm", channelCount = 2, commentary = true)
+        assertEquals("English · Stereo · AAC · Commentary · Director's commentary", trackLabel(commentary, java.util.Locale.ENGLISH))
+        val forced = TrackDescription(TrackKind.TEXT, language = "en", label = "Forced", forced = true, sampleMimeType = "application/x-subrip")
+        assertEquals("English · Forced", trackLabel(forced, java.util.Locale.ENGLISH))
+        val pgs = TrackDescription(TrackKind.TEXT, language = "fr", sampleMimeType = "application/pgs")
+        assertEquals("French · PGS", trackLabel(pgs, java.util.Locale.ENGLISH))
+        assertEquals("Unknown language", trackLabel(TrackDescription(TrackKind.TEXT), java.util.Locale.ENGLISH))
+        assertEquals("Closed captions (if broadcast)", trackLabel(TrackDescription(TrackKind.TEXT, sampleMimeType = "application/cea-608"), java.util.Locale.ENGLISH))
+        val scope = TrackDescription(TrackKind.VIDEO, width = 1920, height = 800, bitrate = 5_200_000, sampleMimeType = "video/hevc", hdr = "HDR10")
+        assertEquals("1080p · HDR10 · HEVC · 5.2 Mbps", trackLabel(scope, java.util.Locale.ENGLISH))
+        assertEquals(listOf("English (1)", "French", "English (2)"), disambiguateLabels(listOf("English", "French", "English")))
+        assertEquals("DTS-HD", codecDisplayName("audio/vnd.dts.hd"))
+        assertEquals("4K", resolutionDescription(3840, 1600))
+    }
+}

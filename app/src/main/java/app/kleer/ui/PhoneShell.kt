@@ -28,6 +28,8 @@ import app.kleer.core.CoreCommand
 import kotlinx.coroutines.launch
 import app.kleer.core.CoreCommandResult
 import app.kleer.core.LibraryEntry
+import app.kleer.core.MediaItem
+import app.kleer.core.SelectedStream
 import app.kleer.playback.*
 import app.kleer.player.PlayerScreen
 import app.kleer.player.PlaybackSettingsRuntime
@@ -82,7 +84,7 @@ import app.kleer.imports.*
         imports.pending(input); pane = "imports"; onImportConsumed()
     } }
     LaunchedEffect(importState.launch) { importState.launch?.let { selection ->
-        if (imports.consumeLaunch(selection)) { player.play(selection); pane = "player" }
+        if (imports.consumeLaunch(selection)) { player.play(selection, playbackMetadata(null, selection)); pane = "player" }
     } }
     LaunchedEffect(Unit) {
         if (pane == "preparing" && !quickState.loading && quickState.result == null) pane = "root"
@@ -98,15 +100,15 @@ import app.kleer.imports.*
             if (pane == "preparing" && quick.consume(result)) {
                 model.adoptPlaybackTarget(result)
                 val selection = result.selection
-                if (selection != null) { imports.clearPlayback(); player.play(selection); pane = "player" }
+                if (selection != null) { imports.clearPlayback(); player.play(selection, playbackMetadata(model.state.value.details, selection)); pane = "player" }
                 else pane = if (model.state.value.details != null) "streams" else "details"
             }
         }
     }
-    fun beginQuick(type: String, metaId: String, videoId: String, startOver: Boolean = false) {
+    fun beginQuick(type: String, metaId: String, videoId: String, startOver: Boolean = false, bingeGroup: String? = null) {
         preparationBack = if (pane == "player") "details" else pane
         pane = "preparing"
-        quick.prepare(type, metaId, videoId, startOver, player.state.value.preferences.preferredAddonKey) {
+        quick.prepare(type, metaId, videoId, startOver, player.state.value.preferences.preferredAddonKey, bingeGroup) {
             player.stop()
             player.awaitStopped() == CoreCommandResult.Success
         }
@@ -183,14 +185,14 @@ import app.kleer.imports.*
                     selection.stream.addonKey.takeIf { it.matches(Regex("[0-9a-f]{64}")) }?.let { key ->
                         player.updatePreferences(player.state.value.preferences.copy(preferredAddonKey = key))
                     }
-                    imports.clearPlayback(); player.play(selection); pane = "player" } }
+                    imports.clearPlayback(); player.play(selection, playbackMetadata(state.details, selection)); pane = "player" } }
                 "player" -> PlayerScreen(player, onChooseSource = ::leavePlayer,
                     television = television, title = if (imports.hasPlayback) "" else buildString {
                         append(state.details?.name.orEmpty())
                         state.details?.videos?.firstOrNull { it.id == state.videoId }?.let { append(" · "); append(episodeLabel(it)) }
                     }, nextEpisodeLabel = if (imports.hasPlayback) null else nextEpisode(state.details, state.videoId)?.let(::episodeLabel),
                     onNextEpisode = { nextEpisode(state.details, state.videoId)?.let { video ->
-                        state.details?.let { beginQuick(it.type, it.id, video.id, startOver = true) }
+                        state.details?.let { beginQuick(it.type, it.id, video.id, startOver = true, bingeGroup = player.currentBingeGroup) }
                     } }, pictureInPicture = pictureInPicture, onPictureInPicture = onPictureInPicture)
                 else -> {
                     val content: @Composable () -> Unit = {
@@ -245,6 +247,14 @@ import app.kleer.imports.*
         item { CinemaText("Addons", heading = true); CinemaText("Manage catalog and source providers, their order and configuration.", muted = true); CinemaAction("Manage addons", onClick = onAddons) }
         item { CinemaText("Kleer · 0.1.0", muted = true) }
     }
+}
+
+/** Title, episode and artwork for the notification, lock screen and TV Now Playing card. */
+internal fun playbackMetadata(details: MediaItem?, selection: SelectedStream): PlaybackMetadata {
+    selection.importedMedia?.let { return PlaybackMetadata(title = it.name) }
+    val current = details?.takeIf { it.id == selection.metaId || it.id == selection.videoId || it.videos.any { v -> v.id == selection.videoId } }
+    val video = current?.videos?.firstOrNull { it.id == selection.videoId }
+    return PlaybackMetadata(current?.name, video?.let(::episodeLabel), current?.background ?: current?.poster)
 }
 
 /** Terminate playback while returning to the still-open episode source picker. */

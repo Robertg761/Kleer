@@ -59,7 +59,7 @@ class TorrentSession internal constructor(
             if (terminal || selection != null) return@synchronized
             try {
                 if (!canonicalInfoHash.matches(Regex("[0-9a-f]{40}"))) throw TorrentSessionException(TorrentSessionFailure.INVALID_SOURCE)
-                val selected = TorrentSelection(layout, selectTorrentFile(layout, source.fileIndex), canonicalInfoHash)
+                val selected = TorrentSelection(layout, selectTorrentFile(layout, source.fileIndex, source.filenameHint), canonicalInfoHash)
                 storage.checkSpace()
                 backend.select(selected)
                 selection = selected
