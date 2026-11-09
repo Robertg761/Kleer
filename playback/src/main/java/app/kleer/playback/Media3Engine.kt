@@ -70,6 +70,7 @@ class Media3Engine internal constructor(
     private val placement = SubtitlePlacement { listOfNotNull(overlay.subtitleView) }
     private var subtitleInsetPx = 0
     private var externalJob: Job? = null
+    private val subtitleLoads = SubtitleLoads(scope)
     private var externalActive: String? = null
     private var externalLoading: String? = null
     // The subtitle shown (or loading) and whether Kleer chose it, for the one hash-ranked upgrade.
@@ -880,7 +881,7 @@ class Media3Engine internal constructor(
     /** Load a Kleer-rendered subtitle; the previous choice stays visible until the new one is ready. */
     private fun loadExternal(subtitle: ExternalSubtitle, automatic: Boolean) {
         val token = generation
-        val previous = externalJob?.also { it.cancel() }
+        externalJob?.cancel()
         externalLoading = subtitle.id
         loadingEntry = subtitle
         loadingAutomatic = automatic
@@ -893,12 +894,12 @@ class Media3Engine internal constructor(
             session?.let { reader -> torrentSubtitleBytes(startupGate, file, { f, start, length -> reader.readBackground(f, start, length) },
                 if (automatic) AUTOMATIC_TORRENT_SUBTITLE_TIMEOUT_MS else TORRENT_SUBTITLE_TIMEOUT_MS, reader.pausedFlow()) }
         }
-        // The replaced load must have released its background-read slot before this one asks for one.
-        externalJob = scope.launchReplacing(previous) {
+        // A torrent read waits for the replaced torrent read to give its background-read slot back.
+        externalJob = subtitleLoads.launch(torrentRead = local != null) {
             val loaded = try { subtitleLoader.load(subtitle, local) }
                 catch (cancelled: CancellationException) { throw cancelled }
                 catch (_: Exception) { null }
-            if (generation != token || externalLoading != subtitle.id) return@launchReplacing
+            if (generation != token || externalLoading != subtitle.id) return@launch
             externalLoading = null
             externalJob = null
             if (loaded != null) {
@@ -917,14 +918,14 @@ class Media3Engine internal constructor(
                 subtitleFailed = true
                 updateWarnings()
             }
-            if (generation != token) return@launchReplacing
+            if (generation != token) return@launch
             emitTracks()
             events?.invoke(EngineEvent.SubtitleStatus(externalLoading != null, subtitleDelayMs))
         }
     }
 
     private fun clearExternal() {
-        externalJob?.cancel() // Kept: the next load waits for it to unwind (launchReplacing).
+        externalJob?.cancel(); externalJob = null
         val wasLoading = externalLoading != null
         externalLoading = null
         externalActive = null
@@ -990,7 +991,7 @@ class Media3Engine internal constructor(
         probeJob?.cancel(); probeJob = null
         network.stop()
         recoveryJob?.cancel(); recoveryJob = null
-        externalJob?.cancel(); externalJob = null
+        externalJob?.cancel(); externalJob = null; subtitleLoads.reset()
         val prior = player
         val priorControls = sessionControls
         sessionControls = null

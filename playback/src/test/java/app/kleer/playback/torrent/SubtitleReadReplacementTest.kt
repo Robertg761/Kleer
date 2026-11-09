@@ -1,5 +1,6 @@
 package app.kleer.playback.torrent
 
+import app.kleer.playback.SubtitleLoads
 import app.kleer.playback.launchReplacing
 import java.nio.file.Files
 import kotlin.coroutines.CoroutineContext
@@ -72,5 +73,35 @@ class SubtitleReadReplacementTest {
         unwound.complete(Unit); runCurrent()
         assertEquals(listOf("third"), started)
         assertTrue(first.isCancelled && second.isCancelled && third.isCompleted && !third.isCancelled)
+    }
+
+    @Test fun onlyATorrentReadWaitsForTheReplacedTorrentRead() = runTest {
+        val loads = SubtitleLoads(this)
+        val started = mutableListOf<String>()
+        /** A cancelled load whose unwinding has not finished: a torrent read's finally, or a stalled body read. */
+        fun stuck(unwound: CompletableDeferred<Unit>): suspend CoroutineScope.() -> Unit =
+            { try { awaitCancellation() } finally { withContext(NonCancellable) { unwound.await() } } }
+        val torrentUnwound = CompletableDeferred<Unit>()
+        loads.launch(torrentRead = true, stuck(torrentUnwound)).also { runCurrent() }.cancel()
+        // An addon download holds no background-read slot: it never waits for the torrent read.
+        loads.launch(torrentRead = false) { started += "addon" }
+        runCurrent()
+        assertEquals(listOf("addon"), started)
+        val downloadUnwound = CompletableDeferred<Unit>()
+        loads.launch(torrentRead = false, stuck(downloadUnwound)).also { runCurrent() }.cancel()
+        // The next torrent read waits for the last torrent read only, not for the stalled download.
+        loads.launch(torrentRead = true) { started += "torrent" }
+        runCurrent()
+        assertEquals(listOf("addon"), started)
+        torrentUnwound.complete(Unit); runCurrent()
+        assertEquals(listOf("addon", "torrent"), started)
+        // A new session has slots of its own.
+        val oldSession = CompletableDeferred<Unit>()
+        loads.launch(torrentRead = true, stuck(oldSession)).also { runCurrent() }.cancel()
+        loads.reset()
+        loads.launch(torrentRead = true) { started += "next session" }
+        runCurrent()
+        assertEquals(listOf("addon", "torrent", "next session"), started)
+        downloadUnwound.complete(Unit); oldSession.complete(Unit)
     }
 }

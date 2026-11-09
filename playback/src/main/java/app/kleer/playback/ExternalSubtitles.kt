@@ -170,6 +170,21 @@ internal fun CoroutineScope.launchReplacing(previous: Job?, block: suspend Corou
 }
 
 /**
+ * Starts subtitle loads in [scope]. Only a torrent read holds a background-read slot, so only the next torrent read
+ * waits for the last one to unwind (launchReplacing). A download holds none and starts at once: a new choice never
+ * waits behind a replaced one's stalled body read (up to the client's 30 s read timeout) or its parse.
+ */
+internal class SubtitleLoads(private val scope: CoroutineScope) {
+    private var lastTorrentRead: Job? = null
+
+    fun launch(torrentRead: Boolean, block: suspend CoroutineScope.() -> Unit): Job =
+        scope.launchReplacing(lastTorrentRead?.takeIf { torrentRead }, block).also { if (torrentRead) lastTorrentRead = it }
+
+    /** A new torrent session has slots of its own. */
+    fun reset() { lastTorrentRead = null }
+}
+
+/**
  * A second [SubtitleView] layered over the player's own, fed from a [CueTimeline] at the player's
  * position minus the user's delay. Main thread only.
  */
