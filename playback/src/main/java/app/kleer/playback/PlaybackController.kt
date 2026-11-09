@@ -69,7 +69,9 @@ data class PlaybackState(val phase: PlaybackPhase = PlaybackPhase.IDLE, val posi
     /** Paused with the player released (app in the background); Play restarts the source here. */
     val parked: Boolean = false,
     /** Displayed width/height of the video once known (PiP shape, phone orientation). */
-    val videoAspect: Float? = null)
+    val videoAspect: Float? = null,
+    /** The sleep timer ran out during this playback; autoplay must not continue. */
+    val sleepExpired: Boolean = false)
 sealed interface EngineEvent {
     /** [persist] is false when the output forced this speed (bitstream audio); the user's choice stays saved. */
     data class Parameters(val speed: Float, val persist: Boolean = true) : EngineEvent
@@ -151,7 +153,12 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
     runtimeErrors: Flow<List<CoreError>> = emptyFlow()) {
     private val mutableState = MutableStateFlow(PlaybackState())
     val state = mutableState.asStateFlow()
-    val sleepTimer = PlaybackSleepTimer(scope, { pause() })
+    val sleepTimer = PlaybackSleepTimer(scope, { sleepExpired() })
+    /** The timer ran out: pause, and keep autoplay from starting anything until the user acts. */
+    private fun sleepExpired() {
+        mutableState.value = mutableState.value.copy(sleepExpired = true)
+        pause()
+    }
     private var engine: PlaybackEngine? = null
     // The mounted view belongs to the UI lifetime, which can span engine startup/replacement.
     private var videoView: androidx.media3.ui.PlayerView? = null
@@ -278,8 +285,10 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
     }
     fun play(selection: SelectedStream, metadata: PlaybackMetadata? = null) {
         // A retry of the same stream keeps its one automatic audio-output restart spent.
-        if (activeSelection?.stream !== selection.stream) { audioRestarted = false; storageRestartedAtMs = null }
-        clear(endService = false)
+        val sameStream = activeSelection?.stream === selection.stream
+        if (!sameStream) { audioRestarted = false; storageRestartedAtMs = null }
+        // Restarting the same source (retry, automatic restart, parked resume) keeps the sleep timer.
+        clear(endService = false, keepSleepTimer = sameStream)
         coreOffsetMs = null
         lastPeriodicReport = null
         finalReportAcknowledgment = null
@@ -523,7 +532,8 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         val current = engine
         desiredPlaying = true
         backgroundHold = false
-        mutableState.value = mutableState.value.copy(playWhenReady = true)
+        // Pressing play after the sleep timer stopped things means someone is watching again.
+        mutableState.value = mutableState.value.copy(playWhenReady = true, sleepExpired = false)
         current?.play()
         if (generation != token || engine !== current) return
         if (current?.playWhenReadyNow == false) {
@@ -705,10 +715,10 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         val acknowledged = shutdownAcknowledgment
         return acknowledged?.await() ?: CoreCommandResult.Success
     }
-    private fun clear(endService: Boolean, retained: PlaybackState? = null, ended: Boolean = false) {
+    private fun clear(endService: Boolean, retained: PlaybackState? = null, ended: Boolean = false, keepSleepTimer: Boolean = false) {
         // Ending, failing or parking keeps a running sleep timer (it also holds back autoplay);
         // stopping or changing videos clears it.
-        if (retained == null) sleepTimer.schedule(null)
+        if (retained == null && !keepSleepTimer) sleepTimer.schedule(null)
         val priorToken = generation
         generation++
         engineOptions = null

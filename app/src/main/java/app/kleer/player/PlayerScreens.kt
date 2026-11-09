@@ -294,7 +294,7 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
     // Leaving the app (other than into PiP) pauses the countdown rather than starting an episode unseen.
     val lifecycleState by androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
     val visible = lifecycleState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
-    val autoNext = visible && nextEpisodeLabel != null && state.phase == PlaybackPhase.ENDED &&
+    val autoNext = visible && !state.sleepExpired && nextEpisodeLabel != null && state.phase == PlaybackPhase.ENDED &&
         nextCancelledFor != state.sourceGeneration && !touchExploration && sleepRemaining == null && !stillWatching
     val latestNext by rememberUpdatedState(onNextEpisode)
     LaunchedEffect(autoNext, state.sourceGeneration) {
@@ -356,6 +356,22 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
             else -> return false
         }
         return true
+    }
+    /** D-pad while the controls are hidden (also used by the credits chip, which may hold focus then). */
+    fun hiddenControlsKey(event: androidx.compose.ui.input.key.KeyEvent): Boolean = when (event.key) {
+        Key.DirectionRight, Key.DirectionLeft -> {
+            // Start the seek bar's progressive gesture now; it continues once the bar has focus.
+            if (controller.state.value.canSeekRelative()) {
+                input.adoptKeyPress(event.nativeKeyEvent)
+                if (event.type == KeyEventType.KeyDown) { focusSeekOnReveal = true; controlsVisible = true }
+            }
+            true
+        }
+        Key.DirectionUp, Key.DirectionDown, Key.Menu, Key.Info -> {
+            if (event.type == KeyEventType.KeyDown) controlsVisible = true
+            true
+        }
+        else -> false
     }
     fun toggleCaptions() {
         if (controller.state.value.preferences.options.subtitlesEnabled) controller.selectSubtitle(null)
@@ -419,11 +435,6 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                 Text("Controls locked · tap Unlock controls", color = Color.White, modifier = Modifier.align(Alignment.Center)
                     .background(Color.Black.copy(alpha = .6f), RoundedCornerShape(8.dp)).padding(horizontal = 12.dp, vertical = 6.dp))
             }
-            if (creditsNext && !controlsVisible && !controlsLocked && !pictureInPicture && selector == null) {
-                if (television) LaunchedEffect(Unit) { if (input.gesture.previewMs == null) try { creditsFocus.requestFocus() } catch (_: IllegalStateException) {} }
-                PlayerAction("Next episode ▸", onNextEpisode, Modifier.align(Alignment.BottomEnd).padding(24.dp).focusRequester(creditsFocus),
-                    primary = true)
-            }
             if (syncOpen && !pictureInPicture) {
                 // Non-modal: the subtitles being adjusted stay visible below the strip.
                 val syncFocus = remember { FocusRequester() }
@@ -462,23 +473,7 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                 LaunchedEffect(Unit) { revealFocus.requestFocus() }
                 if (television) Box(Modifier.fillMaxSize().focusRequester(revealFocus)
                     // Left/right while hidden seeks one step and reveals the seek bar for further presses.
-                    .onPreviewKeyEvent { event ->
-                        when (event.key) {
-                            Key.DirectionRight, Key.DirectionLeft -> {
-                                // Start the seek bar's progressive gesture now; it continues once the bar has focus.
-                                if (controller.state.value.canSeekRelative()) {
-                                    input.adoptKeyPress(event.nativeKeyEvent)
-                                    if (event.type == KeyEventType.KeyDown) { focusSeekOnReveal = true; controlsVisible = true }
-                                }
-                                true
-                            }
-                            Key.DirectionUp, Key.DirectionDown, Key.Menu, Key.Info -> {
-                                if (event.type == KeyEventType.KeyDown) controlsVisible = true
-                                true
-                            }
-                            else -> false
-                        }
-                    }
+                    .onPreviewKeyEvent(::hiddenControlsKey)
                     .clickable(role = Role.Button, onClickLabel = "Show controls") { controlsVisible = true }
                     .semantics { contentDescription = "Show controls" })
                 else Box(Modifier.fillMaxSize().focusRequester(revealFocus).focusable()
@@ -501,7 +496,7 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                     if (focusSeekOnReveal) {
                         focusSeekOnReveal = false
                         try { seekFocus.requestFocus() } catch (_: IllegalStateException) { sourceFocus.requestFocus() }
-                    } else sourceFocus.requestFocus()
+                    } else if (restoreFocus == null) sourceFocus.requestFocus() // a closing menu restores its launcher
                 }
                 // Touch: tapping the picture hides the controls; double-tap still seeks.
                 if (!television) Box(Modifier.fillMaxSize().pointerInput(active) {
@@ -581,6 +576,7 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                         PlayerText("Up next · $nextEpisodeLabel")
                         if (stillWatching) PlayerText("Still watching? Choose Next episode to continue.")
                         else if (sleepRemaining != null) PlayerText("The sleep timer is on, so the next episode won't start by itself.")
+                        else if (state.sleepExpired) PlayerText("The sleep timer ended, so the next episode won't start by itself.")
                         nextCountdown?.let { seconds ->
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 PlayerText("Playing in $seconds s", Modifier.align(Alignment.CenterVertically))
@@ -591,6 +587,12 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                     sleepRemaining?.let { PlayerText("Sleep timer · ${(it + 59_999) / 60_000} min remaining") }
 
                 }
+            }
+            // Drawn last so it sits above the hidden-controls tap layer and can be tapped or focused.
+            if (creditsNext && !controlsVisible && !controlsLocked && !pictureInPicture && selector == null) {
+                if (television) LaunchedEffect(Unit) { if (input.gesture.previewMs == null) try { creditsFocus.requestFocus() } catch (_: IllegalStateException) {} }
+                PlayerAction("Next episode ▸", onNextEpisode, Modifier.align(Alignment.BottomEnd).padding(24.dp).focusRequester(creditsFocus)
+                    .onPreviewKeyEvent(::hiddenControlsKey), primary = true)
             }
         }
         if (!pictureInPicture) selector?.takeIf { it != PlayerSelector.SYNC }?.let { kind ->

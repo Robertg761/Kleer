@@ -108,8 +108,9 @@ internal class KleerLoadErrorPolicy(private val adaptive: Boolean, private val n
     override fun getMinimumLoadableRetryCount(dataType: Int): Int {
         val offline = network?.offlineForMs
         if (offline != null && offline < OFFLINE_GRACE_MS) return Int.MAX_VALUE
-        // Just reconnected: errors counted while offline must not surface before their retry runs.
-        if (offline == null && network?.unsettled == true) return Int.MAX_VALUE
+        // Just reconnected: errors counted while offline get extra room before they surface, but a
+        // bounded amount (adaptive loads capture this count when they start; never buffer forever).
+        if (offline == null && network?.unsettled == true) return super.getMinimumLoadableRetryCount(dataType) + 6
         return super.getMinimumLoadableRetryCount(dataType)
     }
 

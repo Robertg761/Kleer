@@ -2,7 +2,7 @@
 
 **Status (2026-11-09):** implemented on branch `ccr-b0601547-2130xy`. JVM suites and Kotlin compilation of every source set pass in a fresh x86_64 container; **no Android device or emulator was available** (no KVM), so none of the instrumentation tests, rendered video, decoders, HDMI/receiver behaviour, TalkBack or physical remotes were exercised. Treat every device-dependent claim below as implemented-but-unverified until the device checklist at the end passes.
 
-The work started from an eight-dimension audit (codecs/containers, subtitles, network resilience, live/adaptive, torrents, lifecycle/system integration, player UX, controller state machine). Each Media3 behaviour cited was checked against the 1.5.1 bytecode rather than assumed, and stremio-core behaviour against the vendored source. A second, independent four-area review of the resulting diff found 21 further defects (including an Android 9–11 crash from an API 31 call); all were fixed and are covered below.
+The work started from an eight-dimension audit (codecs/containers, subtitles, network resilience, live/adaptive, torrents, lifecycle/system integration, player UX, controller state machine). Each Media3 behaviour cited was checked against the 1.5.1 bytecode rather than assumed, and stremio-core behaviour against the vendored source. A second, independent four-area review of the resulting diff found 21 further defects (including an Android 9–11 crash from an API 31 call); all were fixed and are covered below. A final delta review of those fixes found 8 more (sleep timer, live reconnect cap, retry bound, a surface-callback leak, and three TV/phone focus and z-order issues), also fixed.
 
 ## What changed
 
@@ -46,7 +46,8 @@ The work started from an eight-dimension audit (codecs/containers, subtitles, ne
 - Live starts at the stream's default (edge) position; an explicit 0 previously meant the oldest DVR point for DASH.
 - "LIVE" badge; **Go live** when more than 30 s behind the window's default position (works for IPTV playlists without program-date-time).
 - Live forces 1× (Media3 live speed control) without changing the saved speed; speed choice is disabled while live.
-- Behind-live-window errors, rotated-out live segments (404/410) and progressive live disconnects (TS/radio "end of stream") rejoin the live edge within a bounded budget.
+- Behind-live-window errors, rotated-out live segments (404/410) and progressive live disconnects (TS/radio "end of stream") rejoin the live edge. The budget is per five-minute window and refills once live video or ICY radio plays again, so an all-night radio or IPTV channel with occasional drops keeps going, while a stream that fails repeatedly still stops.
+- While the network is still settling after a reconnect, loads get six extra retries (bounded, not unlimited), so a broken source still fails in reasonable time.
 - Live and unknown-duration videos never save a resume point and are reported as seeks, so the core does not mark them watched after a few seconds.
 - Adaptive streams offer **Quality: Automatic / renditions**; bitrate ladders of one audio track appear once and keep adaptive switching.
 
@@ -70,8 +71,8 @@ The work started from an eight-dimension audit (codecs/containers, subtitles, ne
 - When Android stops the idle background service, or the notification is dismissed (system STOP), playback is **parked**: progress is saved and the player released, and returning shows the same video paused at the same place. Failures while hidden and paused (another app took the decoder) park too.
 - Remote media keys work on the player screen even before a media session exists; ⏩/⏪ act once per press; the CC key toggles subtitles; up/down/menu reveal the controls; held left/right while hidden starts the progressive seek. Lock-screen/notification/TV panel get seek buttons.
 - Remote focus follows the situation: **Next episode** or **Replay** at the end, **Try again** or **Refresh sources** (fresh links) after a failure. Controls stay up only for screen readers and honour the system "time to take action".
-- Next episode chip during the credits; autoplay is held back while a sleep timer runs (the timer now survives the end of an episode), after three unattended episodes ("Still watching?") and while Kleer is in the background.
-- Subtitle timing is a non-modal strip so the subtitles stay visible while adjusting. "Cancel" appears only before the first frame; Back while controls are locked does nothing; tapping the seek bar jumps there; forward steps stop 2 s short of the end.
+- Next episode chip during the credits (drawn above the tap layer; on TV it keeps left/right seeking and up/down/menu revealing the controls while it holds focus); autoplay is held back while a sleep timer runs, after it **runs out** ("The sleep timer ended…", cleared by pressing play), after three unattended episodes ("Still watching?") and while Kleer is in the background. The timer survives the end of an episode and automatic restarts of the same stream (retries, audio or storage recovery); choosing another video clears it.
+- Subtitle timing is a non-modal strip so the subtitles stay visible while adjusting; closing it returns focus to **Audio & subtitles**. "Cancel" appears only before the first frame; Back while controls are locked does nothing; tapping the seek bar jumps there; forward steps stop 2 s short of the end.
 - Phones (not tablets) turn to landscape for landscape video and restore rotation after playback, without rotating back between autoplayed episodes.
 - Notification, lock screen and TV Now Playing show the title, episode and artwork.
 - Quick resume and the source list prefer releases this device can decode (AV1, Dolby-Vision-only, 10-bit HEVC checked against the device's decoders) and show a short warning on risky sources.
@@ -108,4 +109,5 @@ Not run: any instrumentation test, APK assembly/export, native core or torrent J
 - `.m2ts` (192-byte BDAV) needs a packet-stripping data source before it can be enabled.
 - Torrents: user pause still pauses the swarm (existing tested design), there is no disk read-ahead beyond Media3's buffer, no DHT/metadata reuse between sessions, no `reopenNetworkSockets` on network changes, and piece delivery is paced by a 250 ms poll. These affect weak swarms and start-up latency.
 - Phone landscape controls still cover much of the picture; a compact layout and grouping 100+ addon subtitles by language (with a variants sub-menu) remain UX follow-ups.
-- Frame-rate matching uses the container's declared frame rate; MKVs without one keep Media3's seamless-only behaviour.
+- Frame-rate matching uses the container's declared frame rate; MKVs without one keep Media3's seamless-only behaviour. The matcher drops its surface callback when the video view detaches and its player when the engine is released.
+- The sleep-timer expiry and the live reconnect window are covered by code review only: the timer reads the real clock, so JVM tests cannot drive it without an injectable clock.

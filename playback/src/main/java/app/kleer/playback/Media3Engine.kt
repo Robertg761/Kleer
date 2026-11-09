@@ -80,6 +80,7 @@ class Media3Engine internal constructor(
     private var bitstreamTracks = 0
     private var directUrl: String? = null
     private var liveReconnects = 0
+    private var lastLiveReconnectMs = 0L
     override val progressReady get() = timelineReady && player != null
     override val positionMs get() = if (progressReady) player!!.currentPosition.coerceAtLeast(0) else preparation.positionMs
     override val bufferedPositionMs get() = if (progressReady) player!!.bufferedPosition.coerceAtLeast(0) else preparation.positionMs
@@ -286,6 +287,14 @@ class Media3Engine internal constructor(
                 if (!active()) return
                 updateTimeline(created)
                 if (!active()) return
+                if (playbackState == Player.STATE_ENDED && direct && isProgressiveLive(created, directUrl)) {
+                    // Radio (ICY) and live video channels reconnect indefinitely when drops are minutes
+                    // apart; an unknown-length audio file without ICY headers is capped so it cannot loop.
+                    val now = SystemClock.elapsedRealtime()
+                    val radioOrChannel = created.videoFormat != null || hasIcyHeaders(created.audioFormat)
+                    if (radioOrChannel && now - lastLiveReconnectMs > LIVE_RECONNECT_WINDOW_MS) liveReconnects = 0
+                    lastLiveReconnectMs = now
+                }
                 if (playbackState == Player.STATE_ENDED && direct && isProgressiveLive(created, directUrl) && liveReconnects < MAX_LIVE_RECONNECTS) {
                     liveReconnects++
                     // A live TS/radio stream "ends" when the server drops the connection: reconnect at the head.
@@ -704,7 +713,7 @@ class Media3Engine internal constructor(
         applySubtitleAppearance()
     }
     fun detachVideo(view: PlayerView) {
-        if (output === view) frameRate.clear()
+        if (output === view) frameRate.detach()
         overlay.detach(view); placement.detach(view); view.player = null; if (output === view) output = null
     }
     override fun setSubtitleInset(px: Int) {
@@ -876,13 +885,13 @@ class Media3Engine internal constructor(
         frameRate.clear()
         output?.player = null
         overlay.clear()
-        if (detachOutput) { output?.let(overlay::detach); output?.let(placement::detach); output = null }
+        if (detachOutput) { output?.let(overlay::detach); output?.let(placement::detach); frameRate.release(); output = null }
         if (prior != null) {
             onPlayer(null) // Detach the MediaSession before its engine-owned player is released.
             if (priorControls != null) priorControls.release() else prior.release()
         }
         external = emptyList()
-        recovery = RecoveryBudget(); recovering = false; startResolved = false; directUrl = null; liveReconnects = 0
+        recovery = RecoveryBudget(); recovering = false; startResolved = false; directUrl = null; liveReconnects = 0; lastLiveReconnectMs = 0L
         externalActive = null; externalLoading = null; subtitleDelayMs = 0; manualTextChoice = false
         autoExternalTried = mutableSetOf(); subtitleFailed = false; warnings = emptyList(); videoOverride = null
         metadata = null
@@ -890,6 +899,7 @@ class Media3Engine internal constructor(
     private companion object {
         /** Reconnects after a progressive live stream "ends" (server drop), per playback. */
         const val MAX_LIVE_RECONNECTS = 5
+        const val LIVE_RECONNECT_WINDOW_MS = 5 * 60_000L
         val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         val subtitleLoader by lazy { ExternalSubtitleLoader(subtitleHttpClient) }
     }
@@ -922,6 +932,12 @@ private fun isProgressiveLive(player: ExoPlayer, url: String?): Boolean {
     if (player.videoFormat == null) return true
     val lower = url?.lowercase(Locale.ROOT) ?: return false
     return "/live/" in lower || "live=" in lower || "/channel" in lower
+}
+
+@androidx.annotation.OptIn(UnstableApi::class)
+private fun hasIcyHeaders(format: Format?): Boolean {
+    val metadata = format?.metadata ?: return false
+    return (0 until metadata.length()).any { metadata.get(it) is androidx.media3.extractor.metadata.icy.IcyHeaders }
 }
 
 /** A saved position in the closing moments (or beyond a shorter source's end) restarts the video. */

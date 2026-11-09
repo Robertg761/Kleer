@@ -210,6 +210,20 @@ internal class FrameRateMatcher(context: Context) {
         lastRate = null
     }
 
+    /** The view went away: stop listening to its surface so the long-lived holder does not keep us. */
+    fun detach() {
+        clear()
+        holder?.removeCallback(surfaceCallback)
+        holder = null
+        view = null
+    }
+
+    /** Engine released: also drop the player. */
+    fun release() {
+        detach()
+        player = null
+    }
+
     @android.annotation.SuppressLint("NewApi")
     private fun set(rate: Float): Boolean {
         val surface = (view?.videoSurfaceView as? android.view.SurfaceView)?.holder?.surface ?: return false
