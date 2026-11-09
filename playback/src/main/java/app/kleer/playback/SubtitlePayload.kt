@@ -252,18 +252,24 @@ internal fun languageDisplayName(tag: String?, locale: Locale = Locale.getDefaul
     val name = try { Locale(displayCode).getDisplayLanguage(locale) } catch (_: Exception) { "" }
     val usable = name.takeIf { it.isNotBlank() && !it.equals(code, ignoreCase = true) }
         ?: return tag?.trim()?.takeIf { it.length in 2..3 && it.all(Char::isLetter) }?.uppercase(Locale.ROOT)
-    val region = tag?.lowercase(Locale.ROOT)?.let {
-        when {
-            it == "pob" || it == "pb" || it.endsWith("-br") -> "Brazil"
-            it == "zt" || it.endsWith("-tw") || it.endsWith("-hant") -> "Traditional"
-            it.endsWith("-hans") -> "Simplified"
-            it.endsWith("-419") -> "Latin America"
-            else -> null
-        }
-    }
+    val region = languageVariant(tag)
     val capitalized = usable.replaceFirstChar { if (it.isLowerCase()) it.titlecase(locale) else it.toString() }
     return if (region != null) "$capitalized ($region)" else capitalized
 }
+
+/** The regional variant a tag names among those subtitles are labelled by, or null for the base language. */
+internal fun languageVariant(tag: String?): String? = tag?.trim()?.lowercase(Locale.ROOT)?.replace('_', '-')?.let {
+    when {
+        it == "pob" || it == "pb" || it.endsWith("-br") -> "Brazil"
+        it == "zt" || it.endsWith("-tw") || it.endsWith("-hant") -> "Traditional"
+        it.endsWith("-hans") -> "Simplified"
+        it.endsWith("-419") -> "Latin America"
+        else -> null
+    }
+}
+
+/** Same base language and the same regional variant: pt-BR/pob, zh-Hant/zh-TW, en/eng; not pt/pt-BR. */
+internal fun sameVariant(left: String?, right: String?): Boolean = sameLanguage(left, right) && languageVariant(left) == languageVariant(right)
 
 /** True when two language tags name the same base language (en/eng, ger/deu, pt-BR/pob ...). */
 internal fun sameLanguage(left: String?, right: String?): Boolean {

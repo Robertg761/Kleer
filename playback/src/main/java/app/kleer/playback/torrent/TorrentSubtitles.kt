@@ -3,6 +3,7 @@ package app.kleer.playback.torrent
 import app.kleer.playback.MAX_SUBTITLE_DOWNLOAD_BYTES
 import app.kleer.playback.foldWord
 import app.kleer.playback.languageTagForWord
+import app.kleer.playback.sameLanguage
 import java.util.Locale
 
 /**
@@ -19,6 +20,8 @@ private val textSubtitleExtensions = setOf("srt", "vtt", "webvtt", "ass", "ssa",
 /** MicroDVD .sub is text; a VobSub .sub (MPEG-PS bitmaps) is usually several MiB and has an .idx beside it. */
 private const val MAX_MICRODVD_BYTES = 2L * 1024 * 1024
 private const val MAX_TORRENT_SUBTITLES = 40
+/** Files per language kept before any language keeps more, when there are over [MAX_TORRENT_SUBTITLES]. */
+private const val PER_LANGUAGE_FIRST = 4
 private val subtitleFolders = setOf("subs", "sub", "subtitles", "subtitle", "subpack")
 private val forcedWords = setOf("forced", "foreign", "signs", "songs")
 private val hearingImpairedWords = setOf("sdh", "cc", "hoh")
@@ -46,27 +49,40 @@ internal fun isTorrentSubtitleFile(file: TorrentFile): Boolean {
 /**
  * Subtitle files for [video], best first. In a season pack (other videos of similar size) only files tied
  * to this video by name, folder or episode are offered, never one that may belong to another episode.
- * [episodeHint] is the requested episode, used when the video's own name carries none.
+ * [episodeHint] is the requested episode, used when the video's own name carries none. When there are too
+ * many, every language keeps its best files before any language keeps a fifth, and files in [languages]
+ * (remembered, device) are kept first.
  */
-internal fun torrentSubtitleCandidates(layout: TorrentLayout, video: TorrentFile, episodeHint: Pair<Int, Int>?): List<TorrentSubtitleCandidate> {
+internal fun torrentSubtitleCandidates(layout: TorrentLayout, video: TorrentFile, episodeHint: Pair<Int, Int>?,
+    languages: List<String> = emptyList()): List<TorrentSubtitleCandidate> {
     val videoPath = video.path.replace('\\', '/').lowercase(Locale.ROOT)
     val videoName = videoPath.substringAfterLast('/')
     val videoStem = videoName.substringBeforeLast('.')
     val videoDir = videoPath.substringBeforeLast('/', "")
     val videoFolders = videoDir.split('/').filter { it.isNotEmpty() }
-    val videoEpisodes = episodeTokens(videoName).ifEmpty { setOfNotNull(episodeHint) }
-    val videoWords = words(videoStem).toSet()
-    val pack = layout.files.any { it != video && (isSupportedVideoFile(it) || isUnplayableVideoFile(it)) && it.size >= video.size / 4 }
     val paths = layout.files.map { it.path.replace('\\', '/').lowercase(Locale.ROOT) }
     // A multi-file torrent's name is everyone's first folder; it says nothing about one file's episode.
     val root = paths.firstOrNull()?.substringBefore('/', "")?.takeIf { first -> first.isNotEmpty() && paths.all { it.startsWith("$first/") } }
+    val nameEpisodes = episodeTokens(videoName)
+    // Else the requested episode, else its folders': "Show.S01E03/video.mkv", "Season 1/Episode 1.mkv".
+    val videoEpisodes = nameEpisodes.ifEmpty { setOfNotNull(episodeHint) }
+        .ifEmpty { nearestEpisodeTokens(videoFolders.drop(if (root != null) 1 else 0), videoName) }
+    // "Season 2/Show - 01.mkv": the episode's season, else the nearest folder naming one. Empty when unknown.
+    val videoSeasons = videoEpisodes.mapTo(HashSet()) { it.first }
+        .ifEmpty { videoFolders.asReversed().firstNotNullOfOrNull { seasonTokens(it).ifEmpty { null } } ?: emptySet() }
+    val videoWords = words(videoStem).toSet()
+    val others = layout.files.filter { it != video && (isSupportedVideoFile(it) || isUnplayableVideoFile(it)) && it.size >= video.size / 4 }
+    val pack = others.isNotEmpty()
+    // "Season 1/Show - 01.mkv" and "Season 2/Show - 01.mkv": the name alone does not tell their subtitles apart.
+    val sharedName = others.any { it.path.replace('\\', '/').lowercase(Locale.ROOT).substringAfterLast('/').substringBeforeLast('.') == videoStem }
     val vobSubStems = paths.filter { it.endsWith(".idx") }.map { it.substringBeforeLast('.') }.toSet()
-    val candidates = ArrayList<TorrentSubtitleCandidate>()
+    val ranked = ArrayList<RankedSubtitle>()
     for ((index, file) in layout.files.withIndex()) {
         if (file == video || !isTorrentSubtitleFile(file)) continue
         val path = paths[index]
         if (file.extension() == "sub" && path.substringBeforeLast('.') in vobSubStems) continue
-        val stem = path.substringAfterLast('/').substringBeforeLast('.')
+        val name = path.substringAfterLast('/')
+        val stem = name.substringBeforeLast('.')
         val dir = path.substringBeforeLast('/', "")
         val folders = dir.split('/').filter { it.isNotEmpty() }
         val stemMatch = videoStem.isNotEmpty() && (stem == videoStem ||
@@ -77,7 +93,8 @@ internal fun torrentSubtitleCandidates(layout: TorrentLayout, video: TorrentFile
             stemMatch -> if (dir == videoDir) 100 else 95
             videoStem in ownFolders -> 90
             else -> {
-                val episodes = episodeTokens(if (root != null) path.removePrefix("$root/") else path)
+                // The file's own episode, else its nearest folder's: "S01E01-E10/Subs/S01E05.srt" is episode 5 only.
+                val episodes = nearestEpisodeTokens(folders.drop(if (root != null) 1 else 0), name)
                 when {
                     episodes.isNotEmpty() -> if (episodes.any { it in videoEpisodes }) 80 else continue
                     !pack -> if (dir == videoDir || folders.any { it in subtitleFolders }) 50 else 40
@@ -85,16 +102,116 @@ internal fun torrentSubtitleCandidates(layout: TorrentLayout, video: TorrentFile
                 }
             }
         }
+        val near = videoDir.isEmpty() || dir == videoDir || dir.startsWith("$videoDir/")
+        // A video name without an episode ("Show - 01", "video") recurs across a pack's season or episode folders: a
+        // name or folder match must not sit under another episode's or season's folder ("Season 2/Subs/Show - 01.en.srt").
+        if (pack && score >= 90 && nameEpisodes.isEmpty() && !fitsVideoFolders(ownFolders, near, sharedName, videoEpisodes, videoSeasons)) continue
         val text = if (stemMatch) stem.substring(videoStem.length) else stem.replace(leadingIndex, "")
         val named = parseLanguage(words(text), videoWords)
         // "Subs/French/movie.srt": a folder named only by a language (and flags) labels the files in it.
         val folder = if (named?.language != null) null
             else folders.lastOrNull()?.let { parseLanguage(words(it.replace(leadingIndex, "")), emptySet(), wholeName = true) }
-        candidates += TorrentSubtitleCandidate(file, named?.language ?: folder?.language, named?.forced == true || folder?.forced == true,
-            named?.hearingImpaired == true || folder?.hearingImpaired == true, score)
+        ranked += RankedSubtitle(TorrentSubtitleCandidate(file, named?.language ?: folder?.language,
+            named?.forced == true || folder?.forced == true, named?.hearingImpaired == true || folder?.hearingImpaired == true, score),
+            near, path)
     }
-    return candidates.sortedWith(compareByDescending<TorrentSubtitleCandidate> { it.score }.thenBy { it.forced }.thenBy { it.file.path })
+    // Full subtitles before SDH and forced ones; "2_English" before "10_French" (numbers compare as numbers).
+    val sorted = ranked.sortedWith(compareByDescending<RankedSubtitle> { it.candidate.score }.thenByDescending { it.near }
+        .thenBy { it.candidate.forced }.thenBy { it.candidate.hearingImpaired }
+        .thenComparator { a, b -> naturalCompare(a.path, b.path) }.thenBy { it.candidate.file.path })
+    if (sorted.size <= MAX_TORRENT_SUBTITLES) return sorted.map { it.candidate }
+    // A 45-language subpack keeps every language: each one's best files first, wanted languages before others,
+    // then the rest round by round. The kept files stay in match order.
+    val perLanguage = HashMap<String?, Int>()
+    sorted.forEach { entry ->
+        entry.rank = perLanguage.getOrDefault(entry.candidate.language, 0)
+        perLanguage[entry.candidate.language] = entry.rank + 1
+    }
+    val kept = sorted.withIndex().sortedWith(compareBy<IndexedValue<RankedSubtitle>> { it.value.rank >= PER_LANGUAGE_FIRST }
+        .thenBy { entry -> languages.none { sameLanguage(entry.value.candidate.language, it) } }
+        .thenBy { it.value.rank }.thenBy { it.index })
         .take(MAX_TORRENT_SUBTITLES)
+    return kept.sortedBy { it.index }.map { it.value.candidate }
+}
+
+private class RankedSubtitle(val candidate: TorrentSubtitleCandidate, val near: Boolean, val path: String) {
+    /** Place among the files of the same language, best first. */
+    var rank = 0
+}
+
+private val episodeRange = Regex("(?i)(?<![0-9a-z])s[0-9]{1,3}[ ._-]*e([0-9]{1,4})[ ._]*[-~][ ._]*(?:s[0-9]{1,3}[ ._-]*)?e?([0-9]{1,4})(?![0-9a-z])")
+/** "S01E01-E10", "S01E01-10": a folder for several episodes, which names none of its files' episode. */
+private fun namesEpisodeRange(folder: String) = episodeRange.findAll(folder).any { match ->
+    (match.groupValues[2].toIntOrNull() ?: 0) > (match.groupValues[1].toIntOrNull() ?: Int.MAX_VALUE)
+}
+
+/**
+ * Episodes [name] names, else those named by the nearest of [folders] (outermost first) together with what lies
+ * below it, so "Season 3/Episode 3.srt" is (3, 3). The search stops at a folder for a range of episodes.
+ */
+private fun nearestEpisodeTokens(folders: List<String>, name: String? = null): Set<Pair<Int, Int>> {
+    if (name != null) episodeTokens(name).let { if (it.isNotEmpty()) return it }
+    for (start in folders.indices.reversed()) {
+        if (namesEpisodeRange(folders[start])) break
+        val tokens = episodeTokens((folders.subList(start, folders.size) + listOfNotNull(name)).joinToString("/"))
+        if (tokens.isNotEmpty()) return tokens
+    }
+    return emptySet()
+}
+
+/**
+ * For a pack video whose name names no episode: the folders between the video's and a subtitle's ([ownFolders]) must
+ * not name another episode or (when the video's is known) another season. When another video has the same name
+ * ([sharedName]), a match outside the video's folder ([near]) needs those folders to name its episode or season.
+ */
+private fun fitsVideoFolders(ownFolders: List<String>, near: Boolean, sharedName: Boolean, videoEpisodes: Set<Pair<Int, Int>>,
+    videoSeasons: Set<Int>): Boolean {
+    val episodes = nearestEpisodeTokens(ownFolders)
+    if (episodes.isNotEmpty() && episodes.none { it in videoEpisodes }) return false
+    val seasons = ownFolders.map(::seasonTokens)
+    if (videoSeasons.isNotEmpty() && seasons.any { it.isNotEmpty() && it.none(videoSeasons::contains) }) return false
+    return near || !sharedName || episodes.isNotEmpty() || seasons.any { it.any(videoSeasons::contains) }
+}
+
+private val seasonPatterns = listOf(
+    Regex("(?i)(?<![0-9a-z])s([0-9]{1,3})(?![0-9])"),
+    Regex("(?i)(?<![a-z])(?:season|saison|staffel|temporada|stagione|sezon)[ ._-]*([0-9]{1,3})(?![0-9])"),
+)
+private val specialsFolder = Regex("(?i)(?<![a-z])specials(?![a-z])")
+
+/** Seasons a folder name names: "Season 2", "Show.S02.1080p", "S02E05", "Specials" (season 0). */
+internal fun seasonTokens(text: String): Set<Int> {
+    val seasons = seasonPatterns.flatMapTo(LinkedHashSet()) { pattern -> pattern.findAll(text).mapNotNull { it.groupValues[1].toIntOrNull() } }
+    if (specialsFolder.containsMatchIn(text)) seasons += 0
+    return seasons
+}
+
+/** Case-insensitive order in which digit runs compare by value: "2_English" < "10_French". */
+internal fun naturalCompare(a: String, b: String): Int {
+    var i = 0
+    var j = 0
+    while (i < a.length && j < b.length) {
+        if (a[i].isAsciiDigit() && b[j].isAsciiDigit()) {
+            val endA = a.indexOfFirstFrom(i) { !it.isAsciiDigit() }
+            val endB = b.indexOfFirstFrom(j) { !it.isAsciiDigit() }
+            val numberA = a.substring(i, endA).trimStart('0')
+            val numberB = b.substring(j, endB).trimStart('0')
+            val byValue = if (numberA.length != numberB.length) numberA.length - numberB.length else numberA.compareTo(numberB)
+            if (byValue != 0) return byValue
+            i = endA; j = endB
+        } else {
+            val byChar = a[i].lowercaseChar().compareTo(b[j].lowercaseChar())
+            if (byChar != 0) return byChar
+            i++; j++
+        }
+    }
+    return (a.length - i) - (b.length - j)
+}
+
+private fun Char.isAsciiDigit() = this in '0'..'9'
+private inline fun String.indexOfFirstFrom(start: Int, predicate: (Char) -> Boolean): Int {
+    for (index in start until length) if (predicate(this[index])) return index
+    return length
 }
 
 private class ParsedLanguage(val language: String?, val forced: Boolean, val hearingImpaired: Boolean)

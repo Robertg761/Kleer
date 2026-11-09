@@ -1,5 +1,6 @@
 package app.kleer.playback.torrent
 
+import app.kleer.playback.languageTagForWord
 import app.kleer.playback.normalizePlaybackLanguage
 import org.junit.Assert.*
 import org.junit.Test
@@ -137,6 +138,121 @@ class TorrentSubtitlesTest {
         val found = candidates(many, "movie.mkv")
         assertEquals(40, found.size)
         assertEquals(listOf("movie.en.srt", "movie.en.forced.srt"), found.take(2).map { it.file.path })
+    }
+
+    private val seasons = layout("Show/Season 1/Show - 01.mkv" to gib, "Show/Season 1/Show - 02.mkv" to gib + 1,
+        "Show/Season 2/Show - 01.mkv" to gib + 2, "Show/Season 2/Show - 02.mkv" to gib + 3,
+        "Show/Season 1/Show - 01.fr.srt" to 1000L, "Show/Season 2/Show - 01.fr.srt" to 1000L,
+        "Show/Season 1/Subs/Show - 01.en.ass" to 1000L, "Show/Season 2/Subs/Show - 01.en.ass" to 1000L,
+        "Show/Subs/Season 2/Show - 01.es.srt" to 1000L,
+        "Show/Subs/Show - 01.de.srt" to 1000L) // Season 1's or season 2's? Offered for neither.
+
+    @Test fun seasonFoldersWithTheSameEpisodeNamesKeepTheirOwnSubtitles() {
+        for (hint in listOf(2 to 1, null)) {
+            assertEquals("hint $hint", listOf("Show/Season 2/Show - 01.fr.srt", "Show/Season 2/Subs/Show - 01.en.ass",
+                "Show/Subs/Season 2/Show - 01.es.srt"), candidates(seasons, "Show/Season 2/Show - 01.mkv", hint).map { it.file.path })
+        }
+        for (hint in listOf(1 to 1, null)) {
+            assertEquals("hint $hint", listOf("Show/Season 1/Show - 01.fr.srt", "Show/Season 1/Subs/Show - 01.en.ass"),
+                candidates(seasons, "Show/Season 1/Show - 01.mkv", hint).map { it.file.path })
+        }
+        assertEquals(listOf("fr", "en", "es"), candidates(seasons, "Show/Season 2/Show - 01.mkv", 2 to 1).map { it.language })
+        assertTrue(candidates(seasons, "Show/Season 2/Show - 02.mkv", 2 to 2).isEmpty())
+        // A folder named after the video under another season's folder is not this video's either.
+        val nested = layout("Show/Season 1/Episode 1.mkv" to gib, "Show/Season 1/Episode 2.mkv" to gib + 1,
+            "Show/Season 2/Episode 1.mkv" to gib + 2, "Show/Subs/Season 1/Episode 1/English.srt" to 1000L,
+            "Show/Subs/Season 2/Episode 1/English.srt" to 1000L, "Show/Subs/Specials/Episode 1/English.srt" to 1000L)
+        for (hint in listOf(1 to 1, null)) {
+            assertEquals("hint $hint", listOf("Show/Subs/Season 1/Episode 1/English.srt"),
+                candidates(nested, "Show/Season 1/Episode 1.mkv", hint).map { it.file.path })
+        }
+        assertEquals(listOf("Show/Subs/Season 2/Episode 1/English.srt"), candidates(nested, "Show/Season 2/Episode 1.mkv").map { it.file.path })
+    }
+
+    @Test fun perEpisodeFoldersWithAGenericVideoNameKeepTheirOwnSubtitles() {
+        val folders = layout("Show.S01E03/video.mkv" to gib, "Show.S01E04/video.mkv" to gib + 1,
+            "Show.S01E03/video.en.srt" to 1000L, "Show.S01E04/video.en.srt" to 1000L, "Show.S01E04/Subs/video.fr.srt" to 1000L,
+            "Subs/Show.S01E03/video.de.srt" to 1000L, "Subs/Show.S01E04/video.de.srt" to 1000L, "Subs/S01E04.it.srt" to 1000L)
+        for (hint in listOf(1 to 3, null)) {
+            assertEquals("hint $hint", listOf("Show.S01E03/video.en.srt", "Subs/Show.S01E03/video.de.srt"),
+                candidates(folders, "Show.S01E03/video.mkv", hint).map { it.file.path })
+        }
+        assertEquals(listOf("Show.S01E04/video.en.srt", "Show.S01E04/Subs/video.fr.srt", "Subs/Show.S01E04/video.de.srt", "Subs/S01E04.it.srt"),
+            candidates(folders, "Show.S01E04/video.mkv").map { it.file.path })
+    }
+
+    @Test fun aFolderForARangeOfEpisodesNamesNoneOfThem() {
+        val range = layout(*(1..10).map { "X/Show.S01E01-E10.1080p/Show.S01E%02d.mkv".format(it) to gib + it }.toTypedArray(),
+            "X/Show.S01E01-E10.1080p/Subs/Show.S01E05.srt" to 1000L, "X/Show.S01E01-E10.1080p/Subs/English.srt" to 1000L,
+            "X/Show.S01E01-E10.1080p/Subs/S01E01/English.srt" to 1000L)
+        assertEquals(listOf("X/Show.S01E01-E10.1080p/Subs/S01E01/English.srt"),
+            candidates(range, "X/Show.S01E01-E10.1080p/Show.S01E01.mkv").map { it.file.path })
+        assertEquals(listOf("X/Show.S01E01-E10.1080p/Subs/Show.S01E05.srt"),
+            candidates(range, "X/Show.S01E01-E10.1080p/Show.S01E05.mkv").map { it.file.path })
+        // A video name with its episode: the same name elsewhere (another quality) is still this episode's.
+        val qualities = layout("Show/1080p/Show.S01E01.mkv" to 2 * gib, "Show/720p/Show.S01E01.mkv" to gib, "Show/1080p/Show.S01E02.mkv" to 2 * gib,
+            "Show/Subs/Show.S01E01.en.srt" to 1000L, "Show/Subs.S01E01-E02/Show.S01E01.fr.srt" to 1000L)
+        assertEquals(listOf("Show/Subs.S01E01-E02/Show.S01E01.fr.srt", "Show/Subs/Show.S01E01.en.srt"),
+            candidates(qualities, "Show/720p/Show.S01E01.mkv").map { it.file.path })
+    }
+
+    @Test fun fullSubtitlesComeBeforeSdhAndForcedInEveryNamingStyle() {
+        val movie = layout("Movie/Movie.mkv" to 4 * gib, "Movie/Movie.en.sdh.srt" to 1000L, "Movie/Movie.en.forced.srt" to 1000L,
+            "Movie/Movie.en.srt" to 1000L, "Movie/Subs/English.SDH.srt" to 1000L, "Movie/Subs/English (SDH).srt" to 1000L,
+            "Movie/Subs/English.srt" to 1000L, "Movie/Subs/Chinese (Traditional).srt" to 1000L, "Movie/Subs/Chinese (Simplified).srt" to 1000L)
+        val found = candidates(movie, "Movie/Movie.mkv")
+        assertEquals(listOf("Movie/Movie.en.srt", "Movie/Movie.en.sdh.srt", "Movie/Movie.en.forced.srt",
+            "Movie/Subs/Chinese (Simplified).srt", "Movie/Subs/Chinese (Traditional).srt", "Movie/Subs/English.srt",
+            "Movie/Subs/English (SDH).srt", "Movie/Subs/English.SDH.srt"), found.map { it.file.path })
+        assertEquals(listOf(false, true, false, false, false, false, true, true), found.map { it.hearingImpaired })
+        assertEquals(listOf("zh-hans", "zh-hant"), found.filter { it.file.path.contains("Chinese") }.map { it.language })
+    }
+
+    private val languageNames = listOf("English", "French", "German", "Italian", "Spanish", "Portuguese", "Dutch", "Swedish",
+        "Danish", "Norwegian", "Finnish", "Polish", "Czech", "Slovak", "Hungarian", "Romanian", "Bulgarian", "Greek", "Turkish",
+        "Russian", "Ukrainian", "Hebrew", "Arabic", "Persian", "Hindi", "Albanian", "Tamil", "Telugu", "Thai", "Vietnamese",
+        "Indonesian", "Malay", "Japanese", "Korean", "Chinese", "Croatian", "Serbian", "Slovenian", "Estonian", "Latvian",
+        "Lithuanian", "Icelandic", "Catalan", "Basque", "Galician")
+
+    @Test fun numberedSubpacksKeepEveryLanguageAndTheWantedOnesFirst() {
+        val subpack = layout("Movie/Movie.mkv" to 4 * gib,
+            *languageNames.mapIndexed { index, name -> "Movie/Subs/${index + 2}_$name.srt" to 1000L }.toTypedArray())
+        val found = candidates(subpack, "Movie/Movie.mkv")
+        assertEquals(45, subpack.files.size - 1)
+        assertEquals(40, found.size)
+        assertEquals(40, found.mapNotNull { it.language }.toSet().size)
+        // Numbers compare as numbers: 2_ to 41_ stay, in order; the plain path order dropped 5_ to 9_ instead.
+        assertEquals((2..41).map { "Movie/Subs/${it}_${languageNames[it - 2]}.srt" }, found.map { it.file.path })
+        // The remembered and device languages are never what is cut.
+        val galician = languageTagForWord("Galician")!!
+        val kept = torrentSubtitleCandidates(subpack, subpack.file("Movie/Movie.mkv"), null, listOf(galician, "eu"))
+        assertEquals((2..39).map { "Movie/Subs/${it}_${languageNames[it - 2]}.srt" } + listOf("Movie/Subs/45_Basque.srt", "Movie/Subs/46_Galician.srt"),
+            kept.map { it.file.path })
+    }
+
+    @Test fun oneLanguageWithManyFilesCannotCrowdOutTheOthers() {
+        val english = (1..30).map { "Movie/Subs/${it}_English.srt" to 1000L }
+        val others = languageNames.drop(1).take(15).mapIndexed { index, name -> "Movie/Subs/${index + 31}_$name.srt" to 1000L }
+        val subpack = layout("Movie/Movie.mkv" to 4 * gib, *(english + others).toTypedArray())
+        val found = candidates(subpack, "Movie/Movie.mkv")
+        assertEquals(40, found.size)
+        assertEquals(others.map { it.first }, found.filter { it.language != "en" }.map { it.file.path })
+        // Every language's first four, then the rest round by round: 25 of the 30 English files, the first ones.
+        assertEquals((1..25).map { "Movie/Subs/${it}_English.srt" }, found.filter { it.language == "en" }.map { it.file.path })
+    }
+
+    @Test fun namesCompareNumbersByValueAndSeasonsAreReadFromFolders() {
+        assertTrue(naturalCompare("subs/2_english.srt", "subs/10_french.srt") < 0)
+        assertTrue(naturalCompare("subs/10_french.srt", "subs/9_german.srt") > 0)
+        assertTrue(naturalCompare("Subs/b.srt", "subs/A.srt") > 0)
+        assertEquals(0, naturalCompare("e01", "e1"))
+        assertTrue(naturalCompare("show - 01", "show - 01.en") < 0)
+        assertEquals(setOf(2), seasonTokens("Season 2"))
+        assertEquals(setOf(2), seasonTokens("Show.S02.1080p.WEB"))
+        assertEquals(setOf(1), seasonTokens("Show.S01E04"))
+        assertEquals(setOf(3), seasonTokens("Staffel 3"))
+        assertEquals(setOf(0), seasonTokens("Specials"))
+        assertTrue(seasonTokens("Subs").isEmpty() && seasonTokens("Movie.2020.x264-GRP").isEmpty() && seasonTokens("Special Features").isEmpty())
     }
 
     @Test fun episodeTokensShareTheSelectionPatterns() {

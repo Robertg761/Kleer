@@ -25,6 +25,8 @@ import java.util.Locale
 import java.util.UUID
 import java.io.File
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.*
 
 /** Public controls and callbacks run on the application main dispatcher. */
@@ -68,6 +70,7 @@ class Media3Engine internal constructor(
     private val placement = SubtitlePlacement { listOfNotNull(overlay.subtitleView) }
     private var subtitleInsetPx = 0
     private var externalJob: Job? = null
+    private val subtitleLoads = SubtitleLoads(scope)
     private var externalActive: String? = null
     private var externalLoading: String? = null
     // The subtitle shown (or loading) and whether Kleer chose it, for the one hash-ranked upgrade.
@@ -88,6 +91,8 @@ class Media3Engine internal constructor(
     private var subtitleDelayMs = 0L
     private var manualTextChoice = false
     private var autoExternalTried = mutableSetOf<String>()
+    // An automatic torrent subtitle failed (usually a slow swarm): addon subtitles go before the other torrent files.
+    private var autoTorrentFailed = false
     private var subtitleFailed = false
     private var warnings = emptyList<PlaybackWarning>()
     private var rangeIgnored = false
@@ -835,7 +840,8 @@ class Media3Engine internal constructor(
         val url = directUrl
         val identity = try {
             when {
-                reader != null && selection != null -> withTimeoutOrNull(120_000) {
+                // Time paused does not count: a paused torrent reads nothing, not even pieces on disk.
+                reader != null && selection != null -> withUnpausedTimeoutOrNull(120_000, reader.pausedFlow()) {
                     torrentVideoIdentity({ file, start, length -> reader.readBackground(file, start, length) }, selection.file)
                 }
                 // An unseekable progressive file almost always means a server without Range support.
@@ -882,11 +888,14 @@ class Media3Engine internal constructor(
         if (subtitleFailed) { subtitleFailed = false; updateWarnings() }
         emitTracks()
         events?.invoke(EngineEvent.SubtitleStatus(true, subtitleDelayMs))
-        // A file inside the torrent is read from the swarm in the background, never fetched by URL.
+        // A file inside the torrent is read from the swarm in the background, never fetched by URL. An automatic
+        // choice gives up sooner so a slow swarm cannot hold back a ready addon subtitle for long.
         val local = torrentSubtitleFiles[subtitle.id]?.let { file ->
-            session?.let { reader -> torrentSubtitleBytes(startupGate, file, { f, start, length -> reader.readBackground(f, start, length) }) }
+            session?.let { reader -> torrentSubtitleBytes(startupGate, file, { f, start, length -> reader.readBackground(f, start, length) },
+                if (automatic) AUTOMATIC_TORRENT_SUBTITLE_TIMEOUT_MS else TORRENT_SUBTITLE_TIMEOUT_MS, reader.pausedFlow()) }
         }
-        externalJob = scope.launch {
+        // A torrent read waits for the replaced torrent read to give its background-read slot back.
+        externalJob = subtitleLoads.launch(torrentRead = local != null) {
             val loaded = try { subtitleLoader.load(subtitle, local) }
                 catch (cancelled: CancellationException) { throw cancelled }
                 catch (_: Exception) { null }
@@ -903,6 +912,7 @@ class Media3Engine internal constructor(
                     .clearOverridesOfType(C.TRACK_TYPE_TEXT).setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build() }
             } else if (automatic) {
                 // Try another subtitle in the same language before giving up quietly.
+                if (subtitle.tier == SubtitleTier.TORRENT) autoTorrentFailed = true
                 if (generation == token) maybeAutoSelectExternal()
             } else {
                 subtitleFailed = true
@@ -941,8 +951,7 @@ class Media3Engine internal constructor(
                 group.isTrackSupported(index) && sameLanguage(format.language, preferred) &&
                     format.selectionFlags and C.SELECTION_FLAG_FORCED == 0 } }
         if (embeddedMatch) return
-        val candidate = automaticExternalCandidate(external, preferred, autoExternalTried) ?: return
-        if (autoExternalTried.size >= 3) return
+        val candidate = automaticExternalCandidate(external, preferred, autoExternalTried, autoTorrentFailed) ?: return
         autoExternalTried += candidate.id
         loadExternal(candidate, automatic = true)
     }
@@ -952,8 +961,10 @@ class Media3Engine internal constructor(
      * Matched off the main thread: large packs and the first language-name lookup must not delay start-up.
      */
     private fun addTorrentSubtitles(token: Long, selection: TorrentSelection, episode: Pair<Int, Int>?) {
+        // A huge subpack is trimmed per language; the remembered and device languages are never what is cut.
+        val languages = listOfNotNull(normalizePlaybackLanguage(options.preferredSubtitleLanguage), Locale.getDefault().language)
         scope.launch {
-            val found = try { withContext(Dispatchers.Default) { torrentSubtitleCandidates(selection.layout, selection.file, episode) } }
+            val found = try { withContext(Dispatchers.Default) { torrentSubtitleCandidates(selection.layout, selection.file, episode, languages) } }
                 catch (cancelled: CancellationException) { throw cancelled }
                 catch (_: Exception) { emptyList() }
             if (generation != token || found.isEmpty()) return@launch
@@ -980,7 +991,7 @@ class Media3Engine internal constructor(
         probeJob?.cancel(); probeJob = null
         network.stop()
         recoveryJob?.cancel(); recoveryJob = null
-        externalJob?.cancel(); externalJob = null
+        externalJob?.cancel(); externalJob = null; subtitleLoads.reset()
         val prior = player
         val priorControls = sessionControls
         sessionControls = null
@@ -1001,7 +1012,7 @@ class Media3Engine internal constructor(
         torrentSubtitleFiles = emptyMap(); torrentSelection = null
         startupGate.cancel(); startupGate = CompletableDeferred()
         directClient = null; directContainer = null; directSizeHint = null; directFilename = null
-        autoExternalTried = mutableSetOf(); subtitleFailed = false; warnings = emptyList(); videoOverride = null; rangeIgnored = false
+        autoExternalTried = mutableSetOf(); autoTorrentFailed = false; subtitleFailed = false; warnings = emptyList(); videoOverride = null; rangeIgnored = false
         metadata = null
     }
     private companion object {
@@ -1012,6 +1023,9 @@ class Media3Engine internal constructor(
         val subtitleLoader by lazy { ExternalSubtitleLoader(subtitleHttpClient) }
     }
 }
+
+/** A paused torrent issues no reads, so background-read timeouts count only the time it is not paused. */
+private fun TorrentSession.pausedFlow(): Flow<Boolean> = state.map { it == TorrentSessionState.Paused }
 
 /** "tt0903747:2:5" → season 2, episode 5. Only IMDb-style series ids carry a season. */
 internal fun episodeOf(videoId: String): Pair<Int, Int>? {

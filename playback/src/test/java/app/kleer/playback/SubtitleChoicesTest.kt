@@ -43,6 +43,42 @@ class SubtitleChoicesTest {
         assertEquals("stream:0", automaticExternalCandidate(list, "fr", emptySet())?.id)
     }
 
+    @Test fun automaticChoicePrefersFullSubtitlesInTheRememberedRegionalVariant() {
+        val chinese = listOf(sub("torrent:1", "zh-hans"), sub("torrent:2", "zh-hant"), sub("addon:a:1", "zt"))
+        assertEquals("torrent:2", automaticExternalCandidate(chinese, "zh-hant", emptySet())?.id)
+        assertEquals("torrent:1", automaticExternalCandidate(chinese, "zh-hans", emptySet())?.id)
+        assertEquals("torrent:1", automaticExternalCandidate(chinese, "zh", emptySet())?.id) // No variant: list order.
+        // Tiers still come first: a release file in the other variant before an addon subtitle.
+        assertEquals("torrent:1", automaticExternalCandidate(chinese, "zh-hant", setOf("torrent:2"))?.id)
+        assertEquals("addon:a:1", automaticExternalCandidate(chinese, "zh-hant", setOf("torrent:1", "torrent:2"))?.id)
+        // SDH ("[door creaks]") only when no full subtitle in the language is left, even of another variant.
+        val english = listOf(sub("torrent:1", "en", sdh = true), sub("torrent:2", "en"), sub("addon:a:1", "pt"), sub("addon:a:2", "pob"))
+        assertEquals("torrent:2", automaticExternalCandidate(english, "eng", emptySet())?.id)
+        assertEquals("torrent:1", automaticExternalCandidate(english, "en", setOf("torrent:2"))?.id)
+        assertEquals("addon:a:2", automaticExternalCandidate(english, "pt-br", emptySet())?.id)
+        val sdhOnly = listOf(sub("torrent:1", "zh-hant", sdh = true), sub("torrent:2", "zh-hans"))
+        assertEquals("torrent:2", automaticExternalCandidate(sdhOnly, "zh-hant", emptySet())?.id)
+        // The menu lists the remembered variant first too.
+        val ordered = orderExternalSubtitles(chinese + sub("torrent:3", "en"), preferred = "zh-hant", deviceLanguage = "en")
+        assertEquals(listOf("torrent:2", "torrent:1", "torrent:3", "addon:a:1"), ordered.map { it.id })
+        assertTrue(sameVariant("pt-BR", "pob") && sameVariant("en", "eng") && !sameVariant("pt", "pt-br") && !sameVariant("zh-hans", "zh-tw"))
+    }
+
+    @Test fun aFailedTorrentFileLetsAnAddonSubtitleGoNextAndEachTierHasItsOwnTries() {
+        val list = listOf(sub("torrent:1", "en"), sub("torrent:2", "en"), sub("torrent:3", "en"), sub("torrent:4", "en"),
+            sub("addon:a:1", "en"), sub("addon:a:2", "en"))
+        assertEquals("torrent:1", automaticExternalCandidate(list, "en", emptySet())?.id)
+        // A slow swarm: after one torrent file failed, the addon subtitles go first, then the other torrent files.
+        assertEquals("addon:a:1", automaticExternalCandidate(list, "en", setOf("torrent:1"), torrentFailed = true)?.id)
+        assertEquals("torrent:2", automaticExternalCandidate(list, "en", setOf("torrent:1", "addon:a:1", "addon:a:2"), torrentFailed = true)?.id)
+        // Three torrent tries never use up the addon tier's three.
+        val torrentTried = setOf("torrent:1", "torrent:2", "torrent:3")
+        assertEquals("addon:a:1", automaticExternalCandidate(list, "en", torrentTried)?.id)
+        assertNull(automaticExternalCandidate(list, "en", torrentTried + setOf("addon:a:1", "addon:a:2")))
+        assertNull(automaticExternalCandidate(list + listOf(sub("addon:b:1", "en"), sub("addon:b:2", "en")), "en",
+            setOf("addon:a:1", "addon:a:2", "addon:b:1") + torrentTried))
+    }
+
     @Test fun unrankedMergeKeepsFirstSeenOrder() {
         val current = listOf(sub("stream:0", "en"), sub("addon:a:1", "en"))
         val merged = mergeAddonSubtitles(current, listOf(sub("addon:a:2", "en"), sub("addon:a:1", "en")), ranked = false)
