@@ -35,6 +35,7 @@ internal object AudioOutputPolicy {
 }
 
 /** Encoded (bitstream) audio formats a TV may pass through to a receiver instead of decoding. */
+@androidx.annotation.OptIn(UnstableApi::class)
 internal fun isBitstreamAudio(sampleMimeType: String?): Boolean = sampleMimeType?.lowercase(Locale.ROOT) in setOf(
     MimeTypes.AUDIO_AC3, MimeTypes.AUDIO_E_AC3, MimeTypes.AUDIO_E_AC3_JOC, MimeTypes.AUDIO_AC4, MimeTypes.AUDIO_TRUEHD,
     MimeTypes.AUDIO_DTS, MimeTypes.AUDIO_DTS_HD, MimeTypes.AUDIO_DTS_EXPRESS, MimeTypes.AUDIO_DTS_X,
@@ -111,6 +112,7 @@ private class HintedExtractorsFactory(private val delegate: DefaultExtractorsFac
     }
 }
 
+@androidx.annotation.OptIn(UnstableApi::class)
 internal fun isDolbyVisionProfile7(format: Format): Boolean =
     format.sampleMimeType == MimeTypes.VIDEO_DOLBY_VISION &&
         try { MediaCodecUtil.getCodecProfileAndLevel(format)?.first == CodecProfileLevel.DolbyVisionProfileDvheDtb }

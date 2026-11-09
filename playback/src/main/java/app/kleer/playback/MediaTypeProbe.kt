@@ -64,7 +64,7 @@ internal fun containerFromMime(mimeType: String?): StreamContainer? {
 /** Decide from a response's content type and first bytes. Unknown content stays progressive. */
 internal fun containerFromResponse(contentType: String?, head: ByteArray): StreamContainer {
     containerFromMime(contentType)?.let { return it }
-    val text = String(head, 0, minOf(head.size, 2048), Charsets.ISO_8859_1).trimStart('﻿', 'ï', '»', '¿', ' ', '\r', '\n', '\t')
+    val text = String(head, 0, minOf(head.size, 2048), Charsets.ISO_8859_1).trimStart('\uFEFF', 'ï', '»', '¿', ' ', '\r', '\n', '\t')
     return when {
         text.startsWith("#EXTM3U") -> StreamContainer.HLS
         text.startsWith("<?xml") || text.startsWith("<MPD") -> when {

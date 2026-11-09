@@ -44,7 +44,7 @@ internal fun decodeSubtitlePayload(raw: ByteArray, urlPath: String? = null, cont
         if (isTtml(unwrapped)) return DecodedSubtitle(unwrapped, SubtitleFormat.TTML)
         throw SubtitlePayloadException("Unsupported XML subtitle")
     }
-    val text = decodeSubtitleText(unwrapped, contentType, language).removePrefix("﻿")
+    val text = decodeSubtitleText(unwrapped, contentType, language).removePrefix("\uFEFF")
     val format = sniffSubtitleFormat(text) ?: formatFromHints(urlPath, contentType)
         ?: throw SubtitlePayloadException("Unrecognized subtitle format")
     val normalized = when (format) {
@@ -235,7 +235,7 @@ private val srtTiming = Regex("\\d{1,2}:\\d{2}:\\d{2}[,.]\\d{1,3}\\s*-->\\s*\\d{
 private val microDvdLine = Regex("^\\{(\\d+)\\}\\{(\\d*)\\}(.*)$")
 
 internal fun sniffSubtitleFormat(text: String): SubtitleFormat? {
-    val head = text.trimStart('﻿', ' ', '\t', '\r', '\n')
+    val head = text.trimStart('\uFEFF', ' ', '\t', '\r', '\n')
     return when {
         head.startsWith("WEBVTT") -> SubtitleFormat.WEBVTT
         head.startsWith("[Script Info]", true) || head.contains("\n[Events]", true) && head.contains("Dialogue:", true) -> SubtitleFormat.SSA

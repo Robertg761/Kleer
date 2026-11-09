@@ -2,7 +2,7 @@
 
 **Status (2026-11-09):** implemented on branch `ccr-b0601547-2130xy`. JVM suites and Kotlin compilation of every source set pass in a fresh x86_64 container; **no Android device or emulator was available** (no KVM), so none of the instrumentation tests, rendered video, decoders, HDMI/receiver behaviour, TalkBack or physical remotes were exercised. Treat every device-dependent claim below as implemented-but-unverified until the device checklist at the end passes.
 
-The work started from an eight-dimension audit (codecs/containers, subtitles, network resilience, live/adaptive, torrents, lifecycle/system integration, player UX, controller state machine). Each Media3 behaviour cited was checked against the 1.5.1 bytecode rather than assumed. A second, independent review pass examined the resulting diff.
+The work started from an eight-dimension audit (codecs/containers, subtitles, network resilience, live/adaptive, torrents, lifecycle/system integration, player UX, controller state machine). Each Media3 behaviour cited was checked against the 1.5.1 bytecode rather than assumed, and stremio-core behaviour against the vendored source. A second, independent four-area review of the resulting diff found 21 further defects (including an Android 9–11 crash from an API 31 call); all were fixed and are covered below.
 
 ## What changed
 
@@ -21,7 +21,10 @@ The work started from an eight-dimension audit (codecs/containers, subtitles, ne
 | Bitstream passthrough forces 1× | Saved speed overwritten with 1× | Speed control disabled while bitstreaming; saved preference kept |
 | Decoder reclaimed by another app, audio route change | "Cannot decode" | Re-prepare at the same position (bounded budget) |
 | WMV/ASF/RM/Theora/BDAV `.m2ts`/ISO in torrents | Auto-selected, then "could not be played" | Never auto-selected; explicit choice reports "This file format can't be played" |
-| Torrent season pack without `fileIdx` | Largest video regardless of episode | `behaviorHints.filename` picks the named file |
+| Torrent season pack without `fileIdx` | Largest video regardless of episode | `behaviorHints.filename`, Stremio `fileMustInclude` or the requested SxxEyy picks the file; a small playable sample next to a much larger unplayable video reports the format instead of playing the sample |
+| Torrent streaming throughput | Every 64 MiB of granted pieces forced a non-graceful pause that disconnected all peers (≈ every 15 s at 1080p-remux bitrates) | Hash-verified pieces release their write-budget credit after each successful storage check; the fence remains only for abandoned partial pieces |
+| Torrent cache filling small TV storage mid-film | "Not enough storage" after ≈3–4 GB on 8 GB devices | After at least 5 minutes of progress, the source restarts at the same position, releasing the old cache first |
+| Torrent start-up feedback | "Finding torrent peers…" with no numbers, indefinitely | Peers and speed while loading; after 45 s with no peers: "Nobody is sharing this torrent right now"; one peer's bad metadata is no longer fatal; ENOSPC maps to the storage message |
 | 24p on 60 Hz TVs (Android 12+) | Only seamless switches requested | Frame rate requested with `CHANGE_FRAME_RATE_ALWAYS`; the user's system setting decides |
 
 ### Network and errors
@@ -31,6 +34,12 @@ The work started from an eight-dimension audit (codecs/containers, subtitles, ne
 - Addon resolver links (Torrentio/Comet/MediaFusion style) get one quick retry on 401/403/404/410, which re-resolves an expired CDN link. The resolved CDN URL is reused for later opens/seeks and dropped when it stops working.
 - One shared OkHttp pool; 15 s connect / 30 s read timeouts for slow debrid first bytes. Redirects may upgrade http→https; downgrades are refused. Credential-like headers stay with their origin; `Referer`/`User-Agent` follow redirects for hotlink-protected CDNs.
 - Cleartext `http://` remains blocked in release builds by design (debug builds allow it). The failure now says so precisely. Allowing LAN/IPTV `http://` sources in release would need a deliberate policy decision.
+
+### Saved progress (stremio-core contract)
+
+- The core's `TimeChanged` only ever moves the saved offset forward. Progress after **Start over**, a restart near the end, a shorter source or a backward seek was therefore never saved. The first report of each playback and any backward move are now sent as `Seek`, which sets the offset exactly.
+- Unknown durations and live streams are also reported as seeks, so the core does not mark them watched after a few seconds; live never saves a resume point.
+- Periodic reports skip unchanged paused/buffering states instead of rewriting the encrypted library every 5 s.
 
 ### Live and adaptive streams
 
@@ -57,7 +66,13 @@ The work started from an eight-dimension audit (codecs/containers, subtitles, ne
 - "Resumed from 12:34 · **Start over**"; saved positions in the closing moments (or beyond a shorter source's end) restart instead of ending immediately.
 - Next episode: 10-second countdown with **Cancel autoplay**, keeping the previous stream's `bingeGroup` (same release/quality); disabled while TalkBack touch exploration is on.
 - Phone: tap toggles controls, double-tap left/right seeks. TV: left/right while controls are hidden seeks and focuses the seek bar; the CC key toggles subtitles.
-- Playback pauses whenever Kleer leaves the screen (Home, TV Home, screen off, PiP dismissed) instead of continuing as unseen audio; phones enter picture-in-picture automatically from Home while playing (Android 12+ auto-enter, `onUserLeaveHint` before).
+- Playback pauses whenever Kleer leaves the screen (Home, TV Home, screen off, PiP dismissed) instead of continuing as unseen audio; a source still starting keeps loading (including the torrent swarm). Phones enter picture-in-picture automatically from Home while the player is shown (Android 12+ auto-enter, `onUserLeaveHint` before), with the video's real aspect ratio.
+- When Android stops the idle background service, or the notification is dismissed (system STOP), playback is **parked**: progress is saved and the player released, and returning shows the same video paused at the same place. Failures while hidden and paused (another app took the decoder) park too.
+- Remote media keys work on the player screen even before a media session exists; ⏩/⏪ act once per press; the CC key toggles subtitles; up/down/menu reveal the controls; held left/right while hidden starts the progressive seek. Lock-screen/notification/TV panel get seek buttons.
+- Remote focus follows the situation: **Next episode** or **Replay** at the end, **Try again** or **Refresh sources** (fresh links) after a failure. Controls stay up only for screen readers and honour the system "time to take action".
+- Next episode chip during the credits; autoplay is held back while a sleep timer runs (the timer now survives the end of an episode), after three unattended episodes ("Still watching?") and while Kleer is in the background.
+- Subtitle timing is a non-modal strip so the subtitles stay visible while adjusting. "Cancel" appears only before the first frame; Back while controls are locked does nothing; tapping the seek bar jumps there; forward steps stop 2 s short of the end.
+- Phones (not tablets) turn to landscape for landscape video and restore rotation after playback, without rotating back between autoplayed episodes.
 - Notification, lock screen and TV Now Playing show the title, episode and artwork.
 - Quick resume and the source list prefer releases this device can decode (AV1, Dolby-Vision-only, 10-bit HEVC checked against the device's decoders) and show a short warning on risky sources.
 
@@ -67,9 +82,10 @@ Fresh x86_64 Ubuntu container, Android SDK platform 35 / build-tools 35.0.0 / ND
 
 | Check | Result |
 | --- | --- |
-| `:playback:testDebugUnitTest` | **259 tests, 0 failures** (209 pre-existing + 50 new: subtitle payloads, cue timeline, placement maths, error classification, recovery budget, retry/live/audio-restart/forced-speed/start-position controller behaviour, progressive subtitle delivery, track labels, container hints, resolver-link reuse, header classes, torrent selection, device compatibility) |
+| `:playback:testDebugUnitTest` | **272 tests, 0 failures** (209 pre-existing, three updated for deliberate contract changes — first report is a Seek, forward steps stop before the end, system STOP parks — plus 63 new: subtitle payloads and archives, cue timeline, placement maths, error classification and transient DNS/TLS, recovery budget, retry/live/audio-restart/forced-speed/start-position/park/background-hold controller behaviour, manual subtitle ordering, progressive subtitle delivery, track labels, container hints, resolver-link reuse, header validation and forwarding, torrent selection incl. episodes/fileMustInclude/samples, write-budget refunds, torrent storage restart, device compatibility). `TorrentCoordinatorTest.cancellationAtDispatcherReturnReleasesInstalledSession` failed once in a full run and passed in three isolated reruns and the next full run: it races a real thread against the test scheduler (pre-existing, unchanged code) |
 | `:core-bridge:testDebugUnitTest` | 49 tests, 0 failures, 18 skipped (native-host prerequisites, unchanged) |
 | `:app:testDebugUnitTest` | **89 tests, 0 failures**, run with the two pre-existing `browse` test files set aside: they reference unimplemented browse APIs from the October checkpoint and do not compile at `0f5282f` either |
+| Android lint (`:playback:lintDebug`, `:app:lintDebug`) | **0 errors**; the remaining warnings are pre-existing (dependency versions, version catalog, manifest/icon advice) |
 | `:app:compileDebugKotlin`, `:playback:compileDebugAndroidTestKotlin` | Pass. Instrumentation tests that encoded the old subtitle side-loading and "Off disables all text" behaviour were updated; `:app:compileDebugAndroidTestKotlin` still fails only on the pre-existing `BrowseAccessibilityTest` API gap |
 
 Not run: any instrumentation test, APK assembly/export, native core or torrent JNI builds (unchanged sources).
@@ -90,3 +106,6 @@ Not run: any instrumentation test, APK assembly/export, native core or torrent J
 - OpenSubtitles file hashes are not computed, so addon matches remain IMDb-level; subtitle files inside torrents are not offered yet.
 - Subtitle timing applies to Kleer-rendered (source/addon) subtitles only; Media3 1.5.1 has no offset API for embedded tracks.
 - `.m2ts` (192-byte BDAV) needs a packet-stripping data source before it can be enabled.
+- Torrents: user pause still pauses the swarm (existing tested design), there is no disk read-ahead beyond Media3's buffer, no DHT/metadata reuse between sessions, no `reopenNetworkSockets` on network changes, and piece delivery is paced by a 250 ms poll. These affect weak swarms and start-up latency.
+- Phone landscape controls still cover much of the picture; a compact layout and grouping 100+ addon subtitles by language (with a variants sub-menu) remain UX follow-ups.
+- Frame-rate matching uses the container's declared frame rate; MKVs without one keep Media3's seamless-only behaviour.

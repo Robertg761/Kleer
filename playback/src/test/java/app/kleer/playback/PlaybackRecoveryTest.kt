@@ -290,4 +290,23 @@ class PlaybackRecoveryTest {
         controller.selectSubtitleAutomatically()
         assertEquals(listOf("manual", "options", "automatic"), calls)
     }
+
+    @Test fun torrentStorageExhaustionAfterProgressRestartsInPlaceButNotAtStartup() = runTest {
+        val engines = mutableListOf<Engine>()
+        val controller = PlaybackController(backgroundScope, { Engine().also(engines::add) }, { CoreCommandResult.Success })
+        controller.play(selection()); runCurrent()
+        engines[0].listener(EngineEvent.Failed(PlaybackFailure.TORRENT_STORAGE)); runCurrent()
+        assertEquals("no progress: a full device must not loop", 1, engines.size)
+        controller.retry(); runCurrent()
+        engines[1].positionMs = 40 * 60_000L
+        engines[1].listener(EngineEvent.Playing)
+        engines[1].listener(EngineEvent.Failed(PlaybackFailure.TORRENT_STORAGE)); runCurrent()
+        assertEquals(3, engines.size)
+        assertEquals(40 * 60_000L, engines[2].request!!.resumeMs)
+        engines[2].positionMs = 42 * 60_000L
+        engines[2].listener(EngineEvent.Playing)
+        engines[2].listener(EngineEvent.Failed(PlaybackFailure.TORRENT_STORAGE)); runCurrent()
+        assertEquals("only after another five minutes of progress", 3, engines.size)
+        assertEquals(PlaybackFailure.TORRENT_STORAGE, controller.state.value.failure)
+    }
 }

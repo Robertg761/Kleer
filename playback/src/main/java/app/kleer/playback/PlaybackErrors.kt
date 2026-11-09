@@ -23,6 +23,7 @@ internal data class ErrorDecision(val failure: PlaybackFailure, val recovery: Er
  * Pure mapping from Media3's error code and the innermost HTTP status (if any) to a user-facing
  * failure and an automatic recovery. Kept free of exception types so it is unit-testable.
  */
+@androidx.annotation.OptIn(UnstableApi::class)
 internal fun classifyPlaybackError(errorCode: Int, httpStatus: Int?, live: Boolean = false): ErrorDecision {
     httpStatus?.let { status ->
         return when (status) {

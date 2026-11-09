@@ -113,6 +113,7 @@ class MainActivity : ComponentActivity() {
         is ViewGroup -> (0 until view.childCount).firstNotNullOfOrNull { findVideo(view.getChildAt(it)) }
         else -> null
     }
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     private fun pictureInPictureParams(autoEnter: Boolean? = null): PictureInPictureParams {
         val view = findVideo(window.decorView)
         val size = view?.player?.videoSize

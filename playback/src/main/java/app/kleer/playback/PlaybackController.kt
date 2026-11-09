@@ -141,6 +141,7 @@ interface PlaybackEngine {
 }
 const val MAX_SUBTITLE_DELAY_MS = 600_000L
 private const val END_GUARD_MS = 2_000L
+private const val STORAGE_RESTART_PROGRESS_MS = 5 * 60_000L
 
 /** Call from the owner scope's dispatcher (Android uses Main.immediate). */
 class PlaybackController(private val scope: CoroutineScope, private val factory: () -> PlaybackEngine,
@@ -166,6 +167,7 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
     private var activeSelection: SelectedStream? = null
     private var activeMetadata: PlaybackMetadata? = null
     private var audioRestarted = false
+    private var storageRestartedAtMs: Long? = null
     private var subtitleInsetPx = 0
     /** What the core holds as this video's resume offset; null until this playback has synced it. */
     private var coreOffsetMs: Long? = null
@@ -269,13 +271,14 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         val duration = current?.takeIf { it.progressReady }?.durationMs?.takeIf { it > 0 }
         var target = seekTarget(position, deltaMs, duration)
         // A forward step past the end would end the video (and start autoplay); stop just short of it.
-        if (deltaMs > 0 && duration != null && duration > END_GUARD_MS && target > duration - END_GUARD_MS)
+        if (deltaMs > 0 && duration != null && duration > END_GUARD_MS && target > duration - END_GUARD_MS) {
             target = maxOf(position, duration - END_GUARD_MS)
+        }
         seekTo(target)
     }
     fun play(selection: SelectedStream, metadata: PlaybackMetadata? = null) {
         // A retry of the same stream keeps its one automatic audio-output restart spent.
-        if (activeSelection?.stream !== selection.stream) audioRestarted = false
+        if (activeSelection?.stream !== selection.stream) { audioRestarted = false; storageRestartedAtMs = null }
         clear(endService = false)
         coreOffsetMs = null
         lastPeriodicReport = null
@@ -381,11 +384,20 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         if (event is EngineEvent.Failed || event == EngineEvent.Ended) {
             updatePosition()
             val restartForAudio = event is EngineEvent.Failed && event.failure == PlaybackFailure.AUDIO_OUTPUT && !audioRestarted
+            // The torrent cache only grows during a session; on small TV storage a long film fills it.
+            // Restarting releases the old cache and continues here, but only after real progress.
+            val storageBaseline = storageRestartedAtMs ?: mutableState.value.startedFromMs
+            val restartForStorage = event is EngineEvent.Failed && event.failure == PlaybackFailure.TORRENT_STORAGE &&
+                mutableState.value.positionMs - storageBaseline >= STORAGE_RESTART_PROGRESS_MS
+            if (restartForStorage) storageRestartedAtMs = mutableState.value.positionMs
             clear(endService = true, retained = mutableState.value.copy(
                 phase = if (event is EngineEvent.Failed) PlaybackPhase.FAILED else PlaybackPhase.ENDED,
                 failure = (event as? EngineEvent.Failed)?.failure, playWhenReady = false,
                 reconnecting = false, subtitleLoading = false), ended = event == EngineEvent.Ended)
-            if (restartForAudio) {
+            if (restartForStorage) {
+                val token = generation
+                scope.launch { if (generation == token) retry() }
+            } else if (restartForAudio) {
                 // Audio output failed to start (often a receiver refusing bitstream audio): try once more.
                 audioRestarted = true
                 val token = generation
