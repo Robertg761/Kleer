@@ -72,6 +72,17 @@ class SubtitleChoicesTest {
         assertEquals(listOf("Portuguese", "Portuguese (Brazil)"), languages(entries(tracks, preferred = "Portuguese!")))
     }
 
+    @Test fun rememberedVariantComesFirstWhateverItsSpelling() {
+        val portuguese = (1..5).map { addon("pb$it", "Portuguese (Brazil) · Addon ($it)", "pt-br") } +
+            (1..5).map { addon("pt$it", "Portuguese · Addon ($it)", "por") }
+        assertEquals(listOf("Portuguese (Brazil)", "Portuguese"), languages(entries(portuguese, preferred = "pob")))
+        assertEquals(listOf("Portuguese", "Portuguese (Brazil)"), languages(entries(portuguese, preferred = "pt")))
+        val chinese = (1..5).map { addon("hs$it", "Chinese (Simplified) · Addon ($it)", "zh-hans") } +
+            (1..5).map { addon("tw$it", "Chinese (Traditional) · Addon ($it)", "zh-tw") }
+        assertEquals(listOf("Chinese (Traditional)", "Chinese (Simplified)"), languages(entries(chinese, preferred = "zh-hant")))
+        assertEquals(listOf("Chinese (Simplified)", "Chinese (Traditional)"), languages(entries(chinese, preferred = "zh-hans")))
+    }
+
     @Test fun untaggedSubtitleJoinsTheLanguageItsLabelNames() {
         val tracks = (1..8).map { addon("en$it", "English · Addon ($it)", "eng") } + addon("raw", "English · Addon (9)", null)
         val result = entries(tracks)

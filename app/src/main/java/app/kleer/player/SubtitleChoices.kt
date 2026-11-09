@@ -3,6 +3,7 @@ package app.kleer.player
 import app.kleer.playback.PlaybackTrack
 import app.kleer.playback.normalizePlaybackLanguage
 import app.kleer.playback.samePlaybackLanguage
+import app.kleer.playback.samePlaybackVariant
 import java.text.Collator
 import java.util.Locale
 
@@ -71,7 +72,8 @@ internal fun subtitleEntries(subtitles: List<PlaybackTrack>, preferredLanguage: 
     fun rank(tracks: List<PlaybackTrack>): Int {
         val tags = tracks.mapNotNull { it.language }.distinct()
         if (tags.isEmpty()) return Int.MAX_VALUE // no recognisable tag: last, like the engine's U+FFFF rule
-        if (preferred != null && preferred in tags) return 0
+        // The remembered variant under any spelling (pob vs pt-br), as the engine's flat order and automatic choice do.
+        if (preferred != null && (preferred in tags || tags.any { samePlaybackVariant(it, preferred) })) return 0
         if (preferred != null && tags.any { samePlaybackLanguage(it, preferred) }) return 1
         val device = deviceLanguages.indexOfFirst { d -> tags.any { samePlaybackLanguage(it, d) } }
         return if (device >= 0) 2 + device else Int.MAX_VALUE - 1

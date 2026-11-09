@@ -21,6 +21,8 @@ fun normalizePlaybackLanguage(value: String?): String? {
 }
 /** True when two tags name the same base language (en/eng/en-US, ger/deu, pob/pt-BR); false when either is unknown. */
 fun samePlaybackLanguage(left: String?, right: String?): Boolean = sameLanguage(left, right)
+/** Same base language and regional variant, whatever the spelling (pob/pt-BR, zh-Hant/zh-TW, en/eng); false when either is unknown. */
+fun samePlaybackVariant(left: String?, right: String?): Boolean = sameVariant(left, right)
 
 data class PlaybackOptions(
     val speed: Float = 1f,
