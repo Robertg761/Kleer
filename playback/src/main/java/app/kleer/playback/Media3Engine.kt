@@ -704,6 +704,7 @@ class Media3Engine internal constructor(
         current.trackSelectionParameters = builder.build()
         emitTracks()
     }
+    override fun noteManualSubtitleChoice() { manualTextChoice = true }
     override fun selectSubtitleAutomatically() {
         manualTextChoice = true
         clearExternal()
@@ -799,8 +800,11 @@ class Media3Engine internal constructor(
         val current = player ?: return
         val tracks = current.currentTracks
         if (tracks.isEmpty) return
+        // A forced-only track (signs, foreign dialogue) is not a full subtitle in that language.
         val embeddedMatch = tracks.groups.any { group -> group.type == C.TRACK_TYPE_TEXT &&
-            (0 until group.length).any { group.isTrackSupported(it) && sameLanguage(group.getTrackFormat(it).language, preferred) } }
+            (0 until group.length).any { index -> val format = group.getTrackFormat(index)
+                group.isTrackSupported(index) && sameLanguage(format.language, preferred) &&
+                    format.selectionFlags and C.SELECTION_FLAG_FORCED == 0 } }
         if (embeddedMatch) return
         val candidate = (external.filter { it.id.startsWith("stream:") } + external.filterNot { it.id.startsWith("stream:") })
             .firstOrNull { sameLanguage(it.language, preferred) && it.id !in autoExternalTried } ?: return

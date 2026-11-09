@@ -118,3 +118,17 @@ class SubtitlePayloadTest {
         assertNull(languageDisplayName("und", Locale.ENGLISH))
     }
 }
+
+class SubtitleArchiveNameTest {
+    @Test fun zipEntriesNamedInAnOemCodePageAreRead() {
+        val srt = "1\n00:00:01,000 --> 00:00:02,000\nПривет\n"
+        val zip = java.io.ByteArrayOutputStream().also { out ->
+            java.util.zip.ZipOutputStream(out, java.nio.charset.Charset.forName("IBM866")).use { z ->
+                z.putNextEntry(java.util.zip.ZipEntry("Фильм.srt")); z.write(srt.toByteArray()); z.closeEntry()
+            }
+        }.toByteArray()
+        val decoded = decodeSubtitlePayload(zip)
+        org.junit.Assert.assertEquals(SubtitleFormat.SUBRIP, decoded.format)
+        org.junit.Assert.assertTrue(String(decoded.bytes).contains("Привет"))
+    }
+}

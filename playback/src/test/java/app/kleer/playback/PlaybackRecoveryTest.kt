@@ -270,4 +270,24 @@ class PlaybackRecoveryTest {
         assertFalse(controller.state.value.playWhenReady)
         assertEquals(PlaybackPhase.PAUSED, controller.state.value.phase)
     }
+
+    @Test fun subtitleChoicesAreMarkedManualBeforePreferencesReachTheEngine() = runTest {
+        val calls = mutableListOf<String>()
+        val inner = Engine()
+        val engine = object : PlaybackEngine by inner {
+            override fun applyOptions(options: PlaybackOptions) { calls += "options" }
+            override fun noteManualSubtitleChoice() { calls += "manual" }
+            override fun selectSubtitle(trackId: String?) { calls += "select" }
+            override fun selectSubtitleAutomatically() { calls += "automatic" }
+        }
+        val controller = PlaybackController(backgroundScope, { engine }, { CoreCommandResult.Success })
+        controller.play(selection()); runCurrent()
+        inner.listener(EngineEvent.Tracks(emptyList(), listOf(PlaybackTrack("external:a", "English · Addon", language = "en"))))
+        calls.clear()
+        controller.selectSubtitle("external:a")
+        assertEquals(listOf("manual", "options", "select"), calls)
+        calls.clear()
+        controller.selectSubtitleAutomatically()
+        assertEquals(listOf("manual", "options", "automatic"), calls)
+    }
 }

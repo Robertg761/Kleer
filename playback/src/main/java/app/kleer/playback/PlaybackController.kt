@@ -125,6 +125,8 @@ interface PlaybackEngine {
     fun selectVideo(trackId: String?) {}
     fun setSubtitleDelay(delayMs: Long) {}
     fun seekToLiveEdge() {}
+    /** The user is choosing subtitles now; preference changes must not trigger automatic choices. */
+    fun noteManualSubtitleChoice() {}
     /** Do not start playing when ready, but keep preparing (and keep a torrent swarm running). */
     fun holdStart() = pause()
     /** Pixels at the bottom of the video view covered by controls; subtitles move above them. */
@@ -610,6 +612,7 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
     fun selectSubtitleAutomatically() {
         val current = engine
         val token = generation
+        current?.noteManualSubtitleChoice()
         val preferences = state.value.preferences
         updatePreferences(preferences.copy(options = preferences.options.copy(preferredSubtitleLanguage = null, subtitlesEnabled = true)))
         if (generation == token && engine === current) current?.selectSubtitleAutomatically()
@@ -617,6 +620,7 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
     fun selectSubtitle(trackId: String?) {
         val current = engine
         val token = generation
+        current?.noteManualSubtitleChoice()
         val preferences = state.value.preferences
         val language = normalizePlaybackLanguage(state.value.subtitles.firstOrNull { it.id == trackId }?.language)
         updatePreferences(preferences.copy(options = preferences.options.copy(subtitlesEnabled = trackId != null,

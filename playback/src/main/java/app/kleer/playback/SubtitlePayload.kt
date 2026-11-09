@@ -66,10 +66,12 @@ private val subtitleEntryPreference = listOf("srt", "vtt", "ass", "ssa", "ttml",
 
 private fun unzipFirstSubtitle(raw: ByteArray): ByteArray {
     var best: Pair<Int, ByteArray>? = null
-    ZipInputStream(ByteArrayInputStream(raw)).use { zip ->
+    // Entry names are often in an OEM code page without the UTF-8 flag; ISO-8859-1 decodes any byte.
+    ZipInputStream(ByteArrayInputStream(raw), Charsets.ISO_8859_1).use { zip ->
         var entries = 0
         while (true) {
-            val entry = zip.nextEntry ?: break
+            val entry = try { zip.nextEntry } catch (_: IllegalArgumentException) { throw SubtitlePayloadException("Unreadable archive") }
+                ?: break
             if (++entries > 64) break
             if (entry.isDirectory) continue
             val name = entry.name.substringAfterLast('/')

@@ -8,7 +8,6 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.coroutines.Job
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -86,10 +85,8 @@ internal suspend fun probeContainer(client: OkHttpClient, url: String, timeoutMs
         withContext(Dispatchers.IO) {
             val probeClient = client.newBuilder().callTimeout(timeoutMs, TimeUnit.MILLISECONDS).build()
             val call = probeClient.newCall(Request.Builder().url(url).header("Range", "bytes=0-2047").get().build())
-            val job = currentCoroutineContext()[Job]
-            val registration = job?.invokeOnCompletion { call.cancel() }
             try {
-                call.execute().use { response ->
+                call.await().use { response ->
                     currentCoroutineContext().ensureActive()
                     if (!response.isSuccessful) return@withContext StreamContainer.PROGRESSIVE
                     val body = response.body ?: return@withContext containerFromResponse(response.header("Content-Type"), ByteArray(0))
@@ -100,8 +97,6 @@ internal suspend fun probeContainer(client: OkHttpClient, url: String, timeoutMs
                 }
             } catch (_: IOException) {
                 StreamContainer.PROGRESSIVE
-            } finally {
-                registration?.dispose()
             }
         }
     } ?: StreamContainer.PROGRESSIVE

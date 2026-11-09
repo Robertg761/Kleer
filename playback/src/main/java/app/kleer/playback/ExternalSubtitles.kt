@@ -13,8 +13,8 @@ import androidx.media3.ui.PlayerView
 import androidx.media3.ui.SubtitleView
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
@@ -47,22 +47,19 @@ internal class ExternalSubtitleLoader(private val client: OkHttpClient) {
     private suspend fun fetch(url: String): Fetched {
         val parsed = url.toHttpUrlOrNull() ?: throw SubtitlePayloadException("Unsupported subtitle address")
         val call = client.newCall(Request.Builder().url(parsed).get().build())
-        val registration = currentCoroutineContext()[Job]?.invokeOnCompletion { call.cancel() }
-        try {
-            call.execute().use { response ->
-                if (!response.isSuccessful) throw SubtitlePayloadException("Subtitle request failed")
-                val body = response.body ?: throw SubtitlePayloadException("Empty subtitle")
-                if (body.contentLength() > MAX_SUBTITLE_DOWNLOAD_BYTES) throw SubtitlePayloadException("Subtitle is too large")
-                val source = body.source()
-                val buffer = okio.Buffer()
-                while (source.read(buffer, 64 * 1024) != -1L) {
-                    if (buffer.size > MAX_SUBTITLE_DOWNLOAD_BYTES) throw SubtitlePayloadException("Subtitle is too large")
-                }
-                if (buffer.size == 0L) throw SubtitlePayloadException("Empty subtitle")
-                return Fetched(buffer.readByteArray(), response.header("Content-Type"), response.request.url.encodedPath)
+        // Cancelling the coroutine cancels the call, which also aborts a body read in progress.
+        call.await().use { response ->
+            if (!response.isSuccessful) throw SubtitlePayloadException("Subtitle request failed")
+            val body = response.body ?: throw SubtitlePayloadException("Empty subtitle")
+            if (body.contentLength() > MAX_SUBTITLE_DOWNLOAD_BYTES) throw SubtitlePayloadException("Subtitle is too large")
+            val source = body.source()
+            val buffer = okio.Buffer()
+            while (source.read(buffer, 64 * 1024) != -1L) {
+                currentCoroutineContext().ensureActive()
+                if (buffer.size > MAX_SUBTITLE_DOWNLOAD_BYTES) throw SubtitlePayloadException("Subtitle is too large")
             }
-        } finally {
-            registration?.dispose()
+            if (buffer.size == 0L) throw SubtitlePayloadException("Empty subtitle")
+            return Fetched(buffer.readByteArray(), response.header("Content-Type"), response.request.url.encodedPath)
         }
     }
 
