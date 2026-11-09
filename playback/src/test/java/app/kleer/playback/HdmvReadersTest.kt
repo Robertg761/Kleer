@@ -40,7 +40,8 @@ class HdmvReadersTest {
         lpcm.init(TimestampAdjuster(0), output, TsPayloadReader.TrackIdGenerator(0x1100, 1))
         val placeholder = output.tracks.single()
         assertEquals(C.TRACK_TYPE_AUDIO, placeholder.type)
-        assertEquals(MimeTypes.AUDIO_UNKNOWN, placeholder.formats.single().sampleMimeType)
+        assertEquals(BD_PLACEHOLDER_MIME, placeholder.formats.single().sampleMimeType)
+        assertEquals(MimeTypes.AUDIO_UNKNOWN, placeholder.formats.single().containerMimeType) // keeps the group an audio group
         assertEquals(MimeTypes.AUDIO_RAW, placeholder.formats.single().codecs)
         assertEquals("PCM", codecDisplayName(placeholder.formats.single().sampleMimeType, placeholder.formats.single().codecs))
         lpcm.consume(ParsableByteArray(ByteArray(184)), 0)
@@ -64,8 +65,11 @@ class HdmvReadersTest {
         val videoOutput = RecordingOutput()
         vc1.init(TimestampAdjuster(0), videoOutput, TsPayloadReader.TrackIdGenerator(0x1011, 1))
         assertEquals(C.TRACK_TYPE_VIDEO, videoOutput.tracks.single().type)
-        assertEquals(MimeTypes.VIDEO_UNKNOWN, videoOutput.tracks.single().formats.single().sampleMimeType)
-        assertEquals("VC-1", codecDisplayName(MimeTypes.VIDEO_UNKNOWN, videoOutput.tracks.single().formats.single().codecs))
+        val vc1Format = videoOutput.tracks.single().formats.single()
+        assertEquals(BD_PLACEHOLDER_MIME, vc1Format.sampleMimeType)
+        assertEquals(MimeTypes.VIDEO_UNKNOWN, vc1Format.containerMimeType)
+        assertEquals("VC-1", codecDisplayName(vc1Format.sampleMimeType, vc1Format.codecs))
+        assertTrue(warnsAsUnsupportedVideo(vc1Format.sampleMimeType))
         assertNull(vc1First.createPayloadReader(0x1B, es(0x1B)))
     }
 
@@ -170,7 +174,8 @@ class HdmvReadersTest {
         assertTrue(output.tracks.single().formats.isEmpty())
         pes(reader, 0, mlp())
         val placeholder = output.tracks.single().formats.single()
-        assertEquals(MimeTypes.AUDIO_UNKNOWN, placeholder.sampleMimeType)
+        assertEquals(BD_PLACEHOLDER_MIME, placeholder.sampleMimeType)
+        assertEquals(MimeTypes.AUDIO_UNKNOWN, placeholder.containerMimeType)
         assertEquals(MimeTypes.AUDIO_TRUEHD, placeholder.codecs)
         assertEquals("4352", placeholder.id) // PID 0x1100: the id the inner reader took
         assertEquals("Dolby TrueHD", codecDisplayName(placeholder.sampleMimeType, placeholder.codecs))
@@ -183,7 +188,7 @@ class HdmvReadersTest {
     @Test fun endOfInputAndTheReadLimitAlsoEndTheWait() {
         val (reader, _, output) = core(formats = false)
         reader.packetStarted(0, 0); reader.packetFinished(true)
-        assertEquals(MimeTypes.AUDIO_UNKNOWN, output.tracks.single().formats.single().sampleMimeType)
+        assertEquals(BD_PLACEHOLDER_MIME, output.tracks.single().formats.single().sampleMimeType)
 
         val factory = BdavPayloadReaderFactory(RecordingFactory())
         val tracks = RecordingOutput()
@@ -219,6 +224,47 @@ class HdmvReadersTest {
         assertEquals(MimeTypes.AUDIO_DTS, dtsTrack.formats.single().sampleMimeType)
         assertEquals(6, dtsTrack.formats.single().channelCount)
         assertEquals(listOf("meta 5000 1006", "meta 15666 1006"), dtsTrack.samples)
+    }
+
+    @Test fun placeholderQueuesDoNotBlockSeeksInsideTheBuffer() {
+        // Neither audio nor video for ProgressiveMediaPeriod, nor text or image for a renderer; the container MIME keeps the kind.
+        for (type in listOf(C.TRACK_TYPE_AUDIO, C.TRACK_TYPE_VIDEO)) {
+            val format = placeholderFormat("1", type, null, null, 0)
+            val mime = format.sampleMimeType
+            assertFalse(MimeTypes.isAudio(mime) || MimeTypes.isVideo(mime) || MimeTypes.isText(mime) || MimeTypes.isImage(mime))
+            assertTrue(if (type == C.TRACK_TYPE_AUDIO) MimeTypes.isAudio(format.containerMimeType) else MimeTypes.isVideo(format.containerMimeType))
+        }
+        // What ProgressiveMediaPeriod's sample queues receive: an AC-3 core with 6.4 s buffered, an LPCM placeholder and a given-up TrueHD core.
+        val output = RecordingOutput()
+        val ac3 = CoreAudioReader(Ac3Reader(null, 0), AC3_CORE_HEAD, ::ac3CoreFrame, MimeTypes.AUDIO_TRUEHD, null, 0)
+        ac3.createTracks(output, TsPayloadReader.TrackIdGenerator(0x1100, 1))
+        PlaceholderPayloadReader(C.TRACK_TYPE_AUDIO, MimeTypes.AUDIO_RAW, null, 0)
+            .init(TimestampAdjuster(0), output, TsPayloadReader.TrackIdGenerator(0x1101, 1))
+        val coreless = CoreAudioReader(Ac3Reader(null, 0), AC3_CORE_HEAD, ::ac3CoreFrame, MimeTypes.AUDIO_TRUEHD, null, 0)
+        coreless.createTracks(output, TsPayloadReader.TrackIdGenerator(0x1102, 1))
+        coreless.giveUp()
+        repeat(200) { pes(ac3, it * 32_000L, ac3Frame()) }
+        val queues = output.tracks
+        assertEquals(listOf(MimeTypes.AUDIO_AC3, BD_PLACEHOLDER_MIME, BD_PLACEHOLDER_MIME), queues.map { it.formats.last().sampleMimeType })
+        assertEquals(listOf(200, 0, 0), queues.map { it.times.size })
+        assertTrue(seeksInsideBuffer(queues, 3_000_000))
+        assertTrue(seeksInsideBuffer(queues, 6_000_000))
+        assertFalse(seeksInsideBuffer(queues, 9_000_000)) // past the buffer: reloading is right
+        // The former audio/x-unknown placeholder made every such seek reload.
+        val unknown = RecordingTrack(C.TRACK_TYPE_AUDIO).also { it.format(Format.Builder().setSampleMimeType(MimeTypes.AUDIO_UNKNOWN).build()) }
+        assertFalse(seeksInsideBuffer(queues + unknown, 3_000_000))
+    }
+
+    /**
+     * Media3 1.5.1's ProgressiveMediaPeriod.seekInsideBufferUs for a new position: every sample queue must
+     * seek to it (SampleQueue.seekTo fails on an empty queue), except one whose format is neither audio nor
+     * video while another queue's is.
+     */
+    private fun seeksInsideBuffer(queues: List<RecordingTrack>, positionUs: Long): Boolean {
+        val audioVideo = queues.map { queue -> queue.formats.last().sampleMimeType.let { MimeTypes.isAudio(it) || MimeTypes.isVideo(it) } }
+        return queues.indices.all { i ->
+            queues[i].times.let { it.isNotEmpty() && positionUs in it.first()..it.last() } || !(audioVideo[i] || audioVideo.none { it })
+        }
     }
 
     private fun es(type: Int) = TsPayloadReader.EsInfo(type, null, 0, null, ByteArray(0))
@@ -303,12 +349,14 @@ class HdmvReadersTest {
     class RecordingTrack(val type: Int) : TrackOutput {
         val formats = mutableListOf<Format>()
         val samples = mutableListOf<String>()
+        val times = mutableListOf<Long>()
         override fun format(format: Format) { formats += format }
         override fun sampleData(input: DataReader, length: Int, allowEndOfInput: Boolean, sampleDataPart: Int): Int =
             input.read(ByteArray(length), 0, length)
         override fun sampleData(data: ParsableByteArray, length: Int, sampleDataPart: Int) = data.skipBytes(length)
         override fun sampleMetadata(timeUs: Long, flags: Int, size: Int, offset: Int, cryptoData: TrackOutput.CryptoData?) {
             samples += "meta $timeUs $size"
+            times += timeUs
         }
     }
 

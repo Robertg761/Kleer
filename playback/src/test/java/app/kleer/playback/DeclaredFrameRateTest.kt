@@ -75,6 +75,63 @@ class DeclaredFrameRateTest {
         assertEquals(listOf(24f), modes(24f, 12f, 24f))
     }
 
+    /** A FrameRateVote whose surface records every request (0 withdraws) and takes them while [valid]. */
+    private class VotingSurface(var valid: Boolean = true) {
+        val requests = mutableListOf<Float>()
+        val votes = FrameRateVote<Any>(enabled = true) { rate -> if (valid) requests += rate; valid }
+    }
+
+    @Test fun aReportFromAClearedOrReplacedPlayerCannotVote() {
+        val surface = VotingSurface()
+        val old = Any(); val next = Any()
+        surface.votes.begin(old)
+        surface.votes.end() // the source switched; the old player's single report was still queued
+        surface.votes.report(old, 24f)
+        assertEquals(emptyList<Float>(), surface.requests)
+        surface.votes.begin(next)
+        surface.votes.report(old, 24f)
+        assertEquals(emptyList<Float>(), surface.requests)
+        surface.votes.report(next, 25f)
+        assertEquals(listOf(25f), surface.requests)
+        surface.votes.apply(25f) // the same rate again: no new request
+        assertEquals(listOf(25f), surface.requests)
+        surface.votes.end()
+        surface.votes.apply(30f) // nothing plays: no vote
+        assertEquals(listOf(25f, 0f), surface.requests)
+    }
+
+    @Test fun aNewPlayerWithdrawsAVoteStillStanding() {
+        val surface = VotingSurface()
+        val first = Any()
+        surface.votes.begin(first)
+        surface.votes.report(first, 24f)
+        // Configured again without the source being cleared: a next source that never reports a rate keeps no stale mode.
+        surface.votes.begin(Any())
+        assertEquals(listOf(24f, 0f), surface.requests)
+        surface.votes.end()
+        surface.votes.begin(Any())
+        assertEquals(listOf(24f, 0f), surface.requests) // nothing to withdraw twice
+    }
+
+    @Test fun aLostSurfaceIsAskedAgainAndAFailedRequestIsRetried() {
+        val surface = VotingSurface(valid = false)
+        val player = Any()
+        surface.votes.begin(player)
+        surface.votes.apply(ntsc24) // no valid surface yet: nothing taken, nothing to withdraw
+        surface.votes.withdraw()
+        assertEquals(emptyList<Float>(), surface.requests)
+        surface.valid = true
+        surface.votes.renew() // the surface (or a new view) appears: the source's rate is asked for
+        assertEquals(listOf(ntsc24), surface.requests)
+        surface.votes.surfaceLost(); surface.votes.renew() // recreated after the screensaver
+        assertEquals(listOf(ntsc24, ntsc24), surface.requests)
+        surface.votes.withdraw()
+        assertEquals(listOf(ntsc24, ntsc24, 0f), surface.requests)
+        // Phones never vote.
+        val phone = FrameRateVote<Any>(enabled = false) { error("a phone must not vote") }
+        phone.begin(player); phone.apply(24f); phone.renew(); phone.end()
+    }
+
     @Test fun trackOutputTagsOnlyUnknownRates() {
         fun tagged(format: Format, durationNs: Long?): Format {
             val sink = RecordingTrackOutput()

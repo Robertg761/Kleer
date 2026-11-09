@@ -102,6 +102,31 @@ class TorrentSelectionTest {
         val bonus = layout("Disc1/BDMV/STREAM/00001.m2ts" to 6 * gb, "Disc1/BDMV/STREAM/00002.m2ts" to 5 * gb,
             "Disc1/BDMV/STREAM/00003.m2ts" to 4 * gb, "Disc2/BDMV/STREAM/00010.m2ts" to 2 * gb, "Disc2/BDMV/STREAM/00011.m2ts" to 100_000_000)
         assertEquals(TorrentReadFailure.DISC_WITHOUT_MAIN, failure(bonus))
+        // Nor does a film-sized one: a 10 GB documentary (a main of disc 2) next to a film split 14/12/10 GB on disc 1.
+        val disc1Extras = (1..6).map { "Disc1/BDMV/STREAM/%05d.m2ts".format(100 + it) to 150_000_000L }
+        val bigBonus = layout(*(disc1Extras + listOf("Disc1/BDMV/STREAM/00001.m2ts" to 14 * gb, "Disc1/BDMV/STREAM/00002.m2ts" to 12 * gb,
+            "Disc1/BDMV/STREAM/00003.m2ts" to 10 * gb, "Disc2/BDMV/STREAM/00010.m2ts" to 10 * gb,
+            "Disc2/BDMV/STREAM/00011.m2ts" to gb)).toTypedArray())
+        assertEquals(TorrentReadFailure.DISC_WITHOUT_MAIN, failure(bigBonus))
+        // Twice its size in small pieces, or one fragment larger than it, is enough.
+        val pieces = layout(*((1..9).map { "Disc1/BDMV/STREAM/%05d.m2ts".format(it) to 4 * gb } +
+            listOf("Disc2/BDMV/STREAM/00010.m2ts" to 10 * gb)).toTypedArray())
+        assertEquals(TorrentReadFailure.DISC_WITHOUT_MAIN, failure(pieces))
+        val fragment = layout("Disc1/BDMV/STREAM/00001.m2ts" to 11 * gb, "Disc1/BDMV/STREAM/00002.m2ts" to 8 * gb,
+            "Disc2/BDMV/STREAM/00010.m2ts" to 10 * gb)
+        assertEquals(TorrentReadFailure.DISC_WITHOUT_MAIN, failure(fragment))
+        // A dominant main still plays next to a split disc of its own size: a theatrical cut and a seamless-branched
+        // extended cut, a 2D disc and a 3D disc (base and dependent views), or a film and a split bonus disc.
+        val cuts = layout("Theatrical/BDMV/STREAM/00800.m2ts" to 30 * gb, "Theatrical/BDMV/STREAM/00001.m2ts" to gb,
+            "Extended/BDMV/STREAM/00001.m2ts" to 18 * gb, "Extended/BDMV/STREAM/00002.m2ts" to 12 * gb,
+            "Extended/BDMV/STREAM/00003.m2ts" to 5 * gb)
+        assertEquals(0, selectTorrentFile(cuts, null).index)
+        val threeD = layout("2D/BDMV/STREAM/00800.m2ts" to 30 * gb, "3D/BDMV/STREAM/00800.m2ts" to 20 * gb,
+            "3D/BDMV/STREAM/00801.m2ts" to 12 * gb, "3D/BDMV/STREAM/00001.m2ts" to gb / 2)
+        assertEquals(0, selectTorrentFile(threeD, null).index)
+        val comparable = layout("Disc1/BDMV/STREAM/00800.m2ts" to 25 * gb, "Disc1/BDMV/STREAM/00001.m2ts" to gb,
+            "Disc2/BDMV/STREAM/00001.m2ts" to 12 * gb, "Disc2/BDMV/STREAM/00002.m2ts" to 10 * gb, "Disc2/BDMV/STREAM/00003.m2ts" to 8 * gb)
+        assertEquals(0, selectTorrentFile(comparable, null).index)
         // The addon's explicit index or a hint naming a clip is honoured, main or not.
         assertEquals(1, selectTorrentFile(split, 1).index)
         assertEquals(2, selectTorrentFile(split, null, "00003.m2ts").index)

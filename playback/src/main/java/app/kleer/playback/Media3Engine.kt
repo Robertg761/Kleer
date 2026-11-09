@@ -622,7 +622,7 @@ class Media3Engine internal constructor(
         val next = mutableListOf<PlaybackWarning>()
         fun firstFormat(type: Int) = tracks.groups.firstOrNull { it.type == type && it.length > 0 }?.getTrackFormat(0)
         val video = firstFormat(C.TRACK_TYPE_VIDEO)
-        if (video != null && (video.sampleMimeType ?: "").startsWith("video/") && !tracks.isTypeSupported(C.TRACK_TYPE_VIDEO, true)) {
+        if (video != null && warnsAsUnsupportedVideo(video.sampleMimeType) && !tracks.isTypeSupported(C.TRACK_TYPE_VIDEO, true)) {
             next += PlaybackWarning(PlaybackWarningKind.VIDEO_UNSUPPORTED, codecDisplayName(video.sampleMimeType, video.codecs)
                 ?.let { name -> hdrName(video)?.takeIf { it != name }?.let { "$name $it" } ?: name })
         }

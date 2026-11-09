@@ -273,9 +273,18 @@ internal fun hdmvCodec(streamType: Int): String? = when (streamType) {
     else -> null
 }
 
-/** Renderers report x-unknown as unsupported, so a placeholder track is never selected and only triggers the warning. */
+/**
+ * Sample MIME of a placeholder track. It must read as neither audio nor video: ProgressiveMediaPeriod
+ * rejects a seek inside the buffer when any audio/video queue cannot seek, and a placeholder queue never
+ * holds a sample, so every skip would reload through the binary search. Every renderer reports this
+ * type unsupported, so the track is never selected.
+ */
+internal const val BD_PLACEHOLDER_MIME = "application/x-kleer-bd-unsupported"
+
+/** The container MIME keeps the group's audio/video type for the warnings: TrackGroup falls back to it for an untyped sample MIME. */
 internal fun placeholderFormat(id: String?, trackType: Int, codec: String?, language: String?, roleFlags: Int): Format =
-    Format.Builder().setId(id).setSampleMimeType(if (trackType == C.TRACK_TYPE_VIDEO) MimeTypes.VIDEO_UNKNOWN else MimeTypes.AUDIO_UNKNOWN)
+    Format.Builder().setId(id).setSampleMimeType(BD_PLACEHOLDER_MIME)
+        .setContainerMimeType(if (trackType == C.TRACK_TYPE_VIDEO) MimeTypes.VIDEO_UNKNOWN else MimeTypes.AUDIO_UNKNOWN)
         .setCodecs(codec).setLanguage(language).setRoleFlags(roleFlags).build()
 
 /** A track with a format but no samples; its packets are dropped unparsed. */
