@@ -126,4 +126,52 @@ class ReadDispatcherTest {
         assertNull(reads.complete(5)) // Still never delivered.
         assertEquals(8, reads.next(all)); assertEquals(2L, reads.complete(8))
     }
+
+    // A subtitle or hash read must never delay a playback read that could be issued now.
+    @Test fun playbackReadsAreIssuedBeforeBackgroundReads() {
+        val reads = dispatcher()
+        reads.enqueue(1, 5, background = true); reads.enqueue(2, 9); reads.enqueue(3, 6, background = true)
+        assertEquals(9, reads.next(all)); assertEquals(2L, reads.complete(9))
+        assertEquals(5, reads.next(all)); assertEquals(1L, reads.complete(5))
+        assertEquals(6, reads.next(all)); assertEquals(3L, reads.complete(6))
+    }
+
+    @Test fun backgroundReadRunsWhenNoPlaybackPieceIsAvailable() {
+        val reads = dispatcher()
+        reads.enqueue(1, 9); reads.enqueue(2, 5, background = true)
+        assertEquals(5, reads.next { it != 9 })
+        assertNull(reads.next(all)) // Still one flight at a time.
+        assertEquals(2L, reads.complete(5))
+        assertEquals(9, reads.next(all))
+    }
+
+    @Test fun playbackTicketForASharedIndexIsServedFirst() {
+        val reads = dispatcher()
+        reads.enqueue(1, 4, background = true); reads.enqueue(2, 4)
+        assertEquals(4, reads.next(all)); assertEquals(2L, reads.complete(4))
+        assertEquals(4, reads.next(all)); assertEquals(1L, reads.complete(4))
+    }
+
+    // Stall detection: a slow background read is not playback waiting on the swarm.
+    @Test fun backgroundTicketsAndFlightsAreNotWaiting() {
+        val reads = dispatcher()
+        reads.enqueue(1, 5, background = true)
+        assertFalse(reads.waiting); assertTrue(reads.isQueued(5))
+        assertEquals(5, reads.next(all)); assertFalse(reads.waiting)
+        reads.enqueue(2, 6); assertTrue(reads.waiting)
+        reads.cancel(2); assertFalse(reads.waiting)
+        assertEquals(1L, reads.complete(5))
+        reads.enqueue(3, 7); assertEquals(7, reads.next(all)); assertTrue(reads.waiting)
+        reads.cancel(3); assertTrue("a playback tombstone still holds the slot", reads.waiting)
+    }
+
+    @Test fun cancelledBackgroundFlightIsATombstoneToo() {
+        val reads = dispatcher()
+        reads.enqueue(1, 5, background = true); assertEquals(5, reads.next(all))
+        reads.cancel(1)
+        reads.enqueue(2, 5)
+        assertNull(reads.next(all))
+        assertNull(reads.complete(5))
+        assertEquals(5, reads.next(all)); assertEquals(2L, reads.complete(5))
+    }
 }

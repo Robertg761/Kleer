@@ -7,29 +7,36 @@ import java.util.ArrayDeque
  * At most one flight exists, so libtorrent holds one piece-sized read buffer at a time. A cancelled
  * flight stays as a tombstone until its alert arrives, so an old alert cannot fill a newer read.
  * ReadPieceAlert names only a piece index, which is why tickets are attributed here.
+ * Background tickets (subtitle files, the video hash) are read only when no playback read is ready,
+ * and never count as waiting: a slow background read is not a playback stall.
  */
 internal class ReadDispatcher(
     private val nowMs: () -> Long,
     private val reissueAfterMs: Long = 15_000,
     private val maxReissues: Int = 2,
 ) {
-    private class Flight(val index: Int, val ticket: Long, var issuedAt: Long) {
+    private class Flight(val index: Int, val ticket: Long, var issuedAt: Long, val background: Boolean) {
         var cancelled = false
         var reissues = 0
     }
     // Insertion order is request order; an index leaves the map as soon as its last ticket does.
     private val queued = LinkedHashMap<Int, ArrayDeque<Long>>()
+    private val background = HashSet<Long>()
     private var flight: Flight? = null
 
-    /** Something is waiting on native work, for stall detection. */
-    val waiting: Boolean get() = queued.isNotEmpty() || flight != null
+    /** Playback is waiting on native work, for stall detection. */
+    val waiting: Boolean get() = flight?.background == false || queued.values.any { tickets -> tickets.any { it !in background } }
 
-    fun enqueue(ticket: Long, index: Int) { queued.getOrPut(index) { ArrayDeque() }.addLast(ticket) }
+    fun enqueue(ticket: Long, index: Int, background: Boolean = false) {
+        if (background) this.background += ticket
+        queued.getOrPut(index) { ArrayDeque() }.addLast(ticket)
+    }
 
     fun cancel(ticket: Long) {
         val iterator = queued.values.iterator()
         while (iterator.hasNext()) { val tickets = iterator.next(); tickets.remove(ticket); if (tickets.isEmpty()) iterator.remove() }
         flight?.takeIf { it.ticket == ticket }?.cancelled = true
+        background -= ticket
     }
 
     fun isQueued(index: Int): Boolean = index in queued
@@ -40,14 +47,18 @@ internal class ReadDispatcher(
      */
     fun next(have: (Int) -> Boolean): Int? {
         if (flight != null) return null
-        val iterator = queued.entries.iterator()
-        while (iterator.hasNext()) {
-            val (index, tickets) = iterator.next()
-            if (!have(index)) continue
-            val ticket = tickets.removeFirst()
-            if (tickets.isEmpty()) iterator.remove()
-            flight = Flight(index, ticket, nowMs())
-            return index
+        // Playback tickets first; background tickets only when no playback read can be issued.
+        for (playback in booleanArrayOf(true, false)) {
+            val iterator = queued.entries.iterator()
+            while (iterator.hasNext()) {
+                val (index, tickets) = iterator.next()
+                val ticket = if (playback) tickets.firstOrNull { it !in background } ?: continue else tickets.first()
+                if (!have(index)) continue
+                tickets.remove(ticket)
+                if (tickets.isEmpty()) iterator.remove()
+                flight = Flight(index, ticket, nowMs(), ticket in background)
+                return index
+            }
         }
         return null
     }
@@ -56,6 +67,7 @@ internal class ReadDispatcher(
     fun complete(index: Int): Long? {
         val current = flight?.takeIf { it.index == index } ?: return null
         flight = null
+        background -= current.ticket
         return if (current.cancelled) null else current.ticket
     }
 
@@ -76,5 +88,5 @@ internal class ReadDispatcher(
         return current.index
     }
 
-    fun clear() { queued.clear(); flight = null }
+    fun clear() { queued.clear(); background.clear(); flight = null }
 }

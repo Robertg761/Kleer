@@ -12,16 +12,26 @@ internal class TorrentWriteBudget(private val layout: TorrentLayout, private val
     private var bytes = 0L
     private var draining = false
 
-    fun reserve(pieces: Set<Int>): Boolean {
+    fun reserve(pieces: Set<Int>): Boolean = reserve(pieces, limitBytes, MAX_RESERVATIONS)
+
+    /**
+     * Background reads (subtitle files, the video hash) may only fill the budget to half. Credit is
+     * refunded only by verification or a fence, so background credit would otherwise bring a reader's
+     * next fence (which disconnects every peer) forward; this way a window still had half the budget.
+     */
+    fun reserveBackground(pieces: Set<Int>): Boolean = reserve(pieces, limitBytes / 2, MAX_RESERVATIONS / 2)
+
+    private fun reserve(pieces: Set<Int>, byteLimit: Long, countLimit: Int): Boolean {
         if (draining) return false
         val added = pieces - reserved - verified
+        if (added.isEmpty()) return true
         var additional = 0L
         for (piece in added) {
             val start = piece.toLong() * layout.pieceLength
             require(piece >= 0 && start < layout.totalSize)
             additional += minOf(layout.pieceLength.toLong(), layout.totalSize - start)
         }
-        if (additional > limitBytes - bytes || reserved.size + added.size > MAX_RESERVATIONS) return false
+        if (additional > byteLimit - bytes || reserved.size + added.size > countLimit) return false
         reserved.addAll(added)
         bytes += additional
         return true

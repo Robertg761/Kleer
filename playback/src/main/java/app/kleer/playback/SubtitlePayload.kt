@@ -8,6 +8,7 @@ import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.Charset
 import java.nio.charset.CodingErrorAction
+import java.text.Normalizer
 import java.util.Locale
 import java.util.zip.GZIPInputStream
 import java.util.zip.ZipInputStream
@@ -206,6 +207,43 @@ private val twoLetterLanguages: Map<String, String> by lazy {
 /** Non-standard codes used by popular subtitle addons. */
 private val openSubtitlesCodes = mapOf("pob" to "por", "pb" to "por", "ze" to "zho", "zt" to "zho", "zh-tw" to "zho")
 
+/** Words in subtitle file names that name a regional variant (or a language) and no ISO code says so. */
+private val languageAliases = mapOf(
+    "pob" to "pt-br", "pb" to "pt-br", "ptbr" to "pt-br", "brazilian" to "pt-br", "brazil" to "pt-br", "brasil" to "pt-br",
+    "brasileiro" to "pt-br", "latino" to "es-419", "lat" to "es-419", "latam" to "es-419", "latin" to "es-419",
+    "chs" to "zh-hans", "sc" to "zh-hans", "hans" to "zh-hans", "simplified" to "zh-hans",
+    "cht" to "zh-hant", "tc" to "zh-hant", "hant" to "zh-hant", "traditional" to "zh-hant",
+    "farsi" to "fa", "flemish" to "nl", "bokmal" to "no", "norwegian" to "no", "castellano" to "es",
+    "jp" to "ja", "cz" to "cs", "gr" to "el",
+)
+
+/** Lower case without accents, so "Español" and "espanol" are the same word. */
+internal fun foldWord(word: String): String =
+    Normalizer.normalize(word.lowercase(Locale.ROOT), Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "")
+
+private val languageWords: Map<String, String> by lazy {
+    val words = HashMap<String, String>()
+    for (code in Locale.getISOLanguages()) {
+        val locale = Locale(code)
+        words.putIfAbsent(code, code)
+        try { locale.isO3Language.takeIf { it.length == 3 }?.let { words.putIfAbsent(it, code) } } catch (_: Exception) { }
+        // English and native names; short Latin-script names ("Ido", "Ewe") are too likely to be other words.
+        for (name in listOf(locale.getDisplayLanguage(Locale.ENGLISH), locale.getDisplayLanguage(locale)).map(::foldWord)) {
+            if (name.all(Char::isLetter) && (name.length >= 4 || name.length >= 2 && name.any { it.code > 0x24F })) words.putIfAbsent(name, code)
+        }
+    }
+    bibliographicToTerminology.forEach { (bibliographic, terminology) -> twoLetterLanguages[terminology]?.let { words.putIfAbsent(bibliographic, it) } }
+    words.putAll(languageAliases)
+    words
+}
+
+/**
+ * The language a single file-name word names, as a tag [normalizePlaybackLanguage] accepts: ISO 639-1 and
+ * 639-2 (T or B) codes, English and native language names, and common release aliases ("pob", "latino",
+ * "chs"). Null for anything else.
+ */
+internal fun languageTagForWord(word: String): String? = languageWords[foldWord(word)]
+
 /** Human-readable language name, e.g. "eng" → "English"; null when the tag is unknown. */
 internal fun languageDisplayName(tag: String?, locale: Locale = Locale.getDefault()): String? {
     val code = canonicalLanguage(tag) ?: return null
@@ -218,6 +256,8 @@ internal fun languageDisplayName(tag: String?, locale: Locale = Locale.getDefaul
         when {
             it == "pob" || it == "pb" || it.endsWith("-br") -> "Brazil"
             it == "zt" || it.endsWith("-tw") || it.endsWith("-hant") -> "Traditional"
+            it.endsWith("-hans") -> "Simplified"
+            it.endsWith("-419") -> "Latin America"
             else -> null
         }
     }

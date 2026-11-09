@@ -74,4 +74,19 @@ class TorrentWriteBudgetTest {
             budget.releaseVerified { it in done }
         }
     }
+
+    // Background credit leaves reader windows half the budget, so it cannot bring their fence forward.
+    @Test fun backgroundReservationsStopAtHalfTheBudgetAndChangeNothingWhenRefused() {
+        val budget = TorrentWriteBudget(layout, 65_536)
+        assertTrue(budget.reserveBackground(setOf(0, 1)))
+        assertFalse(budget.reserveBackground(setOf(2)))
+        assertTrue(budget.reserveBackground(setOf(0, 1))) // Already counted: free.
+        assertTrue(budget.reserve(setOf(2, 3))) // Windows still have the other half.
+        assertFalse(budget.reserve(setOf(4)))
+        budget.releaseVerified { it == 0 || it == 1 }
+        assertFalse("windows use the background share now", budget.reserveBackground(setOf(5)))
+        budget.releaseVerified { it == 2 }
+        assertTrue(budget.reserveBackground(setOf(5)))
+        assertTrue(budget.beginDrain()); assertFalse(budget.reserveBackground(emptySet()))
+    }
 }

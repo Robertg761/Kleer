@@ -11,11 +11,15 @@ import androidx.media3.extractor.text.DefaultSubtitleParserFactory
 import androidx.media3.extractor.text.SubtitleParser
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.SubtitleView
+import app.kleer.playback.torrent.TorrentFile
 import java.io.IOException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -31,18 +35,24 @@ internal class ExternalSubtitleLoader(private val client: OkHttpClient) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CueTimeline<Cue>>?) = size > 6
     }
 
-    suspend fun load(subtitle: ExternalSubtitle): CueTimeline<Cue> {
+    /**
+     * [local] supplies the bytes instead of an HTTP request (a file inside the torrent). Its URL is
+     * content-addressed (info hash and file index), so the cache may reuse it across retries.
+     */
+    suspend fun load(subtitle: ExternalSubtitle, local: (suspend () -> Fetched)? = null): CueTimeline<Cue> {
         synchronized(cache) { cache[subtitle.url] }?.let { return it }
         val timeline = withContext(Dispatchers.IO) {
-            val fetched = fetch(subtitle.url)
-            val decoded = decodeSubtitlePayload(fetched.bytes, fetched.path, fetched.contentType, subtitle.language)
-            parse(decoded)
+            val fetched = if (local != null) local().also {
+                if (it.bytes.size > MAX_SUBTITLE_DOWNLOAD_BYTES) throw SubtitlePayloadException("Subtitle is too large")
+                if (it.bytes.isEmpty()) throw SubtitlePayloadException("Empty subtitle")
+            } else fetch(subtitle.url)
+            parse(decodeSubtitlePayload(fetched.bytes, fetched.path, fetched.contentType, subtitle.language))
         }
         synchronized(cache) { cache[subtitle.url] = timeline }
         return timeline
     }
 
-    private class Fetched(val bytes: ByteArray, val contentType: String?, val path: String?)
+    internal class Fetched(val bytes: ByteArray, val contentType: String?, val path: String?)
 
     private suspend fun fetch(url: String): Fetched {
         val parsed = url.toHttpUrlOrNull() ?: throw SubtitlePayloadException("Unsupported subtitle address")
@@ -80,6 +90,25 @@ internal class ExternalSubtitleLoader(private val client: OkHttpClient) {
         if (timeline.isEmpty) throw SubtitlePayloadException("Subtitle has no cues")
         return timeline
     }
+}
+
+/**
+ * Bytes of a subtitle file inside the torrent, read in the background once start-up is over ([startup]),
+ * so it never competes with the first pieces. A read that cannot finish in [timeoutMs] (paused swarm, no
+ * peers with the file) fails like a download would; cancelling the caller releases its pieces.
+ */
+internal fun torrentSubtitleBytes(startup: Deferred<Unit>, file: TorrentFile, read: suspend (TorrentFile, Long, Int) -> ByteArray,
+    timeoutMs: Long = 90_000): suspend () -> ExternalSubtitleLoader.Fetched = {
+    startup.await()
+    if (file.size !in 1..MAX_SUBTITLE_DOWNLOAD_BYTES.toLong()) throw SubtitlePayloadException("Subtitle is too large")
+    val bytes = try { withTimeoutOrNull(timeoutMs) { read(file, 0, file.size.toInt()) } }
+        catch (stopped: CancellationException) {
+            // The torrent stopping under a live caller is a failed load, not a silent cancellation.
+            currentCoroutineContext().ensureActive()
+            throw SubtitlePayloadException("Subtitle read stopped")
+        } ?: throw SubtitlePayloadException("Subtitle read timed out")
+    // The path's extension and the subtitle's language (legacy code page) guide decoding.
+    ExternalSubtitleLoader.Fetched(bytes, null, file.path)
 }
 
 /**

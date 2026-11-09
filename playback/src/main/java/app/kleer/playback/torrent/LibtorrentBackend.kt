@@ -30,8 +30,10 @@ internal class LibtorrentBackend(
     private var writeBudget: TorrentWriteBudget? = null
     private var metadataSent = false
     private var selection: TorrentSelection? = null
-    private var priorities = emptySet<Int>()
+    private var priorities = emptySet<Int>() // Granted TOP_PRIORITY with a deadline.
+    private var lowPriorities = emptySet<Int>() // Granted Priority.LOW for background reads.
     private var ranges = emptyMap<Long, IntRange>()
+    private var backgroundWanted = emptySet<Int>()
     private val reads = ReadDispatcher(::monotonicMs)
     // Requests, verified pieces and finished reads wake the poll; the 250 ms tick remains the fallback.
     private val poller = WakeablePoller(250, ::monotonicMs)
@@ -164,6 +166,8 @@ internal class LibtorrentBackend(
             if (budget != null && selection != null && !drainPending && !nativePaused) {
                 val have = current.status(TorrentHandle.QUERY_PIECES).pieces()
                 budget.releaseVerified { it < have.size() && have.getBit(it) }
+                // Refunded credit may now cover background pieces that were deferred.
+                if (!paused && (backgroundWanted - priorities - lowPriorities).isNotEmpty()) applyPriorities(refreshUrgent = false)
             }
             val now = System.nanoTime()
             if (now - lastProgressReport >= 1_000_000_000L) {
@@ -218,21 +222,35 @@ internal class LibtorrentBackend(
         this.ranges = ranges.toMap()
         applyPriorities()
     }
-    private fun applyPriorities() {
+    override fun prioritizeBackground(pieces: Set<Int>) = synchronized(monitor) {
+        if (stopped) return@synchronized
+        backgroundWanted = pieces.toSet()
+        applyPriorities(refreshUrgent = false)
+    }
+    /**
+     * [refreshUrgent] false (background changes) re-sends nothing for granted window pieces, never resumes
+     * a native pause and never starts a fence: background reads must not disturb playback.
+     */
+    private fun applyPriorities(refreshUrgent: Boolean = true) {
         val current = handle ?: return
         if (selection == null) return
         val wanted = ranges.values.flatMap { it.toList() }.toSet()
-        for (piece in priorities - wanted) { current.resetPieceDeadline(piece); current.piecePriority(piece, Priority.IGNORE) }
+        for (piece in priorities + lowPriorities - wanted - backgroundWanted) { current.resetPieceDeadline(piece); current.piecePriority(piece, Priority.IGNORE) }
         priorities = priorities intersect wanted
-        if (paused || drainPending) return
-        // Reserve before sending any grant. Reservations survive arbitrary seek/deadline churn.
-        if (writeBudget?.reserve(wanted) != true) { beginDrain(); return }
-        for (piece in wanted) {
+        lowPriorities = lowPriorities intersect backgroundWanted
+        if (paused || drainPending || (!refreshUrgent && nativePaused)) return
+        val plan = planPriorities(ranges.values, backgroundWanted, writeBudget)
+        if (plan.drain) { if (refreshUrgent) beginDrain(); return }
+        for ((piece, deadline) in plan.urgent) {
+            if (!refreshUrgent && piece in priorities) continue
             current.piecePriority(piece, Priority.TOP_PRIORITY)
-            val distance = ranges.values.filter { piece in it }.minOf { piece - it.first }
-            current.setPieceDeadline(piece, minOf(distance.toLong() * 250, Int.MAX_VALUE.toLong()).toInt())
+            current.setPieceDeadline(piece, deadline)
         }
-        priorities = wanted
+        for (piece in lowPriorities - plan.low - plan.urgent.keys) { current.resetPieceDeadline(piece); current.piecePriority(piece, Priority.IGNORE) }
+        // A former window piece loses its deadline; libtorrent still downloads it, after window pieces.
+        for (piece in plan.low - lowPriorities) { current.resetPieceDeadline(piece); current.piecePriority(piece, Priority.LOW) }
+        priorities = plan.urgent.keys.toSet()
+        lowPriorities = plan.low
         if (nativePaused) { current.resume(); nativePaused = false }
     }
 
@@ -241,8 +259,9 @@ internal class LibtorrentBackend(
         if (drainPending || nativePaused) return
         drainPending = true
         writeBudget?.beginDrain()
-        for (piece in priorities) { current.resetPieceDeadline(piece); current.piecePriority(piece, Priority.IGNORE) }
+        for (piece in priorities + lowPriorities) { current.resetPieceDeadline(piece); current.piecePriority(piece, Priority.IGNORE) }
         priorities = emptySet()
+        lowPriorities = emptySet()
         // Default pause is non-graceful: disconnect peers and fence pending storage operations.
         current.pause()
     }
@@ -271,6 +290,12 @@ internal class LibtorrentBackend(
         reads.enqueue(ticket, index)
         lastProgress = System.nanoTime()
         poller.wake() // A piece already on disk is read now, not at the next tick.
+    }
+    // No lastProgress reset: a background request must not hide a playback stall.
+    override fun requestBackground(ticket: Long, index: Int) = synchronized(monitor) {
+        if (stopped) return@synchronized
+        reads.enqueue(ticket, index, background = true)
+        poller.wake()
     }
     // A cancelled flight stays a tombstone until its callback arrives, so an old alert cannot fill a new read.
     override fun cancelRequest(ticket: Long) = synchronized(monitor) { reads.cancel(ticket) }

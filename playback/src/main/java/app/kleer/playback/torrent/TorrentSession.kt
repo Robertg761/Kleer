@@ -32,7 +32,11 @@ internal interface TorrentBackend {
  fun start(source: TorrentSource,directory: File,events: Events)
  fun select(selection: TorrentSelection)
  fun prioritize(ranges: Map<Long,IntRange>)
+ /** Pieces background reads want: low priority, no deadline, and never a reason for a pause fence. */
+ fun prioritizeBackground(pieces: Set<Int>) {}
  fun request(ticket: Long,index: Int)
+ /** A read nobody is watching: served after playback reads and never reported as a stall. */
+ fun requestBackground(ticket: Long,index: Int) = request(ticket, index)
  fun cancelRequest(ticket: Long)
  fun pause()
  fun resume()
@@ -57,7 +61,9 @@ class TorrentSession internal constructor(
     private var paused = false
     private var released = false
     private val ranges = mutableMapOf<Long, IntRange>()
-    private data class Waiter(val reader: Long, val index: Int, val result: CompletableDeferred<ByteArray>)
+    private val background = mutableMapOf<Long, IntRange>()
+    /** [background] waiters belong to readBackground: they never change Buffering/Ready/Stalled. */
+    private data class Waiter(val reader: Long, val index: Int, val result: CompletableDeferred<ByteArray>, val background: Boolean = false)
     private val waiters = mutableMapOf<Long, Waiter>()
 
     private val events = object : TorrentBackend.Events {
@@ -91,7 +97,7 @@ class TorrentSession internal constructor(
                 fail(TorrentSessionFailure.NATIVE)
             } else {
                 waiter.result.complete(bytes)
-                if (!paused) mutableState.value = TorrentSessionState.Ready
+                if (!paused && !waiter.background) mutableState.value = TorrentSessionState.Ready
             }
             Unit
         }
@@ -99,7 +105,7 @@ class TorrentSession internal constructor(
             if (!terminal && !paused) {
                 mutableState.value = when {
                     stalled -> TorrentSessionState.Stalled
-                    mutableState.value == TorrentSessionState.Ready && waiters.isEmpty() -> TorrentSessionState.Ready
+                    mutableState.value == TorrentSessionState.Ready && waiters.values.all { it.background } -> TorrentSessionState.Ready
                     selection == null -> TorrentSessionState.FindingPeers
                     else -> TorrentSessionState.Buffering
                 }
@@ -131,7 +137,7 @@ class TorrentSession internal constructor(
         synchronized(monitor) {
             requireActive()
             if (index !in (ranges[readerId] ?: IntRange.EMPTY)) throw CancellationException("Torrent reader stopped")
-            if (waiters.size >= MAX_READERS) throw TorrentSessionException(TorrentSessionFailure.LIMIT)
+            if (waiters.values.count { !it.background } >= MAX_READERS) throw TorrentSessionException(TorrentSessionFailure.LIMIT)
             storage.checkSpaceOrFail()
             waiters[ticket] = Waiter(readerId, index, result)
             try { backend.request(ticket, index) }
@@ -146,6 +152,64 @@ class TorrentSession internal constructor(
             }
         }
     }
+
+    /**
+     * Reads [length] bytes at [start] of [file] (the selected video, or a subtitle file next to it) without
+     * disturbing playback: pieces download at low priority with no deadline, never force a pause fence,
+     * are read after playback reads, and never show as Buffering or Stalled. Each call costs whole pieces,
+     * so spans are capped. Cancelling the caller releases its pieces; cancel(), close() and failures settle it.
+     */
+    suspend fun readBackground(file: TorrentFile, start: Long, length: Int): ByteArray {
+        val id = backgroundIds.decrementAndGet() // Negative: PieceReader ids are positive.
+        val pieces: IntRange
+        val layout: TorrentLayout
+        synchronized(monitor) {
+            requireActive()
+            val chosen = selection ?: throw TorrentReadException(TorrentReadFailure.INVALID_FILE, "Torrent metadata is not ready")
+            layout = chosen.layout
+            if (file !in layout.files || (file != chosen.file && !isTorrentSubtitleFile(file))) {
+                throw TorrentReadException(TorrentReadFailure.INVALID_FILE, "Torrent file cannot be read in the background")
+            }
+            if (start < 0 || length !in 1..MAX_BACKGROUND_READ_BYTES || start > file.size - length) {
+                throw TorrentReadException(TorrentReadFailure.INVALID_RANGE, "Requested torrent byte range is invalid")
+            }
+            val first = (file.offset + start) / layout.pieceLength
+            val last = (file.offset + start + length - 1) / layout.pieceLength
+            if (last - first + 1 > MAX_BACKGROUND_PIECES || (last - first + 1) * layout.pieceLength > MAX_BACKGROUND_SPAN_BYTES) {
+                throw TorrentReadException(TorrentReadFailure.INVALID_RANGE, "Background read spans too many pieces")
+            }
+            if (background.size >= MAX_BACKGROUND_READS) throw TorrentSessionException(TorrentSessionFailure.LIMIT)
+            storage.checkSpaceOrFail()
+            pieces = first.toInt()..last.toInt()
+            background[id] = pieces
+            try { backend.prioritizeBackground(backgroundPieces()) } catch (_: Exception) { fail(TorrentSessionFailure.NATIVE) }
+        }
+        try {
+            val output = ByteArray(length)
+            val wanted = file.offset + start
+            for (index in pieces) {
+                val ticket = tickets.incrementAndGet()
+                val result = CompletableDeferred<ByteArray>()
+                synchronized(monitor) {
+                    requireActive()
+                    waiters[ticket] = Waiter(id, index, result, background = true)
+                    try { backend.requestBackground(ticket, index) } catch (_: Exception) { fail(TorrentSessionFailure.NATIVE) }
+                }
+                val piece = try { result.await() } finally { synchronized(monitor) { waiters.remove(ticket); backend.cancelRequest(ticket) } }
+                val pieceStart = index.toLong() * layout.pieceLength
+                val from = maxOf(wanted, pieceStart)
+                val to = minOf(wanted + length, pieceStart + piece.size)
+                if (to > from) piece.copyInto(output, (from - wanted).toInt(), (from - pieceStart).toInt(), (to - pieceStart).toInt())
+            }
+            return output
+        } finally {
+            synchronized(monitor) {
+                background.remove(id)
+                if (!terminal) runCatching { backend.prioritizeBackground(backgroundPieces()) }
+            }
+        }
+    }
+    private fun backgroundPieces(): Set<Int> = background.values.flatMapTo(HashSet()) { it.toList() }
 
     override fun prioritize(readerId: Long, firstPiece: Int, lastPiece: Int) = synchronized(monitor) {
         requireActive()
@@ -191,7 +255,7 @@ class TorrentSession internal constructor(
     /** Synchronous UI-safe invalidation. Native stop/join is exclusively in close(). */
     fun cancel() = synchronized(monitor) {
         terminal = true
-        ranges.clear()
+        ranges.clear(); background.clear()
         ready.cancel(CancellationException("Torrent stopped"))
         val cancelled = waiters.toMap()
         waiters.clear() // Completion may synchronously resume an Unconfined reader's finally block.
@@ -228,7 +292,7 @@ class TorrentSession internal constructor(
         val error = TorrentSessionException(failure)
         ready.completeExceptionally(error)
         val failed = waiters.toMap()
-        waiters.clear(); ranges.clear()
+        waiters.clear(); ranges.clear(); background.clear()
         failed.keys.forEach { backend.cancelRequest(it) }
         failed.values.forEach { it.result.completeExceptionally(error) }
         runCatching { backend.pause() }
@@ -248,7 +312,13 @@ class TorrentSession internal constructor(
     }
     companion object {
         private val tickets = AtomicLong()
+        private val backgroundIds = AtomicLong()
         private const val MAX_READERS = 8
+        private const val MAX_BACKGROUND_READS = 2
+        // A subtitle file (at most 8 MiB) in 16 KiB pieces is 513 pieces; 32 MiB is the background budget share.
+        private const val MAX_BACKGROUND_PIECES = 1024L
+        private const val MAX_BACKGROUND_SPAN_BYTES = 32L * 1024 * 1024
+        private const val MAX_BACKGROUND_READ_BYTES = 8 * 1024 * 1024
         private const val MAX_DEADLINES = 4096L
         internal const val MAX_WINDOW_BYTES = 64L * 1024 * 1024
     }

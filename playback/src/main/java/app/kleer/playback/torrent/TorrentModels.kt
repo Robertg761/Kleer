@@ -33,7 +33,7 @@ private val playableVideoExtensions = setOf("mkv", "mk3d", "webm", "mp4", "m4v",
 /** Recognisable video files that Android's player cannot read (ASF, RealMedia, Theora, BDAV 192-byte TS, disc images). */
 private val unplayableVideoExtensions = setOf("wmv", "asf", "rm", "rmvb", "ogv", "ogm", "m2ts", "mts", "iso", "evo")
 
-private fun TorrentFile.extension() = path.substringAfterLast('/').substringAfterLast('.', "").lowercase(Locale.ROOT)
+internal fun TorrentFile.extension() = path.substringAfterLast('/').substringAfterLast('.', "").lowercase(Locale.ROOT)
 fun isSupportedVideoFile(file: TorrentFile): Boolean = file.size > 0 && file.extension() in playableVideoExtensions
 internal fun isUnplayableVideoFile(file: TorrentFile): Boolean = file.size > 0 && file.extension() in unplayableVideoExtensions
 
@@ -78,14 +78,27 @@ private fun filterMustInclude(files: List<TorrentFile>, patterns: List<String>):
 }
 
 private fun episodeFile(files: List<TorrentFile>, episode: Pair<Int, Int>?): TorrentFile? {
-    val (season, number) = episode ?: return null
-    val patterns = listOf(
-        Regex("(?i)(?<![0-9a-z])s0*$season[ ._-]*e0*$number(?![0-9])"),
-        Regex("(?i)(?<![0-9])0*${season}x0*$number(?![0-9])"),
-        Regex("(?i)season[ ._-]*0*$season.*episode[ ._-]*0*$number(?![0-9])"),
-    )
-    return files.filter { file -> val name = file.path.substringAfterLast('/'); patterns.any { it.containsMatchIn(name) } }
-        .maxByOrNull { it.size }
+    episode ?: return null
+    return files.filter { file -> episode in episodeTokens(file.path.substringAfterLast('/')) }.maxByOrNull { it.size }
+}
+
+private val episodePatterns = listOf(
+    Regex("(?i)(?<![0-9a-z])s([0-9]{1,3})[ ._-]*e([0-9]{1,4})(?![0-9])"),
+    // Two-digit seasons: a resolution such as 720x480 or 1920x1080 is not an episode.
+    Regex("(?i)(?<![0-9])([0-9]{1,2})x([0-9]{1,3})(?![0-9])"),
+    Regex("(?i)season[ ._-]*([0-9]{1,3})(?![0-9]).*?episode[ ._-]*([0-9]{1,4})(?![0-9])"),
+)
+
+/**
+ * Every (season, episode) named in [text]: S01E03, 1x03, "Season 1 Episode 3". File selection and
+ * subtitle matching share these patterns, so a subtitle is matched to the episode that was selected.
+ */
+internal fun episodeTokens(text: String): Set<Pair<Int, Int>> = episodePatterns.flatMapTo(LinkedHashSet()) { pattern ->
+    pattern.findAll(text).mapNotNull { match ->
+        val season = match.groupValues[1].toIntOrNull() ?: return@mapNotNull null
+        val number = match.groupValues[2].toIntOrNull() ?: return@mapNotNull null
+        season to number
+    }
 }
 
 private fun unsupportedFormat() = TorrentReadException(TorrentReadFailure.UNSUPPORTED_FORMAT, "Torrent video format is not playable")

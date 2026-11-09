@@ -1,0 +1,71 @@
+package app.kleer.playback
+
+import app.kleer.playback.torrent.TorrentFile
+import java.nio.charset.Charset
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.test.*
+import org.junit.Assert.*
+import org.junit.Test
+
+/** The JVM half of loading a subtitle file from inside a torrent: Media3's parsers need Android. */
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+class TorrentSubtitleReadTest {
+    private val file = TorrentFile(3, "Movie/Subs/movie.ru.srt", 1_000_000, 64)
+
+    @Test fun readWaitsForStartUpThenReadsTheWholeFile() = runTest {
+        val startup = CompletableDeferred<Unit>()
+        val reads = mutableListOf<Triple<TorrentFile, Long, Int>>()
+        val fetch = torrentSubtitleBytes(startup, file, { f, start, length -> reads += Triple(f, start, length); ByteArray(length) { 7 } })
+        val loaded = async { fetch() }
+        advanceTimeBy(600_000); runCurrent()
+        assertTrue("no read before the first frame", reads.isEmpty())
+        startup.complete(Unit); runCurrent()
+        assertEquals(listOf(Triple(file, 0L, 64)), reads)
+        val fetched = loaded.await()
+        assertEquals(64, fetched.bytes.size)
+        assertEquals("Movie/Subs/movie.ru.srt", fetched.path)
+        assertNull(fetched.contentType)
+    }
+
+    @Test fun aReadThatCannotFinishFailsLikeADownloadAfterNinetySeconds() = runTest {
+        val startup = CompletableDeferred(Unit)
+        val fetch = torrentSubtitleBytes(startup, file, { _, _, _ -> awaitCancellation() })
+        val loaded = async { runCatching { fetch() } }
+        advanceTimeBy(89_999); runCurrent()
+        assertFalse(loaded.isCompleted)
+        advanceTimeBy(2); runCurrent()
+        assertTrue(loaded.await().exceptionOrNull() is SubtitlePayloadException)
+    }
+
+    @Test fun aStoppedTorrentIsAFailedLoadButCallerCancellationPropagates() = runTest {
+        val stopped = torrentSubtitleBytes(CompletableDeferred(Unit), file, { _, _, _ -> throw CancellationException("Torrent stopped") })
+        assertTrue(runCatching { stopped() }.exceptionOrNull() is SubtitlePayloadException)
+        val pending = async { torrentSubtitleBytes(CompletableDeferred(Unit), file, { _, _, _ -> awaitCancellation() })() }
+        runCurrent()
+        pending.cancel(); runCurrent()
+        assertTrue(pending.isCancelled)
+        val huge = torrentSubtitleBytes(CompletableDeferred(Unit), file.copy(size = 9L * 1024 * 1024), { _, _, _ -> error("not read") })
+        assertTrue(runCatching { huge() }.exceptionOrNull() is SubtitlePayloadException)
+    }
+
+    @Test fun legacyCodePageFollowsTheLanguageFromTheFileName() {
+        val text = "1\n00:00:01,000 --> 00:00:02,000\nПривет, мир\n"
+        val decoded = decodeSubtitlePayload(text.toByteArray(Charset.forName("windows-1251")), file.path, null, "ru")
+        assertEquals(SubtitleFormat.SUBRIP, decoded.format)
+        assertTrue(String(decoded.bytes, Charsets.UTF_8).contains("Привет, мир"))
+    }
+
+    @Test fun microDvdSubIsConvertedAndVobSubBytesAreRejected() {
+        val microDvd = decodeSubtitlePayload("{24}{48}Hello|world\n{72}{96}Again\n".toByteArray(), "Movie/movie.sub", null, "und")
+        assertEquals(SubtitleFormat.SUBRIP, microDvd.format)
+        assertTrue(String(microDvd.bytes).contains("00:00:01,001 --> 00:00:02,002"))
+        // A VobSub .sub is an MPEG program stream (pack header 00 00 01 BA), never text.
+        val vobSub = byteArrayOf(0, 0, 1, 0xBA.toByte(), 0x44, 0, 4, 0, 4, 1, 1, 0x89.toByte(), 0xC3.toByte(), 0xF8.toByte()) + ByteArray(2034)
+        val error = runCatching { decodeSubtitlePayload(vobSub, "Movie/movie.sub", null, "und") }.exceptionOrNull()
+        assertTrue(error is SubtitlePayloadException)
+        assertEquals("Unrecognized subtitle format", error!!.message)
+    }
+}

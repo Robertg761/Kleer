@@ -3,6 +3,7 @@ package app.kleer.playback
 import app.kleer.core.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
+import kotlinx.serialization.json.JsonObject
 
 enum class Seekability { UNKNOWN, SEEKABLE, UNSEEKABLE }
 enum class PlaybackPhase { IDLE, RESOLVING, BUFFERING, PLAYING, PAUSED, ENDED, FAILED }
@@ -97,7 +98,12 @@ sealed interface EngineEvent {
     /** The engine changed the requested start (restart near the end, live edge). */
     class StartPosition(val positionMs: Long) : EngineEvent
 }
-class ExternalSubtitle(val id: String, val language: String, val url: String) {
+/**
+ * A subtitle Kleer renders itself. [forced] and [hearingImpaired] come from a torrent file's name, and
+ * [name] (that file's name) labels it when its language is unknown.
+ */
+class ExternalSubtitle(val id: String, val language: String, val url: String, val forced: Boolean = false,
+    val hearingImpaired: Boolean = false, val name: String? = null) {
     override fun toString() = "ExternalSubtitle([private])"
 }
 class PlaybackRequest(val selection: SelectedStream, val subtitles: List<ExternalSubtitle>,
@@ -125,6 +131,13 @@ interface PlaybackEngine {
     fun selectAudioAutomatically() {}
     fun selectSubtitleAutomatically() {}
     fun addSubtitles(tracks: List<ExternalSubtitle>) {}
+    /**
+     * Results of the request that carried the video hash: hash-matched subtitles lead their addon's list,
+     * and may replace an automatic choice once. Defaults to [addSubtitles].
+     */
+    fun rankSubtitles(tracks: List<ExternalSubtitle>) = addSubtitles(tracks)
+    /** The OpenSubtitles hash of the playing file, or null when it cannot be computed cheaply. */
+    suspend fun videoIdentity(): VideoIdentity? = null
     /** Null restores automatic (adaptive) quality. */
     fun selectVideo(trackId: String?) {}
     fun setSubtitleDelay(delayMs: Long) {}
@@ -142,6 +155,8 @@ interface PlaybackEngine {
     fun release()
 }
 const val MAX_SUBTITLE_DELAY_MS = 600_000L
+/** After playing starts: the first frame and the start-up pieces always come before the video hash. */
+internal const val VIDEO_IDENTITY_DELAY_MS = 5_000L
 private const val END_GUARD_MS = 2_000L
 private const val STORAGE_RESTART_PROGRESS_MS = 5 * 60_000L
 
@@ -170,6 +185,11 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
     private var startup: Deferred<CoreCommandResult>? = null
     private var ticker: Job? = null
     private var subtitleJob: Job? = null
+    private var identityJob: Job? = null
+    // Computed video hashes by (video, stream payload): a retry, park/resume or restart asks addons once, with it.
+    private val identities = object : LinkedHashMap<Pair<String, JsonObject>, VideoIdentity>(8, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Pair<String, JsonObject>, VideoIdentity>?) = size > 8
+    }
     private var retryJob: Job? = null
     private var activeSelection: SelectedStream? = null
     private var activeMetadata: PlaybackMetadata? = null
@@ -204,7 +224,10 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         }
         scope.launch { for (command in commands) {
         val result = try {
-            if (command.value is CoreCommand.StartPlayback) {
+            // Video parameters of a replaced playback must never reach the newer core player.
+            if (command.value is CoreCommand.SetVideoParameters && command.token != generation) {
+                CoreCommandResult.Failure(CoreError(CoreOperation.PLAYBACK, "command", CoreErrorCategory.CANCELLED))
+            } else if (command.value is CoreCommand.StartPlayback) {
                 if (command.token != generation) CoreCommandResult.Failure(CoreError(CoreOperation.PLAYBACK, "command", CoreErrorCategory.CANCELLED))
                 else supervisorScope {
                     val pending = async { dispatch(command.value) }
@@ -313,7 +336,10 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
             if (generation != token) return@launch
             if (started is CoreCommandResult.Failure) { failStartup(selection, token); return@launch }
             val hints = payload.objectValue("behaviorHints")
-            val parameters = send(CoreCommand.SetVideoParameters(hints.text("videoHash"), hints.text("videoSize")?.toLongOrNull(), hints.text("filename")), token).await()
+            val identityKey = selection.videoId to payload
+            val known = if (hints.text("videoHash") == null) identities[identityKey] else null
+            val parameters = send(if (known != null) CoreCommand.SetVideoParameters(known.hash, known.size, hints.text("filename") ?: known.filename)
+                else CoreCommand.SetVideoParameters(hints.text("videoHash"), hints.text("videoSize")?.toLongOrNull(), hints.text("filename")), token).await()
             if (generation != token) return@launch
             if (parameters is CoreCommandResult.Failure) { failStartup(selection, token); return@launch }
             try {
@@ -354,6 +380,10 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
                         if (generation == token && engine === created) mutableState.value = mutableState.value.copy(subtitlesSearching = false)
                     }
                 }
+                // Imports never request addon subtitles; a hash the addon supplied (or one already computed) is enough.
+                if (hints.text("videoHash") == null && known == null && selection.importedMedia == null) {
+                    identityJob = scope.launch { refineSubtitles(selection, created, token, identityKey, hints.text("filename")) }
+                }
                 ticker = scope.launch {
                     var samples = 0
                     while (isActive) {
@@ -375,6 +405,32 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
                 if (generation == token) clear(endService = true,
                     retained = mutableState.value.copy(phase = PlaybackPhase.FAILED, failure = PlaybackFailure.SOURCE, playWhenReady = false))
             }
+        }
+    }
+    /**
+     * Some time after playing starts, compute the OpenSubtitles hash and ask the subtitle addons again with
+     * it, so hash-aware addons rank the subtitles made for this exact file first. Every failure skips quietly:
+     * the first answer stays. Round two does not show "searching": the menu already has a list.
+     */
+    private suspend fun refineSubtitles(selection: SelectedStream, created: PlaybackEngine, token: Long,
+        key: Pair<String, JsonObject>, filenameHint: String?) {
+        mutableState.first { it.phase == PlaybackPhase.PLAYING }
+        delay(VIDEO_IDENTITY_DELAY_MS)
+        if (generation != token || engine !== created || mutableState.value.live) return
+        val identity = try { created.videoIdentity() } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { null } ?: return
+        if (generation != token || engine !== created) return
+        identities[key] = identity
+        val sent = send(CoreCommand.SetVideoParameters(identity.hash, identity.size, filenameHint ?: identity.filename), token).await()
+        if (generation != token || engine !== created || sent is CoreCommandResult.Failure) return
+        subtitleJob?.cancel()
+        subtitleJob = scope.launch {
+            try {
+                subtitleResolver.updates(selection.type, selection.videoId, selection.stream).collect { tracks ->
+                    if (generation == token && engine === created && tracks.isNotEmpty()) created.rankSubtitles(tracks)
+                }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { }
         }
     }
     private fun failStartup(selection: SelectedStream, token: Long) {
@@ -731,6 +787,7 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         resolving?.cancel(); resolving = null
         ticker?.cancel(); ticker = null
         subtitleJob?.cancel(); subtitleJob = null
+        identityJob?.cancel(); identityJob = null
         val outcomeToken = if (endService) generation else priorToken
         val previous = mutableState.value
         mutableState.value = withProgressStatus((retained ?: PlaybackState(

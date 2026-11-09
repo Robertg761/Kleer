@@ -70,6 +70,21 @@ class Media3Engine internal constructor(
     private var externalJob: Job? = null
     private var externalActive: String? = null
     private var externalLoading: String? = null
+    // The subtitle shown (or loading) and whether Kleer chose it, for the one hash-ranked upgrade.
+    private var activeEntry: ExternalSubtitle? = null
+    private var activeAutomatic = false
+    private var loadingEntry: ExternalSubtitle? = null
+    private var loadingAutomatic = false
+    private var hashChecked = false
+    // Subtitle files inside the torrent, by subtitle id; read only after start-up ([startupGate]).
+    private var torrentSubtitleFiles = emptyMap<String, TorrentFile>()
+    private var torrentSelection: TorrentSelection? = null
+    private var startupGate = CompletableDeferred<Unit>()
+    // Direct sources: the player's own client (headers, resolved-link cache) and hints, for the video hash.
+    private var directClient: okhttp3.OkHttpClient? = null
+    private var directContainer: StreamContainer? = null
+    private var directSizeHint: Long? = null
+    private var directFilename: String? = null
     private var subtitleDelayMs = 0L
     private var manualTextChoice = false
     private var autoExternalTried = mutableSetOf<String>()
@@ -148,6 +163,8 @@ class Media3Engine internal constructor(
                         if (imported != null && (selection.canonicalInfoHash != imported.infoHash || selection.file.index != imported.fileIndex)) {
                             throw TorrentSessionException(TorrentSessionFailure.INVALID_FILE)
                         }
+                        torrentSelection = selection
+                        addTorrentSubtitles(token, selection, episodeOf(request.selection.videoId))
                         // The extension orders Media3's extractors (an MP3-headed AVI must not be sniffed as audio).
                         val extension = extensionHint(selection.file.path)?.let { ".$it" }.orEmpty()
                         val privateUri = Uri.parse("kleer-torrent://playback/${UUID.randomUUID()}$extension")
@@ -165,6 +182,9 @@ class Media3Engine internal constructor(
                 val headers = hints.objectValue("proxyHeaders").objectValue("request")
                     .mapNotNull { (key, value) -> (value as? JsonPrimitive)?.contentOrNull?.let { key to it } }.toMap()
                 val client = secureClient(url, headers)
+                directClient = client
+                directSizeHint = hints.text("videoSize")?.toLongOrNull()?.takeIf { it > 0 }
+                directFilename = hints.text("filename")
                 fun data(container: StreamContainer) = OkHttpDataSource.Factory(client).setUserAgent("Kleer/0.1").also { factory ->
                     // A web page served instead of a progressive file is a dead/expired link, not a format problem.
                     if (container == StreamContainer.PROGRESSIVE) factory.setContentTypePredicate { type ->
@@ -209,6 +229,7 @@ class Media3Engine internal constructor(
         }
         val created = ExoPlayer.Builder(context, renderers).setMediaSourceFactory(sources).build()
         player = created
+        directContainer = if (direct) container else null
         frameRate.configure(created)
         bitstreamAudio = false
         bitstreamTracks = 0
@@ -473,7 +494,10 @@ class Media3Engine internal constructor(
 
     private fun updateTimeline(created: ExoPlayer) {
         if (created.playbackState == Player.STATE_READY && !created.currentTimeline.isEmpty &&
-            !created.currentTimeline.getWindow(created.currentMediaItemIndex, Timeline.Window()).isPlaceholder) timelineReady = true
+            !created.currentTimeline.getWindow(created.currentMediaItemIndex, Timeline.Window()).isPlaceholder) {
+            timelineReady = true
+            startupGate.complete(Unit)
+        }
         emitCapabilities(created)
     }
     private fun emitCapabilities(created: ExoPlayer) {
@@ -533,19 +557,9 @@ class Media3Engine internal constructor(
     }
 
     private fun emitTracks() {
-        val preferred = normalizePlaybackLanguage(options.preferredSubtitleLanguage)
-        val stream = external.filter { it.id.startsWith("stream:") }
-        // Source-provided subtitles first, then addon subtitles: remembered language, device language,
-        // then alphabetically by language name (stable, so each language keeps the addon's ranking).
-        val deviceLanguage = Locale.getDefault().language
-        val ordered = stream + external.filterNot { it.id.startsWith("stream:") }.sortedWith(
-            compareByDescending<ExternalSubtitle> { preferred != null && sameLanguage(it.language, preferred) }
-                .thenByDescending { sameLanguage(it.language, deviceLanguage) }
-                .thenBy { languageDisplayName(it.language) ?: "\uFFFF" })
-        val externalLabels = disambiguateLabels(ordered.map { subtitle ->
-            val language = languageDisplayName(subtitle.language) ?: subtitle.language.takeIf { it.isNotBlank() && it.length <= 32 } ?: "Unknown language"
-            if (subtitle.id.startsWith("stream:")) "$language · Source" else "$language · Addon"
-        })
+        // Source, torrent, then addon subtitles; see orderExternalSubtitles.
+        val ordered = orderExternalSubtitles(external, normalizePlaybackLanguage(options.preferredSubtitleLanguage))
+        val externalLabels = externalSubtitleLabels(ordered)
         val externalChoices = ordered.mapIndexed { index, subtitle ->
             PlaybackTrack("external:${subtitle.id}", externalLabels[index],
                 externalActive == subtitle.id || externalLoading == subtitle.id, normalizePlaybackLanguage(subtitle.language))
@@ -767,9 +781,46 @@ class Media3Engine internal constructor(
         emitTracks()
     }
     override fun addSubtitles(tracks: List<ExternalSubtitle>) {
-        external = (external + tracks).distinctBy { it.url }
+        external = mergeAddonSubtitles(external, tracks, ranked = false)
         emitTracks()
         maybeAutoSelectExternal()
+    }
+    override fun rankSubtitles(tracks: List<ExternalSubtitle>) {
+        external = mergeAddonSubtitles(external, tracks, ranked = true)
+        emitTracks()
+        if (!hashChecked && options.subtitlesEnabled) {
+            // A choice still loading counts: a slow first load can still be replaced by the hash-matched one.
+            val loading = externalLoading != null
+            val active = if (loading) loadingEntry else activeEntry
+            val upgrade = hashUpgrade(tracks, active, if (loading) loadingAutomatic else activeAutomatic, manualTextChoice,
+                subtitleDelayMs, normalizePlaybackLanguage(options.preferredSubtitleLanguage))
+            if (upgrade != null || addonAnswered(tracks, active)) hashChecked = true
+            if (upgrade != null) { loadExternal(upgrade, automatic = true); return }
+        }
+        maybeAutoSelectExternal()
+    }
+    /** OpenSubtitles hash of the playing file: two 64 KiB ranges, or the torrent's head and tail pieces. */
+    override suspend fun videoIdentity(): VideoIdentity? {
+        val token = generation
+        val current = player ?: return null
+        if (!timelineReady || current.isCurrentMediaItemLive || current.duration == C.TIME_UNSET) return null
+        val reader = session
+        val selection = torrentSelection
+        val client = directClient
+        val url = directUrl
+        val identity = try {
+            when {
+                reader != null && selection != null -> withTimeoutOrNull(120_000) {
+                    torrentVideoIdentity({ file, start, length -> reader.readBackground(file, start, length) }, selection.file)
+                }
+                // An unseekable progressive file almost always means a server without Range support.
+                client != null && url != null && directContainer == StreamContainer.PROGRESSIVE && current.isCurrentMediaItemSeekable ->
+                    httpVideoIdentity(client, url, directSizeHint, directFilename)
+                else -> null
+            }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { null }
+        return identity?.takeIf { generation == token }
     }
     override fun selectSubtitle(trackId: String?) {
         manualTextChoice = true
@@ -801,11 +852,17 @@ class Media3Engine internal constructor(
         val token = generation
         externalJob?.cancel()
         externalLoading = subtitle.id
+        loadingEntry = subtitle
+        loadingAutomatic = automatic
         if (subtitleFailed) { subtitleFailed = false; updateWarnings() }
         emitTracks()
         events?.invoke(EngineEvent.SubtitleStatus(true, subtitleDelayMs))
+        // A file inside the torrent is read from the swarm in the background, never fetched by URL.
+        val local = torrentSubtitleFiles[subtitle.id]?.let { file ->
+            session?.let { reader -> torrentSubtitleBytes(startupGate, file, { f, start, length -> reader.readBackground(f, start, length) }) }
+        }
         externalJob = scope.launch {
-            val loaded = try { subtitleLoader.load(subtitle) }
+            val loaded = try { subtitleLoader.load(subtitle, local) }
                 catch (cancelled: CancellationException) { throw cancelled }
                 catch (_: Exception) { null }
             if (generation != token || externalLoading != subtitle.id) return@launch
@@ -813,6 +870,8 @@ class Media3Engine internal constructor(
             externalJob = null
             if (loaded != null) {
                 externalActive = subtitle.id
+                activeEntry = subtitle
+                activeAutomatic = automatic
                 overlay.setDelayMs(subtitleDelayMs)
                 overlay.show(loaded)
                 player?.let { current -> current.trackSelectionParameters = current.trackSelectionParameters.buildUpon()
@@ -835,6 +894,7 @@ class Media3Engine internal constructor(
         val wasLoading = externalLoading != null
         externalLoading = null
         externalActive = null
+        activeEntry = null; loadingEntry = null
         overlay.clear()
         if (subtitleFailed) { subtitleFailed = false; updateWarnings() }
         if (wasLoading) events?.invoke(EngineEvent.SubtitleStatus(false, subtitleDelayMs))
@@ -856,11 +916,30 @@ class Media3Engine internal constructor(
                 group.isTrackSupported(index) && sameLanguage(format.language, preferred) &&
                     format.selectionFlags and C.SELECTION_FLAG_FORCED == 0 } }
         if (embeddedMatch) return
-        val candidate = (external.filter { it.id.startsWith("stream:") } + external.filterNot { it.id.startsWith("stream:") })
-            .firstOrNull { sameLanguage(it.language, preferred) && it.id !in autoExternalTried } ?: return
+        val candidate = automaticExternalCandidate(external, preferred, autoExternalTried) ?: return
         if (autoExternalTried.size >= 3) return
         autoExternalTried += candidate.id
         loadExternal(candidate, automatic = true)
+    }
+
+    /**
+     * Text subtitle files shipped with the release, matched to the selected video (torrentSubtitleCandidates).
+     * Matched off the main thread: large packs and the first language-name lookup must not delay start-up.
+     */
+    private fun addTorrentSubtitles(token: Long, selection: TorrentSelection, episode: Pair<Int, Int>?) {
+        scope.launch {
+            val found = try { withContext(Dispatchers.Default) { torrentSubtitleCandidates(selection.layout, selection.file, episode) } }
+                catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) { emptyList() }
+            if (generation != token || found.isEmpty()) return@launch
+            torrentSubtitleFiles = found.associate { "torrent:${it.file.index}" to it.file }
+            // Content-addressed: the same file of the same torrent may reuse a cached parse across retries.
+            external = (external + found.map { candidate -> ExternalSubtitle("torrent:${candidate.file.index}", candidate.language ?: "und",
+                "kleer-torrent:${selection.canonicalInfoHash}/${candidate.file.index}", candidate.forced, candidate.hearingImpaired,
+                candidate.name) }).distinctBy { it.url }
+            emitTracks()
+            maybeAutoSelectExternal()
+        }
     }
 
     override fun release() { clearResources(detachOutput = true) }
@@ -893,6 +972,10 @@ class Media3Engine internal constructor(
         external = emptyList()
         recovery = RecoveryBudget(); recovering = false; startResolved = false; directUrl = null; liveReconnects = 0; lastLiveReconnectMs = 0L
         externalActive = null; externalLoading = null; subtitleDelayMs = 0; manualTextChoice = false
+        activeEntry = null; loadingEntry = null; activeAutomatic = false; loadingAutomatic = false; hashChecked = false
+        torrentSubtitleFiles = emptyMap(); torrentSelection = null
+        startupGate.cancel(); startupGate = CompletableDeferred()
+        directClient = null; directContainer = null; directSizeHint = null; directFilename = null
         autoExternalTried = mutableSetOf(); subtitleFailed = false; warnings = emptyList(); videoOverride = null
         metadata = null
     }

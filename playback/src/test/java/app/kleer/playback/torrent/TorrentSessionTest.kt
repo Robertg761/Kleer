@@ -19,13 +19,19 @@ class TorrentSessionTest {
   var stopFails = false
   var stopped = false
   var selected: TorrentSelection? = null
+  var background = emptySet<Int>()
+  val backgroundHistory = mutableListOf<Set<Int>>()
+  val backgroundRequests = mutableListOf<Pair<Long,Int>>()
+  val cancelled = mutableListOf<Long>()
   var stopEntered: CountDownLatch? = null
   var stopGate: CountDownLatch? = null
   override fun start(source: TorrentSource,directory: File,events: TorrentBackend.Events) { this.events=events }
   override fun select(selection: TorrentSelection) { selected=selection }
   override fun prioritize(ranges: Map<Long,IntRange>) { this.ranges=ranges }
   override fun request(ticket: Long,index: Int) { requests += ticket to index }
-  override fun cancelRequest(ticket: Long) {}
+  override fun prioritizeBackground(pieces: Set<Int>) { background=pieces; backgroundHistory += pieces }
+  override fun requestBackground(ticket: Long,index: Int) { backgroundRequests += ticket to index }
+  override fun cancelRequest(ticket: Long) { cancelled += ticket }
   override fun pause() { paused=true }
   override fun resume() { paused=false }
   override fun stop() { stopEntered?.countDown(); check(stopGate?.await(5,TimeUnit.SECONDS) != false); if(stopFails) error("private tracker secret"); stopped=true }
@@ -163,5 +169,106 @@ class TorrentSessionTest {
    f.session.cancel()
    assertTrue(a.isCancelled); assertTrue(b.isCancelled)
   } finally {f.cleanup()}
+ }
+ // Pieces of 4 bytes: the video is bytes 0-9, its subtitle bytes 10-15 (pieces 2 and 3).
+ private val subtitled = TorrentLayout(4,16,listOf(TorrentFile(0,"Movie/movie.mp4",0,10),TorrentFile(1,"Movie/movie.en.srt",10,6)))
+ private val hash = "0123456789abcdef0123456789abcdef01234567"
+ private fun piece(index: Int) = ByteArray(minOf(4,16-index*4)) { (index*4+it).toByte() }
+ @Test fun backgroundReadReturnsTheFileSliceWithoutChangingPlaybackState() = runTest {
+  val f=Fixture(0)
+  try {
+   f.backend.events.metadata(subtitled, hash)
+   f.session.prioritize(1,0,0)
+   val playing=async { f.session.readVerifiedPiece(1,0) }; runCurrent()
+   f.backend.events.piece(f.backend.requests.single().first,0,piece(0)); playing.await()
+   assertEquals(TorrentSessionState.Ready,f.session.state.value)
+   val read=async { f.session.readBackground(subtitled.files[1],0,6) }; runCurrent()
+   assertEquals(setOf(2,3),f.backend.background)
+   assertEquals(1,f.backend.requests.size) // Nothing went through the playback request path.
+   assertEquals(2,f.backend.backgroundRequests.single().second)
+   assertEquals(TorrentSessionState.Ready,f.session.state.value)
+   f.backend.events.stalled(false)
+   assertEquals("only background waiters: still Ready",TorrentSessionState.Ready,f.session.state.value)
+   f.backend.events.piece(f.backend.backgroundRequests.last().first,2,piece(2)); runCurrent()
+   assertEquals(3,f.backend.backgroundRequests.last().second)
+   f.backend.events.piece(f.backend.backgroundRequests.last().first,3,piece(3))
+   assertArrayEquals(byteArrayOf(10,11,12,13,14,15),read.await())
+   assertEquals(emptySet<Int>(),f.backend.background)
+   assertEquals(TorrentSessionState.Ready,f.session.state.value)
+  } finally {f.cleanup()}
+ }
+ @Test fun backgroundReadOfTheSelectedVideoServesTheHash() = runTest {
+  val f=Fixture(0)
+  try {
+   f.backend.events.metadata(subtitled, hash)
+   assertEquals(TorrentSessionState.Buffering,f.session.state.value)
+   val read=async { f.session.readBackground(subtitled.files[0],6,4) }; runCurrent()
+   assertEquals(setOf(1,2),f.backend.background)
+   f.backend.events.piece(f.backend.backgroundRequests.last().first,1,piece(1)); runCurrent()
+   assertEquals("a background piece is not playback becoming ready",TorrentSessionState.Buffering,f.session.state.value)
+   f.backend.events.piece(f.backend.backgroundRequests.last().first,2,piece(2))
+   assertArrayEquals(byteArrayOf(6,7,8,9),read.await())
+  } finally {f.cleanup()}
+ }
+ @Test fun backgroundReadValidatesFileRangeSpanAndConcurrency() = runTest {
+  val f=Fixture(0)
+  try {
+   val early=runCatching { f.session.readBackground(subtitled.files[1],0,6) }.exceptionOrNull() as TorrentReadException
+   assertEquals(TorrentReadFailure.INVALID_FILE,early.failure)
+   val withOthers=TorrentLayout(4,24,subtitled.files+listOf(TorrentFile(2,"Movie/other.mp4",16,4),TorrentFile(3,"Movie/notes.txt",20,4)))
+   f.backend.events.metadata(withOthers, hash)
+   for (file in listOf(withOthers.files[2],withOthers.files[3],TorrentFile(9,"Movie/movie.en.srt",10,6))) {
+    assertEquals(TorrentReadFailure.INVALID_FILE,(runCatching { f.session.readBackground(file,0,4) }.exceptionOrNull() as TorrentReadException).failure)
+   }
+   for ((start,length) in listOf(0L to 7,-1L to 2,6L to 1,0L to 0,0L to 8*1024*1024+1)) {
+    assertEquals(TorrentReadFailure.INVALID_RANGE,(runCatching { f.session.readBackground(withOthers.files[1],start,length) }.exceptionOrNull() as TorrentReadException).failure)
+   }
+   val one=async { f.session.readBackground(withOthers.files[1],0,6) }
+   val two=async { f.session.readBackground(withOthers.files[0],0,4) }; runCurrent()
+   val third=runCatching { f.session.readBackground(withOthers.files[0],4,4) }.exceptionOrNull() as TorrentSessionException
+   assertEquals(TorrentSessionFailure.LIMIT,third.failure)
+   assertTrue("a refused read does not fail the session",f.session.state.value !is TorrentSessionState.Failed)
+   one.cancelAndJoin(); two.cancelAndJoin()
+  } finally {f.cleanup()}
+ }
+ @Test fun backgroundSpanIsCappedForTinyPieces() = runTest {
+  val f=Fixture(0)
+  try {
+   val tiny=TorrentLayout(1,3000,listOf(TorrentFile(0,"movie.mp4",0,1000),TorrentFile(1,"movie.srt",1000,2000)))
+   f.backend.events.metadata(tiny, hash)
+   val refused=runCatching { f.session.readBackground(tiny.files[1],0,2000) }.exceptionOrNull() as TorrentReadException
+   assertEquals(TorrentReadFailure.INVALID_RANGE,refused.failure)
+   assertTrue(f.backend.backgroundHistory.isEmpty())
+  } finally {f.cleanup()}
+ }
+ @Test fun cancellingTheCallerReleasesItsPiecesAndRequest() = runTest {
+  val f=Fixture(0)
+  try {
+   f.backend.events.metadata(subtitled, hash)
+   val read=async { f.session.readBackground(subtitled.files[1],0,6) }; runCurrent()
+   val ticket=f.backend.backgroundRequests.single().first
+   read.cancelAndJoin()
+   assertTrue(ticket in f.backend.cancelled)
+   assertEquals(listOf(setOf(2,3),emptySet<Int>()),f.backend.backgroundHistory)
+   f.backend.events.piece(ticket,2,piece(2)) // A late native read is discarded.
+   assertNotEquals(TorrentSessionState.Failed(TorrentSessionFailure.NATIVE),f.session.state.value)
+  } finally {f.cleanup()}
+ }
+ @Test fun sessionCancelAndFailureSettlePendingBackgroundReads() = runTest {
+  val f=Fixture(0)
+  try { supervisorScope {
+   f.backend.events.metadata(subtitled, hash)
+   val read=async { f.session.readBackground(subtitled.files[1],0,6) }; runCurrent()
+   f.session.cancel(); runCurrent()
+   assertTrue(read.isCancelled)
+   val g=Fixture(0)
+   try {
+    g.backend.events.metadata(subtitled, hash)
+    val failing=async { g.session.readBackground(subtitled.files[1],0,6) }; runCurrent()
+    g.backend.events.failure(TorrentSessionFailure.NATIVE); runCurrent()
+    val error=runCatching { failing.await() }.exceptionOrNull() as TorrentSessionException
+    assertEquals(TorrentSessionFailure.NATIVE,error.failure)
+   } finally {g.cleanup()}
+  }} finally {f.cleanup()}
  }
 }
