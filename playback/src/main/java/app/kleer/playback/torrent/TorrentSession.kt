@@ -38,7 +38,8 @@ internal interface TorrentBackend {
  /**
   * Pieces past the newest reader's window to download from spare capacity (ReadAheadPolicy), or null for none.
   * Low priority, no deadline, granted only within the write budget's read-ahead share (planReadAhead), and
-  * never a reason for a pause fence. Called after prioritize, so a piece entering a window is already urgent.
+  * never a reason for a pause fence. Sent after prioritize when a window moves, and before it when a reader stops:
+  * the backend's tick never pairs a range with the windows left after its reader stopped.
   */
  fun readAhead(range: IntRange?) {}
  fun request(ticket: Long,index: Int)
@@ -172,7 +173,8 @@ class TorrentSession internal constructor(
      * Reads [length] bytes at [start] of [file] (the selected video, or a subtitle file next to it) without
      * disturbing playback: pieces download at low priority with no deadline, never force a pause fence,
      * are read after playback reads, and never show as Buffering or Stalled. Each call costs whole pieces,
-     * so spans are capped. Cancelling the caller releases its pieces; cancel(), close() and failures settle it.
+     * so spans are capped. Cancelling the caller releases its pieces (those already granted finish at low priority,
+     * so their credit returns when they verify); cancel(), close() and failures settle it.
      */
     suspend fun readBackground(file: TorrentFile, start: Long, length: Int): ByteArray {
         val id = backgroundIds.decrementAndGet() // Negative: PieceReader ids are positive.
@@ -256,7 +258,9 @@ class TorrentSession internal constructor(
             waiters.remove(ticket)?.result?.cancel(CancellationException("Torrent reader stopped"))
             backend.cancelRequest(ticket)
         }
-        if (!terminal) { runCatching { backend.prioritize(ranges.toMap()) }; updateReadAhead() }
+        // The range first: between two backend calls a tick could otherwise grant read-ahead for the stopped
+        // reader against the windows left (none, on a seek). Stopping a reader moves no piece into a window.
+        if (!terminal) { updateReadAhead(); runCatching { backend.prioritize(ranges.toMap()) } }
         Unit
     }
 
@@ -266,7 +270,7 @@ class TorrentSession internal constructor(
      */
     fun setPlaybackRate(bytesPerSecond: Long) { playbackRate = bytesPerSecond.coerceAtLeast(0) }
 
-    /** After the windows, so a piece moving from read-ahead into a window is already urgent when the range moves. */
+    /** From [ranges] as they now are; see TorrentBackend.readAhead for its order with the windows. */
     private fun updateReadAhead() {
         if (terminal) return
         val chosen = selection ?: return

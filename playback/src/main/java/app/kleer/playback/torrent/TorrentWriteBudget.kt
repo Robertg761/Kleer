@@ -24,10 +24,12 @@ internal class TorrentWriteBudget(private val layout: TorrentLayout, private val
     /**
      * Read-ahead takes only spare credit: [pieces] in order while everything reserved stays within a quarter
      * of the budget, stopping at the first that does not fit (the pieces nearest the reader matter most).
-     * Returns those reserved; a refusal changes nothing and never starts a fence. Read-ahead abandoned by a
-     * seek keeps its credit until a fence, so windows always keep three quarters (two 8 MiB windows of pieces
-     * up to 16 MiB) and background reads their half. Stale credit of abandoned windows leaves read-ahead less room,
-     * down to none, so after many seeks read-ahead waits for the next fence instead of bringing it forward.
+     * Returns those reserved; a refusal changes nothing and never starts a fence. Read-ahead a seek leaves behind
+     * keeps its credit until it verifies (LibtorrentBackend lets it finish) or a fence, so windows always keep three
+     * quarters (two 8 MiB windows of pieces up to 16 MiB) and background reads their half. Abandoned windows are
+     * ignored, so their unverified pieces' credit waits for a fence (a pause, or a window that no longer fits): it
+     * leaves read-ahead less room, with 8-16 MiB pieces none after one seek while buffering, and read-ahead waits
+     * for that fence instead of bringing it forward.
      */
     fun reserveReadAhead(pieces: List<Int>): List<Int> {
         val granted = ArrayList<Int>()
@@ -38,6 +40,8 @@ internal class TorrentWriteBudget(private val layout: TorrentLayout, private val
         return granted
     }
     fun hasReadAheadRoom(): Boolean = !draining && bytes < limitBytes / 4 && reserved.size < MAX_RESERVATIONS / 4
+    /** Whether writes to [piece] are counted now (granted since the last fence and not verified). */
+    fun isReserved(piece: Int): Boolean = piece in reserved
 
     private fun reserve(pieces: Set<Int>, byteLimit: Long, countLimit: Int): Boolean {
         if (draining) return false
@@ -58,9 +62,9 @@ internal class TorrentWriteBudget(private val layout: TorrentLayout, private val
     /**
      * Release the credit of reserved pieces that passed their hash check. Call only right after a
      * successful free-space check: their bytes are already on disk and counted by that check, and no
-     * further writes can reach them. Unfinished pieces (including abandoned seeks) keep their credit
-     * until a pause fence. Without this, every 64 MiB of playback forced a fence that disconnects all
-     * peers. Returns the number of pieces released.
+     * further writes can reach them. Unfinished pieces keep their credit until they verify or a pause
+     * fence. Without this, every 64 MiB of playback forced a fence that disconnects all peers. Returns
+     * the number of pieces released; a released piece is forgotten, so it is refunded once.
      */
     fun releaseVerified(isVerified: (Int) -> Boolean): Int {
         if (draining) return 0

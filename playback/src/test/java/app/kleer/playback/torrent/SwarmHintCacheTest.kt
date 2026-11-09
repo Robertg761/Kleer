@@ -70,6 +70,20 @@ class SwarmHintCacheTest {
   assertEquals(Endpoint("2001:db8::1", 65535), parseEndpoint("tcp://[2001:db8::1]:65535"))
   assertEquals(Endpoint("::ffff:1.2.3.4", 1), parseEndpoint("tcp://[::ffff:1.2.3.4]:1"))
  }
+ @Test fun peerHintsKeepOnlyEstablishedOutgoingBitTorrentPeersPayloadFirst() {
+  fun peer(ip: String, established: Boolean = true, outgoing: Boolean = true, bittorrent: Boolean = true, down: Int = 0, total: Long = 0) =
+   PeerConnection(ip, established, outgoing, bittorrent, down, total)
+  val hints = peerHints(listOf(
+   peer("tcp://1.1.1.1:6881"),
+   peer("tcp://2.2.2.2:443", bittorrent = false, down = 900_000), // A web or HTTP seed: an HTTPS server, not a peer.
+   peer("tcp://3.3.3.3:51234", outgoing = false, down = 500_000), // Inbound: an ephemeral source port.
+   peer("tcp://4.4.4.4:6881", established = false), // Still connecting or in its handshake.
+   peer("tcp://[2001:db8::5]:6881", total = 10),
+   peer("tcp://6.6.6.6:6881", down = 1),
+   peer("garbage", down = 5)))
+  assertEquals(listOf(Endpoint("6.6.6.6", 6881), Endpoint("2001:db8::5", 6881), Endpoint("1.1.1.1", 6881)), hints)
+  assertTrue(peerHints(emptyList()).isEmpty())
+ }
  @Test fun parseEndpointRejectsGarbage() {
   listOf("1.2.3.4", "1.2.3.4:", "1.2.3.4:0", "1.2.3.4:70000", "1.2.3.4:-1", "1.2.3.4:+80", "1.2.3.4:123456",
    "[2001:db8::1]", "[2001:db8::1]:0", "2001:db8::1:6881", "[]:6881", "[1.2.3.4]:6881", ":6881", "host.example:6881",

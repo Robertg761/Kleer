@@ -38,10 +38,12 @@ internal class LibtorrentBackend(
     private var writeBudget: TorrentWriteBudget? = null
     private var metadataSent = false
     private var selection: TorrentSelection? = null
-    private var priorities = emptySet<Int>() // Granted TOP_PRIORITY with a deadline.
-    private var lowPriorities = emptySet<Int>() // Granted Priority.LOW for background reads.
-    // Granted Priority.LOW as read-ahead and not yet verified; disjoint from the two sets above.
-    private var aheadPriorities = emptySet<Int>()
+    // Every piece priority goes through here; called only under monitor, with the handle found.
+    private val grants = TorrentGrants(object : TorrentGrants.Native {
+        override fun urgent(piece: Int, deadlineMs: Int) { val h = checkNotNull(handle); h.piecePriority(piece, Priority.TOP_PRIORITY); h.setPieceDeadline(piece, deadlineMs) }
+        override fun low(piece: Int) { val h = checkNotNull(handle); h.resetPieceDeadline(piece); h.piecePriority(piece, Priority.LOW) }
+        override fun ignore(piece: Int) { val h = checkNotNull(handle); h.resetPieceDeadline(piece); h.piecePriority(piece, Priority.IGNORE) }
+    })
     private var ranges = emptyMap<Long, IntRange>()
     private var backgroundWanted = emptySet<Int>()
     private var readAhead: IntRange? = null
@@ -257,10 +259,10 @@ internal class LibtorrentBackend(
                 val have = current.status(TorrentHandle.QUERY_PIECES).pieces()
                 val count = have.size()
                 val verified = { piece: Int -> piece in 0 until count && have.getBit(piece) }
-                budget.releaseVerified(verified)
+                grants.refund(budget, verified)
                 // Refunded credit may now cover background pieces that were deferred.
-                if (!paused && (backgroundWanted - priorities - lowPriorities).isNotEmpty()) applyPriorities(refreshUrgent = false)
-                if (!paused) pollReadAhead(current, budget, verified)
+                if (!paused && grants.deferred(backgroundWanted)) applyPriorities(refreshUrgent = false)
+                if (!paused) grants.pollReadAhead(readAhead, ranges.values, grants.deferred(backgroundWanted), budget, verified, reads.starved(verified))
             }
             val now = System.nanoTime()
             if (now - lastPeerHint >= PEER_HINT_INTERVAL_NS) { lastPeerHint = now; capturePeers(current) }
@@ -307,17 +309,18 @@ internal class LibtorrentBackend(
         try { cache.putMetadata(canonical, TorrentInfo(torrent_info(info.swig()))) } catch (_: Exception) { }
     }
 
-    /** Established peers, those sending payload first. Empty while paused or offline: earlier ones are kept. */
+    /** Established peers we can dial again (peerHints). Empty while paused or offline: earlier ones are kept. */
     private fun capturePeers(current: TorrentHandle) {
         val key = hintKey ?: return
         val cache = hints ?: return
         if (paused || drainPending || nativePaused) return
         try {
             val halfOpen = peer_info.connecting.or_(peer_info.handshake).to_int()
-            val peers = current.peerInfo().filter { (it.flags() and halfOpen) == 0 }
-                .sortedByDescending { if (it.downSpeed() > 0) 2 else if (it.totalDownload() > 0) 1 else 0 }
-                .mapNotNull { parseEndpoint(it.ip()) }
-            cache.putPeers(key, peers)
+            val outgoing = peer_info.outgoing_connection.to_int()
+            cache.putPeers(key, peerHints(current.peerInfo().map {
+                PeerConnection(it.ip(), established = (it.flags() and halfOpen) == 0, outgoing = (it.flags() and outgoing) != 0,
+                    bittorrent = it.connectionType() == PeerInfo.ConnectionType.STANDARD_BITTORRENT, it.downSpeed(), it.totalDownload())
+            }))
         } catch (_: Exception) { }
     }
 
@@ -363,16 +366,13 @@ internal class LibtorrentBackend(
         backgroundWanted = pieces.toSet()
         applyPriorities(refreshUrgent = false)
     }
-    /** Records the range and drops grants outside it at once (a seek); growth is the poll's, from spare capacity. */
+    /**
+     * Records the range; growth is the poll's, from spare capacity. Read-ahead it no longer covers (a seek) keeps
+     * LOW until verified, which refunds its credit (TorrentGrants.spare): ignored, it would hold its share until a fence.
+     */
     override fun readAhead(range: IntRange?) = synchronized(monitor) {
         if (stopped) return@synchronized
         readAhead = range
-        val current = handle ?: return@synchronized
-        val dropped = aheadPriorities.filterTo(HashSet()) { range == null || it !in range }
-        // Removal never refunds credit: requests already sent may still be written (see TorrentWriteBudget).
-        // Untracked only once ignored: a refused call is repeated by the session's next window move.
-        for (piece in dropped) { current.resetPieceDeadline(piece); current.piecePriority(piece, Priority.IGNORE) }
-        aheadPriorities = aheadPriorities - dropped
     }
     /**
      * [refreshUrgent] false (background changes) re-sends nothing for granted window pieces, never resumes
@@ -381,52 +381,12 @@ internal class LibtorrentBackend(
     private fun applyPriorities(refreshUrgent: Boolean = true) {
         val current = handle ?: return
         if (selection == null) return
-        val wanted = ranges.values.flatMap { it.toList() }.toSet()
-        val keptAhead = readAhead?.let { ahead -> aheadPriorities.filterTo(HashSet()) { it in ahead } } ?: emptySet()
-        for (piece in priorities + lowPriorities + aheadPriorities - wanted - backgroundWanted - keptAhead) {
-            current.resetPieceDeadline(piece); current.piecePriority(piece, Priority.IGNORE)
-        }
-        priorities = priorities intersect wanted
-        lowPriorities = lowPriorities intersect backgroundWanted
-        aheadPriorities = keptAhead
+        grants.release(ranges.values, backgroundWanted)
         if (paused || drainPending || (!refreshUrgent && nativePaused)) return
         val plan = planPriorities(ranges.values, backgroundWanted, writeBudget)
         if (plan.drain) { if (refreshUrgent) beginDrain(); return }
-        for ((piece, deadline) in plan.urgent) {
-            if (!refreshUrgent && piece in priorities) continue
-            current.piecePriority(piece, Priority.TOP_PRIORITY)
-            current.setPieceDeadline(piece, deadline)
-        }
-        for (piece in lowPriorities - plan.low - plan.urgent.keys) { current.resetPieceDeadline(piece); current.piecePriority(piece, Priority.IGNORE) }
-        // A former window piece loses its deadline; libtorrent still downloads it, after window pieces.
-        // A read-ahead piece a background read now wants is already LOW without a deadline.
-        for (piece in plan.low - lowPriorities - aheadPriorities) { current.resetPieceDeadline(piece); current.piecePriority(piece, Priority.LOW) }
-        priorities = plan.urgent.keys.toSet()
-        lowPriorities = plan.low
-        // A read-ahead piece entering a window is urgent now (it was reserved when granted).
-        aheadPriorities = aheadPriorities - priorities - lowPriorities
+        grants.grant(plan, refreshUrgent)
         if (nativePaused) { current.resume(); nativePaused = false }
-    }
-
-    /**
-     * On the tick, after the refund. While a playback read waits for a missing piece the swarm is behind the
-     * reader: unverified read-ahead loses its grant (keeping its credit and downloaded blocks), so every peer
-     * and the downlink serve the windows; it is granted again once they are verified. Otherwise read-ahead grows
-     * from spare capacity only (planReadAhead).
-     */
-    private fun pollReadAhead(current: TorrentHandle, budget: TorrentWriteBudget, verified: (Int) -> Boolean) {
-        // A verified piece downloads nothing more; it needs no bookkeeping or revocation.
-        aheadPriorities = aheadPriorities.filterNotTo(HashSet(), verified)
-        if (reads.starved(verified)) {
-            for (piece in aheadPriorities) { current.resetPieceDeadline(piece); current.piecePriority(piece, Priority.IGNORE) }
-            aheadPriorities = emptySet()
-            return
-        }
-        val deferred = (backgroundWanted - priorities - lowPriorities).isNotEmpty()
-        val granted = planReadAhead(readAhead, ranges.values, priorities + lowPriorities + aheadPriorities, deferred, budget, verified)
-        // Reserved by planReadAhead before any priority is raised, and tracked first so a throw cannot orphan one.
-        aheadPriorities = aheadPriorities + granted
-        for (piece in granted) { current.resetPieceDeadline(piece); current.piecePriority(piece, Priority.LOW) }
     }
 
     private fun beginDrain() {
@@ -434,10 +394,7 @@ internal class LibtorrentBackend(
         if (drainPending || nativePaused) return
         drainPending = true
         writeBudget?.beginDrain()
-        for (piece in priorities + lowPriorities + aheadPriorities) { current.resetPieceDeadline(piece); current.piecePriority(piece, Priority.IGNORE) }
-        priorities = emptySet()
-        lowPriorities = emptySet()
-        aheadPriorities = emptySet()
+        grants.drain() // Spare and revoked too: the fence refunds them with everything else.
         // Default pause is non-graceful: disconnect peers and fence pending storage operations.
         current.pause()
     }
