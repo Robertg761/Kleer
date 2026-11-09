@@ -155,3 +155,51 @@ internal class DolbyVisionFallbackVideoRenderer(context: Context, adapterFactory
         return mediaFormat
     }
 }
+
+/**
+ * On Android 12+ TVs, ask the display to switch to the content's frame rate even when the switch is
+ * not seamless; the system then follows the user's "Match content frame rate" setting (Never /
+ * Seamless only / Always). Media3's default only requests seamless switches, so 24p films judder on
+ * 60 Hz output for users who chose "Always". Phones keep Media3's default behaviour.
+ */
+@androidx.annotation.OptIn(UnstableApi::class)
+internal class FrameRateMatcher(context: Context) {
+    private val television = context.getSystemService(android.app.UiModeManager::class.java)?.currentModeType ==
+        android.content.res.Configuration.UI_MODE_TYPE_TELEVISION
+    private val enabled = television && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S
+    private var view: androidx.media3.ui.PlayerView? = null
+    private var player: androidx.media3.exoplayer.ExoPlayer? = null
+    private var requested = 0f
+
+    /** Media3 keeps its seamless-only estimate until the content frame rate is actually known. */
+    fun configure(next: androidx.media3.exoplayer.ExoPlayer) {
+        requested = 0f
+        player = next
+    }
+
+    fun attach(next: androidx.media3.ui.PlayerView) {
+        if (view !== next) { clear(); view = next }
+    }
+
+    fun apply(frameRate: Float?) {
+        if (!enabled || frameRate == null || !frameRate.isFinite() || frameRate < 10f || frameRate > 240f || frameRate == requested) return
+        player?.setVideoChangeFrameRateStrategy(androidx.media3.common.C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF)
+        if (set(frameRate)) requested = frameRate
+    }
+
+    fun clear() {
+        if (enabled && requested != 0f) set(0f)
+        requested = 0f
+    }
+
+    @android.annotation.SuppressLint("NewApi")
+    private fun set(rate: Float): Boolean {
+        val surface = (view?.videoSurfaceView as? android.view.SurfaceView)?.holder?.surface ?: return false
+        if (!surface.isValid) return false
+        return try {
+            surface.setFrameRate(rate, android.view.Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
+                android.view.Surface.CHANGE_FRAME_RATE_ALWAYS)
+            true
+        } catch (_: RuntimeException) { false }
+    }
+}

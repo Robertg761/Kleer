@@ -124,7 +124,7 @@ import kotlinx.serialization.json.*
                     CinemaText(display.title)
                     if (display.description.isNotBlank()) CinemaText(display.description, muted = true)
                     CinemaText(display.kind, muted = true)
-                    if (display.playable) remember(stream) { compatibilityNote(streamTraits(stream), DeviceVideoSupport.current()) }
+                    if (display.playable) remember(stream) { DeviceVideoSupport.cached()?.let { compatibilityNote(streamTraits(stream), it) } }
                         ?.let { CinemaText(it, muted = true) }
                     if (display.playable) CinemaAction("Select ${display.title}", restorationFocus("${group.key}:$index", focus) { focus = it }) {
                         model.selectStream(stream)?.let(onSelect)

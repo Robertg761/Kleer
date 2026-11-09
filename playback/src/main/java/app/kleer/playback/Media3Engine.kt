@@ -54,6 +54,7 @@ class Media3Engine internal constructor(
     private var metadata: PlaybackMetadata? = null
     private val sourceStates = PlaybackSourceObserver(scope)
     private val network = NetworkMonitor(context)
+    private val frameRate = FrameRateMatcher(context)
     private val preparation = PlaybackPreparation<TorrentSession, TorrentSelection>(scope, { it.cancel() }, { it.close() })
     // Direct-source helpers: container probing, automatic recovery and the start-position check.
     private var probeJob: Job? = null
@@ -195,6 +196,7 @@ class Media3Engine internal constructor(
         }
         val created = ExoPlayer.Builder(context, renderers).setMediaSourceFactory(sources).build()
         player = created
+        frameRate.configure(created)
         bitstreamAudio = false
         output?.player = created
         created.setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
@@ -289,8 +291,10 @@ class Media3Engine internal constructor(
                     events?.invoke(if (isPlaying) EngineEvent.Playing else EngineEvent.Paused)
                 }
             }
+            override fun onVideoSizeChanged(videoSize: VideoSize) { if (active()) frameRate.apply(created.videoFormat?.frameRate) }
             override fun onTracksChanged(tracks: Tracks) {
                 if (!active()) return
+                frameRate.apply(created.videoFormat?.frameRate)
                 emitTracks()
                 if (!active()) return
                 updateWarnings()
@@ -636,13 +640,17 @@ class Media3Engine internal constructor(
     fun attachVideo(view: PlayerView) {
         if (output !== view) { output?.player = null; output?.let(overlay::detach); output?.let(placement::detach) }
         output = view; view.player = player; view.useController = false
+        frameRate.attach(view)
         overlay.attach(view)
         placement.attach(view)
         placement.setInsetPx(subtitleInsetPx)
         applyVideoFit()
         applySubtitleAppearance()
     }
-    fun detachVideo(view: PlayerView) { overlay.detach(view); placement.detach(view); view.player = null; if (output === view) output = null }
+    fun detachVideo(view: PlayerView) {
+        if (output === view) frameRate.clear()
+        overlay.detach(view); placement.detach(view); view.player = null; if (output === view) output = null
+    }
     override fun setSubtitleInset(px: Int) {
         subtitleInsetPx = px.coerceAtLeast(0)
         placement.setInsetPx(subtitleInsetPx)
@@ -802,6 +810,7 @@ class Media3Engine internal constructor(
         sessionControls = null
         player = null
         timelineReady = false
+        frameRate.clear()
         output?.player = null
         overlay.clear()
         if (detachOutput) { output?.let(overlay::detach); output?.let(placement::detach); output = null }

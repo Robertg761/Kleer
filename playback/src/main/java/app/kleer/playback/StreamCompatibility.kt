@@ -23,6 +23,12 @@ data class DeviceVideoSupport(val dolbyVision: Boolean, val hevc: Boolean, val h
 
         @Volatile private var probed: DeviceVideoSupport? = null
 
+        /** The probe result if it already ran; never blocks (for composition). */
+        fun cached(): DeviceVideoSupport? = probed
+
+        /** Probe on a background thread so the first source list and quick resume never wait for MediaCodec. */
+        fun warmUp() { if (probed == null) Thread({ current() }, "kleer-codec-probe").apply { isDaemon = true }.start() }
+
         /** Queries MediaCodec once per process (cached by Media3 as well); safe on any thread. */
         @androidx.annotation.OptIn(UnstableApi::class)
         fun current(): DeviceVideoSupport = probed ?: try {

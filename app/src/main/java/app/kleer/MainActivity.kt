@@ -48,6 +48,7 @@ class MainActivity : ComponentActivity() {
         pictureInPicture = isInPictureInPictureMode
         if (intent.action == app.kleer.playback.PlaybackRuntime.ACTION_OPEN_PLAYER) openPlayerRequest++
         if (savedInstanceState == null) pending.accept(intent)
+        app.kleer.playback.DeviceVideoSupport.warmUp()
         val television = getSystemService(UiModeManager::class.java).currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
         this.television = television
         setContent {
