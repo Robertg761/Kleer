@@ -26,6 +26,9 @@ class TorrentSessionTest {
   var stopEntered: CountDownLatch? = null
   var stopGate: CountDownLatch? = null
   var networkChanges = 0
+  val readAheadHistory = mutableListOf<IntRange?>()
+  val readAhead get() = readAheadHistory.lastOrNull()
+  override fun readAhead(range: IntRange?) { readAheadHistory += range }
   override fun start(source: TorrentSource,directory: File,events: TorrentBackend.Events) { this.events=events }
   override fun select(selection: TorrentSelection) { selected=selection }
   override fun prioritize(ranges: Map<Long,IntRange>) { this.ranges=ranges }
@@ -288,6 +291,120 @@ class TorrentSessionTest {
     assertEquals(0,g.backend.networkChanges)
    } finally {g.cleanup()}
   } finally {f.cleanup()}
+ }
+ // 1000 pieces of 1 MiB; a reader's window is its piece plus 8 MiB (PieceReader).
+ private val mib = 1 shl 20
+ private val movie = TorrentLayout(mib,1000L*mib,listOf(TorrentFile(0,"movie.mkv",0,1000L*mib)))
+ @Test fun readAheadOnlyAfterRateAndLinearAdvance() = runTest {
+  val f=Fixture()
+  try {
+   f.backend.events.metadata(movie, hash)
+   f.session.prioritize(1,0,8); f.session.prioritize(1,4,12)
+   assertTrue("no rate, no read-ahead",f.backend.readAheadHistory.isEmpty())
+   f.session.setPlaybackRate(mib.toLong()) // 120 s of 1 MiB/s: 120 pieces
+   assertTrue("applied with the next window move",f.backend.readAheadHistory.isEmpty())
+   f.session.prioritize(1,5,13)
+   assertEquals(14..133,f.backend.readAhead)
+   f.session.prioritize(1,6,14)
+   assertEquals(15..134,f.backend.readAhead)
+   assertEquals("read-ahead never widens a window",mapOf(1L to 6..14),f.backend.ranges)
+   f.session.prioritize(1,6,14); assertEquals("unchanged plans are not re-sent",2,f.backend.readAheadHistory.size)
+   f.session.setPlaybackRate(0); f.session.prioritize(1,7,15)
+   assertNull(f.backend.readAhead)
+  } finally {f.cleanup()}
+ }
+ @Test fun seekToNewReaderClearsReadAhead() = runTest {
+  val f=Fixture()
+  try {
+   f.backend.events.metadata(movie, hash); f.session.setPlaybackRate(mib.toLong())
+   f.session.prioritize(1,0,8); f.session.prioritize(1,4,12)
+   assertEquals(13..132,f.backend.readAhead)
+   // A new reader is the newest, so it is primary at once: a fresh open never inherits read-ahead.
+   f.session.prioritize(2,500,508)
+   assertNull(f.backend.readAhead)
+   // Media3 seeking: the old reader stops, then the new one advances.
+   f.session.cancelReader(1); f.session.prioritize(2,503,511)
+   assertEquals(listOf(13..132,null),f.backend.readAheadHistory)
+   f.session.prioritize(2,504,512)
+   assertEquals(513..632,f.backend.readAhead)
+  } finally {f.cleanup()}
+ }
+ @Test fun cancelReaderClearsReadAhead() = runTest {
+  val f=Fixture()
+  try {
+   f.backend.events.metadata(movie, hash); f.session.setPlaybackRate(mib.toLong())
+   f.session.prioritize(1,0,8); f.session.prioritize(1,4,12)
+   f.session.cancelReader(1)
+   assertNull(f.backend.readAhead); assertTrue(f.backend.ranges.isEmpty())
+   // A reader that stays (an older one, still linear) gets read-ahead back when the newer one stops.
+   f.session.prioritize(3,0,8); f.session.prioritize(3,4,12); f.session.prioritize(4,900,908)
+   assertNull(f.backend.readAhead)
+   f.session.cancelReader(4)
+   assertEquals(13..132,f.backend.readAhead)
+  } finally {f.cleanup()}
+ }
+ @Test fun terminalSessionForwardsNothing() = runTest {
+  val f=Fixture()
+  try {
+   f.backend.events.metadata(movie, hash); f.session.setPlaybackRate(mib.toLong())
+   f.session.prioritize(1,0,8); f.session.prioritize(1,4,12)
+   f.session.cancel()
+   f.session.setPlaybackRate(2L*mib); f.session.cancelReader(1)
+   assertEquals(listOf<IntRange?>(13..132),f.backend.readAheadHistory)
+   val g=Fixture()
+   try {
+    g.backend.events.metadata(movie, hash); g.session.setPlaybackRate(mib.toLong())
+    g.session.prioritize(1,0,8); g.session.prioritize(1,4,12)
+    g.backend.events.failure(TorrentSessionFailure.NATIVE)
+    g.session.cancelReader(1)
+    assertThrows(TorrentSessionException::class.java) { g.session.prioritize(1,5,13) }
+    assertEquals(listOf<IntRange?>(13..132),g.backend.readAheadHistory)
+   } finally {g.cleanup()}
+  } finally {f.cleanup()}
+ }
+ // Read-ahead is never part of a window, so the window and deadline limits are exactly as before.
+ @Test fun readAheadNeverTriggersLimitFailure() = runTest {
+  val f=Fixture()
+  try {
+   val small=TorrentLayout(mib,100L*mib,listOf(TorrentFile(0,"movie.mkv",0,100L*mib)))
+   f.backend.events.metadata(small, hash); f.session.setPlaybackRate(64L*mib) // The largest extent, clipped to the file.
+   for (first in 0..99) {
+    f.session.prioritize(1,first,minOf(first+8,99))
+    assertEquals(mapOf(1L to first..minOf(first+8,99)),f.backend.ranges)
+    assertEquals("piece $first",if (first in 4..90) (first+9)..99 else null,f.backend.readAhead)
+   }
+   assertFalse(f.session.state.value is TorrentSessionState.Failed)
+  } finally {f.cleanup()}
+ }
+ @Test fun lowStorageShrinksReadAheadToNothing() = runTest {
+  val f=Fixture()
+  try {
+   val floor=TorrentStorage.MIN_FREE_BYTES+TorrentStorage.PENDING_WRITE_BYTES
+   f.free=floor+20L*mib // Half of the 20 MiB above the floor: ten pieces.
+   f.backend.events.metadata(movie, hash); f.session.setPlaybackRate(mib.toLong())
+   f.session.prioritize(1,0,8); f.session.prioritize(1,4,12)
+   assertEquals(13..22,f.backend.readAhead)
+   f.free=floor+mib; f.session.prioritize(1,5,13)
+   assertNull(f.backend.readAhead)
+   f.free=Long.MAX_VALUE; f.session.prioritize(1,6,14)
+   assertEquals(15..134,f.backend.readAhead)
+   assertFalse(f.session.state.value is TorrentSessionState.Failed)
+  } finally {f.cleanup()}
+ }
+ @Test fun refusedReadAheadIsRetriedAndNeverTerminal() = runTest {
+  val root=Files.createTempDirectory("session-test").toFile()
+  val fake=FakeBackend()
+  var refuse=true
+  val sent=mutableListOf<IntRange?>()
+  val backend=object: TorrentBackend by fake { override fun readAhead(range: IntRange?) { if (refuse) error("native"); sent += range } }
+  val session=TorrentSession(TorrentSource.magnet("magnet:?xt=urn:btih:opaque",null),TorrentStorage(root){Long.MAX_VALUE},backend).also{it.start()}
+  try {
+   fake.events.metadata(movie, hash); session.setPlaybackRate(mib.toLong())
+   session.prioritize(1,0,8); session.prioritize(1,4,12)
+   assertEquals(TorrentSessionState.Buffering,session.state.value)
+   refuse=false; session.prioritize(1,5,13)
+   assertEquals(listOf<IntRange?>(14..133),sent)
+  } finally { session.close(); root.deleteRecursively() }
  }
  @Test fun backendNetworkChangeFailureIsNeverTerminal() = runTest {
   val root=Files.createTempDirectory("session-test").toFile()

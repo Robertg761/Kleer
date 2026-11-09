@@ -68,6 +68,42 @@ class TorrentPriorityPlanTest {
         assertEquals(setOf(62, 63), again.low)
     }
 
+    // Read-ahead uses spare capacity only: never while a window has an unverified piece.
+    @Test fun readAheadWaitsForVerifiedWindowsThenTakesTheNearestPiecesWithinItsQuarter() {
+        val shared = budget() // 16 MiB: read-ahead may hold 4 pieces
+        val have = mutableSetOf<Int>()
+        val verified = { piece: Int -> piece in have }
+        assertFalse(planPriorities(listOf(10..13), emptySet(), shared).drain)
+        assertEquals(emptyList<Int>(), planReadAhead(14..40, listOf(10..13), emptySet(), false, shared, verified))
+        have += 10..13; shared.releaseVerified(verified)
+        have += 15 // Already on disk: skipped.
+        assertEquals(listOf(14, 16, 17, 18), planReadAhead(14..40, listOf(10..13), emptySet(), false, shared, verified))
+        assertEquals("the quarter is full", emptyList<Int>(), planReadAhead(14..40, listOf(10..13), setOf(14, 16, 17, 18), false, shared, verified))
+        // The window keeps three quarters: a 12-piece move still fits without a fence.
+        assertFalse(planPriorities(listOf(19..30), emptySet(), shared).drain)
+    }
+
+    @Test fun readAheadSkipsGrantedPiecesAndGrantsAtMostSixtyFourPerPoll() {
+        val small = TorrentWriteBudget(TorrentLayout(16_384, 16_384L * 10_000, emptyList())) // 64 MiB: 1024 read-ahead pieces
+        val none = { _: Int -> false }
+        assertEquals((100..163).toList(), planReadAhead(100..2000, emptyList(), emptySet(), false, small, none))
+        assertEquals((164..227).toList(), planReadAhead(100..2000, emptyList(), (100..163).toSet(), false, small, none))
+        assertEquals((228..237).toList(), planReadAhead(100..2000, emptyList(), (100..227).toSet(), false, small, none, max = 10))
+    }
+
+    @Test fun readAheadYieldsToDeferredBackgroundAndNeverDrains() {
+        val shared = budget()
+        val none = { _: Int -> false }
+        assertEquals(emptyList<Int>(), planReadAhead(14..40, emptyList(), emptySet(), true, shared, none))
+        assertEquals(emptyList<Int>(), planReadAhead(null, emptyList(), emptySet(), false, shared, none))
+        assertEquals(emptyList<Int>(), planReadAhead(14..40, emptyList(), emptySet(), false, null, none))
+        assertEquals(listOf(14, 15, 16, 17), planReadAhead(14..40, emptyList(), emptySet(), false, shared, none))
+        // Background reads keep room beside a full read-ahead quarter: 4 MiB of their 8 MiB half.
+        assertEquals((50..53).toSet(), planPriorities(emptyList(), (50..55).toSet(), shared).low)
+        shared.beginDrain()
+        assertEquals(emptyList<Int>(), planReadAhead(18..40, emptyList(), emptySet(), false, shared, none))
+    }
+
     @Test fun aDrainingBudgetGrantsNothing() {
         val shared = budget()
         shared.beginDrain()

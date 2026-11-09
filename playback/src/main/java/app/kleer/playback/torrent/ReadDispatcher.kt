@@ -41,6 +41,10 @@ internal class ReadDispatcher(
 
     fun isQueued(index: Int): Boolean = index in queued
 
+    /** A playback read waits for a piece [have] does not confirm yet: the swarm is behind the reader. */
+    fun starved(have: (Int) -> Boolean): Boolean =
+        queued.entries.any { (index, tickets) -> tickets.any { it !in background } && !have(index) }
+
     /**
      * The piece to read now, or null. Only when no flight exists: the oldest queued index whose piece
      * [have] confirms. [have] guards the issue, since read_piece on a missing piece fails the torrent.

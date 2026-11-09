@@ -27,3 +27,22 @@ internal fun planPriorities(ranges: Collection<IntRange>, background: Set<Int>, 
     for (piece in (background - urgent.keys).sorted()) if (budget.reserveBackground(setOf(piece))) low += piece
     return PriorityPlan(urgent, low, drain = false)
 }
+
+/**
+ * Read-ahead pieces to grant now (Priority.LOW, no deadline), nearest the reader first and at most [max] per poll.
+ * Spare capacity only: nothing while any reader window has an unverified piece or a background read waits for
+ * credit, so read-ahead never competes for credit or bandwidth the reader needs right now. Already granted and
+ * verified pieces are skipped. Credit comes from the budget's read-ahead share: a refusal leaves the rest for a
+ * later poll and never fences. Returned pieces are reserved: raise their priority, nothing else.
+ */
+internal fun planReadAhead(ahead: IntRange?, windows: Collection<IntRange>, granted: Set<Int>, backgroundDeferred: Boolean,
+    budget: TorrentWriteBudget?, verified: (Int) -> Boolean, max: Int = 64): List<Int> {
+    if (ahead == null || ahead.isEmpty() || budget == null || backgroundDeferred || !budget.hasReadAheadRoom()) return emptyList()
+    if (windows.any { window -> window.any { !verified(it) } }) return emptyList()
+    val candidates = ArrayList<Int>()
+    for (piece in ahead) {
+        if (candidates.size >= max) break
+        if (piece !in granted && !verified(piece)) candidates += piece
+    }
+    return budget.reserveReadAhead(candidates)
+}

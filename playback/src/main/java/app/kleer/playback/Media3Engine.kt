@@ -286,7 +286,13 @@ class Media3Engine internal constructor(
             override fun onTimelineChanged(timeline: Timeline, reason: Int) {
                 if (!active()) return
                 resolveStartPosition(created)
-                if (active()) updateTimeline(created)
+                if (!active()) return
+                updateTimeline(created)
+                // Torrent read-ahead is sized by the file's average bitrate; an unknown duration leaves it off.
+                if (active() && !direct) torrentSelection?.let { selection ->
+                    val duration = if (created.isCurrentMediaItemLive) C.TIME_UNSET else created.duration
+                    session?.setPlaybackRate(ReadAheadPolicy.averageBytesPerSecond(selection.file.size, duration))
+                }
             }
             override fun onAvailableCommandsChanged(availableCommands: Player.Commands) { if (active()) emitCapabilities(created) }
             override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) {

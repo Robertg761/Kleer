@@ -21,6 +21,24 @@ internal class TorrentWriteBudget(private val layout: TorrentLayout, private val
      */
     fun reserveBackground(pieces: Set<Int>): Boolean = reserve(pieces, limitBytes / 2, MAX_RESERVATIONS / 2)
 
+    /**
+     * Read-ahead takes only spare credit: [pieces] in order while everything reserved stays within a quarter
+     * of the budget, stopping at the first that does not fit (the pieces nearest the reader matter most).
+     * Returns those reserved; a refusal changes nothing and never starts a fence. Read-ahead abandoned by a
+     * seek keeps its credit until a fence, so windows always keep three quarters (two 8 MiB windows of pieces
+     * up to 16 MiB) and background reads their half. Stale credit of abandoned windows leaves read-ahead less room,
+     * down to none, so after many seeks read-ahead waits for the next fence instead of bringing it forward.
+     */
+    fun reserveReadAhead(pieces: List<Int>): List<Int> {
+        val granted = ArrayList<Int>()
+        for (piece in pieces) {
+            if (!reserve(setOf(piece), limitBytes / 4, MAX_RESERVATIONS / 4)) break
+            granted += piece
+        }
+        return granted
+    }
+    fun hasReadAheadRoom(): Boolean = !draining && bytes < limitBytes / 4 && reserved.size < MAX_RESERVATIONS / 4
+
     private fun reserve(pieces: Set<Int>, byteLimit: Long, countLimit: Int): Boolean {
         if (draining) return false
         val added = pieces - reserved - verified

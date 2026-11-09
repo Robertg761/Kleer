@@ -89,4 +89,92 @@ class TorrentWriteBudgetTest {
         assertTrue(budget.reserveBackground(setOf(5)))
         assertTrue(budget.beginDrain()); assertFalse(budget.reserveBackground(emptySet()))
     }
+
+    // Read-ahead takes a quarter at most, nearest pieces first, and leaves windows three quarters.
+    @Test fun readAheadStopsAtItsQuarterAndAtTheFirstPieceThatDoesNotFit() {
+        val budget = TorrentWriteBudget(layout, 262_144) // 16 pieces; read-ahead may hold 4
+        assertEquals(listOf(10, 11, 12, 13), budget.reserveReadAhead((10..20).toList()))
+        assertFalse(budget.hasReadAheadRoom())
+        assertEquals(emptyList<Int>(), budget.reserveReadAhead(listOf(14)))
+        assertTrue("windows keep three quarters", budget.reserve((30..41).toSet()))
+        assertFalse(budget.reserve(setOf(42)))
+        val stale = TorrentWriteBudget(layout, 262_144)
+        assertTrue(stale.reserve(setOf(0, 1, 2)))
+        // One piece of room: 5 fits, 6 does not, and the already reserved 1 after it is not taken out of order.
+        assertEquals(listOf(5), stale.reserveReadAhead(listOf(5, 6, 1)))
+        assertTrue(stale.reserve(setOf(3)))
+        assertEquals("stale window credit leaves read-ahead nothing", emptyList<Int>(), stale.reserveReadAhead(listOf(7)))
+    }
+
+    @Test fun verifiedAndAlreadyReservedPiecesCostNothingInReadAhead() {
+        val budget = TorrentWriteBudget(layout, 262_144)
+        assertTrue(budget.reserve(setOf(0, 1, 2, 3))) // A window fills the read-ahead quarter.
+        assertFalse(budget.hasReadAheadRoom())
+        assertEquals(listOf(2, 3), budget.reserveReadAhead(listOf(2, 3, 4)))
+        assertEquals(4, budget.releaseVerified { it < 4 })
+        assertTrue(budget.hasReadAheadRoom())
+        assertEquals(listOf(0, 1, 4, 5, 6, 7), budget.reserveReadAhead(listOf(0, 1, 4, 5, 6, 7, 8)))
+    }
+
+    @Test fun readAheadIsEmptyWhileDrainingAndRefusalsChangeNothing() {
+        val budget = TorrentWriteBudget(layout, 262_144)
+        assertEquals(listOf(0, 1, 2, 3), budget.reserveReadAhead((0..9).toList()))
+        assertTrue(budget.beginDrain())
+        assertFalse(budget.hasReadAheadRoom())
+        assertEquals(emptyList<Int>(), budget.reserveReadAhead(listOf(0, 20)))
+        assertTrue(budget.acknowledgeDrain())
+        assertEquals(listOf(20, 21, 22, 23), budget.reserveReadAhead((20..30).toList()))
+        // Refused read-ahead never took credit: windows still get the other twelve pieces.
+        assertTrue(budget.reserve((40..51).toSet()))
+    }
+
+    // Seeking windows, read-ahead prefixes and refunds against a model of every possible pending write.
+    @Test fun readAheadPrefixesBesideSeekingWindowsNeverOutrunNativeWrites() {
+        val limit = 16 * 16_384L
+        val pieces = 1_000_000 // Room for verified pieces to keep growing without saturating the model.
+        val budget = TorrentWriteBudget(TorrentLayout(16_384, 16_384L * pieces, emptyList()), limit)
+        val random = kotlin.random.Random(42)
+        val possibleWrites = mutableSetOf<Int>()
+        val verified = mutableSetOf<Int>()
+        var fences = 0
+        var readAheadGrants = 0
+        var refusals = 0
+        repeat(10_000) { step ->
+            if (step % 2 == 0) {
+                val start = random.nextInt(pieces - 12)
+                val window = (start until start + 1 + random.nextInt(12)).toSet()
+                val fits = (possibleWrites + (window - verified)).size <= 16
+                assertEquals(fits, budget.reserve(window))
+                if (!fits) {
+                    assertTrue(budget.beginDrain())
+                    assertTrue(budget.reserveReadAhead(listOf(start)).isEmpty())
+                    assertTrue(budget.acknowledgeDrain())
+                    possibleWrites.clear(); fences++
+                    assertTrue(budget.reserve(window))
+                }
+                possibleWrites += window - verified
+            }
+            // Fresh pieces, with pending or verified ones (free) mixed in.
+            val pool = (possibleWrites + verified.take(64)).toList()
+            val candidates = List(random.nextInt(12)) { if (pool.isNotEmpty() && random.nextInt(4) == 0) pool.random(random) else random.nextInt(pieces) }
+            val granted = budget.reserveReadAhead(candidates)
+            assertEquals("a prefix, in order", candidates.take(granted.size), granted)
+            val added = granted.filter { it !in possibleWrites && it !in verified }.toSet()
+            if (added.isNotEmpty()) assertTrue("read-ahead stays in its quarter", (possibleWrites + added).size <= 4)
+            if (granted.size < candidates.size) {
+                val next = candidates[granted.size]
+                assertTrue("only a piece that does not fit stops the prefix",
+                    next !in possibleWrites && next !in verified && (possibleWrites + added + next).size > 4)
+                refusals++
+            }
+            possibleWrites += added
+            readAheadGrants += added.size
+            // Some pieces pass their hash check; the rest stay pending until a fence.
+            val done = possibleWrites.filter { random.nextBoolean() }.toSet()
+            budget.releaseVerified { it in done }
+            possibleWrites -= done; verified += done
+            assertTrue(possibleWrites.size * 16_384L <= limit)
+        }
+        assertTrue(fences > 0); assertTrue(readAheadGrants > 1_000); assertTrue(refusals > 100)
+    }
 }

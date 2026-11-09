@@ -174,4 +174,23 @@ class ReadDispatcherTest {
         assertNull(reads.complete(5))
         assertEquals(5, reads.next(all)); assertEquals(2L, reads.complete(5))
     }
+
+    // Read-ahead yields only while playback waits for a piece the swarm has not delivered.
+    @Test fun starvedOnlyWhilePlaybackWaitsForAMissingPiece() {
+        val reads = dispatcher()
+        val have = mutableSetOf<Int>()
+        val verified = { piece: Int -> piece in have }
+        assertFalse(reads.starved(verified))
+        reads.enqueue(1, 5, background = true)
+        assertFalse("a background read never starves playback", reads.starved(verified))
+        reads.enqueue(2, 6)
+        assertTrue(reads.starved(verified))
+        have += 6
+        assertFalse("verified and about to be read", reads.starved(verified))
+        assertEquals(6, reads.next(verified))
+        assertFalse("a read in flight is not starved", reads.starved(verified))
+        reads.enqueue(3, 7); assertTrue(reads.starved(verified))
+        reads.cancel(3); assertFalse(reads.starved(verified))
+        reads.enqueue(4, 5); assertTrue("a playback ticket on a background piece", reads.starved(verified))
+    }
 }
