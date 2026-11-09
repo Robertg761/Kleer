@@ -52,11 +52,17 @@ fun selectTorrentFile(layout: TorrentLayout, explicitIndex: Int?, filenameHint: 
             ?: throw TorrentReadException(TorrentReadFailure.INVALID_FILE, "Explicit torrent file index is invalid")
     }
     val playable = layout.files.filter(::isSupportedVideoFile)
+    val unplayable = layout.files.filter(::isUnplayableVideoFile)
     val candidates = filterMustInclude(playable, mustInclude).ifEmpty { playable }
     hintedFile(candidates, filenameHint)?.let { return it }
+    // The addon named a file this device cannot play: say so instead of playing something else.
+    if (hintedFile(unplayable, filenameHint) != null) throw unsupportedFormat()
     episodeFile(candidates, episode)?.let { return it }
-    return candidates.maxByOrNull { it.size }
-        ?: if (layout.files.any(::isUnplayableVideoFile)) throw unsupportedFormat()
+    val best = candidates.maxByOrNull { it.size }
+    val largestUnplayable = unplayable.maxByOrNull { it.size }
+    // A small playable file next to a much larger unplayable one is a sample or extra, not the video.
+    if (best != null && largestUnplayable != null && largestUnplayable.size > best.size * 4) throw unsupportedFormat()
+    return best ?: if (unplayable.isNotEmpty()) throw unsupportedFormat()
         else throw TorrentReadException(TorrentReadFailure.NO_VIDEO, "Torrent contains no recognized video file")
 }
 

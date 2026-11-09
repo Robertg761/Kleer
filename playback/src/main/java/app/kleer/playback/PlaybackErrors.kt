@@ -115,7 +115,13 @@ internal class KleerLoadErrorPolicy(private val adaptive: Boolean, private val n
     override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
         val error = loadErrorInfo.exception
         val online = network?.online != false
-        if (transportFailure(error, network?.unsettled != true) != null) return C.TIME_UNSET
+        transportFailure(error, network?.unsettled != true)?.let { failure ->
+            // DNS hiccups and reset TLS handshakes are often transient: a few backed-off retries first.
+            // Certificate problems, cleartext policy and web pages instead of media are final at once.
+            val transient = failure == PlaybackFailure.HOST_NOT_FOUND ||
+                failure == PlaybackFailure.SECURE_CONNECTION && !isCertificateProblem(error)
+            return if (transient && loadErrorInfo.errorCount <= 3) backoffMs(loadErrorInfo.errorCount) else C.TIME_UNSET
+        }
         if (error is HttpDataSource.InvalidResponseCodeException) {
             val status = error.responseCode
             // Addon resolver URLs re-resolve on every request, so one quick retry heals an expired CDN link.
@@ -136,6 +142,16 @@ internal fun backoffMs(errorCount: Int): Long = (1_000L shl (errorCount - 1).coe
 
 internal fun retryAfterMs(values: List<String>?): Long? =
     values?.firstOrNull()?.trim()?.toLongOrNull()?.takeIf { it >= 0 }?.let { (it * 1_000).coerceIn(500, 15_000) }
+
+internal fun isCertificateProblem(error: Throwable): Boolean {
+    var cause: Throwable? = error
+    var depth = 0
+    while (cause != null && depth++ < 16) {
+        if (cause is javax.net.ssl.SSLPeerUnverifiedException || cause is java.security.cert.CertificateException) return true
+        cause = cause.cause
+    }
+    return false
+}
 
 /** A redirect from an https origin to plain http was refused. */
 internal class InsecureRedirectException : java.io.IOException("Refusing an https to http redirect")

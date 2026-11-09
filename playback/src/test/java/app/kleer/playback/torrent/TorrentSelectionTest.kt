@@ -64,4 +64,13 @@ class TorrentSelectionTest {
         assertEquals(1, selectTorrentFile(pack, null, mustInclude = listOf("720p[")).index) // invalid regex: substring
         assertEquals(0, selectTorrentFile(pack, null, mustInclude = listOf("nothing")).index) // no match: ignore filter
     }
+
+    @Test fun aSampleIsNotPlayedInPlaceOfAnUnplayableMainVideo() {
+        val layout = TorrentLayout(8, 2_000, listOf(TorrentFile(0, "Movie.2009.wmv", 0, 1_900), TorrentFile(1, "Sample/movie-sample.mkv", 1_900, 100)))
+        assertEquals(TorrentReadFailure.UNSUPPORTED_FORMAT, assertThrows(TorrentReadException::class.java) { selectTorrentFile(layout, null) }.failure)
+        val named = TorrentLayout(8, 2_000, listOf(TorrentFile(0, "Movie.m2ts", 0, 1_000), TorrentFile(1, "Trailer.mp4", 1_000, 900)))
+        assertEquals(TorrentReadFailure.UNSUPPORTED_FORMAT,
+            assertThrows(TorrentReadException::class.java) { selectTorrentFile(named, null, "Movie.m2ts") }.failure)
+        assertEquals(1, selectTorrentFile(named, null).index) // comparable sizes: the playable file is fine
+    }
 }

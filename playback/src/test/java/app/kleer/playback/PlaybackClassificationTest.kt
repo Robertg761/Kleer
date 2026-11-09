@@ -97,4 +97,12 @@ class PlaybackClassificationTest {
         assertEquals("DTS-HD", codecDisplayName("audio/vnd.dts.hd"))
         assertEquals("4K", resolutionDescription(3840, 1600))
     }
+
+    @Test fun certificateProblemsAreRecognisedThroughWrappers() {
+        val wrapped = java.io.IOException(javax.net.ssl.SSLHandshakeException("x").apply { initCause(java.security.cert.CertificateException("expired")) })
+        assertTrue(isCertificateProblem(wrapped))
+        assertFalse(isCertificateProblem(java.io.IOException(javax.net.ssl.SSLHandshakeException("connection reset"))))
+        assertEquals(PlaybackFailure.HOST_NOT_FOUND, transportFailure(java.io.IOException(java.net.UnknownHostException("cdn")), online = true))
+        assertNull(transportFailure(java.io.IOException(java.net.UnknownHostException("cdn")), online = false))
+    }
 }

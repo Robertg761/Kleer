@@ -23,9 +23,11 @@ internal val playbackBaseClient: OkHttpClient by lazy {
  * Headers belong to the resolving origin, never arbitrary redirected hosts or subtitle origins.
  * Redirects may upgrade http→https (common for resolvers) but never downgrade an https origin.
  */
-internal fun secureClient(url: String, headers: Map<String, String>): OkHttpClient {
+internal fun secureClient(url: String, requested: Map<String, String>): OkHttpClient {
     val origin = url.toHttpUrl()
+    val headers = validHeaders(requested)
     return playbackBaseClient.newBuilder()
+        .addInterceptor(DefaultUserAgent)
         .addInterceptor(ResolvedUrlCache(origin))
         .addNetworkInterceptor { chain ->
             val request = chain.request()
@@ -33,21 +35,17 @@ internal fun secureClient(url: String, headers: Map<String, String>): OkHttpClie
             val same = sameOrigin(origin, request.url)
             val builder = request.newBuilder()
             headers.forEach { (name, value) ->
-                // Transport framing and Range are controlled by the media data source.
-                if (name.lowercase(Locale.ROOT) !in setOf("host", "connection", "content-length", "range", "accept-encoding")) {
-                    // Credentials stay with their origin; hotlink headers (Referer, User-Agent) follow redirects.
-                    if (same || !isCredentialHeader(name)) builder.header(name, value) else builder.removeHeader(name)
-                }
+                // Credentials stay with their origin; hotlink headers (Referer, User-Agent) follow redirects.
+                if (same || !isCredentialHeader(name)) builder.header(name, value) else builder.removeHeader(name)
             }
             if (!same) { builder.removeHeader("Authorization"); builder.removeHeader("Cookie") }
-            if (builder.build().header("User-Agent") == null) builder.header("User-Agent", "Kleer/0.1")
             chain.proceed(builder.build())
         }.build()
 }
 
 /** Plain http client for subtitles: same pool, the same no-downgrade redirect rule, no credentials. */
 internal val subtitleHttpClient: OkHttpClient by lazy {
-    playbackBaseClient.newBuilder().callTimeout(45, TimeUnit.SECONDS).addNetworkInterceptor { chain ->
+    playbackBaseClient.newBuilder().callTimeout(45, TimeUnit.SECONDS).addInterceptor(DefaultUserAgent).addNetworkInterceptor { chain ->
         val request = chain.request()
         val original = chain.call().request().url
         if (isDowngrade(original, request.url)) throw InsecureRedirectException()
@@ -64,13 +62,29 @@ internal fun sameOrigin(origin: HttpUrl, request: HttpUrl): Boolean {
     return !origin.isHttps && request.isHttps && origin.port == 80 && request.port == 443
 }
 
-private val credentialHints = listOf("auth", "token", "key", "secret", "session", "cookie", "password", "signature", "credential")
+/** Only these well-known, non-secret headers may follow a redirect to another host; anything else may be a secret. */
+private val forwardableHeaders = setOf("user-agent", "referer", "origin", "accept", "accept-language")
+internal fun isCredentialHeader(name: String): Boolean = name.lowercase(Locale.ROOT) !in forwardableHeaders
 
-/** Headers that may carry a secret never leave their origin. Unknown custom headers count as secret. */
-internal fun isCredentialHeader(name: String): Boolean {
-    val lower = name.lowercase(Locale.ROOT)
-    if (lower in setOf("user-agent", "referer", "origin", "accept", "accept-language")) return false
-    return lower.startsWith("x-") || lower.startsWith("proxy-") || credentialHints.any { it in lower }
+/** Transport framing and Range belong to the media data source, never to an addon. */
+private val reservedHeaders = setOf("host", "connection", "content-length", "range", "accept-encoding", "transfer-encoding",
+    "te", "upgrade", "keep-alive", "proxy-connection", "trailer", "expect")
+
+/**
+ * Addon headers that OkHttp would reject (non-ASCII values, spaces in names) are dropped up front:
+ * OkHttp throws IllegalArgumentException on its dispatcher thread, which would crash the app.
+ */
+internal fun validHeaders(requested: Map<String, String>): Map<String, String> = requested.filter { (name, value) ->
+    name.lowercase(Locale.ROOT) !in reservedHeaders && name.length <= 128 && value.length <= 8_192 &&
+        try { okhttp3.Headers.Builder().add(name, value); true } catch (_: IllegalArgumentException) { false }
+}
+
+/** Kleer's user agent unless the request (or an addon) set one; runs before OkHttp adds its own. */
+private object DefaultUserAgent : Interceptor {
+    override fun intercept(chain: Interceptor.Chain): Response {
+        val request = chain.request()
+        return chain.proceed(if (request.header("User-Agent") == null) request.newBuilder().header("User-Agent", "Kleer/0.1").build() else request)
+    }
 }
 
 /**

@@ -69,8 +69,16 @@ class ResolvedLinkTest {
     }
 
     @Test fun credentialHeadersAreRecognised() {
-        for (name in listOf("Authorization", "Cookie", "X-Api-Key", "x-debrid-token", "Proxy-Authorization", "X-Custom", "session-id"))
+        for (name in listOf("Authorization", "Cookie", "X-Api-Key", "x-debrid-token", "Proxy-Authorization", "X-Custom", "session-id", "Jwt", "Ticket"))
             assertTrue(name, isCredentialHeader(name))
         for (name in listOf("User-Agent", "Referer", "Origin", "Accept", "accept-language")) assertFalse(name, isCredentialHeader(name))
+    }
+}
+
+class HeaderValidationTest {
+    @Test fun invalidAndFramingHeadersAreDropped() {
+        val kept = validHeaders(mapOf("Referer" to "https://site.example/фильм/", "User Agent" to "x", "Trademark" to "Kleer™",
+            "Transfer-Encoding" to "chunked", "Range" to "bytes=0-", "X-Token" to "ok", "Accept" to "*/*"))
+        assertEquals(mapOf("X-Token" to "ok", "Accept" to "*/*"), kept)
     }
 }
