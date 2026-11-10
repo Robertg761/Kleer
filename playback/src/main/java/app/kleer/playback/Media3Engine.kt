@@ -102,6 +102,7 @@ class Media3Engine internal constructor(
     private var warnings = emptyList<PlaybackWarning>()
     private var rangeIgnored = false
     private var noRangeCache: NoRangeCache? = null
+    private var noRangeKey: String? = null
     private var videoOverride: String? = null
     private var bitstreamAudio = false
     private var bitstreamTracks = 0
@@ -204,11 +205,18 @@ class Media3Engine internal constructor(
                 // Progressive files only: adaptive segments and the container probe never jump into a file.
                 // A server that ignores Range hands its full-file response to a disk cache, so later jumps into the
                 // file are served from what was already downloaded instead of restarting at byte 0 (NoRangeCache).
-                val cacheDirectory = java.io.File(context.cacheDir, "kleer-progressive")
-                NoRangeCache.clearStale(cacheDirectory)
-                val noRange = NoRangeCache(cacheDirectory, execute = { request -> client.newCall(request).execute() })
+                // A restart of the same link (Replay, Try again) takes over the previous engine's cache.
+                val cacheKey = url + "\n" + headers.toSortedMap()
+                val shelved = NoRangeCacheShelf.shared.take(cacheKey)
+                val noRange = shelved ?: run {
+                    val cacheDirectory = java.io.File(context.cacheDir, "kleer-progressive")
+                    NoRangeCache.clearStale(cacheDirectory)
+                    NoRangeCache(cacheDirectory, execute = { request -> client.newCall(request).execute() })
+                }
                 noRangeCache?.close()
                 noRangeCache = noRange
+                noRangeKey = cacheKey
+                if (shelved?.isActive == true) scope.launch { if (generation == token) onRangeIgnored() }
                 val detector = RangeIgnoredDetector(handover = noRange::adopt, acceptsType = { type -> isPlayableProgressiveType(type) }) {
                     scope.launch { if (generation == token) onRangeIgnored() }
                 }
@@ -900,9 +908,16 @@ class Media3Engine internal constructor(
         loadExternal(subtitle, automatic = false)
     }
     override fun setSubtitleDelay(delayMs: Long) {
+        val previous = subtitleDelayMs
         subtitleDelayMs = delayMs.coerceIn(-MAX_SUBTITLE_DELAY_MS, MAX_SUBTITLE_DELAY_MS)
         overlay.setDelayMs(subtitleDelayMs)
         embeddedSubtitleDelay.delayUs = subtitleDelayMs * 1_000
+        // Media3 redraws an embedded cue only as playback moves forward, so a paused player would keep showing
+        // the cue for the old timing. Seeking to the same position re-reads the cues for the new one.
+        if (subtitleDelayMs != previous && externalActive == null) player?.let { current ->
+            if (!current.isPlaying && current.playbackState == Player.STATE_READY &&
+                current.currentTracks.isTypeSelected(C.TRACK_TYPE_TEXT)) current.seekTo(current.currentPosition)
+        }
         events?.invoke(EngineEvent.SubtitleStatus(externalLoading != null, subtitleDelayMs))
     }
 
@@ -1039,7 +1054,8 @@ class Media3Engine internal constructor(
         activeEntry = null; loadingEntry = null; activeAutomatic = false; loadingAutomatic = false; hashChecked = false
         torrentSubtitleFiles = emptyMap(); torrentSelection = null
         startupGate.cancel(); startupGate = CompletableDeferred()
-        noRangeCache?.close(); noRangeCache = null
+        noRangeCache?.let { cache -> noRangeKey?.let { NoRangeCacheShelf.shared.retain(it, cache) } ?: cache.close() }
+        noRangeCache = null; noRangeKey = null
         directClient = null; directContainer = null; directSizeHint = null; directFilename = null
         autoExternalTried = mutableSetOf(); autoTorrentFailed = false; subtitleFailed = false; warnings = emptyList(); videoOverride = null; rangeIgnored = false
         metadata = null

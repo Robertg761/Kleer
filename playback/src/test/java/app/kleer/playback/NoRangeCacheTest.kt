@@ -151,6 +151,68 @@ class NoRangeCacheTest {
         assertFalse(File(directory, "old.part").exists())
     }
 
+    @Test fun aCancelledReadDoesNotBreakLaterReads() {
+        val cache = cache()
+        try {
+            adoptFrom(cache, 900_000)
+            assertArrayEquals(expected(900_000, 10_000), readAt(cache, 900_000, 10_000))
+            // Media3 cancels a load (each seek) by interrupting its loading thread, possibly mid-read.
+            Thread.currentThread().interrupt()
+            runCatching { cache.read(1_000, ByteArray(4_096), 0, 4_096) }
+            Thread.interrupted()
+            // Several rewinds in a row: every later read is still served from disk.
+            assertArrayEquals(expected(500_000, 10_000), readAt(cache, 500_000, 10_000))
+            assertArrayEquals(expected(0, 4_096), readAt(cache, 0, 4_096))
+            assertEquals(1, server.requestCount)
+        } finally { cache.close() }
+    }
+
+    private fun shelf(keepMs: Long = 60_000) =
+        NoRangeCacheShelf(keepMs, java.util.concurrent.Executors.newSingleThreadScheduledExecutor())
+
+    @Test fun aRestartOfTheSameLinkReusesTheFinishedDownload() {
+        val shelf = shelf()
+        val first = cache()
+        adoptFrom(first, 900_000)
+        assertArrayEquals(expected(content.size - 1_000L, 1_000), readAt(first, content.size - 1_000L, 1_000))
+        shelf.retain("movie", first) // The finished player is released (Replay, Try again).
+        val second = checkNotNull(shelf.take("movie"))
+        try {
+            assertTrue(second.isActive)
+            assertEquals(content.size.toLong(), second.open(0))
+            assertArrayEquals(expected(0, 50_000), readAt(second, 0, 50_000))
+            assertEquals(1, server.requestCount) // Nothing downloaded again.
+            assertNull(shelf.take("movie"))
+        } finally { second.close() }
+    }
+
+    @Test fun anotherLinkOrTimeDiscardsTheShelvedCache() {
+        val shelf = shelf()
+        val first = cache()
+        adoptFrom(first, 5)
+        readAt(first, 5, 100)
+        shelf.retain("movie", first)
+        assertNull(shelf.take("other"))
+        assertEquals(0, directory.listFiles()!!.count { it.name.endsWith(".part") })
+
+        val expiring = shelf(keepMs = 10)
+        val second = cache()
+        adoptFrom(second, 5)
+        readAt(second, 5, 100)
+        expiring.retain("movie", second)
+        val deadline = System.currentTimeMillis() + 5_000
+        while (directory.listFiles()!!.any { it.name.endsWith(".part") } && System.currentTimeMillis() < deadline) Thread.sleep(10)
+        assertEquals(0, directory.listFiles()!!.count { it.name.endsWith(".part") })
+        assertNull(expiring.take("movie"))
+    }
+
+    @Test fun anUnusedCacheIsNotShelved() {
+        val shelf = shelf()
+        val unused = cache()
+        shelf.retain("movie", unused)
+        assertNull(shelf.take("movie"))
+    }
+
     @Test fun capacityKeepsAFloorAndACeiling() {
         val gib = 1024L * 1024 * 1024
         assertEquals(0L, noRangeCapacity(gib / 2))
