@@ -24,7 +24,7 @@ internal data class ErrorDecision(val failure: PlaybackFailure, val recovery: Er
  * failure and an automatic recovery. Kept free of exception types so it is unit-testable.
  */
 @androidx.annotation.OptIn(UnstableApi::class)
-internal fun classifyPlaybackError(errorCode: Int, httpStatus: Int?, live: Boolean = false): ErrorDecision {
+internal fun classifyPlaybackError(errorCode: Int, httpStatus: Int?, live: Boolean = false, played: Boolean = false): ErrorDecision {
     httpStatus?.let { status ->
         return when (status) {
             // A live segment that already rotated out of the window: rejoin the live edge.
@@ -57,6 +57,11 @@ internal fun classifyPlaybackError(errorCode: Int, httpStatus: Int?, live: Boole
         PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED,
         PlaybackException.ERROR_CODE_AUDIO_TRACK_OFFLOAD_INIT_FAILED,
         PlaybackException.ERROR_CODE_AUDIO_TRACK_OFFLOAD_WRITE_FAILED -> ErrorDecision(PlaybackFailure.AUDIO_OUTPUT, ErrorRecovery.REPREPARE)
+        // A decoder that was showing this very stream and then failed (a damaged frame, a display mode or HDR switch)
+        // usually works again when reopened. One that never produced a picture is a real incompatibility.
+        PlaybackException.ERROR_CODE_DECODING_FAILED,
+        PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ->
+            ErrorDecision(PlaybackFailure.CODEC, if (played) ErrorRecovery.REPREPARE else ErrorRecovery.NONE)
         in 4000..4999 -> ErrorDecision(PlaybackFailure.CODEC, ErrorRecovery.NONE)
         in 6000..6999 -> ErrorDecision(PlaybackFailure.PROTECTED, ErrorRecovery.NONE)
         in 7000..7999 -> ErrorDecision(PlaybackFailure.CODEC, ErrorRecovery.NONE)
@@ -181,4 +186,25 @@ internal fun transportFailure(error: Throwable, online: Boolean): PlaybackFailur
         cause = cause.cause
     }
     return null
+}
+
+/**
+ * Buffer size for a heap of [maxHeapBytes], or null to keep Media3's default (about 144 MB, which is only some
+ * 14 seconds of an 80 Mbit/s remux). Up to two fifths of the heap, capped at 320 MB; the app asks for a large heap.
+ */
+internal fun bufferTargetBytes(maxHeapBytes: Long): Int? {
+    val target = minOf(maxHeapBytes / 5 * 2, 320L * 1024 * 1024)
+    return if (target <= 160L * 1024 * 1024) null else target.toInt()
+}
+
+/** Media3's defaults, with a larger byte budget where memory allows and up to two minutes buffered at low bitrates. */
+@androidx.annotation.OptIn(UnstableApi::class)
+internal fun kleerLoadControl(maxHeapBytes: Long): androidx.media3.exoplayer.DefaultLoadControl {
+    val builder = androidx.media3.exoplayer.DefaultLoadControl.Builder()
+    val target = bufferTargetBytes(maxHeapBytes) ?: return builder.build()
+    return builder.setTargetBufferBytes(target)
+        .setBufferDurationsMs(androidx.media3.exoplayer.DefaultLoadControl.DEFAULT_MIN_BUFFER_MS, 120_000,
+            androidx.media3.exoplayer.DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_MS,
+            androidx.media3.exoplayer.DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS)
+        .build()
 }

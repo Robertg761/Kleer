@@ -24,10 +24,42 @@ import java.util.Locale
 
 /**
  * Process-wide audio output policy. Some receivers/soundbars advertise bitstream formats they then
- * refuse; after one such failure Kleer decodes to PCM for the rest of the process.
+ * refuse; after one such failure Kleer decodes to PCM for as long as the same audio outputs stay connected.
+ * A change of outputs (the receiver switched off and on, another HDMI sink, a headset) gives passthrough
+ * another try, so a transient failure does not cost surround sound until the app is force-stopped.
  */
 internal object AudioOutputPolicy {
-    @Volatile var passthroughDisabled = false
+    /** The outputs present when passthrough failed, or null while passthrough is allowed. */
+    @Volatile private var disabledFor: Set<String>? = null
+    private var watching = false
+
+    val passthroughDisabled: Boolean get() = disabledFor != null
+
+    /** Pure core: remember the outputs passthrough failed on. */
+    fun disable(outputs: Set<String>) { disabledFor = outputs }
+
+    /** Pure core: the connected outputs are now [outputs]; a different set lifts the restriction. */
+    fun outputsChanged(outputs: Set<String>) { if (disabledFor != null && disabledFor != outputs) disabledFor = null }
+
+    fun reset() { disabledFor = null }
+
+    fun disable(context: Context) {
+        val audio = context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager
+        disable(outputs(audio))
+        if (audio == null || watching) return
+        watching = true
+        runCatching {
+            // Registration reports the current devices once; that set equals the remembered one and changes nothing.
+            audio.registerAudioDeviceCallback(object : android.media.AudioDeviceCallback() {
+                override fun onAudioDevicesAdded(added: Array<out android.media.AudioDeviceInfo>?) = outputsChanged(outputs(audio))
+                override fun onAudioDevicesRemoved(removed: Array<out android.media.AudioDeviceInfo>?) = outputsChanged(outputs(audio))
+            }, Handler(android.os.Looper.getMainLooper()))
+        }.onFailure { watching = false }
+    }
+
+    private fun outputs(audio: android.media.AudioManager?): Set<String> = runCatching {
+        audio?.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS)?.map { "${it.type}:${it.id}" }?.toSet()
+    }.getOrNull() ?: emptySet()
 }
 
 /** Encoded (bitstream) audio formats a TV may pass through to a receiver instead of decoding. */

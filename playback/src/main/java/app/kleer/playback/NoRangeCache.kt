@@ -149,7 +149,12 @@ internal class NoRangeCache(
                 while (true) {
                     if (closed) throw IOException("Cache closed")
                     if (position < retainedFrom) restart()
-                    if (position < downloaded) return readRetained(position, buffer, offset, length)
+                    if (position < downloaded) {
+                        // Wake a parked download as the reader advances, so it keeps pace with playback instead of
+                        // idling until the whole read-ahead is used up (an idle socket is one servers time out).
+                        if (needsMore()) changed.signalAll()
+                        return readRetained(position, buffer, offset, length)
+                    }
                     if (ended) return C.RESULT_END_OF_INPUT
                     failure?.let { throw it }
                     waiting[token] = position
@@ -245,7 +250,12 @@ internal class NoRangeCache(
                         ended = true
                         if (totalLength < 0) totalLength = downloaded
                     } else {
-                        write(chunk, read)
+                        try { write(chunk, read) } catch (error: IOException) {
+                            // The disk, not the server: downloading the file again cannot help.
+                            failure = IOException("The playback cache could not be written", error)
+                            changed.signalAll()
+                            return@withLock
+                        }
                         failures = 0
                     }
                     changed.signalAll()

@@ -66,6 +66,44 @@ class Media3Engine internal constructor(
     private var probeJob: Job? = null
     private var recoveryJob: Job? = null
     private var recovery = RecoveryBudget()
+    /** This source has shown playback; a decoder failure after that is worth reopening. */
+    private var hasPlayed = false
+    private var videoDecoderName: String? = null
+    private var audioDecoderName: String? = null
+    private var droppedVideoFrames = 0
+
+    /**
+     * What is actually decoding and how the buffer stands, for the on-screen playback details. Main thread.
+     * Names of decoders and formats only: nothing from the source's address.
+     */
+    fun diagnostics(): List<Pair<String, String>> {
+        val current = player ?: return emptyList()
+        val rows = mutableListOf<Pair<String, String>>()
+        current.videoFormat?.let { video ->
+            val dolbyVision = video.sampleMimeType == MimeTypes.VIDEO_DOLBY_VISION
+            val size = listOfNotNull(
+                if (video.width > 0 && video.height > 0) "${video.width}×${video.height}" else null,
+                video.frameRate.takeIf { it > 0 }?.let { String.format(Locale.ROOT, "%.3f fps", it) },
+                video.codecs ?: video.sampleMimeType?.substringAfter('/'),
+                if (dolbyVision) (if (dolbyVisionBaseLayerOnly) "Dolby Vision, base layer only" else "Dolby Vision") else null,
+            ).joinToString(" · ")
+            rows += "Video" to size
+            rows += "Video decoder" to (videoDecoderName ?: "starting")
+        }
+        current.audioFormat?.let { audio ->
+            rows += "Audio" to listOfNotNull(audio.sampleMimeType?.substringAfter('/'),
+                audio.channelCount.takeIf { it > 0 }?.let { "$it ch" },
+                audio.sampleRate.takeIf { it > 0 }?.let { "$it Hz" }).joinToString(" · ")
+            rows += "Audio output" to when {
+                bitstreamAudio -> "Passthrough to the receiver"
+                audioDecoderName != null -> "Decoded by $audioDecoderName" + if (AudioOutputPolicy.passthroughDisabled) " (passthrough off after a failure)" else ""
+                else -> "starting"
+            }
+        }
+        rows += "Dropped frames" to droppedVideoFrames.toString()
+        rows += "Buffered" to String.format(Locale.ROOT, "%.1f s", current.totalBufferedDuration / 1000.0)
+        return rows
+    }
     private var recovering = false
     private var startResolved = false
     // Kleer renders addon/source subtitles itself; Media3 renders embedded tracks.
@@ -266,7 +304,8 @@ class Media3Engine internal constructor(
             network.start()
             sources.setLoadErrorHandlingPolicy(KleerLoadErrorPolicy(adaptive = container != StreamContainer.PROGRESSIVE, network = network))
         }
-        val created = ExoPlayer.Builder(context, renderers).setMediaSourceFactory(sources).build()
+        val created = ExoPlayer.Builder(context, renderers).setMediaSourceFactory(sources)
+            .setLoadControl(kleerLoadControl(Runtime.getRuntime().maxMemory())).build()
         player = created
         directContainer = if (direct) container else null
         frameRate.configure(created)
@@ -303,6 +342,13 @@ class Media3Engine internal constructor(
                 if (created.playbackState != Player.STATE_BUFFERING && created.playbackState != Player.STATE_IDLE) return
                 recovering = true
                 events?.invoke(EngineEvent.Recovering(true))
+            }
+            override fun onVideoDecoderInitialized(eventTime: AnalyticsListener.EventTime, decoderName: String,
+                initializedTimestampMs: Long, initializationDurationMs: Long) { if (player === created) videoDecoderName = decoderName }
+            override fun onAudioDecoderInitialized(eventTime: AnalyticsListener.EventTime, decoderName: String,
+                initializedTimestampMs: Long, initializationDurationMs: Long) { if (player === created) audioDecoderName = decoderName }
+            override fun onDroppedVideoFrames(eventTime: AnalyticsListener.EventTime, droppedFrames: Int, elapsedMs: Long) {
+                if (player === created) droppedVideoFrames += droppedFrames
             }
             override fun onAudioTrackReleased(eventTime: AnalyticsListener.EventTime, audioTrackConfig: AudioSink.AudioTrackConfig) {
                 if (generation != token || player !== created || Util.isEncodingLinearPcm(audioTrackConfig.encoding)) return
@@ -380,6 +426,7 @@ class Media3Engine internal constructor(
                 if (active()) control { signals.intentChanged(playWhenReady).let { events?.invoke(it) } }
             }
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (active() && isPlaying) hasPlayed = true
                 if (active() && created.playbackState == Player.STATE_READY) {
                     updateTimeline(created)
                     if (!active()) return
@@ -414,17 +461,20 @@ class Media3Engine internal constructor(
                 torrentFailure(error)?.let { fail(token, it); return }
                 // Right after an outage, DNS/connect errors are leftovers of being offline, not server facts.
                 if (direct) transportFailure(error, !network.unsettled)?.let { fail(token, it); return }
-                val decision = classifyPlaybackError(error.errorCode, httpStatusOf(error), live = created.isCurrentMediaItemLive)
+                val decision = classifyPlaybackError(error.errorCode, httpStatusOf(error), live = created.isCurrentMediaItemLive, played = hasPlayed)
                 if (decision.failure == PlaybackFailure.AUDIO_OUTPUT && !AudioOutputPolicy.passthroughDisabled &&
                     (bitstreamAudio || isBitstreamAudio(created.audioFormat?.sampleMimeType))) {
                     // The receiver refused bitstream audio. Decode to PCM from now on; the controller restarts once.
-                    AudioOutputPolicy.passthroughDisabled = true
+                    AudioOutputPolicy.disable(context)
                     fail(token, PlaybackFailure.AUDIO_OUTPUT)
                     return
                 }
                 // Torrent reads never fail for connectivity; their errors were mapped above.
                 val recoverable = decision.recovery != ErrorRecovery.NONE && (direct || decision.failure != PlaybackFailure.NETWORK)
-                if (recoverable && recover(token, created, decision)) return
+                // A decoder that keeps failing at the same frame gets two reopenings, not the full budget.
+                val decoderRetry = error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED
+                if (recoverable && recover(token, created, decision, if (decoderRetry) 2 else null)) return
                 // A Dolby Vision track that still fails (no base layer, or the base layer failed too) says so.
                 val dolbyVision = decision.failure == PlaybackFailure.CODEC &&
                     (error as? ExoPlaybackException)?.rendererFormat?.sampleMimeType == MimeTypes.VIDEO_DOLBY_VISION
@@ -495,7 +545,7 @@ class Media3Engine internal constructor(
     }
 
     /** Returns false when the recovery budget is spent; the caller then reports the failure. */
-    private fun recover(token: Long, created: ExoPlayer, decision: ErrorDecision): Boolean {
+    private fun recover(token: Long, created: ExoPlayer, decision: ErrorDecision, attempts: Int? = null): Boolean {
         // Media3 already retried network loads (and kept buffering through an outage up to the offline
         // grace period). A server-side fault gets one more full attempt; an outage that outlasted the
         // grace period is reported. Decoder and audio-output faults get the full budget.
@@ -525,6 +575,7 @@ class Media3Engine internal constructor(
             return true
         }
         val limit = when {
+            attempts != null -> attempts
             decision.failure == PlaybackFailure.NETWORK -> 1
             decision.recovery == ErrorRecovery.LIVE_EDGE -> 3
             else -> 4
@@ -1049,7 +1100,7 @@ class Media3Engine internal constructor(
             if (priorControls != null) priorControls.release() else prior.release()
         }
         external = emptyList()
-        recovery = RecoveryBudget(); recovering = false; startResolved = false; directUrl = null; liveReconnects = 0; lastLiveReconnectMs = 0L
+        recovery = RecoveryBudget(); hasPlayed = false; videoDecoderName = null; audioDecoderName = null; droppedVideoFrames = 0; recovering = false; startResolved = false; directUrl = null; liveReconnects = 0; lastLiveReconnectMs = 0L
         externalActive = null; externalLoading = null; subtitleDelayMs = 0; embeddedSubtitleDelay.delayUs = 0; manualTextChoice = false
         activeEntry = null; loadingEntry = null; activeAutomatic = false; loadingAutomatic = false; hashChecked = false
         torrentSubtitleFiles = emptyMap(); torrentSelection = null

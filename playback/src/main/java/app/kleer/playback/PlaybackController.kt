@@ -768,6 +768,8 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         }
         view.player = null
     }
+    /** Decoder, output and buffer facts for the player's details overlay; empty when nothing is loaded. */
+    fun diagnostics(): List<Pair<String, String>> = (engine as? Media3Engine)?.diagnostics() ?: emptyList()
     fun stop() = clear(endService = true)
     /** Await final progress and Stop before reading authoritative resume for a reopened import. */
     suspend fun awaitStopped(): CoreCommandResult {

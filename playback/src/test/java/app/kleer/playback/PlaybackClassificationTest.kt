@@ -141,4 +141,35 @@ class PlaybackClassificationTest {
         assertEquals(PlaybackFailure.HOST_NOT_FOUND, transportFailure(java.io.IOException(java.net.UnknownHostException("cdn")), online = true))
         assertNull(transportFailure(java.io.IOException(java.net.UnknownHostException("cdn")), online = false))
     }
+    @Test fun aDecoderThatFailsAfterPlayingIsReopenedButOneThatNeverPlayedIsNot() {
+        for (code in listOf(PlaybackException.ERROR_CODE_DECODING_FAILED, PlaybackException.ERROR_CODE_DECODER_INIT_FAILED)) {
+            assertEquals(ErrorDecision(PlaybackFailure.CODEC, ErrorRecovery.NONE), classifyPlaybackError(code, null))
+            assertEquals(ErrorDecision(PlaybackFailure.CODEC, ErrorRecovery.REPREPARE), classifyPlaybackError(code, null, played = true))
+        }
+        assertEquals(ErrorDecision(PlaybackFailure.CODEC, ErrorRecovery.NONE),
+            classifyPlaybackError(PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED, null, played = true))
+    }
+
+    @Test fun passthroughComesBackWhenTheAudioOutputsChange() {
+        AudioOutputPolicy.reset()
+        try {
+            assertFalse(AudioOutputPolicy.passthroughDisabled)
+            AudioOutputPolicy.outputsChanged(setOf("9:1"))
+            assertFalse(AudioOutputPolicy.passthroughDisabled)
+            AudioOutputPolicy.disable(setOf("9:1", "2:3"))
+            // The report that follows registration repeats the same outputs.
+            AudioOutputPolicy.outputsChanged(setOf("2:3", "9:1"))
+            assertTrue(AudioOutputPolicy.passthroughDisabled)
+            // The receiver went away (and may come back under a new id).
+            AudioOutputPolicy.outputsChanged(setOf("2:3"))
+            assertFalse(AudioOutputPolicy.passthroughDisabled)
+        } finally { AudioOutputPolicy.reset() }
+    }
+    @Test fun bufferGrowsOnlyWhereTheHeapAllowsIt() {
+        val mb = 1024L * 1024
+        assertNull(bufferTargetBytes(256 * mb))
+        assertNull(bufferTargetBytes(384 * mb))
+        assertEquals((204 * mb).toInt() / 1, bufferTargetBytes(512 * mb)!!.toLong().let { (it / mb * mb).toInt() })
+        assertEquals((320 * mb).toInt(), bufferTargetBytes(1024 * mb))
+    }
 }

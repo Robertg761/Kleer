@@ -42,6 +42,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Icon
@@ -148,6 +149,9 @@ private fun TimeDisplay.label(): String = when (this) {
 
 /** Attach video only. The application/service controller retains all playback lifecycle ownership. */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+/** Whether the playback details overlay is shown; toggled from Playback settings. */
+private val LocalPlaybackDetails = androidx.compose.runtime.compositionLocalOf<androidx.compose.runtime.MutableState<Boolean>?> { null }
+
 @Composable
 fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, modifier: Modifier = Modifier,
     television: Boolean = false, wallClockMs: () -> Long = System::currentTimeMillis, title: String = "",
@@ -455,7 +459,8 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
         if (controller.state.value.preferences.options.subtitlesEnabled) controller.selectSubtitle(null)
         else controller.selectSubtitleAutomatically()
     }
-    CompositionLocalProvider(LocalTelevision provides television) {
+    val playbackDetails = androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    CompositionLocalProvider(LocalTelevision provides television, LocalPlaybackDetails provides playbackDetails) {
         BoxWithConstraints(modifier.fillMaxSize().background(Color.Black)
             .onPreviewKeyEvent { event ->
                 lastInteraction = SystemClock.uptimeMillis()
@@ -587,6 +592,18 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                     }
                     CinemaText("Choose + when subtitles appear too early, − when they appear too late.",
                         style = CinemaStyle.BodyS, color = CinemaColors.TextSecondary)
+                }
+            }
+            if (playbackDetails.value && !pictureInPicture) {
+                // Polled once a second while shown; not focusable and not part of the controls.
+                val rows by androidx.compose.runtime.produceState(emptyList<Pair<String, String>>(), state.sourceGeneration) {
+                    while (true) { value = controller.diagnostics(); delay(1_000) }
+                }
+                if (rows.isNotEmpty()) Column(Modifier.align(Alignment.TopStart).padding(start = 48.dp, top = 72.dp)
+                    .background(Color.Black.copy(alpha = .7f)).padding(horizontal = 12.dp, vertical = 8.dp)) {
+                    rows.forEach { (name, value) ->
+                        CinemaText("$name: $value", style = CinemaStyle.BodyM, color = CinemaColors.TextSecondary)
+                    }
                 }
             }
             if (pictureInPicture) {
@@ -1026,6 +1043,9 @@ private fun PlayerPanelBody(kind: PlayerSelector, controller: PlaybackController
                 if (!television && active) PanelRow("Lock controls", onLock, icon = Icons.Default.Lock)
                 if (onPictureInPicture != null && active) PanelRow("Picture in picture", { onCloseAll(false); onPictureInPicture() },
                     icon = KleerIcons.PictureInPicture, enabled = state.phase != PlaybackPhase.RESOLVING)
+                LocalPlaybackDetails.current?.let { details ->
+                    PanelRow("Playback details · ${if (details.value) "On" else "Off"}", { details.value = !details.value }, icon = Icons.Default.Info)
+                }
                 PanelRow("Choose another source", { onCloseAll(false); onChooseSource() }, icon = KleerIcons.VideoLibrary)
                 PanelRow("Stop playback", { onCloseAll(false); (onStopPlayback ?: onChooseSource)() }, icon = Icons.Default.Close)
             }
