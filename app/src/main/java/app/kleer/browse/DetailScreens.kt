@@ -327,7 +327,7 @@ private val TvDetailPeek = 64.dp
         FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             val center = Modifier.align(Alignment.CenterVertically)
             if (resuming) {
-                CinemaButton("Resume · ${entry.positionMs / 60000} min", resumeAction,
+                CinemaButton(resumeLabel(entry), resumeAction,
                     center.then(restorationFocus("resume", focus, onFocused)).actionDescription("Resume ${media.name}"),
                     variant = ButtonVariant.Primary, size = ButtonSize.Large, icon = Icons.Default.PlayArrow)
                 CinemaButton("Start over", startOver, center.then(restorationFocus("start-over", focus, onFocused))
@@ -367,7 +367,7 @@ private val TvDetailPeek = 64.dp
     var moreOpen by remember { mutableStateOf(false) }
     val needsMore = resuming
     val primaryLabel = when {
-        resuming -> "Resume · ${entry.positionMs / 60000} min"
+        resuming -> resumeLabel(entry)
         media.videos.isEmpty() -> "Play"
         else -> playEpisodeLabel(first)
     }

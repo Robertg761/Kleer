@@ -157,4 +157,12 @@ class DetailPresentationTest {
         assertEquals("Usenet isn't supported", describeStream(stream("nzbUrl" to "https://example.test/f.nzb")).kind)
         assertEquals("Status message from the addon", describeStream(stream("name" to "Fixture Status", "url" to "https://example.test/s")).kind)
     }
+    @Test fun resumeLabelNamesTheEpisodeAndAnUnstartedNextEpisodeReadsPlay() {
+        fun entry(type: String, video: String?, position: Long) =
+            app.kleer.core.LibraryEntry("tt1", type, "Title", null, true, false, video, position, 3_000_000)
+        assertEquals("Resume · 12 min", resumeLabel(entry("movie", "tt1", 12 * 60_000L + 5)))
+        assertEquals("Resume", resumeLabel(entry("movie", "tt1", 20_000)))
+        assertEquals("Resume S2 E5 · 7 min", resumeLabel(entry("series", "tt1:2:5", 7 * 60_000L)))
+        assertEquals("Play S2 E6", resumeLabel(entry("series", "tt1:2:6", 1)))
+    }
 }

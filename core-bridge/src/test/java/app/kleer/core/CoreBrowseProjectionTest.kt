@@ -45,4 +45,17 @@ class CoreBrowseProjectionTest {
         assertTrue(snapshot.loading)
         assertFalse(snapshot.streamsLoading)
     }
+    @Test fun libraryIsOrderedByLastChangeNewestFirst() {
+        fun item(id: String, modified: String, created: String) = """"$id":{"_id":"$id","type":"movie","name":"$id","removed":false,
+            "_mtime":"$modified","_ctime":"$created","state":{"timeOffset":1000,"duration":5000,"timesWatched":0}}"""
+        val snapshot = CoreProjection.project(Json.parseToJsonElement("""{"library":{"items":{
+            ${item("old", "2026-11-01T10:00:00Z", "2026-10-01T00:00:00Z")},
+            ${item("latest", "2026-11-09T22:15:30.250Z", "2026-09-01T00:00:00Z")},
+            ${item("middle", "2026-11-09T22:15:30Z", "2026-11-05T00:00:00Z")},
+            "undated":{"_id":"undated","type":"movie","name":"undated","removed":false,"state":{}}
+        }}}""").jsonObject)
+        assertEquals(listOf("latest", "middle", "old", "undated"), snapshot.library.map { it.id })
+        assertTrue(snapshot.library.first { it.id == "middle" }.addedAt > snapshot.library.first { it.id == "old" }.addedAt)
+        assertEquals(0L, snapshot.library.last().modifiedAt)
+    }
 }

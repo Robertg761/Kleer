@@ -46,7 +46,7 @@ import app.kleer.ui.*
 private val LibraryFilters = listOf("All", "Movies", "Series", "In progress")
 private val LibrarySorts = listOf("Recently added", "A–Z", "In progress first")
 
-/** Client-side filter chip and sort control; the core keeps its own recency order, which "Recently added" preserves. */
+/** Client-side filter chip and sort control. The list arrives most recently changed first; ties keep that order. */
 internal fun libraryView(saved: List<LibraryEntry>, filter: String, sort: String): List<LibraryEntry> {
     val filtered = saved.filter { when (filter) {
         "Movies" -> it.type == "movie"
@@ -57,7 +57,7 @@ internal fun libraryView(saved: List<LibraryEntry>, filter: String, sort: String
     return when (sort) {
         "A–Z" -> filtered.sortedBy { it.name.trim().lowercase() }
         "In progress first" -> filtered.sortedByDescending { it.canResume }
-        else -> filtered
+        else -> filtered.sortedByDescending { it.addedAt }
     }
 }
 

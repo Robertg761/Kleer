@@ -86,8 +86,10 @@ internal object CoreProjection {
             val state = item.obj("state")
             LibraryEntry(item.str("_id").orEmpty(), item.str("type").orEmpty(), text(item, "name"), item.str("poster"),
                 !item.bool("removed"), state.long("timesWatched") > 0,
-                state.str("video_id"), state.long("timeOffset"), state.long("duration"))
-        }
+                state.str("video_id"), state.long("timeOffset"), state.long("duration"),
+                instant(item.str("_mtime")), instant(item.str("_ctime")))
+        // The core keeps items in a hash map: order by the last change so the title watched last comes first.
+        }.sortedWith(compareByDescending<LibraryEntry> { it.modifiedAt }.thenBy { it.id })
         error(root.obj("player").obj("metaItem").obj("content"), CoreOperation.PLAYBACK, "player-metadata")
         val subtitles = root.obj("player").arr("subtitles").mapNotNull { it as? JsonObject }.flatMap { resource ->
             val addonKey = opaqueKey(resource.obj("request").str("base").orEmpty())
@@ -120,6 +122,8 @@ internal object CoreProjection {
             catalogHasNextPage = root.obj("discover").obj("selectable")["nextPage"] is JsonObject)
     }
     private fun ready(resource: JsonObject): JsonElement? = resource.obj("content").takeIf { it.str("type") == "Ready" }?.get("content")
+    private fun instant(value: String?): Long = if (value.isNullOrEmpty()) 0L else
+        try { java.time.Instant.parse(value).toEpochMilli() } catch (_: java.time.DateTimeException) { 0L }
     private fun text(value: JsonObject, key: String) = SafeDiagnostics.displayText(value.str(key).orEmpty())
     internal fun media(value: JsonObject): MediaItem = MediaItem(value.str("id").orEmpty(), value.str("type").orEmpty(), text(value, "name"), value.str("poster"),
         value.str("description")?.let(SafeDiagnostics::displayText), value.arr("videos").mapNotNull { it as? JsonObject }.map {

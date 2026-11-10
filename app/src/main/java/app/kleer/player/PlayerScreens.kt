@@ -613,8 +613,21 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                     // Hidden overlay: D-pad keys bring it back; Left/Right also start a seek (the bar takes the key over).
                     .onPreviewKeyEvent { event ->
                         if (controlsVisible) false
+                        // During the credits, Down reaches the Next episode chip; it never takes focus by itself, so
+                        // OK keeps meaning pause.
+                        else if (television && creditsNext && event.key == Key.DirectionDown) {
+                            if (event.type == KeyEventType.KeyDown) runCatching { creditsFocus.requestFocus() }
+                            true
+                        }
                         else if (hiddenControlsKey(event)) true
                         else if (event.type == KeyEventType.KeyDown && event.key in setOf(Key.DirectionCenter, Key.Enter, Key.NumPadEnter)) {
+                            // Most TV remotes have no play/pause key: OK is that key, and the controls come up
+                            // with Play/Pause focused so a second OK undoes the first.
+                            val current = controller.state.value
+                            if (television && event.nativeKeyEvent.repeatCount == 0 &&
+                                current.phase in setOf(PlaybackPhase.PLAYING, PlaybackPhase.PAUSED, PlaybackPhase.BUFFERING)) {
+                                if (current.playWhenReady) controller.pause() else controller.resume()
+                            }
                             controlsVisible = true; true
                         } else false
                     }
@@ -839,7 +852,6 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
 
             // Drawn before the panel but above the hidden-controls layer, so it can be tapped or focused.
             if (creditsNext && !controlsVisible && !controlsLocked && !pictureInPicture && selector == null) {
-                if (television) LaunchedEffect(Unit) { if (input.gesture.previewMs == null) try { creditsFocus.requestFocus() } catch (_: IllegalStateException) {} }
                 PlayerPill("Next episode", KleerIcons.SkipNext, onNextEpisode, Modifier.align(Alignment.BottomEnd).padding(24.dp)
                     .focusRequester(creditsFocus).onPreviewKeyEvent(::hiddenControlsKey), primary = true)
             }

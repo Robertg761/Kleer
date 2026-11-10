@@ -85,6 +85,10 @@ import app.kleer.imports.*
     var section by rememberSaveable { mutableStateOf("Home") }
     var pane by rememberSaveable { mutableStateOf("root") }
     var preparationBack by rememberSaveable { mutableStateOf("root") }
+    // Where the current playback was started from, so Back returns there instead of walking through screens never opened.
+    var playbackOrigin by rememberSaveable { mutableStateOf("streams") }
+    // Titles left behind by opening a related title ("type\nid"), so Back returns to each in turn.
+    var titleTrail by rememberSaveable { mutableStateOf(listOf<String>()) }
     var addonReturnPane by rememberSaveable { mutableStateOf("root") }
     // Fresh TV title visits get a new saved-state key, so they start at the primary action while a return
     // from sources keeps the visit (and its episode focus and scroll). Phones keep one key per title.
@@ -143,6 +147,9 @@ import app.kleer.imports.*
     LaunchedEffect(Unit) {
         if (pane == "preparing" && !quickState.loading && quickState.result == null) pane = "root"
         if (pane in listOf("details", "streams", "player") && state.metaId == null && !imports.hasPlayback && playbackState.phase == PlaybackPhase.IDLE) pane = "root"
+        // Restored after the process was reclaimed: the player it remembers no longer exists. Open the title instead,
+        // where Resume is the first action, rather than a stopped player.
+        else if (pane == "player" && !imports.hasPlayback && playbackState.phase == PlaybackPhase.IDLE) pane = "details"
     }
     LaunchedEffect(openPlayerRequest) {
         if (openPlayerRequest > 0 && player.state.value.phase !in setOf(PlaybackPhase.IDLE, PlaybackPhase.FAILED)) pane = "player"
@@ -163,6 +170,8 @@ import app.kleer.imports.*
     }
     fun beginQuick(type: String, metaId: String, videoId: String, startOver: Boolean = false, bingeGroup: String? = null) {
         preparationBack = if (pane == "player") "details" else pane
+        // A next episode started inside the player keeps the origin of the first one.
+        if (pane != "player") playbackOrigin = pane
         preparingId = metaId
         pane = "preparing"
         quick.prepare(type, metaId, videoId, startOver, player.state.value.preferences.preferredAddonKey, bingeGroup) {
@@ -215,10 +224,27 @@ import app.kleer.imports.*
         quick.cancel()
         when (pane) {
             "preparing" -> pane = preparationBack
-            "player" -> leavePlayerThroughBlack()
+            "player" -> {
+                val target = playerBackTarget(playbackOrigin, imports.hasPlayback, player.state.value.phase == PlaybackPhase.FAILED,
+                    state.details != null)
+                if (target == null) leavePlayerThroughBlack()
+                else if (!leavingPlayer) {
+                    leavingPlayer = true
+                    throughBlack { try { if (pane == "player") { player.stop(); pane = target } } finally { leavingPlayer = false } }
+                }
+            }
             "imports" -> { imports.cancel(); pane = "root" }
             "addons" -> leaveAddons()
             "streams" -> { player.stop(); pane = "details" }
+            "details" -> {
+                val previous = titleTrail.lastOrNull()?.split('\n')?.takeIf { it.size == 2 }
+                if (previous == null) { titleTrail = emptyList(); pane = "root" }
+                else {
+                    titleTrail = titleTrail.dropLast(1)
+                    if (television) { holder.removeState("details:${previous[1]}#$visit"); visit++ }
+                    model.openDetails(previous[0], previous[1])
+                }
+            }
             else -> pane = "root"
         }
     }
@@ -271,6 +297,9 @@ import app.kleer.imports.*
                 holder.removeState("details:$id#$visit")
                 visit++
             }
+            val current = model.state.value
+            val from = current.details?.takeIf { pane == "details" && it.id == current.metaId && it.id != id }
+            titleTrail = if (from == null) emptyList() else (titleTrail + "${from.type}\n${from.id}").takeLast(12)
             model.openDetails(type, id)
             pane = "details"
         }
@@ -354,6 +383,7 @@ import app.kleer.imports.*
                                     selection.stream.addonKey.takeIf { it.matches(Regex("[0-9a-f]{64}")) }?.let { addonKey ->
                                         player.updatePreferences(player.state.value.preferences.copy(preferredAddonKey = addonKey))
                                     }
+                                    playbackOrigin = "streams"
                                     imports.clearPlayback(); player.play(selection, playbackMetadata(shown.details, selection)); throughBlack { pane = "player" } }, onSetupProvider = { openAddons("streams") }) }
                             }
                             else -> if (television) Box(Modifier.fillMaxSize().onPreviewKeyEvent { userKeyed = true; false }) {
@@ -461,6 +491,17 @@ internal fun playbackMetadata(details: MediaItem?, selection: SelectedStream): P
     val current = details?.takeIf { it.id == selection.metaId || it.id == selection.videoId || it.videos.any { v -> v.id == selection.videoId } }
     val video = current?.videos?.firstOrNull { it.id == selection.videoId }
     return PlaybackMetadata(current?.name, video?.let(::episodeLabel), current?.background ?: current?.poster)
+}
+
+/**
+ * Where Back from the player goes directly, or null for the source picker. Playback started by Resume or Play on Home,
+ * Library or a title page returns there; a failed stream still needs the picker, and imports have their own screen.
+ */
+internal fun playerBackTarget(origin: String, importPlayback: Boolean, failed: Boolean, hasDetails: Boolean): String? = when {
+    importPlayback || failed -> null
+    origin == "root" -> "root"
+    origin == "details" && hasDetails -> "details"
+    else -> null
 }
 
 /** Terminate playback while returning to the still-open episode source picker. */

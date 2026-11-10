@@ -82,4 +82,13 @@ class PlaybackBackTest {
             assertEquals(120_000, model.selectStream(stream)!!.resumeMs)
         } finally { scope.cancel() }
     }
+    @Test fun backFromThePlayerReturnsToWherePlaybackStarted() {
+        assertEquals("root", playerBackTarget("root", importPlayback = false, failed = false, hasDetails = true))
+        assertEquals("details", playerBackTarget("details", importPlayback = false, failed = false, hasDetails = true))
+        assertNull(playerBackTarget("details", importPlayback = false, failed = false, hasDetails = false))
+        // Chosen in the picker, a failed stream, or an import: the existing routes apply.
+        assertNull(playerBackTarget("streams", importPlayback = false, failed = false, hasDetails = true))
+        assertNull(playerBackTarget("root", importPlayback = false, failed = true, hasDetails = true))
+        assertNull(playerBackTarget("root", importPlayback = true, failed = false, hasDetails = true))
+    }
 }
