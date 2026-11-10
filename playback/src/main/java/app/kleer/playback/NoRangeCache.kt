@@ -53,6 +53,7 @@ internal class NoRangeCache(
     private val capacityFor: (File) -> Long = ::defaultNoRangeCapacity,
     private val aheadBytes: Long = DEFAULT_AHEAD_BYTES,
     private val retryDelayMs: (Int) -> Long = { attempt -> 1_000L * attempt },
+    private val minCapacity: Long = MIN_CAPACITY_BYTES,
 ) : Closeable {
     private val lock = ReentrantLock()
     private val changed = lock.newCondition()
@@ -99,7 +100,7 @@ internal class NoRangeCache(
             val length = body.contentLength().takeIf { it > 0 } ?: C.LENGTH_UNSET.toLong()
             directory.mkdirs()
             val available = try { capacityFor(directory) } catch (_: Exception) { 0L }
-            if (available < MIN_CAPACITY_BYTES) return false
+            if (available < minCapacity) return false
             val opened = try {
                 val created = File.createTempFile("source", ".part", directory)
                 created to RandomAccessFile(created, "rw").channel
@@ -322,7 +323,18 @@ internal fun noRangeCapacity(usableBytes: Long): Long =
  * response to the cache, so Media3 never sees the error and never skips through the body itself.
  */
 @androidx.annotation.OptIn(UnstableApi::class)
-internal class NoRangeAwareDataSource(private val upstream: DataSource, private val cache: NoRangeCache) : BaseDataSource(true) {
+internal class NoRangeAwareDataSource(private val upstream: DataSource, private val cache: NoRangeCache) : DataSource {
+    /** Reports cache reads; upstream reports its own transfers, so each byte is counted once. */
+    private val reporter = object : BaseDataSource(true) {
+        override fun open(dataSpec: DataSpec): Long = throw UnsupportedOperationException()
+        override fun read(buffer: ByteArray, offset: Int, length: Int): Int = throw UnsupportedOperationException()
+        override fun getUri(): Uri? = null
+        override fun close() {}
+        fun initializing(dataSpec: DataSpec) = transferInitializing(dataSpec)
+        fun started(dataSpec: DataSpec) = transferStarted(dataSpec)
+        fun transferred(bytes: Int) = bytesTransferred(bytes)
+        fun ended() = transferEnded()
+    }
     private var cached = false
     private var opened = false
     private var uri: Uri? = null
@@ -330,7 +342,7 @@ internal class NoRangeAwareDataSource(private val upstream: DataSource, private 
     private var remaining = C.LENGTH_UNSET.toLong()
 
     override fun addTransferListener(transferListener: TransferListener) {
-        super.addTransferListener(transferListener)
+        reporter.addTransferListener(transferListener)
         upstream.addTransferListener(transferListener)
     }
 
@@ -345,7 +357,7 @@ internal class NoRangeAwareDataSource(private val upstream: DataSource, private 
             }
         }
         cached = true
-        transferInitializing(dataSpec)
+        reporter.initializing(dataSpec)
         val available = cache.open(dataSpec.position)
         position = dataSpec.position
         remaining = when {
@@ -353,7 +365,7 @@ internal class NoRangeAwareDataSource(private val upstream: DataSource, private 
             else -> available
         }
         opened = true
-        transferStarted(dataSpec)
+        reporter.started(dataSpec)
         return remaining
     }
 
@@ -366,7 +378,7 @@ internal class NoRangeAwareDataSource(private val upstream: DataSource, private 
         if (read == C.RESULT_END_OF_INPUT) return read
         position += read
         if (remaining != C.LENGTH_UNSET.toLong()) remaining -= read
-        bytesTransferred(read)
+        reporter.transferred(read)
         return read
     }
 
@@ -376,7 +388,7 @@ internal class NoRangeAwareDataSource(private val upstream: DataSource, private 
 
     override fun close() {
         if (!cached) { upstream.close(); return }
-        if (opened) { opened = false; transferEnded() }
+        if (opened) { opened = false; reporter.ended() }
     }
 
     class Factory(private val upstream: DataSource.Factory, private val cache: NoRangeCache) : DataSource.Factory {

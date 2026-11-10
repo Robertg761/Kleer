@@ -53,7 +53,7 @@ class NoRangeCacheTest {
 
     private fun cache(capacity: Long = 4L * 1024 * 1024, ahead: Long = 64 * 1024) =
         NoRangeCache(directory, execute = { client.newCall(it).execute() }, capacityFor = { capacity }, aheadBytes = ahead,
-            retryDelayMs = { 1L })
+            retryDelayMs = { 1L }, minCapacity = 64 * 1024)
 
     /** What [RangeIgnoredDetector] does: the ranged request answered with the whole file, handed over. */
     private fun adoptFrom(cache: NoRangeCache, position: Long) {
@@ -86,7 +86,7 @@ class NoRangeCacheTest {
             // Back to the start (MKV first cluster after reading Cues) and a seek in between: no new request.
             assertArrayEquals(expected(0, 4_096), readAt(cache, 0, 4_096))
             assertArrayEquals(expected(500_000, 10_000), readAt(cache, 500_000, 10_000))
-            assertEquals(2, server.requestCount) // The probe at byte 0 is the test's own request; the adopted one is the second.
+            assertEquals(1, server.requestCount) // The adopted response is the only request.
         } finally { cache.close() }
     }
 
@@ -120,15 +120,16 @@ class NoRangeCacheTest {
             assertArrayEquals(expected(700_000, 30_000), readAt(cache, 700_000, 30_000))
             assertArrayEquals(expected(299_000, 2_000), readAt(cache, 299_000, 2_000))
             // Reconnects go out without Range and ask for the bytes unencoded.
-            server.takeRequest(); server.takeRequest()
-            val reconnect = server.takeRequest()
+            // The first request is the adopted one; the second is the reconnect.
+            assertEquals("bytes=700000-", server.takeRequest(5, TimeUnit.SECONDS)?.getHeader("Range"))
+            val reconnect = checkNotNull(server.takeRequest(5, TimeUnit.SECONDS))
             assertNull(reconnect.getHeader("Range"))
             assertEquals("identity", reconnect.getHeader("Accept-Encoding"))
         } finally { cache.close() }
     }
 
     @Test fun refusesWithoutRoomAndOnlyOnce() {
-        val tight = NoRangeCache(directory, execute = { client.newCall(it).execute() }, capacityFor = { 1024L })
+        val tight = NoRangeCache(directory, execute = { client.newCall(it).execute() }, capacityFor = { 1024L }, minCapacity = 64 * 1024)
         val request = Request.Builder().url(server.url("/movie.mkv")).header("Range", "bytes=5-").build()
         client.newCall(request).execute().use { assertFalse(tight.adopt(request, it)) }
         val cache = cache()
