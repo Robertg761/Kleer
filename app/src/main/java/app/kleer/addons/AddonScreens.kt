@@ -101,7 +101,7 @@ fun AddonAction(label: String, television: Boolean, enabled: Boolean = true, pri
         enabled = enabled, icon = icon)
 
 @Composable
-private fun AddonText(text: String, television: Boolean, heading: Boolean = false,
+internal fun AddonText(text: String, television: Boolean, heading: Boolean = false,
     modifier: Modifier = Modifier, muted: Boolean = false, style: CinemaStyle? = null, maxLines: Int = Int.MAX_VALUE) {
     // Addon-provided text may contain URLs. Only input and an explicitly requested QR expose credentials.
     CinemaText(safeAddonText(text), modifier, heading = heading, muted = muted, style = style, maxLines = maxLines)
@@ -120,14 +120,19 @@ fun AddonScreen(core: CoreFacade, controller: AddonController, television: Boole
     val snapshot by core.state.collectAsState()
     AddonContent(snapshot, controller, television, core::dispatchWithResult,
         configurationUrl = { core.configurationUrl(it) }, incomingLink = incomingLink,
-        onLinkConsumed = onLinkConsumed, onBack = onBack)
+        onLinkConsumed = onLinkConsumed, onBack = onBack,
+        cometCard = { onPrivateInput ->
+            CometSetupCard(core, television, cometInstalled = snapshot.addons.any(CometSetup::isComet), onPrivateInput = onPrivateInput)
+        })
 }
 
 @Composable
 @OptIn(ExperimentalLayoutApi::class)
 internal fun AddonContent(snapshot: CoreSnapshot, controller: AddonController, television: Boolean,
     dispatch: suspend (CoreCommand) -> CoreCommandResult, configurationUrl: suspend (String) -> String?,
-    incomingLink: String? = null, onLinkConsumed: () -> Unit = {}, onBack: () -> Unit = {}) {
+    incomingLink: String? = null, onLinkConsumed: () -> Unit = {}, onBack: () -> Unit = {},
+    /** The "Comet with Real-Debrid" setup card; it reports while a token is on screen so the window stays secure. */
+    cometCard: (@Composable (onPrivateInput: (Boolean) -> Unit) -> Unit)? = null) {
     val installer by controller.state.collectAsState()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -148,7 +153,8 @@ internal fun AddonContent(snapshot: CoreSnapshot, controller: AddonController, t
     var everLoaded by remember { mutableStateOf(false) }
     var showSuccessBanner by remember { mutableStateOf(false) }
     var successJob by remember { mutableStateOf<Job?>(null) }
-    val privateMaterialVisible = input.isNotBlank() || qr != null || configurationLoading
+    var cometTokenVisible by remember { mutableStateOf(false) }
+    val privateMaterialVisible = input.isNotBlank() || qr != null || configurationLoading || cometTokenVisible
     DisposableEffect(privateMaterialVisible) {
         val window = context.activity()?.window
         val alreadySecure = window?.attributes?.flags?.and(WindowManager.LayoutParams.FLAG_SECURE) != 0
@@ -244,6 +250,9 @@ internal fun AddonContent(snapshot: CoreSnapshot, controller: AddonController, t
                     AddonText("Browse catalogs, play from sources.", television, muted = true, style = CinemaStyle.BodyM)
                 }
             }
+        }
+        if (cometCard != null) item(key = "comet") {
+            Box(pane) { cometCard { cometTokenVisible = it } }
         }
         item(key = "add") {
             AddonCard(pane.animateItem(fadeInSpec = itemFade, placementSpec = itemMove, fadeOutSpec = itemFade)) {
@@ -625,9 +634,10 @@ private tailrec fun Context.activity(): Activity? = when (this) { is Activity ->
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 internal fun AddonManifestInput(value: String, onValueChange: (String) -> Unit, television: Boolean, enabled: Boolean = true,
+    label: String = "Manifest link", tag: String = "addon-manifest-input", autoFocus: Boolean = true,
     onSubmit: () -> Unit = {}) {
     CompositionLocalProvider(LocalTelevision provides television) {
-        TvSafeTextField(value, onValueChange, "Manifest link", Modifier, Modifier.testTag("addon-manifest-input"),
+        TvSafeTextField(value, onValueChange, label, Modifier, Modifier.testTag(tag),
             placeholder = "Paste or type a link", leadingIcon = KleerIcons.Link, onClear = { onValueChange("") },
             enabled = enabled, imeAction = ImeAction.Go, onImeAction = onSubmit,
             visualTransformation = PasswordVisualTransformation())
