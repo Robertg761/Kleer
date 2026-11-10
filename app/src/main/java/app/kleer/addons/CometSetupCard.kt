@@ -1,0 +1,164 @@
+package app.kleer.addons
+
+import android.graphics.Bitmap
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.SecureFlagPolicy
+import app.kleer.core.CoreCommand
+import app.kleer.core.CoreCommandResult
+import app.kleer.core.CoreFacade
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private val cardSurface = Color(0xFF17212C)
+private val cardMint = Color(0xFF77E2BB)
+
+internal fun cometSetupFlow(core: CoreFacade) = CometSetupFlow(
+    verifier = RealDebridVerifier.Network,
+    installed = { core.state.value.addons },
+    install = { url ->
+        val reviewed = core.previewAddon(url)
+        reviewed != null && core.dispatchWithResult(CoreCommand.InstallPreview(reviewed)) == CoreCommandResult.Success
+    },
+    remove = { key -> core.dispatchWithResult(CoreCommand.RemoveAddon(key)) },
+    enable = { key -> core.dispatchWithResult(CoreCommand.SetAddonEnabled(key, true)) },
+)
+
+private sealed interface PhoneLink {
+    data class Ready(val url: String, val qr: Bitmap) : PhoneLink { override fun toString() = "Ready([private])" }
+    data object NoNetwork : PhoneLink
+}
+
+/**
+ * Comet with Real-Debrid in one step. The phone path shows a QR code for a one-time page on the home
+ * network; the token typed there (or here, masked) never leaves memory except inside the Comet link.
+ */
+@Composable
+internal fun CometSetupCard(core: CoreFacade, television: Boolean, cometInstalled: Boolean,
+    onPrivateInput: (Boolean) -> Unit = {}) {
+    val scope = rememberCoroutineScope()
+    val flow = remember(core) { cometSetupFlow(core) }
+    var phone by remember { mutableStateOf<PhoneLink?>(null) }
+    var server by remember { mutableStateOf<PhoneHandoffServer?>(null) }
+    var status by remember { mutableStateOf<String?>(null) }
+    var finished by remember { mutableStateOf(false) }
+    var typing by remember { mutableStateOf(false) }
+    var token by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf<String?>(null) }
+
+    fun closePhone() { server?.stop(); server = null; phone = null; status = null; finished = false }
+    DisposableEffect(Unit) { onDispose { server?.stop() } }
+    LaunchedEffect(typing && token.isNotEmpty()) { onPrivateInput(typing && token.isNotEmpty()) }
+
+    fun openPhone() {
+        message = null; status = null; finished = false
+        val host = PhoneHandoffServer.localAddress()
+        if (host == null) { phone = PhoneLink.NoNetwork; return }
+        val handoff = PhoneHandoffServer(scope, onSubmit = { submission ->
+            status = "Connecting to Real-Debrid…"
+            val reply = flow.submit(submission)
+            status = reply.message; finished = reply.done
+            reply
+        })
+        scope.launch {
+            val opened = try {
+                withContext(Dispatchers.IO) {
+                    val port = handoff.start()
+                    val url = handoff.url(host, port)
+                    url to configurationQr(url)
+                }
+            } catch (cancelled: CancellationException) { handoff.stop(); throw cancelled }
+            catch (_: Exception) { handoff.stop(); null }
+            if (opened == null) { phone = PhoneLink.NoNetwork; return@launch }
+            server = handoff
+            phone = PhoneLink.Ready(opened.first, opened.second)
+        }
+    }
+
+    LaunchedEffect(finished) { if (finished) { delay(4_000); closePhone() } }
+
+    Column(Modifier.fillMaxWidth().background(cardSurface, RoundedCornerShape(20.dp))
+        .border(1.dp, cardMint.copy(alpha = .35f), RoundedCornerShape(20.dp)).padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        AddonText("Comet with Real-Debrid", television, heading = true)
+        AddonText(if (cometInstalled) "Comet is installed. Reconnect if you changed your Real-Debrid token or account."
+            else "Find sources through your Real-Debrid account. Scan a code with your phone and paste your API token there.",
+            television, muted = true)
+        AddonAction(if (cometInstalled) "Reconnect with phone" else "Connect with phone", television,
+            enabled = !busy, primary = !cometInstalled) { openPhone() }
+        if (!typing) AddonAction("Type token on this screen", television, enabled = !busy) { typing = true }
+        else {
+            AddonManifestInput(token, { token = it; message = null }, television, enabled = !busy,
+                label = "Real-Debrid API token", tag = "comet-token-input")
+            AddonAction(if (busy) "Connecting…" else "Connect", television, enabled = !busy && token.isNotBlank(), primary = true) {
+                busy = true; message = null
+                scope.launch {
+                    val reply = try { flow.connectToken(token) } catch (cancelled: CancellationException) { throw cancelled }
+                        catch (_: Exception) { HandoffReply(false, "Something went wrong. Try again.") }
+                    busy = false; message = reply.message
+                    if (reply.done) { token = ""; typing = false }
+                }
+            }
+            AddonAction("Cancel", television, enabled = !busy) { token = ""; typing = false; message = null }
+        }
+        message?.let { AddonText(it, television, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+    }
+
+    phone?.let { link -> CometPhoneDialog(link, status, television, ::closePhone) }
+}
+
+@Composable
+private fun CometPhoneDialog(link: PhoneLink, status: String?, television: Boolean, onDismiss: () -> Unit) {
+    val closeFocus = remember { FocusRequester() }
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn)) {
+        Column(Modifier.fillMaxWidth().background(cardSurface, RoundedCornerShape(24.dp)).padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                AddonText("Connect Real-Debrid from your phone", television, heading = true)
+                when (link) {
+                    is PhoneLink.Ready -> {
+                        AddonText("Scan with a phone on the same Wi-Fi. Then open real-debrid.com/apitoken, copy your token and paste it on that page.", television, muted = true)
+                        Image(link.qr.asImageBitmap(), contentDescription = "Setup QR code",
+                            modifier = Modifier.widthIn(max = 260.dp).fillMaxWidth().aspectRatio(1f))
+                        // Shown in full so it can be typed if the camera can't read the code. It works once, only on this network.
+                        PlainText(link.url, television)
+                        AddonText(status ?: "Waiting for your phone…", television,
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                    }
+                    PhoneLink.NoNetwork -> AddonText("This TV isn't on a home network Kleer can share. Use Type token on this screen instead.", television)
+                }
+            }
+            AddonAction("Close", television, primary = true, modifier = Modifier.fillMaxWidth().focusRequester(closeFocus), action = onDismiss)
+        }
+        LaunchedEffect(Unit) { closeFocus.requestFocus() }
+    }
+}
+
+@Composable
+private fun PlainText(text: String, television: Boolean) {
+    if (television) androidx.tv.material3.Text(text, color = Color(0xFFF1F6FA))
+    else androidx.compose.material3.Text(text, color = Color(0xFFF1F6FA))
+}

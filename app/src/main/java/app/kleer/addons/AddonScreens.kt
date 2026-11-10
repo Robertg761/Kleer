@@ -77,7 +77,7 @@ fun AddonAction(label: String, television: Boolean, enabled: Boolean = true, pri
 }
 
 @Composable
-private fun AddonText(text: String, television: Boolean, heading: Boolean = false,
+internal fun AddonText(text: String, television: Boolean, heading: Boolean = false,
     modifier: Modifier = Modifier, muted: Boolean = false) {
     // Addon-provided text may contain URLs. Only input and an explicitly requested QR expose credentials.
     val safe = safeAddonText(text)
@@ -101,7 +101,8 @@ fun AddonScreen(core: CoreFacade, controller: AddonController, television: Boole
     var message by remember { mutableStateOf<String?>(null) }
     var qr by remember { mutableStateOf<Bitmap?>(null) }
     var qrLoading by remember { mutableStateOf(false) }
-    val privateMaterialVisible = input.isNotBlank() || qr != null
+    var cometTokenVisible by remember { mutableStateOf(false) }
+    val privateMaterialVisible = input.isNotBlank() || qr != null || cometTokenVisible
     DisposableEffect(privateMaterialVisible) {
         val window = context.activity()?.window
         val alreadySecure = window?.attributes?.flags?.and(WindowManager.LayoutParams.FLAG_SECURE) != 0
@@ -150,6 +151,10 @@ fun AddonScreen(core: CoreFacade, controller: AddonController, television: Boole
             AddonText("Addons", television, heading = true)
             Spacer(Modifier.height(8.dp))
             AddonText("Your catalogs. Your sources.", television, muted = true)
+        }
+        item {
+            CometSetupCard(core, television, cometInstalled = snapshot.addons.any(CometSetup::isComet),
+                onPrivateInput = { cometTokenVisible = it })
         }
         item {
             Column(Modifier.fillMaxWidth().background(surface, RoundedCornerShape(20.dp)).padding(20.dp),
@@ -255,22 +260,22 @@ private tailrec fun Context.activity(): Activity? = when (this) { is Activity ->
 
 /** The TV subtree has no phone Material controls; the raw value remains transient and masked. */
 @Composable
-internal fun AddonManifestInput(value: String, onValueChange: (String) -> Unit, television: Boolean, enabled: Boolean = true) {
-    val label = "Paste or type an addon manifest link"
+internal fun AddonManifestInput(value: String, onValueChange: (String) -> Unit, television: Boolean, enabled: Boolean = true,
+    label: String = "Paste or type an addon manifest link", tag: String = "addon-manifest-input", autoFocus: Boolean = true) {
     if (television) {
         var focused by remember { mutableStateOf(false) }
         val requester = remember { FocusRequester() }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             androidx.tv.material3.Text(label, color = Color.LightGray)
             BasicTextField(value, onValueChange, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
-                .testTag("addon-manifest-input").semantics { contentDescription = label }.focusRequester(requester).onFocusChanged { focused = it.isFocused }
+                .testTag(tag).semantics { contentDescription = label }.focusRequester(requester).onFocusChanged { focused = it.isFocused }
                 .border(if (focused) 3.dp else 1.dp, if (focused) mint else Color.Gray, RoundedCornerShape(12.dp)).padding(16.dp),
                 singleLine = true, enabled = enabled, visualTransformation = PasswordVisualTransformation(),
                 textStyle = TextStyle(color = Color.White, fontSize = 18.sp), cursorBrush = SolidColor(mint))
         }
-        LaunchedEffect(Unit) { requester.requestFocus() }
+        if (autoFocus) LaunchedEffect(Unit) { requester.requestFocus() }
     } else {
-        OutlinedTextField(value, onValueChange, modifier = Modifier.fillMaxWidth().testTag("addon-manifest-input"),
+        OutlinedTextField(value, onValueChange, modifier = Modifier.fillMaxWidth().testTag(tag),
             label = { Text(label) }, enabled = enabled, singleLine = true, visualTransformation = PasswordVisualTransformation(),
             colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White,
                 focusedBorderColor = mint, unfocusedBorderColor = Color.Gray, focusedLabelColor = mint, unfocusedLabelColor = Color.LightGray))
