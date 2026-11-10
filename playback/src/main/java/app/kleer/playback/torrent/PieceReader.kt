@@ -72,6 +72,7 @@ class PieceReader internal constructor(
     private class Generation(val id: Long) {
         val job = SupervisorJob()
         val stopped = CompletableDeferred<Unit>()
+        var sentWindow: LongRange? = null // Guarded by monitor.
     }
     private val monitor = Any()
     private val reads = Mutex()
@@ -161,7 +162,11 @@ class PieceReader internal constructor(
         val lastInRange = (absolute + remaining - 1) / layout.pieceLength
         // Full pieces beyond the current piece must fit in the 8 MiB lookahead budget.
         val last = minOf(lastInRange, first + LOOKAHEAD_BYTES / layout.pieceLength)
+        // The window moves only when the reader crosses a piece. Extractors read a few bytes at a time,
+        // and each grant re-posts a priority and a deadline per window piece to libtorrent's network thread.
+        if (current.sentWindow?.let { it.first == first && it.last == last } == true) return
         source.prioritize(current.id, first.toInt(), last.toInt())
+        current.sentWindow = first..last // Only after success: a refused grant is retried by the next read.
     }
     private fun checkCurrent(current: Generation) {
         if (closed || generation !== current || current.stopped.isCompleted) throw CancellationException("Stale torrent reader")

@@ -262,9 +262,13 @@ class PlaybackControlsTest {
         advanceTimeBy(1); runCurrent()
         val report = commands.filterIsInstance<CoreCommand.ReportPlayback>().single()
         assertEquals(17_500L, report.positionMs)
-        assertFalse(report.seek); assertFalse(report.ended)
+        // The first report of a playback syncs the core's offset exactly (Seek): TimeChanged only moves it forward.
+        assertTrue(report.seek); assertFalse(report.ended)
+        engine.positionMs = 22_500
         advanceTimeBy(5_000); runCurrent()
-        assertEquals(2, commands.filterIsInstance<CoreCommand.ReportPlayback>().size)
+        val reports = commands.filterIsInstance<CoreCommand.ReportPlayback>()
+        assertEquals(2, reports.size)
+        assertFalse(reports.last().seek)
         owner.stop()
     }
 
@@ -279,7 +283,8 @@ class PlaybackControlsTest {
         assertEquals(30_123L, owner.state.value.positionMs)
         assertEquals(50_000L, owner.state.value.bufferedPositionMs)
         val report = commands.filterIsInstance<CoreCommand.ReportPlayback>().single()
-        assertEquals(30_123L, report.positionMs); assertTrue(report.paused); assertFalse(report.seek)
+        assertEquals(30_123L, report.positionMs); assertTrue(report.paused)
+        assertTrue("first report syncs the core offset", report.seek)
         owner.stop()
     }
 
@@ -290,7 +295,8 @@ class PlaybackControlsTest {
         owner.play(selection()); runCurrent(); engine.capabilities(Seekability.SEEKABLE)
         engine.positionMs = 120_000
         owner.seekBy(Long.MAX_VALUE); runCurrent()
-        assertEquals(125_000L, engine.seeks.last())
+        // Forward steps stop just short of the end so a step never ends the video (and starts autoplay).
+        assertEquals(123_000L, engine.seeks.last())
         assertFalse(commands.filterIsInstance<CoreCommand.ReportPlayback>().last().ended)
         owner.seekBy(Long.MIN_VALUE); runCurrent()
         assertEquals(0L, engine.seeks.last())

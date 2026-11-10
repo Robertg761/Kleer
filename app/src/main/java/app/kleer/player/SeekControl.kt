@@ -38,6 +38,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -77,7 +78,9 @@ internal class SeekInputOwner(
     private fun nextId(): Long? = if (sequence == Long.MAX_VALUE) null else ++sequence
     private fun available(key: Boolean = false): Boolean = !disposed && !selectorOpen &&
         windowFocused && view.hasWindowFocus() &&
-        lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && (!key || focused)
+        lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && (!key || focused || adopted)
+    // A remote press that started while the controls were hidden continues as a normal seek gesture.
+    private var adopted = false
 
     private fun context(key: Boolean = false): SeekGestureContext {
         val current = controller.state.value
@@ -99,6 +102,18 @@ internal class SeekInputOwner(
     fun focusChanged(hasFocus: Boolean) {
         if (!hasFocus && focused) cancel()
         focused = hasFocus
+        if (hasFocus) adopted = false
+    }
+
+    /**
+     * Left/Right pressed while the controls are hidden: start the same progressive gesture the seek
+     * bar uses (preview while held, commit on release) before focus has moved to the bar.
+     */
+    fun adoptKeyPress(event: KeyEvent): Boolean {
+        adopted = true
+        val handled = nativeKey(event)
+        if (event.action == KeyEvent.ACTION_UP) adopted = false
+        return handled
     }
 
     fun windowFocusChanged(hasFocus: Boolean) {
@@ -252,7 +267,7 @@ internal fun rememberSeekInputOwner(controller: PlaybackController): SeekInputOw
 }
 
 @Composable
-internal fun SeekControl(owner: SeekInputOwner, state: PlaybackState, modifier: Modifier = Modifier) {
+internal fun SeekControl(owner: SeekInputOwner, state: PlaybackState, modifier: Modifier = Modifier, barHeight: Dp = 48.dp) {
     val duration = state.knownDuration()
     val position = owner.gesture.previewMs ?: state.positionMs
     val fraction = duration?.let { (position.coerceIn(0, it).toDouble() / it).toFloat() } ?: 0f
@@ -271,7 +286,7 @@ internal fun SeekControl(owner: SeekInputOwner, state: PlaybackState, modifier: 
         if (!gliding || jump) shown.snapTo(fraction) else shown.animateTo(fraction, tween(1000, easing = LinearEasing))
     }
     val played = if (enabled) CinemaColors.Accent else CinemaColors.TextDisabled
-    Box(modifier.fillMaxWidth().height(48.dp)
+    Box(modifier.fillMaxWidth().height(barHeight)
         .semantics {
             contentDescription = "Seek position"
             stateDescription = when {

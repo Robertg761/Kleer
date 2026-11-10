@@ -22,3 +22,63 @@ class RedirectHeadersTest {
         } }
     }
 }
+
+class RedirectOriginTest {
+    private fun url(value: String) = okhttp3.HttpUrl.Builder().also { b ->
+        val u = java.net.URI(value); b.scheme(u.scheme).host(u.host); if (u.port > 0) b.port(u.port); b.encodedPath(u.rawPath ?: "/")
+    }.build()
+
+    @Test fun upgradesAreAllowedButDowngradesAreNot() {
+        assertFalse(isDowngrade(url("http://a.example/x"), url("https://b.example/y")))
+        assertTrue(isDowngrade(url("https://a.example/x"), url("http://a.example/y")))
+        assertFalse(isDowngrade(url("https://a.example/x"), url("https://cdn.example/y")))
+    }
+
+    @Test fun credentialsFollowOnlyTheSameHostIncludingItsHttpsUpgrade() {
+        assertTrue(sameOrigin(url("http://a.example/x"), url("https://a.example/y")))
+        assertTrue(sameOrigin(url("https://a.example/x"), url("https://a.example/y")))
+        assertFalse(sameOrigin(url("http://a.example:8080/x"), url("https://a.example/y")))
+        assertFalse(sameOrigin(url("https://a.example/x"), url("https://b.example/y")))
+        assertFalse(sameOrigin(url("https://a.example:8443/x"), url("https://a.example/y")))
+    }
+}
+
+class ResolvedLinkTest {
+    @Test fun resolverRedirectIsReusedUntilTheLinkExpires() {
+        MockWebServer().use { resolver -> MockWebServer().use { cdn ->
+            resolver.start(); cdn.start()
+            resolver.enqueue(MockResponse().setResponseCode(302).setHeader("Location", cdn.url("/file-v1.mkv")))
+            cdn.enqueue(MockResponse().setResponseCode(206).setHeader("Content-Range", "bytes 0-3/100").setBody("head"))
+            cdn.enqueue(MockResponse().setResponseCode(206).setHeader("Content-Range", "bytes 96-99/100").setBody("tail"))
+            cdn.enqueue(MockResponse().setResponseCode(403))
+            resolver.enqueue(MockResponse().setResponseCode(302).setHeader("Location", cdn.url("/file-v2.mkv")))
+            cdn.enqueue(MockResponse().setResponseCode(206).setHeader("Content-Range", "bytes 50-53/100").setBody("next"))
+            val client = secureClient(resolver.url("/resolve/abc").toString(), mapOf("Referer" to "https://addon.example/", "X-Api-Key" to "k"))
+            fun get(range: String) = client.newCall(Request.Builder().url(resolver.url("/resolve/abc")).header("Range", range).build())
+                .execute().use { it.body!!.string() }
+            assertEquals("head", get("bytes=0-3"))
+            assertEquals("tail", get("bytes=96-99")) // straight to the CDN: no second resolver round trip
+            assertEquals("next", get("bytes=50-53")) // expired link: re-resolved transparently
+            assertEquals(2, resolver.requestCount)
+            val first = cdn.takeRequest(); val second = cdn.takeRequest(); cdn.takeRequest(); val fresh = cdn.takeRequest()
+            assertEquals("/file-v1.mkv", first.path); assertEquals("/file-v1.mkv", second.path); assertEquals("/file-v2.mkv", fresh.path)
+            assertEquals("bytes=96-99", second.getHeader("Range"))
+            assertEquals("https://addon.example/", second.getHeader("Referer")) // hotlink header follows
+            assertNull(second.getHeader("X-Api-Key")) // credential does not
+        } }
+    }
+
+    @Test fun credentialHeadersAreRecognised() {
+        for (name in listOf("Authorization", "Cookie", "X-Api-Key", "x-debrid-token", "Proxy-Authorization", "X-Custom", "session-id", "Jwt", "Ticket"))
+            assertTrue(name, isCredentialHeader(name))
+        for (name in listOf("User-Agent", "Referer", "Origin", "Accept", "accept-language")) assertFalse(name, isCredentialHeader(name))
+    }
+}
+
+class HeaderValidationTest {
+    @Test fun invalidAndFramingHeadersAreDropped() {
+        val kept = validHeaders(mapOf("Referer" to "https://site.example/фильм/", "User Agent" to "x", "Trademark" to "Kleer™",
+            "Transfer-Encoding" to "chunked", "Range" to "bytes=0-", "X-Token" to "ok", "Accept" to "*/*"))
+        assertEquals(mapOf("X-Token" to "ok", "Accept" to "*/*"), kept)
+    }
+}

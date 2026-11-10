@@ -16,7 +16,7 @@ def inspect(path, expected):
         names = [entry.filename for entry in libs]
         if len(names) != len(set(names)):
             raise ValueError('Duplicate native APK entries')
-        required = {'libstremio_core_kotlin.so', 'libtorrent4j.so', 'libkleer_piececopy.so'}
+        required = {'libstremio_core_kotlin.so', 'libtorrent4j.so', 'libkleer_piececopy.so', 'libffmpegJNI.so'}
         missing = {f'lib/{abi}/{name}' for abi in expected for name in required} - set(names)
         if missing:
             raise ValueError('Missing native libraries/ABIs: ' + ', '.join(sorted(missing)))

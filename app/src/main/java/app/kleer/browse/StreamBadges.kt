@@ -172,6 +172,7 @@ internal fun sourceDescription(display: StreamDisplay, provider: String, context
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             CinemaText(display.headline, style = CinemaStyle.TitleS, color = primary, maxLines = 2)
             SourceBadges(display, onLight = focusedTv)
+            compatibilityNote(source)?.let { CinemaText(it, style = CinemaStyle.Caption, color = secondary, maxLines = 2) }
             CinemaText(provider, style = CinemaStyle.Caption, color = secondary, maxLines = 1)
         }
         Icon(Icons.Default.PlayArrow, null, Modifier.size(26.dp), tint = if (focusedTv) CinemaColors.OnLight else CinemaColors.TextSecondary)
@@ -188,12 +189,19 @@ internal fun sourceDescription(display: StreamDisplay, provider: String, context
         CinemaBadge("Best match", tone = BadgeTone.Accent)
         CinemaText(display.headline, style = CinemaStyle.TitleM, maxLines = 2)
         SourceBadges(display)
+        compatibilityNote(source)?.let { CinemaText(it, style = CinemaStyle.BodyS, color = CinemaColors.TextTertiary, maxLines = 2) }
         CinemaText(provider, style = CinemaStyle.Caption, color = CinemaColors.TextTertiary, maxLines = 1)
         CinemaButton("Play best match", onClick,
             buttonModifier.padding(top = 4.dp).actionDescription(sourceDescription(display, provider, contextTitle, best = true))
                 .lookupText("Select ${display.title}"),
             variant = ButtonVariant.Primary, size = ButtonSize.Large, icon = Icons.Default.PlayArrow)
     }
+}
+
+/** What this device may struggle with in a playable source (codec, HDR, resolution), from the cached decoder probe. */
+@Composable private fun compatibilityNote(source: RankedSource): String? = remember(source.stream) {
+    if (!source.display.playable) null
+    else app.kleer.playback.DeviceVideoSupport.cached()?.let { app.kleer.playback.compatibilityNote(app.kleer.playback.streamTraits(source.stream), it) }
 }
 
 @Composable internal fun SourceRowSkeleton(modifier: Modifier = Modifier) {

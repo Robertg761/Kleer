@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.Player
+import androidx.media3.session.CommandButton
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import app.kleer.core.CoreFacade
@@ -46,8 +47,9 @@ object PlaybackRuntime {
             application.stopService(Intent(application, PlaybackService::class.java))
         }, runtimeErrors = core.state.map { it.errors }).also { owner = it }
     }
+    /** Android stops an idle background service: keep the video's place (parked) instead of ending it. */
     internal fun serviceDestroyed(previous: PlaybackService) {
-        if (service === previous) { service = null; owner?.stop() }
+        if (service === previous) { service = null; owner?.park() }
     }
     internal fun stop() { owner?.stop() }
 }
@@ -67,7 +69,12 @@ class PlaybackService : MediaSessionService() {
         if (player != null) {
             val launch = packageManager.getLaunchIntentForPackage(packageName)
                 ?: packageManager.getLeanbackLaunchIntentForPackage(packageName)
-            val builder = MediaSession.Builder(this, player)
+            // Lock screen, notification, Android 13+ media carousel and Google TV panel: seek buttons.
+            val builder = MediaSession.Builder(this, player).setMediaButtonPreferences(listOf(
+                CommandButton.Builder(CommandButton.ICON_SKIP_BACK).setPlayerCommand(Player.COMMAND_SEEK_BACK)
+                    .setSlots(CommandButton.SLOT_BACK).setDisplayName("Back").build(),
+                CommandButton.Builder(CommandButton.ICON_SKIP_FORWARD).setPlayerCommand(Player.COMMAND_SEEK_FORWARD)
+                    .setSlots(CommandButton.SLOT_FORWARD).setDisplayName("Forward").build()))
             launch?.let { intent ->
                 intent.action = PlaybackRuntime.ACTION_OPEN_PLAYER
                 intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)

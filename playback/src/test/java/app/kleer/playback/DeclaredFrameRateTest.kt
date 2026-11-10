@@ -1,0 +1,268 @@
+package app.kleer.playback
+
+import androidx.media3.common.C
+import androidx.media3.common.DataReader
+import androidx.media3.common.Format
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.util.ParsableByteArray
+import androidx.media3.extractor.Extractor
+import androidx.media3.extractor.ExtractorInput
+import androidx.media3.extractor.ExtractorOutput
+import androidx.media3.extractor.ExtractorsFactory
+import androidx.media3.extractor.PositionHolder
+import androidx.media3.extractor.SeekMap
+import androidx.media3.extractor.TrackOutput
+import androidx.media3.extractor.mkv.MatroskaExtractor
+import androidx.media3.extractor.text.DefaultSubtitleParserFactory
+import androidx.media3.extractor.text.SubtitleParser
+import java.lang.reflect.Modifier
+import org.junit.Assert.*
+import org.junit.Test
+
+class DeclaredFrameRateTest {
+    private val ntsc24 = 24000f / 1001
+    // No language: Format.Builder would need TextUtils, which the JVM android.jar does not implement.
+    private val video = Format.Builder().setSampleMimeType(MimeTypes.VIDEO_H264).setWidth(1920).setHeight(1080).build()
+
+    @Test fun durationToRate() {
+        assertEquals(ntsc24, frameRateFromDurationNs(41_708_333)!!, 1e-4f)
+        assertEquals(24f, frameRateFromDurationNs(41_666_667)!!, 1e-4f)
+        assertEquals(25f, frameRateFromDurationNs(40_000_000)!!, 1e-4f)
+        assertEquals(30000f / 1001, frameRateFromDurationNs(33_366_667)!!, 1e-4f)
+        assertEquals(50f, frameRateFromDurationNs(20_000_000)!!, 1e-4f) // field-based interlaced duration
+        assertEquals(60000f / 1001, frameRateFromDurationNs(16_683_333)!!, 1e-4f)
+        for (bogus in listOf(0L, -1L, 1_000_000L, 200_000_000L, Long.MAX_VALUE)) assertNull("$bogus", frameRateFromDurationNs(bogus))
+    }
+
+    @Test fun snapping() {
+        assertEquals(ntsc24, snapFrameRate(23.9758f), 0f) // MP4's sampleCount / duration average
+        assertEquals(23.99f, snapFrameRate(23.99f), 0f)
+        assertEquals(30000f / 1001, snapFrameRate(29.97003f), 0f)
+        assertEquals(25f, snapFrameRate(25.0004f), 0f)
+        assertEquals(29.83f, snapFrameRate(29.83f), 0f) // VFR average
+        assertEquals(59.9f, snapFrameRate(59.9f), 0f)
+        assertEquals(24f, snapFrameRate(24.005f), 0f)
+        assertEquals(ntsc24, snapFrameRate(23.98f), 0f)
+        assertEquals(12.5f, snapFrameRate(12.5f), 0f)
+        for (rate in STANDARD_FRAME_RATES) assertEquals(rate, snapFrameRate(rate), 0f)
+        assertNull(standardFrameRate(Float.NaN)); assertNull(standardFrameRate(-24f)); assertNull(standardFrameRate(48f))
+    }
+
+    @Test fun displayModeIsKeptOnlyForEvenDivisors() {
+        assertTrue(showsFrameRateEvenly(60f, 30f))
+        assertTrue(showsFrameRateEvenly(50f, 25f))
+        assertTrue(showsFrameRateEvenly(60000f / 1001, 30000f / 1001))
+        assertTrue(showsFrameRateEvenly(ntsc24, ntsc24))
+        assertFalse(showsFrameRateEvenly(30f, 60f)) // the held mode cannot show every frame
+        assertFalse(showsFrameRateEvenly(60f, 24f))
+        assertFalse(showsFrameRateEvenly(24f, ntsc24))
+        assertFalse(showsFrameRateEvenly(ntsc24, 24f))
+        assertFalse(showsFrameRateEvenly(60f, 60000f / 1001))
+        assertFalse(showsFrameRateEvenly(Float.NaN, 24f)); assertFalse(showsFrameRateEvenly(24f, 0f))
+    }
+
+    @Test fun aSourceSwitchesModeAtMostTwice() {
+        // Replays FrameRateMatcher.apply's bookkeeping over a sequence of reported rates.
+        fun modes(vararg rates: Float): List<Float> {
+            var held: Float? = null; var changes = 0
+            return rates.map { rate -> frameRateTarget(held, changes, snapFrameRate(rate)).also { if (it != held) changes++; held = it } }
+                .fold(listOf()) { modes, mode -> if (modes.lastOrNull() == mode) modes else modes + mode }
+        }
+        assertEquals(listOf(ntsc24), modes(23.9758f, ntsc24, 23.976f)) // MP4 average, then declared/estimated
+        assertEquals(listOf(50f), modes(50f, 25f, 50f, 25f)) // adaptive ladder within one family
+        assertEquals(listOf(30f, 60f), modes(30f, 60f, 30f, 60f)) // one upgrade, then the mode stays
+        assertEquals(listOf(25f, 60000f / 1001), modes(25f, 59.94006f, 25f, 59.94006f, 24f)) // mixed families: no oscillation
+        assertEquals(listOf(24f), modes(24f, 12f, 24f))
+    }
+
+    /** A FrameRateVote whose surface records every request (0 withdraws) and takes them while [valid]. */
+    private class VotingSurface(var valid: Boolean = true) {
+        val requests = mutableListOf<Float>()
+        val votes = FrameRateVote<Any>(enabled = true) { rate -> if (valid) requests += rate; valid }
+    }
+
+    @Test fun aReportFromAClearedOrReplacedPlayerCannotVote() {
+        val surface = VotingSurface()
+        val old = Any(); val next = Any()
+        surface.votes.begin(old)
+        surface.votes.end() // the source switched; the old player's single report was still queued
+        surface.votes.report(old, 24f)
+        assertEquals(emptyList<Float>(), surface.requests)
+        surface.votes.begin(next)
+        surface.votes.report(old, 24f)
+        assertEquals(emptyList<Float>(), surface.requests)
+        surface.votes.report(next, 25f)
+        assertEquals(listOf(25f), surface.requests)
+        surface.votes.apply(25f) // the same rate again: no new request
+        assertEquals(listOf(25f), surface.requests)
+        surface.votes.end()
+        surface.votes.apply(30f) // nothing plays: no vote
+        assertEquals(listOf(25f, 0f), surface.requests)
+    }
+
+    @Test fun aNewPlayerWithdrawsAVoteStillStanding() {
+        val surface = VotingSurface()
+        val first = Any()
+        surface.votes.begin(first)
+        surface.votes.report(first, 24f)
+        // Configured again without the source being cleared: a next source that never reports a rate keeps no stale mode.
+        surface.votes.begin(Any())
+        assertEquals(listOf(24f, 0f), surface.requests)
+        surface.votes.end()
+        surface.votes.begin(Any())
+        assertEquals(listOf(24f, 0f), surface.requests) // nothing to withdraw twice
+    }
+
+    @Test fun aLostSurfaceIsAskedAgainAndAFailedRequestIsRetried() {
+        val surface = VotingSurface(valid = false)
+        val player = Any()
+        surface.votes.begin(player)
+        surface.votes.apply(ntsc24) // no valid surface yet: nothing taken, nothing to withdraw
+        surface.votes.withdraw()
+        assertEquals(emptyList<Float>(), surface.requests)
+        surface.valid = true
+        surface.votes.renew() // the surface (or a new view) appears: the source's rate is asked for
+        assertEquals(listOf(ntsc24), surface.requests)
+        surface.votes.surfaceLost(); surface.votes.renew() // recreated after the screensaver
+        assertEquals(listOf(ntsc24, ntsc24), surface.requests)
+        surface.votes.withdraw()
+        assertEquals(listOf(ntsc24, ntsc24, 0f), surface.requests)
+        // Phones never vote.
+        val phone = FrameRateVote<Any>(enabled = false) { error("a phone must not vote") }
+        phone.begin(player); phone.apply(24f); phone.renew(); phone.end()
+    }
+
+    @Test fun trackOutputTagsOnlyUnknownRates() {
+        fun tagged(format: Format, durationNs: Long?): Format {
+            val sink = RecordingTrackOutput()
+            FrameRateTrackOutput(sink) { durationNs }.format(format)
+            return sink.formats.single()
+        }
+        assertEquals(ntsc24, tagged(video, 41_708_333).frameRate, 0f)
+        assertEquals(25f, tagged(video.buildUpon().setFrameRate(25f).build(), 41_708_333).frameRate, 0f)
+        assertEquals(Format.NO_VALUE.toFloat(), tagged(video, null).frameRate, 0f)
+        assertEquals(Format.NO_VALUE.toFloat(), tagged(video, 1_000).frameRate, 0f)
+        val unchanged = video.buildUpon().setFrameRate(30f).build()
+        val sink = RecordingTrackOutput()
+        FrameRateTrackOutput(sink) { 41_708_333 }.format(unchanged)
+        assertSame(unchanged, sink.formats.single())
+    }
+
+    @Test fun trackOutputForwardsEverySampleCallVerbatim() {
+        val sink = RecordingTrackOutput()
+        val output = FrameRateTrackOutput(sink) { null }
+        val reader = DataReader { _, _, length -> length }
+        val bytes = ParsableByteArray(8)
+        val crypto = TrackOutput.CryptoData(C.CRYPTO_MODE_AES_CTR, ByteArray(16), 0, 0)
+        assertEquals(5, output.sampleData(reader, 5, true, TrackOutput.SAMPLE_DATA_PART_SUPPLEMENTAL))
+        assertEquals(6, output.sampleData(reader, 6, false))
+        output.sampleData(bytes, 3, TrackOutput.SAMPLE_DATA_PART_ENCRYPTION)
+        output.sampleData(bytes, 4)
+        output.sampleMetadata(1_234, C.BUFFER_FLAG_KEY_FRAME, 9, 2, null)
+        output.sampleMetadata(5_678, 0, 1, 0, crypto)
+        assertEquals(listOf("reader 5 true 2", "reader3 6 false", "bytes 3 1", "bytes2 4", "meta 1234 1 9 2 null", "meta 5678 0 1 0 crypto"),
+            sink.calls)
+    }
+
+    @Test fun wrappersDeclareEveryInterfaceMethod() {
+        for ((wrapper, contract) in listOf(FrameRateTrackOutput::class.java to TrackOutput::class.java,
+            TaggingOutput::class.java to ExtractorOutput::class.java, FrameRateTaggingExtractor::class.java to Extractor::class.java)) {
+            for (method in contract.methods.filterNot { Modifier.isStatic(it.modifiers) }) {
+                try { wrapper.getDeclaredMethod(method.name, *method.parameterTypes) }
+                catch (_: NoSuchMethodException) { fail("${wrapper.simpleName} does not forward ${method.name}(${method.parameterTypes.joinToString { it.simpleName }})") }
+            }
+        }
+    }
+
+    @Test fun taggingOutputWrapsVideoOnly() {
+        val audio = RecordingTrackOutput(); val video = RecordingTrackOutput()
+        var ended = false; var map: SeekMap? = null
+        val delegate = object : ExtractorOutput {
+            override fun track(id: Int, type: Int): TrackOutput = if (type == C.TRACK_TYPE_VIDEO) video else audio
+            override fun endTracks() { ended = true }
+            override fun seekMap(seekMap: SeekMap) { map = seekMap }
+        }
+        val durations = mapOf(2 to 40_000_000L)
+        val output = TaggingOutput(delegate) { durations[it] }
+        assertSame(audio, output.track(1, C.TRACK_TYPE_AUDIO))
+        val wrapped = output.track(2, C.TRACK_TYPE_VIDEO)
+        assertTrue(wrapped is FrameRateTrackOutput)
+        wrapped.format(this.video)
+        assertEquals(25f, video.formats.single().frameRate, 0f)
+        output.track(3, C.TRACK_TYPE_VIDEO).format(this.video) // no duration for track 3
+        assertEquals(Format.NO_VALUE.toFloat(), video.formats.last().frameRate, 0f)
+        output.endTracks(); val unseekable = SeekMap.Unseekable(1_000); output.seekMap(unseekable)
+        assertTrue(ended); assertSame(unseekable, map)
+    }
+
+    @Test fun factorySubstitutesPlainMatroskaOnly() {
+        val other = FakeExtractor()
+        val delegate = RecordingFactory { arrayOf(MatroskaExtractor(DefaultSubtitleParserFactory(), 0), other) }
+        val factory = KleerExtractorsFactory(delegate, null, matroskaFrameRate = true)
+        val extractors = factory.createExtractors()
+        val substitute = extractors[0] as FrameRateTaggingExtractor
+        val inner = substitute.underlyingImplementation as DurationRecordingMatroskaExtractor
+        assertEquals(0, inner.flags)
+        assertSame(other, extractors[1])
+        val parsers = DefaultSubtitleParserFactory()
+        assertSame(factory, factory.experimentalSetTextTrackTranscodingEnabled(false))
+        assertSame(factory, factory.setSubtitleParserFactory(parsers))
+        assertEquals(listOf(false), delegate.transcoding); assertEquals(listOf<SubtitleParser.Factory>(parsers), delegate.parsers)
+        val raw = (factory.createExtractors()[0].underlyingImplementation as DurationRecordingMatroskaExtractor)
+        assertEquals(MatroskaExtractor.FLAG_EMIT_RAW_SUBTITLE_DATA, raw.flags)
+
+        val untouched = KleerExtractorsFactory(delegate, "mkv", matroskaFrameRate = false).createExtractors()
+        assertTrue(untouched[0].javaClass == MatroskaExtractor::class.java)
+        assertSame(other, untouched[1])
+        assertTrue(untouched[2] is BdavExtractor) // Blu-ray clips are always sniffed, last unless named .m2ts/.mts
+        assertEquals(3, untouched.size)
+        // Always wrapped now: the BDAV extractor must be offered even without a name hint (extensionless debrid links).
+        assertTrue(kleerExtractors(null) is KleerExtractorsFactory)
+        assertTrue(kleerExtractors(null, matroskaFrameRate = false) is KleerExtractorsFactory)
+        assertTrue(kleerExtractors(null, matroskaFrameRate = true) is KleerExtractorsFactory)
+        assertTrue(kleerExtractors("avi") is KleerExtractorsFactory)
+    }
+
+    @Test fun taggingExtractorForwardsLifecycle() {
+        val inner = DurationRecordingMatroskaExtractor(DefaultSubtitleParserFactory(), 0)
+        val extractor = FrameRateTaggingExtractor(inner)
+        assertSame(inner, extractor.underlyingImplementation)
+        assertTrue(extractor.sniffFailureDetails.isEmpty())
+        extractor.release() // seek, sniff and read need android.util.SparseArray: device test only
+    }
+
+    private class RecordingTrackOutput : TrackOutput {
+        val formats = mutableListOf<Format>()
+        val calls = mutableListOf<String>()
+        override fun format(format: Format) { formats += format }
+        override fun sampleData(input: DataReader, length: Int, allowEndOfInput: Boolean): Int { calls += "reader3 $length $allowEndOfInput"; return length }
+        override fun sampleData(input: DataReader, length: Int, allowEndOfInput: Boolean, sampleDataPart: Int): Int {
+            calls += "reader $length $allowEndOfInput $sampleDataPart"; return length
+        }
+        override fun sampleData(data: ParsableByteArray, length: Int) { calls += "bytes2 $length" }
+        override fun sampleData(data: ParsableByteArray, length: Int, sampleDataPart: Int) { calls += "bytes $length $sampleDataPart" }
+        override fun sampleMetadata(timeUs: Long, flags: Int, size: Int, offset: Int, cryptoData: TrackOutput.CryptoData?) {
+            calls += "meta $timeUs $flags $size $offset ${if (cryptoData == null) "null" else "crypto"}"
+        }
+    }
+
+    private class FakeExtractor : Extractor {
+        override fun sniff(input: ExtractorInput) = false
+        override fun init(output: ExtractorOutput) {}
+        override fun read(input: ExtractorInput, seekPosition: PositionHolder) = Extractor.RESULT_END_OF_INPUT
+        override fun seek(position: Long, timeUs: Long) {}
+        override fun release() {}
+    }
+
+    private class RecordingFactory(private val create: () -> Array<Extractor>) : ExtractorsFactory {
+        val transcoding = mutableListOf<Boolean>()
+        val parsers = mutableListOf<SubtitleParser.Factory>()
+        override fun experimentalSetTextTrackTranscodingEnabled(textTrackTranscodingEnabled: Boolean): ExtractorsFactory {
+            transcoding += textTrackTranscodingEnabled; return this
+        }
+        override fun setSubtitleParserFactory(subtitleParserFactory: SubtitleParser.Factory): ExtractorsFactory {
+            parsers += subtitleParserFactory; return this
+        }
+        override fun createExtractors(): Array<Extractor> = create()
+    }
+}

@@ -19,6 +19,7 @@ NOTICES = {
     "STREMIO_PROTOBUF_LICENSE.md": "vendor/stremio-core-kotlin/stremio-core-protobuf/LICENSE.md",
     "APACHE-2.0.txt": "vendor/licenses/APACHE-2.0.txt",
     "MANROPE-OFL.txt": "vendor/licenses/MANROPE-OFL.txt",
+    "FFMPEG_LGPL-2.1.txt": "vendor/media3-decoder-ffmpeg/FFMPEG-COPYING.LGPLv2.1",
 }
 # The complete pinned torrent notice inventory is packaged by the playback module.
 # Keep export validation tied to its explicit manifest, not to a permissive glob.

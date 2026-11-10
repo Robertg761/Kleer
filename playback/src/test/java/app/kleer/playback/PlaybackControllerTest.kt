@@ -464,7 +464,9 @@ class PlaybackControllerTest {
         engine.listener(EngineEvent.Playing)
         engine.listener(EngineEvent.Stopped); runCurrent()
         assertTrue(engine.released)
-        assertEquals(PlaybackPhase.IDLE, controller.state.value.phase)
+        // A system stop keeps the video's place: paused and resumable, with progress saved.
+        assertEquals(PlaybackPhase.PAUSED, controller.state.value.phase)
+        assertTrue(controller.state.value.parked)
         assertTrue(commands.filterIsInstance<CoreCommand.ReportPlayback>().any { it.positionMs == 90_000L && it.paused })
         assertTrue(commands.last() is CoreCommand.StopPlayback)
     }

@@ -3,12 +3,12 @@ package app.kleer.playback
 import android.content.Context
 import android.media.MediaFormat
 import android.os.Handler
+import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlaybackException
-import androidx.media3.exoplayer.Renderer
+import androidx.media3.exoplayer.RendererCapabilities
 import androidx.media3.exoplayer.mediacodec.MediaCodecAdapter
 import androidx.media3.exoplayer.mediacodec.MediaCodecInfo
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
@@ -91,6 +91,18 @@ internal class KleerVideoRenderer(
     decoderFallback: Boolean, handler: Handler?, listener: VideoRendererEventListener?, droppedFrames: Int,
     private val baseLayerOnly: () -> Boolean,
 ) : MediaCodecVideoRenderer(context, adapters, selector, joiningMs, decoderFallback, handler, listener, droppedFrames) {
+    /**
+     * A Dolby Vision track that no decoder declares (profile 7 on most TVs) is still playable through its base layer, so
+     * report what the base layer's decoder supports instead of leaving the track unselected.
+     */
+    override fun supportsFormat(selector: MediaCodecSelector, format: Format): Int {
+        val support = super.supportsFormat(selector, format)
+        if (format.sampleMimeType != MimeTypes.VIDEO_DOLBY_VISION ||
+            RendererCapabilities.getFormatSupport(support) == C.FORMAT_HANDLED) return support
+        val base = dolbyVisionBaseLayerMime(format.codecs) ?: return support
+        return super.supportsFormat(selector, format.buildUpon().setSampleMimeType(base).setCodecs(null).build())
+    }
+
     override fun getDecoderInfos(selector: MediaCodecSelector, format: Format, requiresSecureDecoder: Boolean): List<MediaCodecInfo> {
         val decoders = super.getDecoderInfos(selector, format, requiresSecureDecoder)
         if (format.sampleMimeType != MimeTypes.VIDEO_DOLBY_VISION) return decoders
@@ -106,22 +118,5 @@ internal class KleerVideoRenderer(
             format.buildUpon().setSampleMimeType(codecMimeType).build() else format
         return super.getMediaFormat(decoded, codecMimeType, codecMaxValues, codecOperatingRate, deviceNeedsNoPostProcessWorkaround,
             tunnelingAudioSessionId)
-    }
-}
-
-/** Default renderers with decoder fallback on and [KleerVideoRenderer] for video. */
-@UnstableApi
-internal class KleerRenderersFactory(context: Context, private val baseLayerOnly: () -> Boolean) : DefaultRenderersFactory(context) {
-    init { setEnableDecoderFallback(true) }
-
-    override fun buildVideoRenderers(context: Context, extensionRendererMode: Int, mediaCodecSelector: MediaCodecSelector,
-        enableDecoderFallback: Boolean, eventHandler: Handler, eventListener: VideoRendererEventListener,
-        allowedVideoJoiningTimeMs: Long, out: ArrayList<Renderer>) {
-        val first = out.size
-        super.buildVideoRenderers(context, extensionRendererMode, mediaCodecSelector, enableDecoderFallback, eventHandler,
-            eventListener, allowedVideoJoiningTimeMs, out)
-        val index = (first until out.size).firstOrNull { out[it] is MediaCodecVideoRenderer } ?: return
-        out[index] = KleerVideoRenderer(context, codecAdapterFactory, mediaCodecSelector, allowedVideoJoiningTimeMs,
-            enableDecoderFallback, eventHandler, eventListener, MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY, baseLayerOnly)
     }
 }

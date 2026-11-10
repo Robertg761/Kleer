@@ -44,6 +44,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import app.kleer.core.CoreCommandResult
 import app.kleer.core.LibraryEntry
+import app.kleer.core.MediaItem
+import app.kleer.core.SelectedStream
 import app.kleer.playback.*
 import app.kleer.player.PlayerScreen
 import app.kleer.player.PlaybackSettingsRuntime
@@ -136,7 +138,7 @@ import app.kleer.imports.*
         imports.pending(input); pane = "imports"; onImportConsumed()
     } }
     LaunchedEffect(importState.launch) { importState.launch?.let { selection ->
-        if (imports.consumeLaunch(selection)) { player.play(selection); throughBlack { pane = "player" } }
+        if (imports.consumeLaunch(selection)) { player.play(selection, playbackMetadata(null, selection)); throughBlack { pane = "player" } }
     } }
     LaunchedEffect(Unit) {
         if (pane == "preparing" && !quickState.loading && quickState.result == null) pane = "root"
@@ -154,16 +156,16 @@ import app.kleer.imports.*
             if (pane == "preparing" && quick.consume(result)) {
                 model.adoptPlaybackTarget(result)
                 val selection = result.selection
-                if (selection != null) { imports.clearPlayback(); player.play(selection); throughBlack { pane = "player" } }
+                if (selection != null) { imports.clearPlayback(); player.play(selection, playbackMetadata(model.state.value.details, selection)); throughBlack { pane = "player" } }
                 else pane = if (model.state.value.details != null) "streams" else "details"
             }
         }
     }
-    fun beginQuick(type: String, metaId: String, videoId: String, startOver: Boolean = false) {
+    fun beginQuick(type: String, metaId: String, videoId: String, startOver: Boolean = false, bingeGroup: String? = null) {
         preparationBack = if (pane == "player") "details" else pane
         preparingId = metaId
         pane = "preparing"
-        quick.prepare(type, metaId, videoId, startOver, player.state.value.preferences.preferredAddonKey) {
+        quick.prepare(type, metaId, videoId, startOver, player.state.value.preferences.preferredAddonKey, bingeGroup) {
             player.stop()
             player.awaitStopped() == CoreCommandResult.Success
         }
@@ -181,7 +183,11 @@ import app.kleer.imports.*
     fun leavePlayer() {
         if (imports.hasPlayback) { returnImport(); pane = "imports" }
         else if (state.details != null && state.videoId != null) {
-            stopPlaybackForSourcePicker(player, model); pane = "streams"
+            // A dead link usually means every cached link from that addon is stale: fetch fresh ones.
+            val stale = player.state.value.failure in setOf(PlaybackFailure.EXPIRED, PlaybackFailure.NOT_MEDIA)
+            stopPlaybackForSourcePicker(player, model)
+            if (stale) model.retryStreams()
+            pane = "streams"
         } else {
             // Notification return may create a fresh Activity while the service owns playback.
             player.stop(); pane = "root"
@@ -245,6 +251,15 @@ import app.kleer.imports.*
             if (!shellHasFocus && pane != "player") runCatching { focusManager.moveFocus(FocusDirection.Next) }
         }
     }
+    // The player may turn a phone to landscape; restore free rotation once playback (and any autoplay
+    // hand-off through "preparing") is over.
+    val shellActivity = androidx.compose.ui.platform.LocalContext.current.let { context ->
+        generateSequence(context) { (it as? android.content.ContextWrapper)?.baseContext }.filterIsInstance<android.app.Activity>().firstOrNull()
+    }
+    val inPlayback = pane == "player" || pane == "preparing"
+    LaunchedEffect(inPlayback) {
+        if (!inPlayback && !television) shellActivity?.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+    }
     fun open(type: String, id: String) {
         quick.cancel()
         if (type == "other" && id.startsWith("kleer-import:")) { pane = "imports"; imports.reopen(id) }
@@ -298,13 +313,20 @@ import app.kleer.imports.*
                 // never retain another PlayerScreen or recreate its surface for an animation.
                 if (pane == "player") Box(Modifier.fillMaxSize().then(if (television) Modifier else topInset)) {
                     PlayerScreen(player, onChooseSource = ::leavePlayerThroughBlack,
+                        onRefreshSources = if (imports.hasPlayback || state.details == null || state.videoId == null) null else {
+                            { stopPlaybackForSourcePicker(player, model); model.retryStreams(); throughBlack { pane = "streams" } }
+                        },
+                        onStopPlayback = {
+                            if (imports.hasPlayback) { returnImport(); pane = "imports" }
+                            else { player.stop(); pane = if (state.details != null) "details" else "root" }
+                        },
                         television = television, title = if (imports.hasPlayback) "" else state.details?.name.orEmpty(),
                         episodeLabel = if (imports.hasPlayback) null else state.details?.videos?.firstOrNull { it.id == state.videoId }?.let(::episodeLabel),
                         backdrop = if (imports.hasPlayback) null else state.details?.let { it.background ?: it.poster },
                         logo = if (imports.hasPlayback) null else state.details?.logo,
                         nextEpisodeLabel = if (imports.hasPlayback) null else nextEpisode(state.details, state.videoId)?.let(::episodeLabel),
                         onNextEpisode = { nextEpisode(state.details, state.videoId)?.let { video ->
-                            state.details?.let { beginQuick(it.type, it.id, video.id, startOver = true) }
+                            state.details?.let { beginQuick(it.type, it.id, video.id, startOver = true, bingeGroup = player.currentBingeGroup) }
                         } }, pictureInPicture = pictureInPicture, onPictureInPicture = onPictureInPicture)
                 }
                 else PaneHost(pane) { destination ->
@@ -332,7 +354,7 @@ import app.kleer.imports.*
                                     selection.stream.addonKey.takeIf { it.matches(Regex("[0-9a-f]{64}")) }?.let { addonKey ->
                                         player.updatePreferences(player.state.value.preferences.copy(preferredAddonKey = addonKey))
                                     }
-                                    imports.clearPlayback(); player.play(selection); throughBlack { pane = "player" } }, onSetupProvider = { openAddons("streams") }) }
+                                    imports.clearPlayback(); player.play(selection, playbackMetadata(shown.details, selection)); throughBlack { pane = "player" } }, onSetupProvider = { openAddons("streams") }) }
                             }
                             else -> if (television) Box(Modifier.fillMaxSize().onPreviewKeyEvent { userKeyed = true; false }) {
                                 // Composed before the content so its initial-focus request runs first and content focus
@@ -431,6 +453,14 @@ import app.kleer.imports.*
             }
         }
     }
+}
+
+/** Title, episode and artwork for the notification, lock screen and TV Now Playing card. */
+internal fun playbackMetadata(details: MediaItem?, selection: SelectedStream): PlaybackMetadata {
+    selection.importedMedia?.let { return PlaybackMetadata(title = it.name) }
+    val current = details?.takeIf { it.id == selection.metaId || it.id == selection.videoId || it.videos.any { v -> v.id == selection.videoId } }
+    val video = current?.videos?.firstOrNull { it.id == selection.videoId }
+    return PlaybackMetadata(current?.name, video?.let(::episodeLabel), current?.background ?: current?.poster)
 }
 
 /** Terminate playback while returning to the still-open episode source picker. */
