@@ -14,8 +14,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import app.kleer.core.*
+import app.kleer.playback.DeviceVideoSupport
 import app.kleer.playback.PlaybackSourceKind
 import app.kleer.playback.classifyStream
+import app.kleer.playback.compatibilityNote
+import app.kleer.playback.streamTraits
 import app.kleer.ui.*
 import kotlinx.serialization.json.*
 
@@ -121,6 +124,8 @@ import kotlinx.serialization.json.*
                     CinemaText(display.title)
                     if (display.description.isNotBlank()) CinemaText(display.description, muted = true)
                     CinemaText(display.kind, muted = true)
+                    if (display.playable) remember(stream) { DeviceVideoSupport.cached()?.let { compatibilityNote(streamTraits(stream), it) } }
+                        ?.let { CinemaText(it, muted = true) }
                     if (display.playable) CinemaAction("Select ${display.title}", restorationFocus("${group.key}:$index", focus) { focus = it }) {
                         model.selectStream(stream)?.let(onSelect)
                     }

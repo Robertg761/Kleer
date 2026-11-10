@@ -24,6 +24,8 @@ class ImportFile(val index: Int, val name: String, val size: Long) {
     private fun compact(value: Double) = String.format(Locale.ROOT, "%.1f", value).removeSuffix(".0")
     override fun toString() = "ImportFile([private])"
 }
+/** The torrent opened but holds nothing Kleer can play; [message] tells the user why. */
+class ImportRefusedException(message: String) : Exception(message)
 class ImportResolution(val hash: String, val files: List<ImportFile>, val defaultIndex: Int) {
     override fun toString() = "ImportResolution([private])"
 }
@@ -121,9 +123,9 @@ class ImportController(private val scope: CoroutineScope, private val services: 
                     metadataWaiting = false,
                     message = "No video files were found within 90 seconds. Peers may be unavailable. Retry or change the input.")
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) {
+            catch (error: Exception) {
                 if (generation == token) mutableState.value = state.value.copy(phase = ImportPhase.FAILED,
-                    message = "This torrent could not be opened. Check the input and try again.")
+                    message = (error as? ImportRefusedException)?.message ?: "This torrent could not be opened. Check the input and try again.")
             } finally {
                 timer?.cancel()
                 captured?.let { old ->

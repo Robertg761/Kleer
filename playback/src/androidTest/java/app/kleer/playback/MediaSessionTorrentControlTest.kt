@@ -40,7 +40,11 @@ class MediaSessionTorrentControlTest {
             fixture.main { fixture.remote.stop() }
             await { fixture.coreStops.get() > before }
             await { !fixture.manager.isRunning && !fixture.storage.directory.exists() }
-            fixture.main { assertEquals(PlaybackPhase.IDLE, fixture.owner.state.value.phase) }
+            // System stop parks: native resources are released, the place is kept for Play.
+            fixture.main {
+                assertEquals(PlaybackPhase.PAUSED, fixture.owner.state.value.phase)
+                assertTrue(fixture.owner.state.value.parked)
+            }
         } finally { fixture.close() }
     }
 

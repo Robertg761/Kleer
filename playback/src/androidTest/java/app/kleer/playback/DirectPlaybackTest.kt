@@ -58,7 +58,7 @@ class DirectPlaybackTest {
     }
     @Test fun selectingLateAddonSubtitlePreservesPausedPosition() {
         val playing = CountDownLatch(1)
-        val selectedPaused = CountDownLatch(1)
+        val subtitleReady = CountDownLatch(1)
         val selecting = java.util.concurrent.atomic.AtomicBoolean(false)
         lateinit var engine: Media3Engine
         var position = 0L
@@ -66,7 +66,8 @@ class DirectPlaybackTest {
             engine = Media3Engine(instrumentation.targetContext)
             engine.prepare(PlaybackRequest(selection(90_000), emptyList())) {
                 if (it == EngineEvent.Playing) playing.countDown()
-                if (it == EngineEvent.Paused && selecting.get()) selectedPaused.countDown()
+                // Kleer renders addon subtitles itself: selection finishes loading without reloading media.
+                if (it is EngineEvent.SubtitleStatus && !it.loading && selecting.get()) subtitleReady.countDown()
             }
         }
         try {
@@ -79,7 +80,7 @@ class DirectPlaybackTest {
                 selecting.set(true)
                 engine.selectSubtitle("external:late")
             }
-            assertTrue(selectedPaused.await(30, TimeUnit.SECONDS))
+            assertTrue(subtitleReady.await(30, TimeUnit.SECONDS))
             instrumentation.runOnMainSync { assertTrue(kotlin.math.abs(engine.positionMs - position) < 500) }
         } finally { instrumentation.runOnMainSync { engine.release() } }
     }

@@ -16,6 +16,17 @@ class TorrentStorageTest {
    storage.releaseAfterNativeStopped()
   } finally { root.deleteRecursively() }
  }
+ @Test fun spareSpaceIsWhatLiesAboveTheFloor() {
+  val root = Files.createTempDirectory("torrent-storage").toFile()
+  try {
+   var free = TorrentStorage.MIN_FREE_BYTES + TorrentStorage.PENDING_WRITE_BYTES + 5
+   val storage = TorrentStorage(root) { free }
+   assertEquals(5L, storage.checkSpace())
+   free -= 5; assertEquals(0L, storage.checkSpace())
+   free = Long.MAX_VALUE; assertEquals(Long.MAX_VALUE - TorrentStorage.MIN_FREE_BYTES - TorrentStorage.PENDING_WRITE_BYTES, storage.checkSpace())
+   storage.releaseAfterNativeStopped()
+  } finally { root.deleteRecursively() }
+ }
  @Test fun nativeOwnedFilesCannotBeCleanedAsAbandoned() {
   val root = Files.createTempDirectory("torrent-storage").toFile()
   try {

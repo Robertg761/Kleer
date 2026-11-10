@@ -27,9 +27,11 @@ class TorrentStorage(cacheRoot: File, private val freeBytes: (File) -> Long = { 
         } catch (_: Exception) { throw TorrentSessionException(TorrentSessionFailure.STORAGE) }
     }
 
-    fun checkSpace() {
+    /** Throws below the floor; otherwise returns the bytes above it, which read-ahead sizes itself from. */
+    fun checkSpace(): Long {
         val available = try { freeBytes(directory) } catch (_: Exception) { 0L }
         if (available < MIN_FREE_BYTES + PENDING_WRITE_BYTES) throw TorrentSessionException(TorrentSessionFailure.STORAGE)
+        return available - MIN_FREE_BYTES - PENDING_WRITE_BYTES
     }
 
     /** Call only after the blocking native session destructor has returned successfully. */

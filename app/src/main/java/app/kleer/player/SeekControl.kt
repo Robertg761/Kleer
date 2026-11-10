@@ -8,6 +8,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -22,6 +23,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -59,7 +61,9 @@ internal class SeekInputOwner(
     private fun nextId(): Long? = if (sequence == Long.MAX_VALUE) null else ++sequence
     private fun available(key: Boolean = false): Boolean = !disposed && !selectorOpen &&
         windowFocused && view.hasWindowFocus() &&
-        lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && (!key || focused)
+        lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && (!key || focused || adopted)
+    // A remote press that started while the controls were hidden continues as a normal seek gesture.
+    private var adopted = false
 
     private fun context(key: Boolean = false): SeekGestureContext {
         val current = controller.state.value
@@ -81,6 +85,18 @@ internal class SeekInputOwner(
     fun focusChanged(hasFocus: Boolean) {
         if (!hasFocus && focused) cancel()
         focused = hasFocus
+        if (hasFocus) adopted = false
+    }
+
+    /**
+     * Left/Right pressed while the controls are hidden: start the same progressive gesture the seek
+     * bar uses (preview while held, commit on release) before focus has moved to the bar.
+     */
+    fun adoptKeyPress(event: KeyEvent): Boolean {
+        adopted = true
+        val handled = nativeKey(event)
+        if (event.action == KeyEvent.ACTION_UP) adopted = false
+        return handled
     }
 
     fun windowFocusChanged(hasFocus: Boolean) {
@@ -231,13 +247,16 @@ internal fun rememberSeekInputOwner(controller: PlaybackController): SeekInputOw
 }
 
 @Composable
-internal fun SeekControl(owner: SeekInputOwner, state: PlaybackState, modifier: Modifier = Modifier) {
+internal fun SeekControl(owner: SeekInputOwner, state: PlaybackState, modifier: Modifier = Modifier, barHeight: Dp = 64.dp) {
     val duration = state.knownDuration()
     val position = owner.gesture.previewMs ?: state.positionMs
     val fraction = duration?.let { (position.coerceIn(0, it).toDouble() / it).toFloat() } ?: 0f
+    // How much is already downloaded ahead of the playhead (debrid/HTTP buffer or torrent read-ahead).
+    val buffered = duration?.let { (state.bufferedPositionMs.coerceIn(0, it).toDouble() / it).toFloat() } ?: 0f
     val enabled = state.canSeekRelative()
     val color = if (enabled) Color(0xFF77E2BB) else Color.Gray
-    Box(modifier.fillMaxWidth().height(64.dp)
+    // 48dp (compact phone landscape) still meets the minimum touch target; the track is drawn centred.
+    Box(modifier.fillMaxWidth().height(barHeight)
         .border(3.dp, if (owner.focused) Color.White else Color.Transparent)
         .semantics {
             contentDescription = "Seek position"
@@ -254,6 +273,14 @@ internal fun SeekControl(owner: SeekInputOwner, state: PlaybackState, modifier: 
         .onFocusChanged { owner.focusChanged(it.isFocused) }
         .onPreviewKeyEvent { owner.nativeKey(it.nativeKeyEvent) }
         .focusable(enabled)
+        // Tapping a point on the bar jumps there.
+        .pointerInput(owner) {
+            detectTapGestures(onTap = { offset ->
+                val inset = SeekTrackInset.roundToPx()
+                val trackWidth = size.width - inset * 2
+                if (trackWidth > 0) owner.setProgress(((offset.x - inset) / trackWidth).coerceIn(0f, 1f))
+            })
+        }
         // Position/clock updates must not restart the pointer detector during a drag.
         .pointerInput(owner) {
             var dragId: Long? = null
@@ -284,6 +311,7 @@ internal fun SeekControl(owner: SeekInputOwner, state: PlaybackState, modifier: 
         Canvas(Modifier.fillMaxSize().padding(horizontal = SeekTrackInset)) {
             val y = size.height / 2
             drawLine(Color.DarkGray, Offset(0f, y), Offset(size.width, y), 4.dp.toPx())
+            if (enabled && buffered > fraction) drawLine(Color.Gray, Offset(size.width * fraction, y), Offset(size.width * buffered, y), 4.dp.toPx())
             drawLine(color, Offset(0f, y), Offset(size.width * fraction, y), 4.dp.toPx())
             drawCircle(color, 7.dp.toPx(), Offset(size.width * fraction, y))
         }

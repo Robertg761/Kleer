@@ -2,6 +2,10 @@ package app.kleer.browse
 
 import androidx.lifecycle.ViewModel
 import app.kleer.core.*
+import app.kleer.playback.DeviceVideoSupport
+import app.kleer.playback.chooseStream
+import app.kleer.playback.compatibilityNote
+import app.kleer.playback.streamTraits
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 
@@ -14,14 +18,18 @@ data class QuickPlayState(val loading: Boolean = false, val result: QuickPlayRes
 /** Only identities are retained while resolving. A launch is consumed once by the shell. */
 class QuickPlayController internal constructor(private val source: StateFlow<CoreSnapshot>,
     private val dispatch: suspend (CoreCommand) -> CoreCommandResult,
-    private val scope: CoroutineScope, private val timeoutMs: Long = 15_000) : ViewModel() {
+    private val scope: CoroutineScope, private val timeoutMs: Long = 15_000,
+    private val compatible: (StreamDescriptor) -> Boolean = { true }) : ViewModel() {
     constructor(core: CoreFacade) : this(core.state, core::dispatchWithResult,
-        CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate))
+        CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+        compatible = { stream -> compatibilityNote(streamTraits(stream), DeviceVideoSupport.current()) == null })
     private val mutableState = MutableStateFlow(QuickPlayState())
     val state = mutableState.asStateFlow()
     private var generation = 0L
     private var work: Job? = null
-    fun prepare(type: String, metaId: String, videoId: String, startOver: Boolean, preferredAddonKey: String?, beforeResolve: suspend () -> Boolean = { true }) {
+    /** [bingeGroup]: the previous episode's release group, so the next episode keeps its quality and audio. */
+    fun prepare(type: String, metaId: String, videoId: String, startOver: Boolean, preferredAddonKey: String?,
+        bingeGroup: String? = null, beforeResolve: suspend () -> Boolean = { true }) {
         cancel()
         val mine = generation
         mutableState.value = QuickPlayState(loading = true)
@@ -49,9 +57,11 @@ class QuickPlayController internal constructor(private val source: StateFlow<Cor
                             (snapshot.details?.let { it.id == metaId && it.type == type } == true ||
                                 snapshot.errors.any { it.operation == CoreOperation.DETAILS })
                     }
-                    // Only reuse the user's chosen provider; preserve its own source order.
-                    val stream = fresh.streams.filter { it.type == type && it.videoId == videoId && it.addonKey == preferredAddonKey }
-                        .flatMap { it.streams }.firstOrNull { describeStream(it).playable }
+                    // Only reuse the user's chosen provider and its own source order, preferring the same
+                    // binge group, then a source this device can decode.
+                    val candidates = fresh.streams.filter { it.type == type && it.videoId == videoId && it.addonKey == preferredAddonKey }
+                        .flatMap { it.streams }.filter { describeStream(it).playable }
+                    val stream = chooseStream(candidates, { it }, bingeGroup, compatible)
                     if (stream != null && fresh.details?.id == metaId) {
                         val entry = fresh.library.firstOrNull { it.type == type && it.id == metaId &&
                             (it.videoId ?: it.id) == videoId && it.canResume }

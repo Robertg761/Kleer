@@ -52,9 +52,9 @@ class Media3LanguagePreferencesTest {
             main {
                 assertEquals(listOf("external:fixture"), fixture.lastTracks!!.subtitles.map { it.id })
                 assertEquals("en", fixture.lastTracks!!.subtitles.single { it.id == "external:fixture" }.language)
-                assertTrue(fixture.raw.currentTracks.groups.any { group ->
-                    group.type == C.TRACK_TYPE_TEXT && (0 until group.length).any { group.isTrackSelected(it) }
-                })
+                // With no embedded English track, the remembered language selects the source subtitle,
+                // which Kleer renders itself: Media3's own text output stays off to avoid double captions.
+                assertTrue(C.TRACK_TYPE_TEXT in fixture.raw.trackSelectionParameters.disabledTrackTypes)
                 assertFalse(fixture.raw.playWhenReady)
                 assertEquals(30_000L, fixture.raw.currentPosition)
             }
@@ -88,12 +88,16 @@ class Media3LanguagePreferencesTest {
                 fixture.engine.applyOptions(options)
                 assertTrue(fixture.raw.trackSelectionParameters.overrides.containsKey(audio))
                 assertFalse(fixture.raw.trackSelectionParameters.overrides.containsKey(text))
-                assertTrue(C.TRACK_TYPE_TEXT in fixture.raw.trackSelectionParameters.disabledTrackTypes)
+                // Off keeps only forced-narrative tracks eligible (no languages, default flag ignored).
+                assertFalse(C.TRACK_TYPE_TEXT in fixture.raw.trackSelectionParameters.disabledTrackTypes)
+                assertTrue(fixture.raw.trackSelectionParameters.preferredTextLanguages.isEmpty())
+                assertEquals(C.SELECTION_FLAG_DEFAULT, fixture.raw.trackSelectionParameters.ignoredTextSelectionFlags)
 
                 fixture.engine.applyOptions(options.copy(preferredAudioLanguage = null, preferredSubtitleLanguage = null, subtitlesEnabled = true))
                 assertTrue(fixture.raw.trackSelectionParameters.preferredAudioLanguages.isEmpty())
                 assertTrue(fixture.raw.trackSelectionParameters.preferredTextLanguages.isEmpty())
                 assertFalse(C.TRACK_TYPE_TEXT in fixture.raw.trackSelectionParameters.disabledTrackTypes)
+                assertEquals(0, fixture.raw.trackSelectionParameters.ignoredTextSelectionFlags)
 
                 // Unknown-language manual tracks leave the remembered preference null. Automatic
                 // must still clear the explicit choice even though no preference field changes.
@@ -119,7 +123,7 @@ class Media3LanguagePreferencesTest {
                 fixture.engine.addSubtitles(listOf(fixture.subtitle))
                 assertSame(item, fixture.raw.currentMediaItem)
                 assertEquals(parameters, fixture.raw.trackSelectionParameters)
-                assertTrue(C.TRACK_TYPE_TEXT in parameters.disabledTrackTypes)
+                assertEquals(C.SELECTION_FLAG_DEFAULT, parameters.ignoredTextSelectionFlags)
                 assertEquals(30_000L, fixture.raw.currentPosition)
                 assertFalse(fixture.raw.playWhenReady)
                 assertTrue(fixture.engine.progressReady)
@@ -142,11 +146,8 @@ class Media3LanguagePreferencesTest {
             fixture.await { fixture.engine.progressReady && fixture.subtitleSelected() }
             main {
                 assertEquals(listOf("external:fixture"), fixture.lastTracks!!.subtitles.map { it.id })
-                val selectedText = fixture.raw.currentTracks.groups.single { group ->
-                    group.type == C.TRACK_TYPE_TEXT && (0 until group.length).any { group.isTrackSelected(it) }
-                }
-                assertEquals(TrackSelectionOverride(selectedText.mediaTrackGroup, 0),
-                    fixture.raw.trackSelectionParameters.overrides[selectedText.mediaTrackGroup])
+                // Kleer renders the choice itself: no media reload, and Media3 text stays disabled.
+                assertTrue(C.TRACK_TYPE_TEXT in fixture.raw.trackSelectionParameters.disabledTrackTypes)
                 assertEquals(30_000L, fixture.raw.currentPosition)
                 assertEquals(1.25f, fixture.raw.playbackParameters.speed, 0f)
                 assertFalse(fixture.raw.playWhenReady)
@@ -154,15 +155,22 @@ class Media3LanguagePreferencesTest {
         } finally { fixture.close() }
     }
 
-    @Test fun externalIdMatchingAcceptsOnlyNumericMergePrefixesAndAnOwnedConfiguration() {
-        val configuration = "kleer-subtitle-fixture:3:0"
-        val owned = mapOf(configuration to "12:public:subtitle")
-        for (native in listOf(configuration, "1:$configuration", "0:2:$configuration")) {
-            assertEquals("12:public:subtitle", matchExternalSubtitleId(native, owned))
-        }
-        for (native in listOf(null, "fixture", "1:fixture", "12:public:subtitle", "native:$configuration", "$configuration:0")) {
-            assertNull(matchExternalSubtitleId(native, owned))
-        }
+    @Test fun failedExternalSubtitleWarnsWithoutStoppingPlayback() = runBlocking {
+        val fixture = Fixture()
+        try {
+            fixture.start(PlaybackOptions())
+            fixture.await { fixture.engine.progressReady }
+            main {
+                fixture.engine.addSubtitles(listOf(ExternalSubtitle("missing", "en", fixture.missingSubtitleUrl)))
+                fixture.engine.selectSubtitle("external:missing")
+            }
+            fixture.await { fixture.lastWarnings.any { it.kind == PlaybackWarningKind.SUBTITLE_UNAVAILABLE } }
+            main {
+                assertTrue(fixture.engine.progressReady)
+                assertEquals(30_000L, fixture.raw.currentPosition)
+                assertNull(fixture.raw.playerError)
+            }
+        } finally { fixture.close() }
     }
 
     @Test fun automaticSubtitlesCancelPendingExplicitLateChoice() = runBlocking {
@@ -240,6 +248,8 @@ class Media3LanguagePreferencesTest {
         lateinit var engine: Media3Engine
         lateinit var raw: ExoPlayer
         var lastTracks: EngineEvent.Tracks? = null
+        var lastWarnings: List<PlaybackWarning> = emptyList()
+        val missingSubtitleUrl: String
         private var initialized = false
 
         init {
@@ -248,6 +258,7 @@ class Media3LanguagePreferencesTest {
                 override fun dispatch(request: RecordedRequest): MockResponse {
                     if (request.path == "/fixture.vtt") return MockResponse().setHeader("Content-Type", "text/vtt")
                         .setBody("WEBVTT\n\n00:00:00.000 --> 00:02:05.000\nFixture\n")
+                    if (request.path == "/missing-subtitle") return MockResponse().setResponseCode(404)
                     val range = request.getHeader("Range")?.let { Regex("bytes=(\\d+)-(\\d*)").matchEntire(it) }
                     val start = range?.groupValues?.get(1)?.toIntOrNull() ?: 0
                     val end = range?.groupValues?.get(2)?.toIntOrNull()?.coerceAtMost(bytes.lastIndex) ?: bytes.lastIndex
@@ -261,6 +272,7 @@ class Media3LanguagePreferencesTest {
             server.start()
             mediaUrl = server.url("/media.mp4").toString()
             subtitle = ExternalSubtitle("fixture", "en", server.url("/fixture.vtt").toString())
+            missingSubtitleUrl = server.url("/missing-subtitle").toString()
         }
 
         fun start(options: PlaybackOptions, initialSubtitle: Boolean = false, registered: (ExoPlayer) -> Unit = {}) = main {
@@ -270,7 +282,10 @@ class Media3LanguagePreferencesTest {
             initialized = true
             val selected = SelectedStream("movie", "fixture", StreamDescriptor("fixture", buildJsonObject { put("url", mediaUrl) }), 30_000)
             engine.prepare(PlaybackRequest(selected, if (initialSubtitle) listOf(subtitle) else emptyList(),
-                playWhenReady = false, options = options)) { event -> if (event is EngineEvent.Tracks) lastTracks = event }
+                playWhenReady = false, options = options)) { event ->
+                if (event is EngineEvent.Tracks) lastTracks = event
+                if (event is EngineEvent.Warnings) lastWarnings = event.warnings
+            }
         }
 
         fun subtitleSelected() = lastTracks?.subtitles?.any { it.id == "external:fixture" && it.selected } == true
