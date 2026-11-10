@@ -165,4 +165,14 @@ class DetailPresentationTest {
         assertEquals("Resume S2 E5 · 7 min", resumeLabel(entry("series", "tt1:2:5", 7 * 60_000L)))
         assertEquals("Play S2 E6", resumeLabel(entry("series", "tt1:2:6", 1)))
     }
+    @Test fun aSeriesInProgressOpensOnItsCurrentSeason() {
+        fun video(id: String, season: Int) = VideoInfo(id, "Episode", season, 1, null)
+        fun media(vararg videos: VideoInfo) = app.kleer.core.MediaItem("tt1", "series", "Show", videos = videos.toList(), payload = buildJsonObject { put("id", "tt1") })
+        fun entry(video: String?) = app.kleer.core.LibraryEntry("tt1", "series", "Show", null, true, false, video, 60_000, 3_000_000)
+        val twoSeasons = media(video("tt1:1:1", 1), video("tt1:2:1", 2))
+        assertEquals(2, resumeSeason(twoSeasons, entry("tt1:2:1")))
+        assertNull(resumeSeason(twoSeasons, entry("tt1:9:9")))
+        assertNull(resumeSeason(twoSeasons, null))
+        assertNull(resumeSeason(media(video("tt1:1:1", 1)), entry("tt1:1:1")))
+    }
 }

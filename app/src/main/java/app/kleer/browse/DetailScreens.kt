@@ -49,6 +49,13 @@ private sealed interface DetailRow {
     data object More : DetailRow { override val key = "more" }
 }
 
+/** The season of the episode in progress (or up next), when the title has more than one season. */
+internal fun resumeSeason(media: MediaItem?, entry: LibraryEntry?): Int? {
+    val videos = media?.videos ?: return null
+    val current = entry?.videoId?.let { id -> videos.firstOrNull { it.id == id } }?.season ?: return null
+    return current.takeIf { videos.mapNotNull { it.season }.distinct().size > 1 }
+}
+
 /** Specials (season 0) never interleave with the regular run; everything else keeps provider order. */
 private fun visibleEpisodes(media: MediaItem, season: Int?): List<VideoInfo> {
     val (regular, specials) = media.videos.filter { season == null || it.season == season }.distinctBy { it.id }
@@ -95,7 +102,8 @@ private val TvDetailPeek = 64.dp
     }
     var focus by rememberSaveable(state.metaId) { mutableStateOf(primaryFocus) }
     var initializedFocus by rememberSaveable(state.metaId) { mutableStateOf(false) }
-    var season by rememberSaveable(media?.id) { mutableStateOf<Int?>(null) }
+    // A series in progress opens on the season being watched instead of the whole run.
+    var season by rememberSaveable(media?.id) { mutableStateOf(resumeSeason(media, entry)) }
     var expanded by rememberSaveable(media?.id) { mutableStateOf(false) }
     var watchedUndo by remember(media?.id) { mutableStateOf(false) }
     val listState = rememberLazyListState()

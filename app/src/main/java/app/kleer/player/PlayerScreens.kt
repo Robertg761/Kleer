@@ -473,6 +473,11 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                         if (event.type == KeyEventType.KeyDown) { toggleCaptions(); controlsVisible = true }
                         true
                     }
+                    // The remote's Next key starts the next episode when there is one.
+                    code == KeyEvent.KEYCODE_MEDIA_NEXT && nextEpisodeLabel != null && active -> {
+                        if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) onNextEpisode()
+                        true
+                    }
                     // (KeyEvent.isMediaSessionKey is API 31+; minSdk is 28.)
                     code in playerMediaKeys -> {
                         // Act once per press; consume the release too so the system does not act again.
