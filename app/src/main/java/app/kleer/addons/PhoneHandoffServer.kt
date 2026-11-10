@@ -42,7 +42,12 @@ class PhoneHandoffServer(
         job = scope.launch(Dispatchers.IO) {
             while (isActive) {
                 val client = try { server.accept() } catch (_: Exception) { break }
-                launch { client.use { handle(it) } }
+                // A phone that stalls, resets or leaves mid-reply only ends its own connection.
+                launch {
+                    try { client.use { handle(it) } }
+                    catch (error: kotlinx.coroutines.CancellationException) { throw error }
+                    catch (_: Exception) {}
+                }
             }
         }
         return server.localPort

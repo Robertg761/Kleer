@@ -94,6 +94,7 @@ class CometSetupTest {
 
     private fun request(url: String, form: Map<String, String>? = null): Pair<Int, String> {
         val connection = URL(url).openConnection() as HttpURLConnection
+        connection.connectTimeout = 5_000; connection.readTimeout = 10_000
         if (form != null) {
             connection.requestMethod = "POST"; connection.doOutput = true
             connection.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
@@ -131,5 +132,27 @@ class CometSetupTest {
         assertEquals(listOf("wrong", token), received.map { it.token })
         assertFalse(received.toString().contains(token))
         server.stop()
+    }
+    @Test fun aPhoneThatDropsItsConnectionDoesNotStopTheHandoffPage() = runBlocking {
+        val failures = mutableListOf<Throwable>()
+        val scope = kotlinx.coroutines.CoroutineScope(Dispatchers.IO + kotlinx.coroutines.Job() +
+            kotlinx.coroutines.CoroutineExceptionHandler { _, error -> synchronized(failures) { failures += error } })
+        val server = PhoneHandoffServer(scope, onSubmit = { HandoffReply(true, "Comet is ready") }, bindAddress = InetAddress.getLoopbackAddress())
+        val port = server.start()
+        val url = server.url("127.0.0.1", port)
+        withContext(Dispatchers.IO) {
+            // Half a request, then a reset: the server's read fails with an IOException.
+            java.net.Socket(InetAddress.getLoopbackAddress(), port).use { socket ->
+                socket.setSoLinger(true, 0)
+                socket.getOutputStream().apply { write("POST ${java.net.URI(url).path} HTTP/1.1\r\nContent-Length: 500\r\n\r\ntoken=".toByteArray()); flush() }
+                Thread.sleep(150)
+            }
+            Thread.sleep(300)
+            assertEquals(200, request(url).first)
+        }
+        assertTrue("Unexpected failures: $failures", synchronized(failures) { failures.isEmpty() })
+        assertTrue(scope.coroutineContext[kotlinx.coroutines.Job]!!.isActive)
+        server.stop()
+        scope.coroutineContext[kotlinx.coroutines.Job]!!.cancel()
     }
 }

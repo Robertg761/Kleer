@@ -102,7 +102,8 @@ private class ResolvedUrlCache(private val origin: HttpUrl) : Interceptor {
             val response = try {
                 chain.proceed(request.newBuilder().url(cached).build())
             } catch (error: IOException) {
-                if (error is InsecureRedirectException) throw error
+                // A hand-over to the no-Range cache is not a failed link: the body is still open and owned by the cache.
+                if (error is InsecureRedirectException || error is RangeHandedOver) throw error
                 resolved = null
                 return chain.proceed(request)
             }
