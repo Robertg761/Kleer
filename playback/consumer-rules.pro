@@ -1,5 +1,7 @@
 # JNI resolves these exact class and method names. Retain upstream SWIG JNI too.
 -keep class org.libtorrent4j.swig.libtorrent_jni { *; }
+# SWIG director callbacks are looked up from native code by full signature, so their parameter classes keep their names.
+-keep class org.libtorrent4j.swig.** { *; }
 -keep class app.kleer.playback.torrent.NativePieceCopy { *; }
 
 # Media3 FFmpeg extension (vendor/media3-decoder-ffmpeg/proguard-rules.txt). DefaultRenderersFactory

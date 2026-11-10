@@ -20,7 +20,12 @@ android {
     buildFeatures { compose = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
-    buildTypes { release { isMinifyEnabled = true; proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro") } }
+    buildTypes { release {
+        isMinifyEnabled = true; proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+        // A personal, sideloaded app: the release build uses this workspace's debug key, so it installs over the
+        // debug build with `adb install -r` and keeps the app's data.
+        signingConfig = signingConfigs.getByName("debug")
+    } }
     packaging { jniLibs {
         useLegacyPackaging = false
         // DataStore 1.1.7 loads this JNI only for MultiProcessCoordinator.

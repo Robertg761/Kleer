@@ -408,6 +408,14 @@ class TorrentSessionCoordinator internal constructor(
         }
     }
 
+    /**
+     * Removes torrent data left by a process that died mid-playback. Called once at startup, so the space comes
+     * back even when no torrent is opened again; serialised with [open], and a no-op while a session is live.
+     */
+    suspend fun cleanAbandoned(cacheRoot: File) = mutex.withLock {
+        if (current == null) withContext(dispatcher) { TorrentStorage.cleanAbandoned(cacheRoot) }
+    }
+
     fun cancelCurrent() { current?.cancel() }
     suspend fun closeCurrent() = mutex.withLock { current?.close(); current = null }
 

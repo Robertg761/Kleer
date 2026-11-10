@@ -34,6 +34,8 @@ case "${1:-assemble}" in
   bootstrap) exec python3 "$KLEER_ROOT/scripts/bootstrap-toolchains.py" ;;
   native) exec "$KLEER_ROOT/scripts/build-native.sh" ;;
   assemble) doctor; gradle :app:assembleDebug; export_foundation ;;
+  # Minified build for everyday use on one device, e.g. KLEER_ABIS=arm64-v8a scripts/android-build.sh assemble-release
+  assemble-release) doctor; gradle :app:assembleRelease; ls -l "$KLEER_ROOT/app/build/outputs/apk/release/" ;;
   test) doctor; gradle testDebugUnitTest ;;
   test-core) exec "$KLEER_ROOT/scripts/test-native-host.sh" ;;
   verify-build)
@@ -57,5 +59,5 @@ case "${1:-assemble}" in
     ;;
   inspect) shift; exec python3 "$KLEER_ROOT/scripts/inspect-apk.py" "$@" ;;
   gradle) shift; gradle "$@" ;;
-  *) echo 'Usage: scripts/android-build.sh {bootstrap|doctor|native|assemble|test|test-core|verify-build|verify-foundation|verify-core|inspect APK|gradle ARGS...}' >&2; exit 2 ;;
+  *) echo 'Usage: scripts/android-build.sh {bootstrap|doctor|native|assemble|assemble-release|test|test-core|verify-build|verify-foundation|verify-core|inspect APK|gradle ARGS...}' >&2; exit 2 ;;
 esac

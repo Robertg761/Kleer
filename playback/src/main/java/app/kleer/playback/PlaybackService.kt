@@ -24,6 +24,10 @@ object PlaybackRuntime {
     fun controller(context: Context, core: CoreFacade): PlaybackController {
         owner?.let { return it }
         val application = context.applicationContext
+        // Once per process: reclaim torrent data a killed process left behind.
+        scope.launch(Dispatchers.IO) {
+            runCatching { app.kleer.playback.torrent.TorrentSessionCoordinator.shared.cleanAbandoned(application.cacheDir) }
+        }
         return PlaybackController(scope, {
             val token = ++engineGeneration
             lateinit var created: Media3Engine

@@ -22,7 +22,8 @@ internal object PlaybackSettingsRuntime {
         val controller = PlaybackRuntime.controller(application, core)
         val store = DataStorePlaybackPreferenceStore(createPlaybackPreferenceDataStore(
             File(application.filesDir, "datastore/playback.preferences_pb"),
-            scope,
+            // DataStore reads, writes and syncs in the scope it is given: keep that off the UI thread.
+            CoroutineScope(SupervisorJob() + Dispatchers.IO),
         ))
         val preferences = controller.state.map { it.preferences }
             .distinctUntilChanged()
