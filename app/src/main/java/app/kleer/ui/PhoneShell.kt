@@ -58,9 +58,10 @@ import app.kleer.imports.*
 @OptIn(ExperimentalLayoutApi::class, ExperimentalComposeUiApi::class)
 @Composable internal fun BrowseShell(core: CoreFacade, television: Boolean, incomingLink: String?, onLinkConsumed: () -> Unit,
     incomingImport: ImportInput? = null, onImportConsumed: () -> Unit = {}, openPlayerRequest: Int = 0, pictureInPicture: Boolean = false, onPictureInPicture: (() -> Unit)? = null) {
+    val recentSearchContext = LocalContext.current.applicationContext
     val model: BrowseViewModel = viewModel(factory = remember(core) { object : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST") override fun <T : ViewModel> create(modelClass: Class<T>, extras: CreationExtras): T =
-            BrowseViewModel(core, extras.createSavedStateHandle()) as T
+            BrowseViewModel(core, extras.createSavedStateHandle(), PreferencesRecentSearchStore(recentSearchContext)) as T
     } })
     val state by model.state.collectAsState()
     val quick: QuickPlayController = viewModel(factory = remember(core) { object : ViewModelProvider.Factory {

@@ -19,12 +19,27 @@ data class BrowseUiState(
     val message: String? = null, val recentSearches: List<String> = emptyList(),
     val removedFromLibrary: LibraryEntry? = null)
 
+/** Where recent searches outlive the process; kept on this device only. */
+interface RecentSearchStore {
+    fun load(): List<String>
+    fun save(searches: List<String>)
+}
+
+/** App-private preferences; one search per line, newest first. */
+class PreferencesRecentSearchStore(context: android.content.Context) : RecentSearchStore {
+    private val preferences = context.applicationContext.getSharedPreferences("kleer_recent_searches", android.content.Context.MODE_PRIVATE)
+    override fun load(): List<String> = preferences.getString("searches", null)?.split('\n')?.filter { it.isNotBlank() }.orEmpty()
+    override fun save(searches: List<String>) = preferences.edit().putString("searches", searches.joinToString("\n") { it.replace('\n', ' ') }).apply()
+}
+
 class BrowseViewModel internal constructor(private val source: StateFlow<CoreSnapshot>,
     private val dispatch: suspend (CoreCommand) -> Unit, private val scope: CoroutineScope,
     private val savedStateHandle: SavedStateHandle = SavedStateHandle(),
+    private val recentStore: RecentSearchStore? = null,
     private val dispatchMembership: (suspend (CoreCommand.SetLibraryMembership) -> CoreCommandResult)? = null) : ViewModel() {
-    constructor(core: CoreFacade, savedStateHandle: SavedStateHandle = SavedStateHandle()) : this(core.state, core::dispatch,
-        CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate), savedStateHandle, core::dispatchWithResult)
+    constructor(core: CoreFacade, savedStateHandle: SavedStateHandle = SavedStateHandle(), recentStore: RecentSearchStore? = null) :
+        this(core.state, core::dispatch, CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate), savedStateHandle,
+            recentStore, core::dispatchWithResult)
     private fun restoredCatalog(): CatalogSelection? {
         val addon = savedStateHandle.get<String>("browse.catalog.addon") ?: return null
         val type = savedStateHandle.get<String>("browse.catalog.type") ?: return null
@@ -38,7 +53,8 @@ class BrowseViewModel internal constructor(private val source: StateFlow<CoreSna
         detailsLoading = savedStateHandle.get<String>("browse.meta") != null,
         streamsLoading = savedStateHandle.get<String>("browse.video") != null,
         selectedCatalog = restoredCatalog(), discovering = restoredCatalog() != null,
-        metaId = savedStateHandle["browse.meta"], videoId = savedStateHandle["browse.video"]))
+        metaId = savedStateHandle["browse.meta"], videoId = savedStateHandle["browse.video"],
+        recentSearches = runCatching { recentStore?.load() }.getOrNull().orEmpty().take(8)))
     val state: StateFlow<BrowseUiState> = mutableState.asStateFlow()
     private var mediaType: String? = savedStateHandle["browse.type"]
     private var resumeOverride: Long? = savedStateHandle["browse.resume"]
@@ -153,6 +169,7 @@ class BrowseViewModel internal constructor(private val source: StateFlow<CoreSna
         val cached = source.value.takeIf { it.searchQuery == normalized }
         val recent = if (normalized.isEmpty()) state.value.recentSearches else
             (listOf(normalized) + state.value.recentSearches.filterNot { it.equals(normalized, ignoreCase = true) }).take(8)
+        if (recent != state.value.recentSearches) runCatching { recentStore?.save(recent) }
         mutableState.value = state.value.copy(query = normalized, discovering = false,
             recentSearches = recent, searchRows = cached?.searchRows.orEmpty(),
             loading = normalized.isNotBlank() && (cached?.searchLoading ?: true),
@@ -271,7 +288,7 @@ class BrowseViewModel internal constructor(private val source: StateFlow<CoreSna
         sendMembership(CoreCommand.SetLibraryMembership(type, id, inLibrary))
     }
     fun setWatched(type: String, id: String, watched: Boolean, videoId: String? = null) = send(CoreCommand.SetWatched(type, id, watched, videoId))
-    fun clearRecentSearches() { mutableState.value = state.value.copy(recentSearches = emptyList()) }
+    fun clearRecentSearches() { runCatching { recentStore?.save(emptyList()) }; mutableState.value = state.value.copy(recentSearches = emptyList()) }
     fun undoLibraryRemoval() {
         val entry = state.value.removedFromLibrary ?: return
         if (undoPending) return

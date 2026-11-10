@@ -80,4 +80,19 @@ class BrowseConvenienceTest {
             assertEquals(0L, model.selectStream(stream)?.resumeMs)
         } finally { job.cancel() }
     }
+    @Test fun recentSearchesOutliveTheViewModel() {
+        val job = SupervisorJob()
+        val saved = mutableListOf<String>()
+        val store = object : RecentSearchStore {
+            override fun load() = saved.toList()
+            override fun save(searches: List<String>) { saved.clear(); saved += searches }
+        }
+        fun model() = BrowseViewModel(MutableStateFlow(CoreSnapshot()), {}, CoroutineScope(job + Dispatchers.Unconfined), recentStore = store)
+        try {
+            model().apply { search("Dune"); search("Severance") }
+            assertEquals(listOf("Severance", "Dune"), model().state.value.recentSearches)
+            model().clearRecentSearches()
+            assertTrue(model().state.value.recentSearches.isEmpty())
+        } finally { job.cancel() }
+    }
 }

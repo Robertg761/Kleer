@@ -6,6 +6,8 @@ doctor() {
   printf 'Host: %s; Java/Rust/Clang: native; Android aapt2/zipalign: x86_64 via userspace QEMU\n' "$(uname -m)"
   for spec in 'Java:jdk/bin/java' 'Rust:cargo/bin/rustc' 'QEMU:host/usr/bin/qemu-x86_64' 'aapt2:bin/aapt2' 'Android platform:android-sdk/platforms/android-35/android.jar' 'NDK:android-sdk/ndk/27.2.12479018/source.properties'; do
     name="${spec%%:*}"; path="$KLEER_TOOLCHAINS/${spec#*:}"
+    # x86_64 hosts run Google's aapt2 and zipalign directly; only other hosts need the emulator helper.
+    if [[ "$name" == QEMU && "$(uname -m)" == x86_64 ]]; then continue; fi
     if [[ ! -f "$path" ]]; then echo "Missing $name: $path" >&2; failed=1; fi
   done
   (( failed == 0 )) || return 1
