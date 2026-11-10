@@ -14,8 +14,10 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.InterruptedIOException
 import java.io.RandomAccessFile
-import java.nio.ByteBuffer
-import java.nio.channels.FileChannel
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 import okhttp3.Request
@@ -59,7 +61,9 @@ internal class NoRangeCache(
     private val changed = lock.newCondition()
 
     private var request: Request? = null
-    private var channel: FileChannel? = null
+    // Not a FileChannel: Media3 interrupts its loading thread to cancel a load (every seek), and an
+    // interrupt during channel I/O closes the channel for good, failing every later read.
+    private var store: RandomAccessFile? = null
     private var file: File? = null
     private var thread: Thread? = null
     private var initialBody: InputStream? = null
@@ -103,10 +107,10 @@ internal class NoRangeCache(
             if (available < minCapacity) return false
             val opened = try {
                 val created = File.createTempFile("source", ".part", directory)
-                created to RandomAccessFile(created, "rw").channel
+                created to RandomAccessFile(created, "rw")
             } catch (_: IOException) { return false }
             file = opened.first
-            channel = opened.second
+            store = opened.second
             ring = if (length > 0) minOf(available, length) else available
             totalLength = length
             request = sent.newBuilder().removeHeader("Range").header("Accept-Encoding", "identity").build()
@@ -171,7 +175,7 @@ internal class NoRangeCache(
         running?.interrupt()
         try { initialBody?.close() } catch (_: IOException) {}
         lock.withLock {
-            try { channel?.close() } catch (_: IOException) {}
+            try { store?.close() } catch (_: IOException) {}
             file?.delete()
         }
     }
@@ -190,13 +194,9 @@ internal class NoRangeCache(
     private fun readRetained(position: Long, buffer: ByteArray, offset: Int, length: Int): Int {
         val slot = position % ring
         val count = minOf(length.toLong(), downloaded - position, ring - slot).toInt()
-        val target = ByteBuffer.wrap(buffer, offset, count)
-        var at = slot
-        while (target.hasRemaining()) {
-            val read = checkNotNull(channel).read(target, at)
-            if (read < 0) throw IOException("Cache file truncated")
-            at += read
-        }
+        val file = checkNotNull(store)
+        file.seek(slot)
+        file.readFully(buffer, offset, count)
         return count
     }
 
@@ -281,14 +281,13 @@ internal class NoRangeCache(
 
     // Caller holds the lock.
     private fun write(data: ByteArray, count: Int) {
-        val destination = checkNotNull(channel)
+        val destination = checkNotNull(store)
         var written = 0
         while (written < count) {
             val slot = (downloaded + written) % ring
             val part = minOf((count - written).toLong(), ring - slot).toInt()
-            val source = ByteBuffer.wrap(data, written, part)
-            var at = slot
-            while (source.hasRemaining()) at += destination.write(source, at)
+            destination.seek(slot)
+            destination.write(data, written, part)
             written += part
         }
         downloaded += count
@@ -316,6 +315,53 @@ internal fun defaultNoRangeCapacity(directory: File): Long =
 
 internal fun noRangeCapacity(usableBytes: Long): Long =
     ((usableBytes - NoRangeCache.FREE_SPACE_FLOOR_BYTES) / 2).coerceIn(0L, NoRangeCache.MAX_CAPACITY_BYTES)
+
+/**
+ * Keeps the last source's [NoRangeCache] for a short while after its player is released. Every start
+ * (Replay, Try again, a new episode of the same link) builds a new engine; without this the new one
+ * would download the whole file again from a server that ignores Range, while the old cache file,
+ * possibly complete, is deleted. Holds one cache; a different link or [KEEP_MS] of disuse closes it.
+ */
+internal class NoRangeCacheShelf(private val keepMs: Long, private val scheduler: ScheduledExecutorService) {
+    private var key: String? = null
+    private var cache: NoRangeCache? = null
+    private var expiry: ScheduledFuture<*>? = null
+
+    /** Shelve [cache] for [key] (the link and its headers), replacing any shelved cache. An unused cache is closed. */
+    @Synchronized fun retain(key: String, cache: NoRangeCache) {
+        if (this.cache === cache) return
+        discard()
+        if (!cache.isActive) { cache.close(); return }
+        this.key = key
+        this.cache = cache
+        expiry = scheduler.schedule({ expire(cache) }, keepMs, TimeUnit.MILLISECONDS)
+    }
+
+    /** The shelved cache for [key], now the caller's; anything else shelved is closed. */
+    @Synchronized fun take(key: String): NoRangeCache? {
+        val held = cache?.takeIf { this.key == key } ?: run { discard(); return null }
+        expiry?.cancel(false)
+        this.cache = null; this.key = null; expiry = null
+        return held
+    }
+
+    @Synchronized fun discard() {
+        expiry?.cancel(false)
+        cache?.close()
+        cache = null; key = null; expiry = null
+    }
+
+    @Synchronized private fun expire(expired: NoRangeCache) { if (cache === expired) discard() }
+
+    companion object {
+        const val KEEP_MS = 10 * 60_000L
+        val shared by lazy {
+            NoRangeCacheShelf(KEEP_MS, Executors.newSingleThreadScheduledExecutor { task ->
+                Thread(task, "Kleer no-Range shelf").apply { isDaemon = true }
+            })
+        }
+    }
+}
 
 /**
  * Media3's HTTP source until the server is found to ignore Range, then [NoRangeCache]. Only for
