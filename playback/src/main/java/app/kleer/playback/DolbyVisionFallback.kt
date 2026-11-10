@@ -50,6 +50,7 @@ internal fun dolbyVisionBaseLayerChoice(codecs: String?, deviceDecodesProfile: B
     dolbyVisionBaseLayerMime(codecs)?.takeIf { forced || !deviceDecodesProfile }
 
 /** A decode failure of a Dolby Vision track that its base layer could still play. */
+@androidx.annotation.OptIn(UnstableApi::class)
 internal fun canRetryOnDolbyVisionBaseLayer(error: Throwable): Boolean {
     val playback = error as? ExoPlaybackException ?: return false
     return canRetryOnDolbyVisionBaseLayer(playback.type == ExoPlaybackException.TYPE_RENDERER, playback.errorCode,

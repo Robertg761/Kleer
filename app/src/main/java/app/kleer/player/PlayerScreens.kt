@@ -147,6 +147,7 @@ private fun TimeDisplay.label(): String = when (this) {
 }
 
 /** Attach video only. The application/service controller retains all playback lifecycle ownership. */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
 fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, modifier: Modifier = Modifier,
     television: Boolean = false, wallClockMs: () -> Long = System::currentTimeMillis, title: String = "",
