@@ -43,10 +43,21 @@ internal fun isBitstreamAudio(sampleMimeType: String?): Boolean = sampleMimeType
 ).map { it.lowercase(Locale.ROOT) }
 
 @androidx.annotation.OptIn(UnstableApi::class)
-internal class KleerRenderersFactory(context: Context, private val pcmOnly: Boolean) : DefaultRenderersFactory(context) {
+internal class KleerRenderersFactory(context: Context, private val pcmOnly: Boolean,
+    private val subtitleDelay: SubtitleDelay = SubtitleDelay()) : DefaultRenderersFactory(context) {
     init {
         // Fall back to another (often software) decoder when the preferred hardware decoder cannot start.
         setEnableDecoderFallback(true)
+        // The bundled FFmpeg audio decoder (vendor/media3-decoder-ffmpeg) comes after the platform's decoders and
+        // passthrough: it only takes formats the device cannot play itself (DTS, TrueHD, AC-3 on many phones).
+        setExtensionRendererMode(EXTENSION_RENDERER_MODE_ON)
+    }
+
+    override fun buildTextRenderers(context: Context, output: androidx.media3.exoplayer.text.TextOutput, outputLooper: android.os.Looper,
+        extensionRendererMode: Int, out: ArrayList<Renderer>) {
+        val defaults = ArrayList<Renderer>()
+        super.buildTextRenderers(context, output, outputLooper, extensionRendererMode, defaults)
+        defaults.mapTo(out) { DelayedTextRenderer(it, subtitleDelay) }
     }
 
     override fun buildVideoRenderers(context: Context, extensionRendererMode: Int, mediaCodecSelector: MediaCodecSelector,
@@ -68,6 +79,42 @@ internal class KleerRenderersFactory(context: Context, private val pcmOnly: Bool
             .setEnableFloatOutput(enableFloatOutput).setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams).build()
     }
 }
+
+/**
+ * The user's subtitle timing, shared between the engine (main thread) and the text renderer (playback
+ * thread). Positive values show subtitles later.
+ */
+internal class SubtitleDelay {
+    @Volatile var delayUs: Long = 0L
+}
+
+/**
+ * Applies [SubtitleDelay] to embedded subtitles. Media3 1.5.1 has no offset API for them and its
+ * TextRenderer is final, so this forwards everything and renders cues for the position minus the delay:
+ * cues already read stay queued in the renderer until their shifted time comes (positive delay), and
+ * cues ahead are read from the buffered sample queue early (negative delay).
+ *
+ * ExoPlayer hands the final stream's end position only to a TextRenderer it recognises by type. Without
+ * it a delayed renderer could hold cues past the end of the media and never report ended, so it reports
+ * ended once its final stream has been read to the end; the player still waits for the period's duration
+ * and the other renderers before ending playback.
+ */
+@androidx.annotation.OptIn(UnstableApi::class)
+internal class DelayedTextRenderer(private val renderer: Renderer, private val delay: SubtitleDelay) :
+    androidx.media3.exoplayer.ForwardingRenderer(renderer) {
+    override fun render(positionUs: Long, elapsedRealtimeUs: Long) {
+        renderer.render(delayedRenderPositionUs(positionUs, delay.delayUs), elapsedRealtimeUs)
+    }
+
+    override fun isEnded(): Boolean = renderer.isEnded || (renderer.isCurrentStreamFinal && renderer.hasReadStreamToEnd())
+}
+
+/**
+ * Renderer time to render text for. Renderer positions carry Media3's renderer offset (10^12 µs for the
+ * first period), so subtracting even the largest allowed delay cannot go negative; the floor is a guard.
+ */
+internal fun delayedRenderPositionUs(positionUs: Long, delayUs: Long): Long =
+    if (delayUs == 0L) positionUs else (positionUs - delayUs).coerceAtLeast(0L)
 
 /** Container extensions worth passing to the extractor ordering as a hint. */
 private val hintableExtensions = setOf("mkv", "mk3d", "webm", "mp4", "m4v", "mov", "qt", "f4v", "3gp", "3g2", "avi", "divx",

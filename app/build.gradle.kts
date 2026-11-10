@@ -38,6 +38,7 @@ val bundleThirdPartyNotices by tasks.registering(Sync::class) {
     from(rootProject.file("vendor/stremio-core-kotlin/stremio-core-kotlin/LICENSE.md")) { rename { "STREMIO_BRIDGE_LICENSE.md" } }
     from(rootProject.file("vendor/stremio-core-kotlin/stremio-core-protobuf/LICENSE.md")) { rename { "STREMIO_PROTOBUF_LICENSE.md" } }
     from(rootProject.file("vendor/licenses/APACHE-2.0.txt"))
+    from(rootProject.file("vendor/media3-decoder-ffmpeg/FFMPEG-COPYING.LGPLv2.1")) { rename { "FFMPEG_LGPL-2.1.txt" } }
 }
 tasks.named("preBuild").configure { dependsOn(bundleThirdPartyNotices) }
 

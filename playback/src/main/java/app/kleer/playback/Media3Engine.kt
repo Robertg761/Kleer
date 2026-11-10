@@ -89,6 +89,8 @@ class Media3Engine internal constructor(
     private var directSizeHint: Long? = null
     private var directFilename: String? = null
     private var subtitleDelayMs = 0L
+    // The same timing for embedded tracks, read by the text renderer on the playback thread.
+    private val embeddedSubtitleDelay = SubtitleDelay()
     private var manualTextChoice = false
     private var autoExternalTried = mutableSetOf<String>()
     // An automatic torrent subtitle failed (usually a slow swarm): addon subtitles go before the other torrent files.
@@ -96,6 +98,7 @@ class Media3Engine internal constructor(
     private var subtitleFailed = false
     private var warnings = emptyList<PlaybackWarning>()
     private var rangeIgnored = false
+    private var noRangeCache: NoRangeCache? = null
     private var videoOverride: String? = null
     private var bitstreamAudio = false
     private var bitstreamTracks = 0
@@ -196,15 +199,24 @@ class Media3Engine internal constructor(
                 directSizeHint = hints.text("videoSize")?.toLongOrNull()?.takeIf { it > 0 }
                 directFilename = hints.text("filename")
                 // Progressive files only: adaptive segments and the container probe never jump into a file.
-                val detector = RangeIgnoredDetector { scope.launch { if (generation == token) onRangeIgnored() } }
+                // A server that ignores Range hands its full-file response to a disk cache, so later jumps into the
+                // file are served from what was already downloaded instead of restarting at byte 0 (NoRangeCache).
+                val cacheDirectory = java.io.File(context.cacheDir, "kleer-progressive")
+                NoRangeCache.clearStale(cacheDirectory)
+                val noRange = NoRangeCache(cacheDirectory, execute = { request -> client.newCall(request).execute() })
+                noRangeCache?.close()
+                noRangeCache = noRange
+                val detector = RangeIgnoredDetector(handover = noRange::adopt, acceptsType = { type -> isPlayableProgressiveType(type) }) {
+                    scope.launch { if (generation == token) onRangeIgnored() }
+                }
                 val progressiveClient by lazy { client.newBuilder().addInterceptor(detector).build() }
-                fun data(container: StreamContainer) = OkHttpDataSource.Factory(
-                    if (container == StreamContainer.PROGRESSIVE) progressiveClient else client).setUserAgent("Kleer/0.1").also { factory ->
+                fun data(container: StreamContainer): DataSource.Factory {
+                    val http = OkHttpDataSource.Factory(if (container == StreamContainer.PROGRESSIVE) progressiveClient else client)
+                        .setUserAgent("Kleer/0.1")
+                    if (container != StreamContainer.PROGRESSIVE) return http
                     // A web page served instead of a progressive file is a dead/expired link, not a format problem.
-                    if (container == StreamContainer.PROGRESSIVE) factory.setContentTypePredicate { type ->
-                        val mime = type.substringBefore(';').trim().lowercase(Locale.ROOT)
-                        mime != "text/html" && mime != "application/json" && mime != "application/xhtml+xml"
-                    }
+                    http.setContentTypePredicate { type -> isPlayableProgressiveType(type) }
+                    return NoRangeAwareDataSource.Factory(http, noRange)
                 }
                 val declaredMime = payload.text("mimeType") ?: hints.text("mimeType")
                 val known = containerFromHints(url, declaredMime, hints.text("filename"))
@@ -234,7 +246,7 @@ class Media3Engine internal constructor(
     private fun createPlayer(token: Long, uri: Uri, data: DataSource.Factory, container: StreamContainer, declaredMime: String?,
         direct: Boolean, nameHint: String?) {
         if (generation != token) return
-        val renderers = KleerRenderersFactory(context, pcmOnly = AudioOutputPolicy.passthroughDisabled)
+        val renderers = KleerRenderersFactory(context, pcmOnly = AudioOutputPolicy.passthroughDisabled, embeddedSubtitleDelay)
         // MKV video tracks declare their frame rate only where TVs can match it; phones keep Media3's default.
         val sources = DefaultMediaSourceFactory(data, kleerExtractors(nameHint, matroskaFrameRate = frameRate.enabled))
         // Torrent reads keep Media3's defaults; network sources back off longer and fail fast on dead links.
@@ -875,6 +887,7 @@ class Media3Engine internal constructor(
     override fun setSubtitleDelay(delayMs: Long) {
         subtitleDelayMs = delayMs.coerceIn(-MAX_SUBTITLE_DELAY_MS, MAX_SUBTITLE_DELAY_MS)
         overlay.setDelayMs(subtitleDelayMs)
+        embeddedSubtitleDelay.delayUs = subtitleDelayMs * 1_000
         events?.invoke(EngineEvent.SubtitleStatus(externalLoading != null, subtitleDelayMs))
     }
 
@@ -1007,10 +1020,11 @@ class Media3Engine internal constructor(
         }
         external = emptyList()
         recovery = RecoveryBudget(); recovering = false; startResolved = false; directUrl = null; liveReconnects = 0; lastLiveReconnectMs = 0L
-        externalActive = null; externalLoading = null; subtitleDelayMs = 0; manualTextChoice = false
+        externalActive = null; externalLoading = null; subtitleDelayMs = 0; embeddedSubtitleDelay.delayUs = 0; manualTextChoice = false
         activeEntry = null; loadingEntry = null; activeAutomatic = false; loadingAutomatic = false; hashChecked = false
         torrentSubtitleFiles = emptyMap(); torrentSelection = null
         startupGate.cancel(); startupGate = CompletableDeferred()
+        noRangeCache?.close(); noRangeCache = null
         directClient = null; directContainer = null; directSizeHint = null; directFilename = null
         autoExternalTried = mutableSetOf(); autoTorrentFailed = false; subtitleFailed = false; warnings = emptyList(); videoOverride = null; rangeIgnored = false
         metadata = null
@@ -1026,6 +1040,12 @@ class Media3Engine internal constructor(
 
 /** A paused torrent issues no reads, so background-read timeouts count only the time it is not paused. */
 private fun TorrentSession.pausedFlow(): Flow<Boolean> = state.map { it == TorrentSessionState.Paused }
+
+/** False for a web page or JSON error served instead of a progressive media file. */
+internal fun isPlayableProgressiveType(type: String?): Boolean {
+    val mime = type?.substringBefore(';')?.trim()?.lowercase(Locale.ROOT) ?: return true
+    return mime != "text/html" && mime != "application/json" && mime != "application/xhtml+xml"
+}
 
 /** "tt0903747:2:5" → season 2, episode 5. Only IMDb-style series ids carry a season. */
 internal fun episodeOf(videoId: String): Pair<Int, Int>? {

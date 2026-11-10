@@ -782,7 +782,8 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                                         state.subtitleLoading -> PlayerText("Loading subtitles…")
                                         state.subtitlesSearching -> PlayerText("Searching addon subtitles…")
                                     }
-                                    if (state.subtitles.any { it.selected && it.id.startsWith("external:") }) {
+                                    // Timing applies to embedded tracks too (DelayedTextRenderer) as well as Kleer-rendered files.
+                                    if (state.subtitles.any { it.selected }) {
                                         PlayerAction("Subtitle timing · ${subtitleDelayLabel(state.subtitleDelayMs)}", {
                                             selector = PlayerSelector.SYNC; controlsVisible = false
                                         })

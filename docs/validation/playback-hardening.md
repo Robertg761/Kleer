@@ -177,10 +177,10 @@ Not run: any instrumentation test, APK assembly/export, native core or torrent J
 
 ## Known gaps and follow-ups
 
-- No software audio decoder (FFmpeg extension) is bundled; unsupported DTS/TrueHD warns instead of failing silently. A prebuilt FFmpeg extension would conflict with this project's 16 KiB alignment and provenance checks. Bundling a pinned in-tree build of the FFmpeg audio extension is the remaining path and has not been done in this round.
-- Subtitle timing applies to Kleer-rendered (source/torrent/addon) subtitles only; Media3 1.5.1 has no offset API for embedded tracks.
+- *(Third round, unverified: not compiled in its container, see the PR.)* Media3 1.5.1's FFmpeg audio extension is now built in-tree by `scripts/build-ffmpeg.sh` from FFmpeg `n6.0.1` (checked by commit) with only audio decoders (AC-3, E-AC-3, DTS, TrueHD/MLP, FLAC, ALAC, Vorbis, Opus, G.711), LGPL configuration, 16 KiB-aligned with RELRO ends checked; it runs after the platform decoders and passthrough (`EXTENSION_RENDERER_MODE_ON`).
+- *(Third round, unverified.)* Subtitle timing now also applies to embedded tracks: `DelayedTextRenderer` renders text at the position minus the delay. After a seek with a positive delay, cues that started up to the delay before the seek point are not shown; increasing the delay can briefly drop the cue on screen.
 - The sleep-timer expiry and the live reconnect window are covered by code review only: the timer reads the real clock, so JVM tests cannot drive it without an injectable clock.
-- Servers that ignore HTTP `Range` still make MKV/MP4 start-up and seeks download from the start; Kleer only warns. There is no progressive HTTP cache for them, and rewriting a 200 with a matching `Content-Range` into a 206 was left out (low evidence).
+- *(Third round, unverified.)* Servers that ignore HTTP `Range`: the full-file response is handed to `NoRangeCache`, one linear download into a ring file (half the free space above 1 GiB, at most 4 GiB). Jumps inside what was downloaded are served from disk, forward seeks continue the same download instead of restarting at byte 0, and only a jump before the ring restarts it. Start-up still has to download up to the MKV Cues / MP4 moov once, so the warning stays.
 - Torrents:
   - User pause still pauses (drains) the swarm (existing tested design); torrent subtitle and hash reads wait meanwhile, and their timeouts count only unpaused time.
   - libtorrent sessions are not shared across sources: every open starts its own session. Reuse is limited to the DHT file and the in-memory 3-torrent cache, which process death clears. Import-time metadata sessions do not watch the network. The DHT node id is now stable across sessions from the same external IP.

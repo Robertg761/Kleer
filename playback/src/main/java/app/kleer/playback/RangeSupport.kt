@@ -21,19 +21,30 @@ internal fun ignoresRange(requestRange: String?, code: Int, contentRange: String
 
 /**
  * Reports, once, that a progressive source ignores Range. Runs on OkHttp's dispatcher as soon as the
- * response headers arrive, so the warning shows while Media3 is still skipping. Never alters the
- * request or the response, and never lets the callback's failure fail the media request.
+ * response headers arrive, so the warning shows while Media3 is still waiting. The callback's failure
+ * never fails the media request.
+ *
+ * When [handover] accepts the full-file response (see [NoRangeCache]), the body is no longer the
+ * caller's: the request fails with [RangeHandedOver] and [NoRangeAwareDataSource] serves the range from
+ * the cache. A response [acceptsType] rejects (an HTML error page) is left to Media3's own checks.
  */
-internal class RangeIgnoredDetector(private val onIgnored: () -> Unit) : Interceptor {
+internal class RangeIgnoredDetector(
+    private val handover: ((okhttp3.Request, Response) -> Boolean)? = null,
+    private val acceptsType: (String?) -> Boolean = { true },
+    private val onIgnored: () -> Unit,
+) : Interceptor {
     private val reported = AtomicBoolean(false)
 
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
         val response = chain.proceed(request)
-        if (!reported.get() && ignoresRange(request.header("Range"), response.code, response.header("Content-Range")) &&
-            reported.compareAndSet(false, true)) {
+        if (!ignoresRange(request.header("Range"), response.code, response.header("Content-Range"))) return response
+        if (reported.compareAndSet(false, true)) {
             try { onIgnored() } catch (_: RuntimeException) {}
         }
+        val taken = handover != null && acceptsType(response.header("Content-Type")) &&
+            try { handover.invoke(request, response) } catch (_: RuntimeException) { false }
+        if (taken) throw RangeHandedOver()
         return response
     }
 }
