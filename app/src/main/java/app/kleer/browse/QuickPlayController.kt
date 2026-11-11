@@ -3,7 +3,6 @@ package app.kleer.browse
 import androidx.lifecycle.ViewModel
 import app.kleer.core.*
 import app.kleer.playback.DeviceVideoSupport
-import app.kleer.playback.chooseStream
 import app.kleer.playback.compatibilityNote
 import app.kleer.playback.streamTraits
 import kotlinx.coroutines.*
@@ -19,7 +18,9 @@ data class QuickPlayState(val loading: Boolean = false, val result: QuickPlayRes
 class QuickPlayController internal constructor(private val source: StateFlow<CoreSnapshot>,
     private val dispatch: suspend (CoreCommand) -> CoreCommandResult,
     private val scope: CoroutineScope, private val timeoutMs: Long = 15_000,
-    private val compatible: (StreamDescriptor) -> Boolean = { true }) : ViewModel() {
+    private val compatible: (StreamDescriptor) -> Boolean = { true },
+    /** How long Play waits for every provider before choosing from the ones that have answered. */
+    private val providerWaitMs: Long = timeoutMs * 2 / 3) : ViewModel() {
     constructor(core: CoreFacade) : this(core.state, core::dispatchWithResult,
         CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
         compatible = { stream -> compatibilityNote(streamTraits(stream), DeviceVideoSupport.current()) == null })
@@ -27,8 +28,12 @@ class QuickPlayController internal constructor(private val source: StateFlow<Cor
     val state = mutableState.asStateFlow()
     private var generation = 0L
     private var work: Job? = null
-    /** [bingeGroup]: the previous episode's release group, so the next episode keeps its quality and audio. */
-    fun prepare(type: String, metaId: String, videoId: String, startOver: Boolean, preferredAddonKey: String?,
+    /**
+     * Refreshes sources from every provider and starts the best one ([bestSource]): instant before anything that must be
+     * downloaded, then the highest resolution this device decodes. [bingeGroup]: the previous episode's release group,
+     * so the next episode keeps its quality and audio when that release is still as quick to start.
+     */
+    fun prepare(type: String, metaId: String, videoId: String, startOver: Boolean,
         bingeGroup: String? = null, beforeResolve: suspend () -> Boolean = { true }) {
         cancel()
         val mine = generation
@@ -48,26 +53,24 @@ class QuickPlayController internal constructor(private val source: StateFlow<Cor
                         message = "Sources could not be refreshed. Choose a source or try again."
                         return@withTimeout
                     }
-                    val fresh = source.first { snapshot ->
-                        val groups = snapshot.streams.filter { it.type == type && it.videoId == videoId }
-                        val preferred = groups.filter { it.addonKey == preferredAddonKey }
-                        val sourcesLoading = (preferred.ifEmpty { groups }).any { it.loading }
-                        snapshot !== before && snapshot.selectedMetaId == metaId && snapshot.selectedVideoId == videoId &&
-                            !snapshot.detailsLoading && !sourcesLoading &&
-                            (snapshot.details?.let { it.id == metaId && it.type == type } == true ||
-                                snapshot.errors.any { it.operation == CoreOperation.DETAILS })
-                    }
-                    // Only reuse the user's chosen provider and its own source order, preferring the same
-                    // binge group, then a source this device can decode.
-                    val candidates = fresh.streams.filter { it.type == type && it.videoId == videoId && it.addonKey == preferredAddonKey }
-                        .flatMap { it.streams }.filter { describeStream(it).playable }
-                    val stream = chooseStream(candidates, { it }, bingeGroup, compatible)
+                    fun matches(snapshot: CoreSnapshot) = snapshot !== before && snapshot.selectedMetaId == metaId &&
+                        snapshot.selectedVideoId == videoId && !snapshot.detailsLoading &&
+                        (snapshot.details?.let { it.id == metaId && it.type == type } == true ||
+                            snapshot.errors.any { it.operation == CoreOperation.DETAILS })
+                    fun groups(snapshot: CoreSnapshot) = snapshot.streams.filter { it.type == type && it.videoId == videoId }
+                    // Every provider gets a fair chance to answer so a slow provider's better source is not missed.
+                    // One that never answers only delays Play until the wait ends; then the answers so far decide.
+                    val fresh = withTimeoutOrNull(providerWaitMs) {
+                        source.first { snapshot -> matches(snapshot) && groups(snapshot).none { it.loading } }
+                    } ?: source.value.takeIf(::matches) ?: source.first(::matches)
+                    val stream = bestSource(groups(fresh), bingeGroup, compatible)?.stream
                     if (stream != null && fresh.details?.id == metaId) {
                         val entry = fresh.library.firstOrNull { it.type == type && it.id == metaId &&
                             (it.videoId ?: it.id) == videoId && it.canResume }
                         selection = SelectedStream(type, videoId, stream, if (startOver) 0 else entry?.positionMs ?: 0, metaId)
-                    } else message = if (preferredAddonKey == null) "Choose a source once to enable quick resume with that provider."
-                        else "Your last provider has no playable source. Choose another source."
+                    } else message = if (rankedSources(groups(fresh)).isNotEmpty())
+                        "Nothing is ready to play instantly. Pick a source to download it first."
+                        else "No playable source was found. Refresh sources or add a source addon."
                 }
             } catch (_: TimeoutCancellationException) {
                 message = "Sources are taking longer than expected. You can choose a source or retry."

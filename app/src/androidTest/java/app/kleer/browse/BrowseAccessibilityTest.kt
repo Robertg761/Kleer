@@ -236,7 +236,7 @@ class BrowseAccessibilityTest {
                 }
             }
         }
-        for (label in listOf("Resume The Film", "Start The Film over", "Choose source for The Film", "Choose source for The Film, Finale")) {
+        for (label in listOf("Resume The Film", "Start The Film over", "Choose source for The Film", "Play The Film, Finale")) {
             compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasContentDescription(label))
             compose.onNodeWithContentDescription(label).performSemanticsAction(SemanticsActions.RequestFocus)
             compose.onNodeWithContentDescription(label).performKeyInput { pressKey(Key.DirectionCenter) }

@@ -23,7 +23,9 @@ import app.kleer.ui.*
 @Immutable data class StreamQuality(
     val resolution: Int? = null, val hdr: Boolean = false, val dolbyVision: Boolean = false,
     val hevc: Boolean = false, val av1: Boolean = false, val size: String? = null,
-    val seeders: Int? = null, val instant: Boolean = false, val dualLayerDolbyVision: Boolean = false) {
+    val seeders: Int? = null, val instant: Boolean = false, val dualLayerDolbyVision: Boolean = false,
+    /** The debrid service does not hold this release yet: playing it starts a download that can take many minutes. */
+    val needsDownload: Boolean = false, val lowQuality: Boolean = false) {
     val resolutionLabel: String? get() = resolution?.let { if (it >= 2160) "4K" else "${it}p" }
     /** 0 unknown, 1 SD, 2 720p, 3 1080p, 4 1440p, 5 4K. */
     val resolutionRank: Int get() = when {
@@ -43,6 +45,13 @@ private val sizePattern = Regex("""(\d+(?:[.,]\d+)?)\s*(TB|GB|GiB|MB|MiB)\b""", 
 private val seedersPattern = Regex("""(?:👤|\bseeders?\b|\bseeds?\b)\s*[:=]?\s*(\d+)""", RegexOption.IGNORE_CASE)
 private val seedersSuffixPattern = Regex("""\b(\d+)\s*(?:seeders?|seeds?)\b""", RegexOption.IGNORE_CASE)
 private val instantPattern = Regex("""⚡|\[[A-Za-z]{1,4}\+]|\b(?:cached|instant)\b""", RegexOption.IGNORE_CASE)
+/**
+ * Debrid addons mark releases the service has not cached: Comet "[RD⬇️]", Torrentio "[RD download]", MediaFusion "⏳",
+ * or plain "Not cached"/"uncached" text. Checked before [instantPattern], which would read "Not cached" as cached.
+ */
+private val uncachedPattern = Regex("""⬇|⏳|\[[A-Za-z]{1,4}\s*download]|\b(?:not[\s_-]*cached|uncached)\b""", RegexOption.IGNORE_CASE)
+/** Camera and telesync releases: recorded in a cinema, so their resolution label says nothing about the picture. */
+private val lowQualityPattern = Regex("""\b(?:CAM(?:Rip)?|HD-?CAM|TS|HD-?TS|TeleSync|TC|TeleCine|SCR|Screener|DVDScr)\b""")
 
 internal fun parseStreamQuality(text: String): StreamQuality {
     if (text.isBlank()) return StreamQuality()
@@ -57,10 +66,13 @@ internal fun parseStreamQuality(text: String): StreamQuality {
     }
     val seeders = (seedersPattern.find(text) ?: seedersSuffixPattern.find(text))?.groupValues?.get(1)?.toIntOrNull()
     val dolbyVision = dolbyPattern.containsMatchIn(text)
+    val needsDownload = uncachedPattern.containsMatchIn(text)
     return StreamQuality(resolution = resolution, hdr = hdrPattern.containsMatchIn(text),
         dolbyVision = dolbyVision, hevc = hevcPattern.containsMatchIn(text),
-        av1 = av1Pattern.containsMatchIn(text), size = size, seeders = seeders, instant = instantPattern.containsMatchIn(text),
-        dualLayerDolbyVision = dolbyVision && dualLayerPattern.containsMatchIn(text))
+        av1 = av1Pattern.containsMatchIn(text), size = size, seeders = seeders,
+        instant = !needsDownload && instantPattern.containsMatchIn(text),
+        dualLayerDolbyVision = dolbyVision && dualLayerPattern.containsMatchIn(text),
+        needsDownload = needsDownload, lowQuality = lowQualityPattern.containsMatchIn(text))
 }
 
 /** A playable stream with the provider it came from; [key] is stable across result updates. */
@@ -68,10 +80,27 @@ internal class RankedSource(val group: StreamGroup, val index: Int, val stream: 
     val key: String get() = "${group.key}:$index"
 }
 
+/**
+ * How soon a source can start: 2 instant (cached on the debrid service), 1 a direct link or torrent with no cache
+ * signal, 0 a debrid release that still has to be downloaded or a torrent nobody seeds. A lower tier never outranks
+ * a higher one, whatever its resolution, so instant and download-first sources are never interleaved.
+ */
+internal fun sourceTier(display: StreamDisplay): Int {
+    val q = display.quality
+    return when {
+        q.needsDownload -> 0
+        q.instant -> 2
+        display.kind == "Torrent" && q.seeders == 0 -> 0
+        else -> 1
+    }
+}
+
+/** Picture quality within a tier: resolution leads, then HDR and codec, with a small nudge from seeders. */
 internal fun sourceScore(display: StreamDisplay): Int {
     val q = display.quality
     var score = q.resolutionRank * 10
-    if (q.instant) score += 40 else if (display.kind == "Direct video") score += 25
+    // Cinema recordings carry the label of their container, not the picture: rank them under any real release.
+    if (q.lowQuality) score -= 60
     // Dolby Vision earns nothing by itself: whether it plays depends on the device's decoders and the profile.
     // A dual-layer remux plays only as its HDR10 base layer here, so a plain HDR source of that resolution comes first.
     if (q.hdr) score += 2
@@ -79,24 +108,45 @@ internal fun sourceScore(display: StreamDisplay): Int {
     if (q.hevc || q.av1) score += 1
     val seeders = q.seeders
     if (seeders != null && display.kind == "Torrent") score += when {
-        seeders >= 100 -> 3; seeders >= 20 -> 2; seeders >= 1 -> 1; else -> -30
+        seeders >= 100 -> 3; seeders >= 20 -> 2; seeders >= 1 -> 1; else -> 0
     }
     return score
 }
 
-/** Every playable stream of every provider in one list, best first. Ties keep provider and arrival order. */
+private val sourceOrder = compareByDescending<RankedSource> { sourceTier(it.display) }.thenByDescending { sourceScore(it.display) }
+
+/**
+ * Every playable stream of every provider in one list: instant sources first, then the rest, then sources that must be
+ * downloaded; highest resolution first inside each. Ties keep provider and arrival order.
+ */
 internal fun rankedSources(groups: List<StreamGroup>): List<RankedSource> =
     groups.flatMap { group ->
         group.streams.mapIndexedNotNull { index, stream ->
             describeStream(stream).takeIf { it.playable }?.let { RankedSource(group, index, stream, it) }
         }
-    }.sortedByDescending { sourceScore(it.display) }
+    }.sortedWith(sourceOrder)
+
+/**
+ * The source Play starts without showing the list: the first ranked source this device can decode, skipping
+ * sources that must be downloaded first. [bingeGroup] keeps a series on the same release when that is still instant
+ * and as good a tier as the best. Null when nothing can start now.
+ */
+internal fun bestSource(groups: List<StreamGroup>, bingeGroup: String? = null,
+    compatible: (StreamDescriptor) -> Boolean = { true }): RankedSource? {
+    val ready = rankedSources(groups).filter { sourceTier(it.display) > 0 }
+    val top = ready.firstOrNull() ?: return null
+    if (bingeGroup != null) ready.firstOrNull { sourceTier(it.display) == sourceTier(top.display) &&
+        app.kleer.playback.streamBingeGroup(it.stream) == bingeGroup && compatible(it.stream) }?.let { return it }
+    return ready.firstOrNull { compatible(it.stream) } ?: top
+}
 
 private class BadgeSpec(val text: String, val tone: BadgeTone, val icon: ImageVector? = null)
 
 private fun badgeSpecs(display: StreamDisplay): List<BadgeSpec> = buildList {
     val q = display.quality
     if (q.instant) add(BadgeSpec("Instant", BadgeTone.Accent, KleerIcons.Bolt))
+    if (q.needsDownload) add(BadgeSpec("Needs download", BadgeTone.Outline))
+    if (q.lowQuality) add(BadgeSpec("Cam", BadgeTone.Outline))
     q.resolutionLabel?.let { add(BadgeSpec(it, BadgeTone.Neutral)) }
     if (q.dolbyVision) add(BadgeSpec("Dolby Vision", BadgeTone.Outline))
     if (q.hdr) add(BadgeSpec("HDR", BadgeTone.Outline))
@@ -147,7 +197,7 @@ internal fun sourceDescription(display: StreamDisplay, provider: String, context
         display.headline.takeIf { it.isNotBlank() && it != display.title },
         q.resolutionLabel, if (q.hdr) "HDR" else null, if (q.dolbyVision) "Dolby Vision" else null, q.size,
         q.seeders?.let { if (it == 1) "1 seed" else "$it seeds" }, if (q.instant) "instant" else null,
-        display.kind.takeIf { display.playable })
+        if (q.needsDownload) "needs download before it plays" else null, display.kind.takeIf { display.playable })
     return "Select ${display.title} from $provider for $contextTitle" + if (facts.isEmpty()) "" else ", " + facts.joinToString(", ")
 }
 

@@ -97,7 +97,7 @@ private val TvDetailPeek = 64.dp
     val primaryFocus = when {
         !television || media == null -> "back"
         entry?.canResume == true -> "resume"
-        media.videos.isEmpty() -> "choose-source"
+        media.videos.isEmpty() -> "play"
         else -> "episodes"
     }
     var focus by rememberSaveable(state.metaId) { mutableStateOf(primaryFocus) }
@@ -133,7 +133,7 @@ private val TvDetailPeek = 64.dp
             val valid = buildSet {
                 add("back")
                 if (entry?.canResume == true) addAll(listOf("resume", "start-over", "choose-source"))
-                else if (media.videos.isEmpty()) add("choose-source")
+                else if (media.videos.isEmpty()) addAll(listOf("play", "choose-source"))
                 else if (television) addAll(listOf("episodes", "play-first"))
                 if (television) {
                     addAll(listOf("library", "watched"))
@@ -248,9 +248,10 @@ private val TvDetailPeek = 64.dp
                             formatAirDate(video.released), video.overview,
                             progress = progress,
                             resumeMinutes = resume?.let { (it.positionMs / 60000).toInt() },
-                            onClick = { onStreams(item.type, video.id) },
+                            // One press plays the best source; the player's source button and Choose source pick another.
+                            onClick = { if (onQuickPlay != null) onQuickPlay(item.type, video.id, false) else onStreams(item.type, video.id) },
                             modifier = Modifier.animateItem().then(restorationFocus("episode:${video.id}", focus) { focus = it })
-                                .actionDescription("Choose source for ${item.name}, $label" + if (video.watched) ", watched" else ""),
+                                .actionDescription("Play ${item.name}, $label" + if (video.watched) ", watched" else ""),
                             runtime = formatRuntime(item.runtime), watched = video.watched)
                     }
                     DetailRow.About -> media?.let { AboutSection(it, Modifier.padding(top = 12.dp).animateItem()) }
@@ -329,6 +330,8 @@ private val TvDetailPeek = 64.dp
         if (onQuickPlay != null) onQuickPlay(media.type, video, true) else { onStreams(media.type, video); model.resumeAt(0) }
     }
     val chooseSource = { onStreams(media.type, entry?.videoId ?: media.id) }
+    /** Starts [video] on the best source without showing the list ([QuickPlayController]). */
+    val play = { video: String -> if (onQuickPlay != null) onQuickPlay(media.type, video, false) else onStreams(media.type, video) }
     val clearProgress = { entry?.let { (onClearProgress ?: model::clearProgress)(it) }; Unit }
 
     if (television) {
@@ -343,16 +346,18 @@ private val TvDetailPeek = 64.dp
                 CinemaButton("Choose source", chooseSource, center.then(restorationFocus("choose-source", focus, onFocused))
                     .actionDescription("Choose source for ${media.name}"), variant = glass, icon = KleerIcons.Tune)
             } else if (media.videos.isEmpty()) {
-                // Play opens the source list, where the best match is one press away; the pinned text/description stay.
-                CinemaButton("Play", { onStreams(media.type, media.id) },
-                    center.then(restorationFocus("choose-source", focus, onFocused)).lookupText("Choose a source")
-                        .actionDescription("Choose source for ${media.name}"),
+                // Play starts the best source straight away; Choose source opens the full list.
+                CinemaButton("Play", { play(media.id) },
+                    center.then(restorationFocus("play", focus, onFocused)).actionDescription("Play ${media.name}"),
                     variant = ButtonVariant.Primary, size = ButtonSize.Large, icon = Icons.Default.PlayArrow)
+                CinemaButton("Choose source", { onStreams(media.type, media.id) },
+                    center.then(restorationFocus("choose-source", focus, onFocused)).lookupText("Choose a source")
+                        .actionDescription("Choose source for ${media.name}"), variant = glass, icon = KleerIcons.Tune)
             } else if (onChooseEpisodes != null) {
                 CinemaButton("Choose an episode", onChooseEpisodes,
                     center.then(restorationFocus("episodes", focus, onFocused)).actionDescription("Choose an episode of ${media.name}"),
                     variant = ButtonVariant.Primary, size = ButtonSize.Large, icon = Icons.Default.PlayArrow)
-                if (first != null) CinemaButton(playEpisodeLabel(first), { onStreams(media.type, first.id) },
+                if (first != null) CinemaButton(playEpisodeLabel(first), { play(first.id) },
                     center.then(restorationFocus("play-first", focus, onFocused))
                         .actionDescription("${playEpisodeLabel(first)} of ${media.name}"), variant = glass, icon = Icons.Default.PlayArrow)
             }
@@ -381,19 +386,20 @@ private val TvDetailPeek = 64.dp
     }
     val primaryClick: () -> Unit = when {
         resuming -> resumeAction
-        media.videos.isEmpty() -> ({ onStreams(media.type, media.id) })
-        else -> ({ first?.let { onStreams(media.type, it.id) } })
+        media.videos.isEmpty() -> ({ play(media.id) })
+        else -> ({ first?.let { play(it.id) } })
     }
     val primaryDescription = when {
         resuming -> "Resume ${media.name}"
-        media.videos.isEmpty() -> "Choose source for ${media.name}"
+        media.videos.isEmpty() -> "Play ${media.name}"
         else -> "$primaryLabel of ${media.name}"
     }
     Row(Modifier.widthIn(max = 460.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        CinemaButton(primaryLabel, primaryClick, Modifier.weight(1f).then(
-            if (!resuming && media.videos.isEmpty()) Modifier.lookupText("Choose a source") else Modifier)
-            .actionDescription(primaryDescription), variant = ButtonVariant.Primary, size = ButtonSize.Large, icon = Icons.Default.PlayArrow)
+        CinemaButton(primaryLabel, primaryClick, Modifier.weight(1f).actionDescription(primaryDescription),
+            variant = ButtonVariant.Primary, size = ButtonSize.Large, icon = Icons.Default.PlayArrow)
+        if (!resuming && media.videos.isEmpty()) CinemaIconButton(KleerIcons.Tune, "Choose source for ${media.name}",
+            chooseSource, Modifier.lookupText("Choose a source"))
         CinemaIconButton(if (saved) Icons.Default.Check else Icons.Default.Add,
             if (saved) "Remove ${media.name} from library" else "Save ${media.name} to library", toggleLibrary,
             variant = if (saved) ButtonVariant.Secondary else glass)
@@ -418,9 +424,12 @@ private val TvDetailPeek = 64.dp
     onSelect: (SelectedStream) -> Unit, onSetupProvider: () -> Unit) {
     val television = LocalTelevision.current
     val ranked = remember(state.streams) { rankedSources(state.streams) }
-    // The best match owns first focus whenever one exists, so one press of OK plays; Back is the fallback.
-    var focus by rememberSaveable(state.videoId) { mutableStateOf(if (ranked.isNotEmpty()) "best" else "back") }
-    var autoFocused by rememberSaveable(state.videoId) { mutableStateOf(ranked.isNotEmpty()) }
+    // The best match owns first focus on every visit, so one press of OK plays; Back is the fallback. Not saved
+    // across visits: row keys are provider positions, which a refresh reorders, so a saved key lands mid-list.
+    var focus by remember(state.videoId) { mutableStateOf(if (ranked.isNotEmpty()) "best" else "back") }
+    var autoFocused by remember(state.videoId) { mutableStateOf(ranked.isNotEmpty()) }
+    val ready = remember(ranked) { ranked.drop(1).filter { sourceTier(it.display) > 0 } }
+    val downloads = remember(ranked) { ranked.drop(1).filter { sourceTier(it.display) == 0 } }
     LaunchedEffect(ranked.isNotEmpty()) {
         if (ranked.isNotEmpty() && !autoFocused) { autoFocused = true; if (focus == "back") focus = "best" }
     }
@@ -460,10 +469,18 @@ private val TvDetailPeek = 64.dp
                     Modifier.animateItem(), restorationFocus("best", focus) { focus = it })
             }
         }
-        if (ranked.size > 1) item(key = "others") {
-            SectionHeader("Other sources", Modifier.padding(top = 8.dp).animateItem(), supporting = "${ranked.size - 1}")
+        if (ready.isNotEmpty()) item(key = "others") {
+            SectionHeader("Other sources", Modifier.padding(top = 8.dp).animateItem(), supporting = "${ready.size}")
         }
-        items(ranked.drop(1), key = { it.key }) { source ->
+        items(ready, key = { it.key }) { source ->
+            SourceRow(source, provider(source.group), title, { model.selectStream(source.stream)?.let(onSelect) },
+                Modifier.animateItem().then(restorationFocus(source.key, focus) { focus = it }))
+        }
+        // Releases the debrid service still has to fetch sit apart, after everything that starts now.
+        if (downloads.isNotEmpty()) item(key = "downloads") {
+            SectionHeader("Need downloading first", Modifier.padding(top = 8.dp).animateItem(), supporting = "${downloads.size}")
+        }
+        items(downloads, key = { it.key }) { source ->
             SourceRow(source, provider(source.group), title, { model.selectStream(source.stream)?.let(onSelect) },
                 Modifier.animateItem().then(restorationFocus(source.key, focus) { focus = it }))
         }

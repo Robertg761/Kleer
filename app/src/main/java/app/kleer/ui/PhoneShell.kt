@@ -182,7 +182,7 @@ import app.kleer.imports.*
         if (pane != "player") playbackOrigin = pane
         preparingId = metaId
         pane = "preparing"
-        quick.prepare(type, metaId, videoId, startOver, player.state.value.preferences.preferredAddonKey, bingeGroup) {
+        quick.prepare(type, metaId, videoId, startOver, bingeGroup) {
             player.stop()
             player.awaitStopped() == CoreCommandResult.Success
         }

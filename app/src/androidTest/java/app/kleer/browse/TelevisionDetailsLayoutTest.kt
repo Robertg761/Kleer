@@ -72,8 +72,9 @@ class TelevisionDetailsLayoutTest {
             DetailScreen(BrowseUiState(metaId = "film", details = film()), model, {}, onStreams = { _, _ -> })
         } }
 
+        assertFullyVisible("Play The Film")
+        compose.onNodeWithContentDescription("Play The Film").assertIsFocused()
         assertFullyVisible("Choose source for The Film")
-        compose.onNodeWithContentDescription("Choose source for The Film").assertIsFocused()
         compose.onNodeWithText("The Film").assertIsDisplayed()
         compose.onNodeWithText("Back").assertIsDisplayed()
     }
@@ -103,8 +104,9 @@ class TelevisionDetailsLayoutTest {
         compose.onNodeWithText("Loading details…").assertIsDisplayed()
         compose.runOnIdle { state = state.copy(details = film(), detailsLoading = false) }
 
+        assertFullyVisible("Play The Film")
+        compose.onNodeWithContentDescription("Play The Film").assertIsFocused()
         assertFullyVisible("Choose source for The Film")
-        compose.onNodeWithContentDescription("Choose source for The Film").assertIsFocused()
     }
 
     @Test fun unstartedSeriesOffersEpisodeChoiceOnEntryAndFocusesItsFirstEpisode() {
@@ -122,7 +124,7 @@ class TelevisionDetailsLayoutTest {
         assertFullyVisible("Choose an episode of The Film")
         compose.onNodeWithContentDescription("Choose an episode of The Film")
             .assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
-        compose.onNodeWithContentDescription("Choose source for The Film, S1 · E1 · First chapter")
+        compose.onNodeWithContentDescription("Play The Film, S1 · E1 · First chapter")
             .assertIsDisplayed().assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
         compose.runOnIdle { assertEquals("episode-1", selectedVideo) }
     }
@@ -165,14 +167,14 @@ class TelevisionDetailsLayoutTest {
 
         compose.onNodeWithContentDescription("Choose an episode of The Film")
             .performKeyInput { pressKey(Key.DirectionCenter) }
-        compose.onNodeWithContentDescription("Choose source for The Film, S1 · E1 · Chapter 1").assertIsFocused()
+        compose.onNodeWithContentDescription("Play The Film, S1 · E1 · Chapter 1").assertIsFocused()
         compose.onNodeWithText("Season 2").performScrollTo().performSemanticsAction(SemanticsActions.RequestFocus)
         compose.onNodeWithText("Season 2").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
 
         compose.onNodeWithText("Season 2").assertIsFocused().assertIsDisplayed().assertIsSelected()
-        compose.onNodeWithContentDescription("Choose source for The Film, S2 · E1 · Chapter 1").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Play The Film, S2 · E1 · Chapter 1").assertIsDisplayed()
         compose.onNodeWithText("Season 2").performKeyInput { pressKey(Key.DirectionDown) }
-        compose.onNodeWithContentDescription("Choose source for The Film, S2 · E1 · Chapter 1").assertIsFocused()
+        compose.onNodeWithContentDescription("Play The Film, S2 · E1 · Chapter 1").assertIsFocused()
     }
 
     @Test fun choosingSeasonContainingFocusedEpisodeKeepsSeasonChipVisible() {
@@ -186,12 +188,12 @@ class TelevisionDetailsLayoutTest {
 
         compose.onNodeWithContentDescription("Choose an episode of The Film")
             .performKeyInput { pressKey(Key.DirectionCenter) }
-        compose.onNodeWithContentDescription("Choose source for The Film, S1 · E1 · Chapter 1").assertIsFocused()
+        compose.onNodeWithContentDescription("Play The Film, S1 · E1 · Chapter 1").assertIsFocused()
         compose.onNodeWithText("Season 1").performScrollTo().performSemanticsAction(SemanticsActions.RequestFocus)
         compose.onNodeWithText("Season 1").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
 
         compose.onNodeWithText("Season 1").assertIsFocused().assertIsDisplayed().assertIsSelected()
-        compose.onNodeWithContentDescription("Choose source for The Film, S1 · E1 · Chapter 1").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Play The Film, S1 · E1 · Chapter 1").assertIsDisplayed()
     }
 
     private fun seriesWithSeasons() = film("series", (1..2).flatMap { season -> (1..8).map { episode ->

@@ -118,8 +118,8 @@ class DetailRedesignTest {
         compose.onNodeWithText("Season 0").assertDoesNotExist()
         compose.onNodeWithText("Specials").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Season 1").performScrollTo().performClick()
-        compose.onNodeWithContentDescription("Choose source for The Show, S1 · E1 · Pilot").assertExists()
-        compose.onNodeWithContentDescription("Choose source for The Show, S0 · E1 · Inside the episode").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Play The Show, S1 · E1 · Pilot").assertExists()
+        compose.onNodeWithContentDescription("Play The Show, S0 · E1 · Inside the episode").assertDoesNotExist()
     }
 
     @Test fun pickerRanksOneBestMatchAndCollapsesUnavailableProviders() {

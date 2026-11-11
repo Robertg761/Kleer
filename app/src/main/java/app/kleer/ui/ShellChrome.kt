@@ -300,7 +300,7 @@ internal val PhoneTopBarContent = 52.dp
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (!title.isNullOrBlank()) CinemaText(title, style = CinemaStyle.LabelL, color = CinemaColors.Accent, maxLines = 1)
                     CinemaText("Getting your video ready", style = CinemaStyle.Headline, heading = true)
-                    CinemaText("Refreshing sources from your last provider…", style = CinemaStyle.BodyL, muted = true)
+                    CinemaText("Finding the best source…", style = CinemaStyle.BodyL, muted = true)
                     IndeterminateLine(Modifier.padding(top = 6.dp).fillMaxWidth(.7f))
                 }
             }

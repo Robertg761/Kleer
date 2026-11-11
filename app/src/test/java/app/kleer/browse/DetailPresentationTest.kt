@@ -88,7 +88,61 @@ class DetailPresentationTest {
     @Test fun deadTorrentsDropBelowLivingOnes() {
         val dead = describeStream(stream("name" to "A 1080p 👤 0", "infoHash" to "0123456789012345678901234567890123456789"))
         val alive = describeStream(stream("name" to "B 720p 👤 40", "infoHash" to "0123456789012345678901234567890123456789"))
-        assertTrue(sourceScore(alive) > sourceScore(dead))
+        assertTrue(sourceTier(alive) > sourceTier(dead))
+    }
+
+    private fun comet(icon: String, resolution: String, release: String) = stream("name" to "[RD$icon] Comet $resolution",
+        "description" to "📄 $release\n👤 120 💾 8.1 GB 🔎 Torrentio", "url" to "https://comet.elfhosted.com/playback/x")
+
+    @Test fun cometAndTorrentioDownloadMarkersAreNotInstant() {
+        val uncached = describeStream(comet("⬇️", "2160p", "Show.S01E01.2160p.WEB-DL.DV.HDR.HEVC-GRP"))
+        assertTrue(uncached.quality.needsDownload)
+        assertFalse(uncached.quality.instant)
+        val cached = describeStream(comet("⚡", "1080p", "Show.S01E01.1080p.WEB-DL.x264-GRP"))
+        assertTrue(cached.quality.instant)
+        assertFalse(cached.quality.needsDownload)
+        assertTrue(parseStreamQuality("[RD download] Torrentio\n1080p").needsDownload)
+        assertTrue(parseStreamQuality("⬇️ Not Cached").needsDownload)
+        assertFalse(parseStreamQuality("⬇️ Not Cached").instant)
+        assertTrue(parseStreamQuality("MediaFusion ⏳ RD 4K").needsDownload)
+        assertFalse(parseStreamQuality("[RD+] Torrentio 4k").needsDownload)
+    }
+
+    @Test fun instantSourcesLeadThenResolutionAndDownloadsNeverInterleave() {
+        fun group(key: String, vararg streams: StreamDescriptor) = StreamGroup(key, "show:1:1", "series", streams.toList(), false)
+        val uncached4k = comet("⬇️", "2160p", "Show.S01E01.2160p.WEB-DL.HDR.HEVC-A")
+        val uncached1080 = comet("⬇️", "1080p", "Show.S01E01.1080p.WEB-DL-B")
+        val cached720 = comet("⚡", "720p", "Show.S01E01.720p.WEB-DL-C")
+        val cached4k = comet("⚡", "2160p", "Show.S01E01.2160p.WEB-DL.HDR.HEVC-D")
+        val cached1080 = comet("⚡", "1080p", "Show.S01E01.1080p.WEB-DL-E")
+        val p2p = stream("name" to "Torrentio\n1080p", "title" to "Show.S01E01.1080p-F\n👤 50", "infoHash" to "0123456789012345678901234567890123456789")
+        val ranked = rankedSources(listOf(group("comet", uncached4k, uncached1080, cached720, cached4k, cached1080), group("t", p2p)))
+        assertEquals(listOf(cached4k, cached1080, cached720, p2p, uncached4k, uncached1080), ranked.map { it.stream })
+        assertEquals(listOf(2, 2, 2, 1, 0, 0), ranked.map { sourceTier(it.display) })
+        assertSame(cached4k, bestSource(listOf(group("comet", uncached4k, cached720, cached4k)))!!.stream)
+    }
+
+    @Test fun bestSourceSkipsDownloadsAndUndecodableAndKeepsTheBingeRelease() {
+        fun group(vararg streams: StreamDescriptor) = StreamGroup("comet", "show:1:1", "series", streams.toList(), false)
+        val uncached4k = comet("⬇️", "2160p", "Show.S01E01.2160p.WEB-DL-A")
+        assertNull(bestSource(listOf(group(uncached4k))))
+        val dv = comet("⚡", "2160p", "Show.S01E01.2160p.WEB-DL.DV-B")
+        val hd = comet("⚡", "1080p", "Show.S01E01.1080p.WEB-DL-C")
+        assertSame(hd, bestSource(listOf(group(uncached4k, dv, hd)), compatible = { it !== dv })!!.stream)
+        val binge = StreamDescriptor("addon", buildJsonObject {
+            put("name", "[RD⚡] Comet 720p"); put("description", "Show.S01E02.720p-G"); put("url", "https://x.invalid/v")
+            put("behaviorHints", buildJsonObject { put("bingeGroup", "comet|realdebrid|abc") })
+        })
+        assertSame(binge, bestSource(listOf(group(dv, hd, binge)), "comet|realdebrid|abc")!!.stream)
+    }
+
+    @Test fun cinemaRecordingsRankUnderRealReleases() {
+        val cam = describeStream(stream("name" to "[RD+] Film 1080p", "description" to "Film.2026.1080p.HDCAM.x264", "url" to "https://x.invalid/a"))
+        val web = describeStream(stream("name" to "[RD+] Film 720p", "description" to "Film.2026.720p.WEB-DL.x264", "url" to "https://x.invalid/b"))
+        assertTrue(cam.quality.lowQuality)
+        assertFalse(web.quality.lowQuality)
+        assertFalse(parseStreamQuality("Film.2026.1080p.BluRay.DTS-HD.MA.5.1").lowQuality)
+        assertTrue(sourceScore(web) > sourceScore(cam))
     }
 
     @Test fun specialsSortLastAndAreNamed() {

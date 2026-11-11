@@ -21,8 +21,7 @@ class QuickResumeJourneyTest {
         val id = "kitsu:945842"
         val video = "$id:7"
         suspend fun resolve(over: Boolean = false): QuickPlayResult {
-            val provider = core.state.value.addons.single { it.manifestId == "org.kleer.fixture.comet" && it.enabled }
-            withContext(Dispatchers.Main) { quick.prepare("series", id, video, over, provider.key) }
+            withContext(Dispatchers.Main) { quick.prepare("series", id, video, over) }
             return withTimeout(20_000) { quick.state.first { it.result != null }.result!! }
         }
         try {

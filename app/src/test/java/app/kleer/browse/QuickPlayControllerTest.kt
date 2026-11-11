@@ -22,7 +22,7 @@ class QuickPlayControllerTest {
                 details = MediaItem(id, "series", "Show", payload = buildJsonObject {}), streams = groups,
                 library = listOf(LibraryEntry(id, "series", "Show", null, true, true, "$id:1:2", position, 120_000)))
         }
-        fun start(preferred: String? = "a", over: Boolean = false) = controller.prepare("series", "show", "show:1:2", over, preferred)
+        fun start(over: Boolean = false, binge: String? = null) = controller.prepare("series", "show", "show:1:2", over, binge)
         override fun close() { job.cancel() }
     }
     private fun stream(provider: String, name: String = "Video", url: String? = "https://fixture.invalid/video") = StreamDescriptor(provider, buildJsonObject {
@@ -30,14 +30,14 @@ class QuickPlayControllerTest {
     })
     private fun group(key: String, streams: List<StreamDescriptor>, loading: Boolean = false) = StreamGroup(key, "show:1:2", "series", streams, loading)
 
-    @Test fun resumeResolvesFreshAndWaitsForProvidersBeforeUsingPreferredOrder() = Harness().use { h ->
+    @Test fun resumeResolvesFreshAndWaitsForEveryProviderBeforeChoosingTheBest() = Harness().use { h ->
         val old = stream("a", "Old")
         h.ready(listOf(group("a", listOf(old))))
         h.start()
         assertTrue(h.controller.state.value.loading)
         assertTrue((h.commands.single() as CoreCommand.LoadStreams).forceReload)
         assertNull(h.controller.state.value.result)
-        val a = stream("a"); val b = stream("b")
+        val a = stream("a", "[RD⚡] Comet 2160p"); val b = stream("b", "[RD⚡] Comet 1080p")
         h.ready(listOf(group("b", listOf(b)), group("a", emptyList(), true)))
         assertNull(h.controller.state.value.result)
         h.ready(listOf(group("b", listOf(b)), group("a", listOf(a))))
@@ -50,11 +50,18 @@ class QuickPlayControllerTest {
         h.start(over = true); h.ready(listOf(group("a", listOf(stream("a")))))
         assertEquals(0L, h.controller.state.value.result?.selection?.resumeMs)
     }
-    @Test fun unknownPreferredProviderReturnsPickerRatherThanSilentlySwitching() = Harness().use { h ->
-        h.start(); h.ready(listOf(group("b", listOf(stream("b")))))
-        assertNotNull(h.controller.state.value.result)
-        assertNull(h.controller.state.value.result!!.selection)
-        assertEquals("show:1:2", h.controller.state.value.result!!.videoId)
+    @Test fun instantSourceBeatsAHigherResolutionThatMustDownload() = Harness().use { h ->
+        h.start()
+        val instant = stream("a", "[RD⚡] Comet 1080p")
+        h.ready(listOf(group("a", listOf(stream("a", "[RD⬇️] Comet 2160p"), instant)), group("b", listOf(stream("b", "Plain 720p")))))
+        assertSame(instant, h.controller.state.value.result?.selection?.stream)
+    }
+    @Test fun onlyDownloadSourcesOpenThePickerInsteadOfPlaying() = Harness().use { h ->
+        h.start(); h.ready(listOf(group("a", listOf(stream("a", "[RD⬇️] Comet 2160p")))))
+        val result = h.controller.state.value.result!!
+        assertNull(result.selection)
+        assertEquals("show:1:2", result.videoId)
+        assertTrue(result.message!!.contains("download"))
     }
     @Test fun statusVideosAndUnsupportedSourcesAreNotAutomaticallyPlayed() = Harness().use { h ->
         h.start(); h.ready(listOf(group("a", listOf(stream("a", "Provider status"), stream("a", url = null)))))
@@ -64,16 +71,20 @@ class QuickPlayControllerTest {
     @Test fun cancellationRejectsLateSourceAndNewRequestRejectsOldIdentity() = Harness().use { h ->
         h.start(); h.controller.cancel(); h.ready(listOf(group("a", listOf(stream("a")))))
         assertNull(h.controller.state.value.result)
-        h.controller.prepare("series", "another", "another:1:2", false, "a")
+        h.controller.prepare("series", "another", "another:1:2", false)
         h.ready(listOf(group("a", listOf(stream("a")))))
         assertTrue(h.controller.state.value.loading); assertNull(h.controller.state.value.result)
         h.controller.cancel()
     }
-    @Test fun readyPreferredProviderDoesNotWaitForUnrelatedSlowProvider() = Harness().use { h ->
-        h.start()
-        val chosen = stream("a")
-        h.ready(listOf(group("a", listOf(chosen)), group("b", emptyList(), loading = true)))
-        assertSame(chosen, h.controller.state.value.result?.selection?.stream)
+    @Test fun aProviderThatNeverAnswersOnlyDelaysPlayUntilTheWaitEnds() = runBlocking {
+        Harness().use { h ->
+            h.start()
+            val chosen = stream("a")
+            h.ready(listOf(group("a", listOf(chosen)), group("b", emptyList(), loading = true)))
+            assertNull(h.controller.state.value.result)
+            withTimeout(2_000) { h.controller.state.first { it.result != null } }
+            assertSame(chosen, h.controller.state.value.result?.selection?.stream)
+        }
     }
     @Test fun metadataMustSettleBeforeReadyStreamsCanLaunch() = Harness().use { h ->
         h.start()
@@ -85,7 +96,7 @@ class QuickPlayControllerTest {
         assertNotNull(h.controller.state.value.result?.selection)
     }
     @Test fun failedFinalProgressPreventsSourceRefreshAndNewPlayback() = Harness().use { h ->
-        h.controller.prepare("series", "show", "show:1:2", false, "a", beforeResolve = { false })
+        h.controller.prepare("series", "show", "show:1:2", false, beforeResolve = { false })
         assertTrue(h.commands.isEmpty())
         assertNull(h.controller.state.value.result?.selection)
         assertNotNull(h.controller.state.value.result?.message)
