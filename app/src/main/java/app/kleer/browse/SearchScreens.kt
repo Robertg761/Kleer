@@ -323,7 +323,7 @@ internal fun genreSource(addons: List<AddonInfo>): GenreSource? = addons.asSeque
                     }
                     if (trending != null) {
                         full("trending-header") { SectionHeader("Trending now") }
-                        resultCells(trending.items.take(spec.columns * 2), "trending:", spec, tv, focus, { focus = it }, onOpen, firstResultFocus = null)
+                        resultCells(trending.items.take(spec.columns * 2), "trending:", spec, tv, { focus }, { focus = it }, onOpen, firstResultFocus = null)
                     } else if (genres == null && state.recentSearches.isEmpty()) full("idle") {
                         EmptyState("Find something to watch", "Search a title, or browse catalog filters to explore what your addons offer.",
                             icon = Icons.Default.Search)
@@ -375,7 +375,7 @@ internal fun genreSource(addons: List<AddonInfo>): GenreSource? = addons.asSeque
                 }
 
                 if (hasQuery || discovering) {
-                    resultCells(items, "", spec, tv, focus, { focus = it }, onOpen, firstResultFocus)
+                    resultCells(items, "", spec, tv, { focus }, { focus = it }, onOpen, firstResultFocus)
                 }
 
                 if (discovering && state.catalogHasNextPage) full("load-more") {
@@ -446,7 +446,7 @@ internal fun genreSource(addons: List<AddonInfo>): GenreSource? = addons.asSeque
     }
 }
 
-private fun LazyGridScope.resultCells(items: List<MediaItem>, prefix: String, spec: PosterGridSpec, tv: Boolean, focus: String,
+private fun LazyGridScope.resultCells(items: List<MediaItem>, prefix: String, spec: PosterGridSpec, tv: Boolean, focus: () -> String,
     onFocus: (String) -> Unit, onOpen: (String, String) -> Unit, firstResultFocus: FocusRequester?) {
     itemsIndexed(items, key = { _, media -> prefix + media.type + ":" + media.id }) { index, media ->
         val restore = if (tv) restorationFocus(prefix + media.type + ":" + media.id, focus, onFocus) else Modifier

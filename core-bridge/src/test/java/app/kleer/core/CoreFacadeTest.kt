@@ -1,4 +1,5 @@
 package app.kleer.core
+import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
@@ -45,6 +46,26 @@ class CoreFacadeTest {
             }""").jsonObject), actions)
             assertEquals("Only native state may update progress, membership, or watched history",
                 before, core.state.value.library.single())
+        } finally { core.close() }
+    }
+
+    @Test fun settledModelIsPolledSlowlyButStillPicksUpNativeChanges() = kotlinx.coroutines.runBlocking<Unit> {
+        val polls = java.util.concurrent.atomic.AtomicInteger()
+        val source = java.util.concurrent.atomic.AtomicReference("""{"ctx":{"profile":{"addons":[]}}}""")
+        val core = CoreFacade(object : CoreDriver {
+            override fun snapshot(): String { polls.incrementAndGet(); return source.get() }
+            override fun dispatch(field: String, action: JsonObject) {}
+            override fun close() {}
+        })
+        try {
+            // Nothing dispatched and nothing changing: the whole-model snapshot must not be taken ten times a second.
+            kotlinx.coroutines.delay(400)
+            polls.set(0)
+            kotlinx.coroutines.delay(2_000)
+            assertTrue("idle polls in 2 s: ${polls.get()}", polls.get() in 1..5)
+            // A change that arrives without a command (an addon answering late) still lands within the idle interval.
+            source.set("""{"ctx":{"profile":{"addons":[]}},"search":{"selected":{"extra":[["search","late"]]}}}""")
+            kotlinx.coroutines.withTimeout(1_500) { core.state.first { it.searchQuery == "late" } }
         } finally { core.close() }
     }
 

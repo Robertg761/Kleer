@@ -2,6 +2,7 @@ package app.kleer.ui
 
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.ui.focus.*
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.graphics.Color
@@ -83,13 +84,29 @@ class ContentFocusMemory { var last: FocusRequester? = null }
 val LocalContentFocusMemory = staticCompositionLocalOf<ContentFocusMemory?> { null }
 
 @Composable fun restorationFocus(key: String, selected: String, onFocused: (String) -> Unit): Modifier {
+    val current by rememberUpdatedState(selected)
+    return restorationFocus(key, { current }, onFocused)
+}
+
+/**
+ * [selected] is read only inside an effect, never during composition, so moving focus between restorable items
+ * does not recompose every item (and the screen around them) on each D-pad press. Pass `{ focus }`, not `focus`.
+ */
+@Composable fun restorationFocus(key: String, selected: () -> String, onFocused: (String) -> Unit): Modifier {
     val requester = remember { FocusRequester() }
     val memory = LocalContentFocusMemory.current
     DisposableEffect(requester, memory) { onDispose { if (memory?.last === requester) memory.last = null } }
     // Lazy items are composed before they are placed; requesting focus earlier throws. Wait for placement.
     var placed by remember { mutableStateOf(false) }
-    LaunchedEffect(selected == key, placed) { if (selected == key && placed) runCatching { requester.requestFocus() } }
-    return Modifier.focusRequester(requester).onPlaced { placed = true }.onFocusChanged { if (it.isFocused) { onFocused(key); memory?.last = requester } }
+    val read by rememberUpdatedState(selected)
+    LaunchedEffect(placed) {
+        if (placed) snapshotFlow { read() == key }.distinctUntilChanged().collect { if (it) runCatching { requester.requestFocus() } }
+    }
+    val latest by rememberUpdatedState(onFocused)
+    return remember(key, requester, memory) {
+        Modifier.focusRequester(requester).onPlaced { if (!placed) placed = true }
+            .onFocusChanged { if (it.isFocused) { latest(key); memory?.last = requester } }
+    }
 }
 
 /** True for the leaving copy of a pane while it animates out; its back handlers and effects must stand down. */

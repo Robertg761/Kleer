@@ -83,7 +83,7 @@ internal fun hasAboutContent(media: MediaItem) = media.cast.isNotEmpty() || deta
  * A shelf of related posters; selecting one opens that title through [onOpen] (type, id). The row runs edge to edge
  * through the list's [gutter] so posters scroll off the screen, not off the content margin.
  */
-@Composable internal fun MoreLikeThis(items: List<MediaItem>, focus: String, onFocused: (String) -> Unit,
+@Composable internal fun MoreLikeThis(items: List<MediaItem>, focus: () -> String, onFocused: (String) -> Unit,
     onOpen: (String, String) -> Unit, gutter: Dp, modifier: Modifier = Modifier) {
     val tv = LocalTelevision.current
     val metrics = cinemaMetrics()

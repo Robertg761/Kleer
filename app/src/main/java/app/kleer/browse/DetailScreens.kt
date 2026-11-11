@@ -193,7 +193,7 @@ private val TvDetailPeek = 64.dp
                         Crossfade(phase, Modifier.align(Alignment.BottomStart).fillMaxWidth(),
                             animationSpec = LocalMotion.current.tween(Motion.Medium), label = "details reveal") { current ->
                             val item = shown
-                            if (current == 0 && item != null) HeroContent(item, entry, model, focus, { focus = it }, onClearProgress, onQuickPlay,
+                            if (current == 0 && item != null) HeroContent(item, entry, model, { focus }, { focus = it }, onClearProgress, onQuickPlay,
                                 onStreams, expanded, { expanded = !expanded }, onChooseEpisodes = if (television) ({
                                     val first = visibleEpisodes(item, season).firstOrNull()
                                     val header = detailRows(item, season, about, similar.isNotEmpty()).indexOfFirst { it is DetailRow.EpisodesHeader }
@@ -214,7 +214,7 @@ private val TvDetailPeek = 64.dp
                                 HeroSkeleton("Loading details…")
                             }
                         }
-                        if (!landscape) BackPill("Back", onBack, Modifier.align(Alignment.TopStart).then(restorationFocus("back", focus) { focus = it }))
+                        if (!landscape) BackPill("Back", onBack, Modifier.align(Alignment.TopStart).then(restorationFocus("back", { focus }) { focus = it }))
                     }
                     DetailRow.EpisodesHeader -> SectionHeader("Episodes", Modifier.padding(top = 8.dp).animateItem(),
                         supporting = media?.videos?.size?.let { if (it == 1) "1 episode" else "$it episodes" })
@@ -224,11 +224,11 @@ private val TvDetailPeek = 64.dp
                             contentPadding = PaddingValues(horizontal = if (television) 8.dp else 0.dp, vertical = if (television) 6.dp else 0.dp)) {
                             item(key = "season:all") {
                                 CinemaChip("All seasons", season == null, { season = null },
-                                    if (television) restorationFocus("season:all", focus) { focus = it } else Modifier)
+                                    if (television) restorationFocus("season:all", { focus }) { focus = it } else Modifier)
                             }
                             items(seasons, key = { "season:$it" }) { number ->
                                 CinemaChip(seasonLabel(number), season == number, { season = number },
-                                    if (television) restorationFocus("season:$number", focus) { focus = it } else Modifier)
+                                    if (television) restorationFocus("season:$number", { focus }) { focus = it } else Modifier)
                             }
                         }
                     }
@@ -250,19 +250,19 @@ private val TvDetailPeek = 64.dp
                             resumeMinutes = resume?.let { (it.positionMs / 60000).toInt() },
                             // One press plays the best source; the player's source button and Choose source pick another.
                             onClick = { if (onQuickPlay != null) onQuickPlay(item.type, video.id, false) else onStreams(item.type, video.id) },
-                            modifier = Modifier.animateItem().then(restorationFocus("episode:${video.id}", focus) { focus = it })
+                            modifier = Modifier.animateItem().then(restorationFocus("episode:${video.id}", { focus }) { focus = it })
                                 .actionDescription("Play ${item.name}, $label" + if (video.watched) ", watched" else ""),
                             runtime = formatRuntime(item.runtime), watched = video.watched)
                     }
                     DetailRow.About -> media?.let { AboutSection(it, Modifier.padding(top = 12.dp).animateItem()) }
-                    DetailRow.More -> MoreLikeThis(similar, focus, { focus = it }, onOpenTitle, hPad,
+                    DetailRow.More -> MoreLikeThis(similar, { focus }, { focus = it }, onOpenTitle, hPad,
                         Modifier.padding(top = 12.dp).animateItem())
                 }
             }
         }
         }
         if (landscape) BackPill("Back", onBack, Modifier.align(Alignment.TopStart).padding(start = hPad, top = 12.dp)
-            .then(restorationFocus("back", focus) { focus = it }))
+            .then(restorationFocus("back", { focus }) { focus = it }))
         CinemaToast(watchedUndo, "Marked as watched", Modifier.align(Alignment.BottomCenter)
             .padding(start = hPad, end = hPad, bottom = if (television) 32.dp else 24.dp).inert(!watchedUndo)) {
             media?.let { item ->
@@ -274,7 +274,7 @@ private val TvDetailPeek = 64.dp
 }
 
 @OptIn(ExperimentalLayoutApi::class)
-@Composable private fun HeroContent(media: MediaItem, entry: LibraryEntry?, model: BrowseViewModel, focus: String,
+@Composable private fun HeroContent(media: MediaItem, entry: LibraryEntry?, model: BrowseViewModel, focus: () -> String,
     onFocused: (String) -> Unit, onClearProgress: ((LibraryEntry) -> Unit)?, onQuickPlay: ((String, String, Boolean) -> Unit)?,
     onStreams: (String, String) -> Unit, expanded: Boolean, onToggleExpanded: () -> Unit, onChooseEpisodes: (() -> Unit)?,
     onMarkedWatched: () -> Unit) {
@@ -310,7 +310,7 @@ private val TvDetailPeek = 64.dp
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable private fun DetailActions(media: MediaItem, entry: LibraryEntry?, model: BrowseViewModel,
-    focus: String, onFocused: (String) -> Unit, onClearProgress: ((LibraryEntry) -> Unit)?,
+    focus: () -> String, onFocused: (String) -> Unit, onClearProgress: ((LibraryEntry) -> Unit)?,
     onQuickPlay: ((String, String, Boolean) -> Unit)?, onStreams: (String, String) -> Unit,
     onChooseEpisodes: (() -> Unit)?, onMarkedWatched: () -> Unit) {
     val television = LocalTelevision.current
@@ -466,7 +466,7 @@ private val TvDetailPeek = 64.dp
         ranked.firstOrNull()?.let { best ->
             item(key = "best") {
                 BestMatchCard(best, provider(best.group), title, { model.selectStream(best.stream)?.let(onSelect) },
-                    Modifier.animateItem(), restorationFocus("best", focus) { focus = it })
+                    Modifier.animateItem(), restorationFocus("best", { focus }) { focus = it })
             }
         }
         if (ready.isNotEmpty()) item(key = "others") {
@@ -474,7 +474,7 @@ private val TvDetailPeek = 64.dp
         }
         items(ready, key = { it.key }) { source ->
             SourceRow(source, provider(source.group), title, { model.selectStream(source.stream)?.let(onSelect) },
-                Modifier.animateItem().then(restorationFocus(source.key, focus) { focus = it }))
+                Modifier.animateItem().then(restorationFocus(source.key, { focus }) { focus = it }))
         }
         // Releases the debrid service still has to fetch sit apart, after everything that starts now.
         if (downloads.isNotEmpty()) item(key = "downloads") {
@@ -482,7 +482,7 @@ private val TvDetailPeek = 64.dp
         }
         items(downloads, key = { it.key }) { source ->
             SourceRow(source, provider(source.group), title, { model.selectStream(source.stream)?.let(onSelect) },
-                Modifier.animateItem().then(restorationFocus(source.key, focus) { focus = it }))
+                Modifier.animateItem().then(restorationFocus(source.key, { focus }) { focus = it }))
         }
         if (state.streamsLoading) items(if (ranked.isEmpty()) 3 else 1, key = { "loading-$it" }) { SourceRowSkeleton(Modifier.animateItem()) }
         if (unavailable.isNotEmpty()) item(key = "unavailable") {
@@ -500,7 +500,7 @@ private val TvDetailPeek = 64.dp
         }
         if (unavailableOpen) items(unavailable, key = { "unavailable:${it.key}" }) { group ->
             UnavailableGroup(provider(group), group, Modifier.animateItem()
-                .then(restorationFocus("unavailable:${group.key}", focus) { focus = it }))
+                .then(restorationFocus("unavailable:${group.key}", { focus }) { focus = it }))
         }
     }
     Box(Modifier.fillMaxSize().background(CinemaColors.Canvas)) {
@@ -510,7 +510,7 @@ private val TvDetailPeek = 64.dp
                 Modifier.graphicsLayer { alpha = .7f })
             Row(Modifier.fillMaxSize().padding(start = hPad, end = hPad - 8.dp), horizontalArrangement = Arrangement.spacedBy(40.dp)) {
                 Column(Modifier.weight(.38f).fillMaxHeight().padding(top = 27.dp, bottom = 40.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    BackPill("Back to details", onBack, restorationFocus("back", focus) { focus = it })
+                    BackPill("Back to details", onBack, restorationFocus("back", { focus }) { focus = it })
                     Spacer(Modifier.weight(1f))
                     CinemaText("Choose your source", style = CinemaStyle.TitleS, color = CinemaColors.Accent, semanticHeading = true)
                     state.details?.let { TitleBlock(it.name, it.logo) }
@@ -530,7 +530,7 @@ private val TvDetailPeek = 64.dp
                 item(key = "toolbar") {
                     // Back and Refresh share one row; provider setup moves into the empty state.
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        BackPill("Back to details", onBack, restorationFocus("back", focus) { focus = it })
+                        BackPill("Back to details", onBack, restorationFocus("back", { focus }) { focus = it })
                         Spacer(Modifier.weight(1f))
                         refresh()
                     }
@@ -591,11 +591,27 @@ data class StreamDisplay(val title: String, val description: String, val kind: S
 private fun meaningfulLine(text: String): String? = text.lines().map { it.trim() }
     .firstOrNull { line -> line.isNotEmpty() && (line.first().isLetterOrDigit() || line.first() in "[(") }
 
+private val statusNamePattern = Regex("(?:^|.*[\\s:_-])status(?: video)?$", RegexOption.IGNORE_CASE)
+
+/**
+ * Parsed displays by stream payload. The core hands over fresh descriptor objects on every state change while
+ * sources load, and the picker, ranking and quick play each describe every stream; parsing hundreds of release
+ * names with a dozen patterns each, several times per update on the main thread, made the source list stutter.
+ */
+private val streamDisplays = object : LinkedHashMap<JsonObject, StreamDisplay>(256, .75f, true) {
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<JsonObject, StreamDisplay>?) = size > 2048
+}
+
 fun describeStream(stream: StreamDescriptor): StreamDisplay {
+    synchronized(streamDisplays) { streamDisplays[stream.payload] }?.let { return it }
+    return parseStreamDisplay(stream).also { synchronized(streamDisplays) { streamDisplays[stream.payload] = it } }
+}
+
+private fun parseStreamDisplay(stream: StreamDescriptor): StreamDisplay {
     fun field(key: String) = (stream.payload[key] as? JsonPrimitive)?.contentOrNull.orEmpty()
     val name = field("name").ifBlank { "Source" }
     val description = field("description").ifBlank { field("title") }
-    val status = Regex("(?:^|.*[\\s:_-])status(?: video)?$", RegexOption.IGNORE_CASE).matches(name.trim())
+    val status = statusNamePattern.matches(name.trim())
     val source = classifyStream(stream)
     val kind = if (status) "Status message from the addon" else when (source) {
         PlaybackSourceKind.TORRENT -> "Torrent"

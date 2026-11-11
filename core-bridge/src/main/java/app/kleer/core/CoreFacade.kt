@@ -16,8 +16,22 @@ internal interface CoreDriver : Closeable {
 }
 
 /** Own once from Application; Activities collect state but do not close this owner on rotation. */
-class CoreFacade internal constructor(private val driver: CoreDriver,
+class CoreFacade internal constructor(nativeDriver: CoreDriver,
     private val diagnostics: SafeDiagnostics = SafeDiagnostics(), private val storage: Storage? = null) : Closeable {
+    /**
+     * Each poll serializes the whole native model (library, catalogs, sources) into one JSON string. Doing that ten
+     * times a second while nothing changes fed the garbage collector megabytes per second and stole frames from
+     * D-pad navigation. Polls stay at [FAST_POLL_MS] right after a command or a change, slow to [BUSY_POLL_MS]
+     * while a request is still outstanding, and to [IDLE_POLL_MS] once the model is settled.
+     */
+    @Volatile private var activeUntilMs = 0L
+    private val wake = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
+    private fun markActive() { activeUntilMs = nowMs() + ACTIVE_WINDOW_MS; wake.trySend(Unit) }
+    private val driver: CoreDriver = object : CoreDriver {
+        override fun snapshot() = nativeDriver.snapshot()
+        override fun dispatch(field: String, action: JsonObject) { try { nativeDriver.dispatch(field, action) } finally { markActive() } }
+        override fun close() = nativeDriver.close()
+    }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val commands = Mutex()
     private val mutableState = MutableStateFlow(CoreSnapshot())
@@ -52,15 +66,26 @@ class CoreFacade internal constructor(private val driver: CoreDriver,
         if (addonOrder.isNotEmpty()) { applyOrder(); refresh() }
         scope.launch {
             while (isActive) {
-                delay(100)
-                try { commands.withLock { refresh() } } catch (_: Exception) { fail(CoreOperation.RUNTIME, CoreErrorCategory.UNAVAILABLE) }
+                val now = nowMs()
+                val current = state.value
+                val interval = when {
+                    now < activeUntilMs -> FAST_POLL_MS
+                    current.loading || current.detailsLoading || current.streamsLoading || current.searchLoading ||
+                        current.subtitlesLoading -> BUSY_POLL_MS
+                    else -> IDLE_POLL_MS
+                }
+                delay(FAST_POLL_MS)
+                if (interval > FAST_POLL_MS) withTimeoutOrNull(interval - FAST_POLL_MS) { wake.receive() }
+                try { commands.withLock { if (refresh()) activeUntilMs = nowMs() + ACTIVE_WINDOW_MS } }
+                catch (_: Exception) { fail(CoreOperation.RUNTIME, CoreErrorCategory.UNAVAILABLE) }
             }
         }
     }
-    private fun refresh() {
-        if (closed) return
+    /** True when the projected state was rebuilt. */
+    private fun refresh(): Boolean {
+        if (closed) return false
         val source = driver.snapshot()
-        if (source == lastSource && lastError == commandError && projectedManagementRevision == managementRevision) return
+        if (source == lastSource && lastError == commandError && projectedManagementRevision == managementRevision) return false
         raw = Json.parseToJsonElement(source).jsonObject
         lastSource = source; lastError = commandError; projectedManagementRevision = managementRevision
         val active = raw.obj("ctx").obj("profile").arr("addons")
@@ -73,6 +98,7 @@ class CoreFacade internal constructor(private val driver: CoreDriver,
         mutableState.value = CoreSnapshot(addons, projected.catalogRows, projected.searchRows, projected.details,
             projected.streams, projected.library, projected.errors + listOfNotNull(commandError, managementPersistenceError, importPersistenceError), projected.loading, projected.searchQuery, projected.selectedMetaId, projected.selectedVideoId, projected.selectedCatalog, projected.subtitles, projected.subtitlesLoading, projected.subtitlesVideoId, projected.detailsLoading,
             projected.streamsLoading, projected.searchLoading, projected.catalogHasNextPage)
+        return true
     }
     private fun fail(operation: CoreOperation, category: CoreErrorCategory) {
         diagnostics.record(operation, category)
@@ -449,6 +475,11 @@ class CoreFacade internal constructor(private val driver: CoreDriver,
         }
     }
     companion object {
+        private const val FAST_POLL_MS = 100L
+        private const val BUSY_POLL_MS = 250L
+        private const val IDLE_POLL_MS = 750L
+        private const val ACTIVE_WINDOW_MS = 1_500L
+        private fun nowMs() = System.nanoTime() / 1_000_000L
         suspend fun open(context: Context): CoreFacade = withContext(Dispatchers.IO) {
             val storage = CoreStorage(context.applicationContext)
             val host = NativeCoreHost.start(storage)

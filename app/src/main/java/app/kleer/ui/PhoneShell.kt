@@ -43,6 +43,8 @@ import app.kleer.core.CoreCommand
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import app.kleer.core.CoreCommandResult
 import app.kleer.core.LibraryEntry
@@ -78,7 +80,12 @@ import app.kleer.imports.*
     val imports = importsModel.controller
     val importState by imports.state.collectAsState()
     val player = remember(core) { PlaybackRuntime.controller(context, core) }
-    val playbackState by player.state.collectAsState()
+    // Only the progress-persistence warning needs playback here. Reading the whole state recomposed the entire shell
+    // on every half-second position tick.
+    val playbackWarnings by remember(player) {
+        player.state.map { PlaybackState(progressFailure = it.progressFailure, canRetryProgress = it.canRetryProgress) }
+            .distinctUntilChanged()
+    }.collectAsState(player.state.value.let { PlaybackState(progressFailure = it.progressFailure, canRetryProgress = it.canRetryProgress) })
     val playbackSettings = remember(core) { PlaybackSettingsRuntime.coordinator(context, core) }
     val playbackSettingsState by playbackSettings.state.collectAsState()
     val scope = rememberCoroutineScope()
@@ -154,10 +161,10 @@ import app.kleer.imports.*
     } }
     LaunchedEffect(Unit) {
         if (pane == "preparing" && !quickState.loading && quickState.result == null) pane = "root"
-        if (pane in listOf("details", "streams", "player") && state.metaId == null && !imports.hasPlayback && playbackState.phase == PlaybackPhase.IDLE) pane = "root"
+        if (pane in listOf("details", "streams", "player") && state.metaId == null && !imports.hasPlayback && player.state.value.phase == PlaybackPhase.IDLE) pane = "root"
         // Restored after the process was reclaimed: the player it remembers no longer exists. Open the title instead,
         // where Resume is the first action, rather than a stopped player.
-        else if (pane == "player" && !imports.hasPlayback && playbackState.phase == PlaybackPhase.IDLE) pane = "details"
+        else if (pane == "player" && !imports.hasPlayback && player.state.value.phase == PlaybackPhase.IDLE) pane = "details"
     }
     LaunchedEffect(openPlayerRequest) {
         if (openPlayerRequest > 0 && player.state.value.phase !in setOf(PlaybackPhase.IDLE, PlaybackPhase.FAILED)) pane = "player"
@@ -366,7 +373,7 @@ import app.kleer.imports.*
         .then(if (television) Modifier.onFocusChanged { screenHasFocus = it.hasFocus } else Modifier).then(if (pictureInPicture) Modifier
         else Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)))) {
         Column(Modifier.fillMaxSize()) {
-            if (!pictureInPicture) PersistenceWarnings(state.errors, playbackState,
+            if (!pictureInPicture) PersistenceWarnings(state.errors, playbackWarnings,
                 retryProfile = { scope.launch { core.dispatch(CoreCommand.RetryProfilePersistence) } },
                 retryLibrary = { scope.launch { core.dispatch(CoreCommand.RetryLibraryPersistence) } },
                 retryProgress = player::retryProgress,

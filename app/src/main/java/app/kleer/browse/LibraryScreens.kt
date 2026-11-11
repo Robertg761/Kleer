@@ -128,7 +128,7 @@ private fun LibraryEntry.caption(): String = when {
                         rowItems(continuing, key = { "cw:" + it.type + it.id }) { entry ->
                             val name = entry.name.trim().ifEmpty { "Untitled" }
                             BackdropCard(name, entry.poster, { primary(entry) },
-                                if (tv) restorationFocus("cw:${entry.type}:${entry.id}", focus) { focus = it } else Modifier,
+                                if (tv) restorationFocus("cw:${entry.type}:${entry.id}", { focus }) { focus = it } else Modifier,
                                 supporting = mediaTypeSingular(entry.type), remaining = remainingLabel(entry.positionMs, entry.durationMs),
                                 progress = entry.progress(), playGlyph = true, description = "Resume $name",
                                 artAlignment = BiasAlignment(0f, -.35f))
@@ -155,7 +155,7 @@ private fun LibraryEntry.caption(): String = when {
                 }) {
                     Box {
                         PosterCard(name, entry.poster, { primary(entry) },
-                            if (tv) restorationFocus("open:${entry.type}:${entry.id}", focus) { focus = it } else Modifier,
+                            if (tv) restorationFocus("open:${entry.type}:${entry.id}", { focus }) { focus = it } else Modifier,
                             width = spec.posterWidth, progress = entry.progress(), watched = entry.watched && !entry.canResume,
                             showTitle = false)
                         // Touch: a transparent layer over the art adds long-press to open the actions without

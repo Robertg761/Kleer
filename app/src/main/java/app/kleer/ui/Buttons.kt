@@ -2,6 +2,7 @@ package app.kleer.ui
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -93,7 +94,10 @@ private fun ButtonSize.icon(tv: Boolean): Dp = when (this) {
     // Phones draw the accent ring only for keyboard/D-pad navigation, never after a programmatic touch-mode focus.
     val keyboard = LocalInputModeManager.current.inputMode == InputMode.Keyboard
     val pressed by state.interaction.collectIsPressedAsState()
-    val fill by animateColorAsState(container, motion.tween(Motion.Short), label = "control fill")
+    // TV focus swaps the fill (dark to near-white) and the caller's content color (light to dark) together. A faded
+    // fill under an instantly swapped label left the text unreadable for several frames on every D-pad move, which
+    // read as flicker; the spring lift below carries the motion instead.
+    val fill by animateColorAsState(container, if (tv) snap() else motion.tween(Motion.Short), label = "control fill")
     val scale by animateFloatAsState(if (state.focused && tv) (if (pressed) focusScale - .03f else focusScale) else 1f,
         motion.spring(if (state.focused) Motion.FocusIn else Motion.FocusOut), label = "control scale")
     return this
