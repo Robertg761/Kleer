@@ -41,6 +41,8 @@ import app.kleer.browse.*
 import app.kleer.core.CoreFacade
 import app.kleer.core.CoreCommand
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import app.kleer.core.CoreCommandResult
 import app.kleer.core.LibraryEntry
@@ -57,7 +59,8 @@ import app.kleer.imports.*
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalComposeUiApi::class)
 @Composable internal fun BrowseShell(core: CoreFacade, television: Boolean, incomingLink: String?, onLinkConsumed: () -> Unit,
-    incomingImport: ImportInput? = null, onImportConsumed: () -> Unit = {}, openPlayerRequest: Int = 0, pictureInPicture: Boolean = false, onPictureInPicture: (() -> Unit)? = null) {
+    incomingImport: ImportInput? = null, onImportConsumed: () -> Unit = {}, openPlayerRequest: Int = 0, pictureInPicture: Boolean = false, onPictureInPicture: (() -> Unit)? = null,
+    incomingResume: Pair<String, String>? = null, onResumeConsumed: () -> Unit = {}) {
     val recentSearchContext = LocalContext.current.applicationContext
     val model: BrowseViewModel = viewModel(factory = remember(core) { object : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST") override fun <T : ViewModel> create(modelClass: Class<T>, extras: CreationExtras): T =
@@ -306,6 +309,22 @@ import app.kleer.imports.*
         }
     }
     fun streams(type: String, id: String) { quick.cancel(); model.openStreams(type, id); pane = "streams" }
+    // A card on the TV home screen's Continue watching row: resume the title once the library has loaded,
+    // or open its page when there is nothing left to resume.
+    val resumeLibrary by rememberUpdatedState(state.library)
+    LaunchedEffect(incomingResume) {
+        val (type, id) = incomingResume ?: return@LaunchedEffect
+        val entry = kotlinx.coroutines.withTimeoutOrNull(5_000) {
+            snapshotFlow { resumeLibrary.firstOrNull { it.id == id && it.type == type } }.filterNotNull().first()
+        }
+        onResumeConsumed()
+        val playingIt = pane == "player" && model.state.value.metaId == id && !imports.hasPlayback
+        when {
+            playingIt -> Unit
+            entry?.canResume == true -> resume(entry)
+            else -> open(type, id)
+        }
+    }
     fun navigate(name: String) {
         quick.cancel()
         if (name == "Addons") openAddons()

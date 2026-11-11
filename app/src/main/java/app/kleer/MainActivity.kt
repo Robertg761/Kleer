@@ -32,6 +32,7 @@ import app.kleer.playback.PlaybackRuntime
 import androidx.media3.ui.PlayerView
 import app.kleer.ui.*
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
@@ -78,10 +79,23 @@ class MainActivity : ComponentActivity() {
                     }.distinctUntilChanged().collect { (playing, aspect) -> updateAutoPictureInPicture(playing, aspect) }
                 }
             }
+            LaunchedEffect(core) {
+                val opened = core
+                // Keep the TV home screen's Continue watching row in step with the library, off the UI thread.
+                if (opened != null && television) {
+                    val appContext = applicationContext
+                    opened.state.map { app.kleer.home.WatchNext.rows(it.library) }.distinctUntilChanged().collectLatest { _ ->
+                        kotlinx.coroutines.delay(2_000)
+                        val library = opened.state.value.library
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { app.kleer.home.WatchNext.publish(appContext, library) }
+                    }
+                }
+            }
             KleerTheme(television) {
                 val ready = core
                 if (ready != null) {
-                    if (television) TvShell(ready, pending.addon, pending::consumeAddon, pending.imported, pending::consumeImport, openPlayerRequest)
+                    if (television) TvShell(ready, pending.addon, pending::consumeAddon, pending.imported, pending::consumeImport, openPlayerRequest,
+                        pending.resume, pending::consumeResume)
                     else PhoneShell(ready, pending.addon, pending::consumeAddon, pending.imported, pending::consumeImport, openPlayerRequest,
                         pictureInPicture, if (packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) { { enterMiniPlayer() } } else null)
                 } else StartupScreen(failed, television) { attempt++ }

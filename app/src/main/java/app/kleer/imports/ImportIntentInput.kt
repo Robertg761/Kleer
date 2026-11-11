@@ -33,7 +33,15 @@ object ImportIntentInput {
 class PendingInputs : ViewModel() {
     var addon by mutableStateOf<String?>(null); private set
     var imported by mutableStateOf<ImportInput?>(null); private set
+    /** A title the TV home screen's Continue watching row asked to resume, as type and id. */
+    var resume by mutableStateOf<Pair<String, String>?>(null); private set
+    fun consumeResume() { resume = null }
     fun accept(intent: Intent?) {
+        app.kleer.home.WatchNext.read(intent)?.let {
+            resume = it
+            intent?.removeExtra(app.kleer.home.WatchNext.EXTRA_ID)
+            return
+        }
         imported = ImportIntentInput.read(intent)
         addon = if (imported == null) AddonIntentInput.read(intent)?.takeUnless {
             it.startsWith("content:", true) || it.startsWith("file:", true)
