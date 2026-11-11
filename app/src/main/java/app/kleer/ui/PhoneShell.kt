@@ -104,6 +104,10 @@ import app.kleer.imports.*
     var contentHasFocus by remember { mutableStateOf(false) }
     var userKeyed by remember { mutableStateOf(false) }
     var shellHasFocus by remember { mutableStateOf(false) }
+    // Focus anywhere on screen, including the toasts drawn over the panes.
+    var screenHasFocus by remember { mutableStateOf(false) }
+    // True while Home's own entry loop is still placing the first focus.
+    var rootEntering by remember { mutableStateOf(false) }
     val contentFocus = remember { FocusRequester() }
     val contentMemory = remember { ContentFocusMemory() }
     val focusManager = LocalFocusManager.current
@@ -281,6 +285,19 @@ import app.kleer.imports.*
             if (!shellHasFocus && pane != "player") runCatching { focusManager.moveFocus(FocusDirection.Next) }
         }
     }
+    // Focus can also vanish after a screen has settled: a focused card is removed from its row, or a focused toast
+    // button times out. A remote cannot recover from that by itself, so once nothing has held focus for a moment,
+    // hand it back to the content (or the rail). A dialog owns its own window, so this waits while one is open.
+    val windowFocused = androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
+    LaunchedEffect(screenHasFocus, windowFocused, pane, rootEntering) {
+        if (!television || screenHasFocus || !windowFocused || rootEntering || pane == "player" || pane == "preparing") return@LaunchedEffect
+        delay(Motion.Long + 700L)
+        if (pane == "root") {
+            runCatching { contentFocus.requestFocus() }
+            withFrameNanos { }
+            if (!screenHasFocus) runCatching { railFocus.getValue(section).requestFocus() }
+        } else runCatching { focusManager.moveFocus(FocusDirection.Next) }
+    }
     // The player may turn a phone to landscape; restore free rotation once playback (and any autoplay
     // hand-off through "preparing") is over.
     val shellActivity = androidx.compose.ui.platform.LocalContext.current.let { context ->
@@ -345,7 +362,8 @@ import app.kleer.imports.*
         }
     }
     // Side and bottom insets belong to the shell. The top inset is per destination, so Home can bleed art under the status bar.
-    Box(Modifier.fillMaxSize().background(CinemaBackground).then(if (pictureInPicture) Modifier
+    Box(Modifier.fillMaxSize().background(CinemaBackground)
+        .then(if (television) Modifier.onFocusChanged { screenHasFocus = it.hasFocus } else Modifier).then(if (pictureInPicture) Modifier
         else Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)))) {
         Column(Modifier.fillMaxSize()) {
             if (!pictureInPicture) PersistenceWarnings(state.errors, playbackState,
@@ -434,16 +452,19 @@ import app.kleer.imports.*
                                         // Cold start (or a return to Home): land on the billboard, not on an expanded rail. Home's
                                         // content may still be loading, so keep offering focus until it takes it, or the user does.
                                         var attempts = 0
+                                        rootEntering = true
                                         // The window grants the first focusable (the rail) default focus; only a real key
                                         // press means the user chose the rail.
                                         userKeyed = false
                                         // Keep watching after the first success: focus taken while Home is still loading sits
                                         // on a placeholder, and when the loaded hero replaces it the window hands focus to
                                         // the first focusable, the rail.
-                                        while (attempts++ < 150 && !userKeyed) {
-                                            if (!contentHasFocus) runCatching { contentFocus.requestFocus() }
-                                            delay(100)
-                                        }
+                                        try {
+                                            while (attempts++ < 150 && !userKeyed) {
+                                                if (!contentHasFocus) runCatching { contentFocus.requestFocus() }
+                                                delay(100)
+                                            }
+                                        } finally { rootEntering = false }
                                         if (!contentHasFocus && !railHasFocus && !userKeyed) runCatching { railFocus.getValue(section).requestFocus() }
                                     } else if (section != "Settings" || !restoreManageAddons) railFocus.getValue(section).requestFocus()
                                 }
