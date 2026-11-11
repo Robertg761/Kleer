@@ -17,7 +17,8 @@ Frames marked late, before and after (same key sequences, release builds except 
 | Sequence | Build on the TV at the start (debug) | `b011de1` release | Final |
 | --- | --- | --- | --- |
 | Home, along a row | 52% | 48% | 0% |
-| Home, down and up the shelves | 61% | 25% | 0% |
+| Home, six rows down and up as fast as the keys go | 56% | 31% | 5% |
+| Home, down and up the shelves | 61% | 25% | 1% (3% on the first pass after an install) |
 | Source list, down 12 rows | not measured (debug: 90th percentile frame 313 ms) | not measured | 1% |
 | Episode list, down 8 rows | | | 3% |
 
@@ -78,6 +79,13 @@ Checked afterwards on the same film: three and a half minutes of playback with t
 
 ## Checked and working as built
 
-One-press Play, the short-clip message while playing and on the ended screen (saved place kept), the in-player Episodes page, the remote's Next key, the Next episode button over the credits, autoplay with its countdown, resume from a home-screen card and Back afterwards.
+One-press Play, the short-clip message while playing and on the ended screen (saved place kept), the in-player Episodes page, the remote's Next key, the Next episode button over the credits, autoplay with its countdown, resume from a home-screen card and Back afterwards, and the tick on an episode once it has really been watched (it appeared after about three quarters of a 17-minute episode).
+
+Two things about ticks that may surprise: "Mark watched" on a series does not tick its episodes, and an episode skipped to its end is not ticked. Both follow the core's own record of what was watched.
 
 The Google TV home screen does not show Kleer's Continue Watching cards. Kleer writes them (four rows, confirmed in the TV provider), but Google TV's launcher lists only apps Google has onboarded.
+
+## Left on the TV by this pass
+
+Deleting watch entries was not permitted from the test session, so these remain for the owner to remove: Continue Watching entries for War, Nocturne and Love, Death & Robots, and a recent search "qlove death robots". Interstellar, Dune: Part Two, Scary Movie and Dexter: Resurrection were put back within a minute of where they had been.
+
