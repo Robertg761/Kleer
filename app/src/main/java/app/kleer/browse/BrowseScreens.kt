@@ -535,10 +535,20 @@ private fun LazyListScope.homeRows(env: HomeEnv) {
         val bleed = metrics.focusBleed
         val padStart = (env.gutterStart - bleed).coerceAtLeast(0.dp)
         val padEnd = (env.gutterEnd - bleed).coerceAtLeast(0.dp)
+        val cards = remember(entries) { entries.distinctBy { it.type + it.id } }
+        val rowState = rememberLazyListState()
+        // The title just watched moves to the front of this row. The card that holds (or is owed) focus has to be
+        // on screen to keep or take it, so the row follows it: on the way back from a film started from a card
+        // far along the row, and when the order changes while that card is focused.
+        val order = remember(cards) { cards.map { "resume:${it.type}:${it.id}" } }
+        LaunchedEffect(order) {
+            val index = order.indexOf(androidx.compose.runtime.snapshots.Snapshot.withoutReadObservation { env.focusKey() })
+            if (index >= 0 && rowState.layoutInfo.visibleItemsInfo.none { it.index == index }) rowState.requestScrollToItem(index)
+        }
         CompositionLocalProvider(LocalBringIntoViewSpec provides rememberRowScroll(padStart, padEnd)) {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(metrics.cardGap - bleed * 2),
+            LazyRow(state = rowState, horizontalArrangement = Arrangement.spacedBy(metrics.cardGap - bleed * 2),
                 contentPadding = PaddingValues(start = padStart, end = padEnd)) {
-                items(entries.distinctBy { it.type + it.id }, key = { it.type + it.id }) { entry ->
+                items(cards, key = { it.type + it.id }) { entry ->
                     val open = { env.onOpen(entry.type, entry.id) }
                     val card = Modifier.detailsShortcut("View details", open)
                         .then(restoreFocus("resume:${entry.type}:${entry.id}", env.focusKey, env.onFocusKey))
