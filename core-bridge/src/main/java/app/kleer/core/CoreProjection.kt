@@ -8,11 +8,51 @@ internal fun JsonObject.arr(key: String) = this[key] as? JsonArray ?: JsonArray(
 internal fun JsonObject.str(key: String) = (this[key] as? JsonPrimitive)?.contentOrNull
 internal fun JsonObject.long(key: String) = (this[key] as? JsonPrimitive)?.longOrNull ?: 0L
 internal fun JsonObject.bool(key: String) = (this[key] as? JsonPrimitive)?.booleanOrNull ?: false
-internal fun opaqueKey(value: String): String = MessageDigest.getInstance("SHA-256").digest(value.toByteArray()).joinToString("") { "%02x".format(it) }
+private const val HEX = "0123456789abcdef"
+internal fun opaqueKey(value: String): String {
+    val digest = MessageDigest.getInstance("SHA-256").digest(value.toByteArray())
+    val out = CharArray(digest.size * 2)
+    for (i in digest.indices) { val b = digest[i].toInt() and 0xFF; out[i * 2] = HEX[b ushr 4]; out[i * 2 + 1] = HEX[b and 0x0F] }
+    return String(out)
+}
 
+/** Stateless projection of one model snapshot. The app's own polling goes through a [CoreProjector] instead. */
 internal object CoreProjection {
+    fun project(root: JsonObject): CoreSnapshot = CoreProjector().project(root)
+    internal fun media(value: JsonObject): MediaItem = CoreProjector.media(value)
+}
+
+/** The value a section of the model projected to last time, kept while that section's JSON is unchanged. */
+private class Kept<K, V> {
+    private var key: K? = null
+    private var value: V? = null
+    private var held = false
+    fun of(next: K, compute: () -> V): V {
+        @Suppress("UNCHECKED_CAST") if (held && key == next) return value as V
+        return compute().also { key = next; value = it; held = true }
+    }
+}
+
+/**
+ * Projects the native model into [CoreSnapshot], one section at a time, and keeps each section's result while its
+ * JSON has not changed. The model is one document of a megabyte or two (every catalog on Home, the library, a few
+ * hundred sources), and it used to be rebuilt whole on every change: about half a second on a TV, three times over
+ * between choosing a source and the player starting. A change to the player now costs the player's section only,
+ * and the lists the screens hold are the same objects as before, so nothing downstream recomputes for them either.
+ * One owner, one thread at a time: the facade calls it under its command lock.
+ */
+internal class CoreProjector {
+    private val keptAddons = Kept<JsonArray, List<AddonInfo>>()
+    private val keptCatalogs = Kept<List<Any>, Pair<List<CatalogRow>, List<CoreError>>>()
+    private val keptSearch = Kept<List<Any>, Pair<List<CatalogRow>, List<CoreError>>>()
+    private val keptDetails = Kept<List<Any>, Triple<MediaItem?, Boolean, List<CoreError>>>()
+    private val keptStreams = Kept<List<Any>, Pair<List<StreamGroup>, List<CoreError>>>()
+    private val keptLibrary = Kept<JsonObject, List<LibraryEntry>>()
+    private val keptSubtitles = Kept<JsonArray, Pair<List<AddonSubtitle>, List<CoreError>>>()
+
     fun project(root: JsonObject): CoreSnapshot {
-        val addons = root.obj("ctx").obj("profile").arr("addons").mapNotNull { it as? JsonObject }.map { addon ->
+        val addonsJson = root.obj("ctx").obj("profile").arr("addons")
+        val addons = keptAddons.of(addonsJson) { addonsJson.mapNotNull { it as? JsonObject }.map { addon ->
             val m = addon.obj("manifest")
             AddonInfo(opaqueKey(addon.str("transportUrl").orEmpty()), m.str("id").orEmpty(), text(m, "name"),
                 m.arr("types").mapNotNull { (it as? JsonPrimitive)?.contentOrNull },
@@ -27,8 +67,10 @@ internal object CoreProjection {
                         } })
                 }, supportsConfiguration = m.obj("behaviorHints").bool("configurable"),
                 logo = m.str("logo")?.takeIf { it.startsWith("https://") })
-        }
-        val errors = mutableListOf<CoreError>()
+        } }
+        // Each section reports its own errors, so a kept section still contributes them; the order is the order
+        // the sections are read in.
+        var errors = mutableListOf<CoreError>()
         val eventKeys = setOf("profile", "library", "streams", "search-history", "notifications", "dismissed", "servers", "addon-action", "library-action", "runtime-action")
         root.arr("runtimeErrors").mapNotNull { it as? JsonObject }.forEach { event ->
             val operation = CoreOperation.entries.firstOrNull { it.name == event.str("operation") }
@@ -64,21 +106,37 @@ internal object CoreProjection {
         fun rows(field: String, operation: CoreOperation) = root.obj(field).arr("catalogs").mapNotNull { catalog ->
             row((catalog as? JsonArray)?.mapNotNull { it as? JsonObject } ?: emptyList(), operation)
         }
-        val catalogRows = if (root.obj("discover").obj("selected").obj("request").isNotEmpty())
-            listOfNotNull(row(root.obj("discover").arr("catalog").mapNotNull { it as? JsonObject }, CoreOperation.CATALOG))
-        else rows("board", CoreOperation.CATALOG)
-        val searchRows = rows("search", CoreOperation.SEARCH)
-        val md = root.obj("metaDetails")
-        val detailResources = md.arr("metaItems").mapNotNull { it as? JsonObject }
-        val detailsLoading = detailResources.any { it.obj("content").str("type") == "Loading" }
-        detailResources.forEach { error(it.obj("content"), CoreOperation.DETAILS, opaqueKey(it.obj("request").toString())) }
-        val detail = detailResources.firstNotNullOfOrNull { (ready(it) as? JsonObject)?.let(::media) }?.let { item ->
-            val saved = md.obj("libraryItem").takeIf { it.str("_id") == item.id }
-            val watched = WatchedVideos.ids(saved?.obj("state")?.str("watched"), item.videos)
-            if (watched.isEmpty()) item else MediaItem(item.id, item.type, item.name, item.poster, item.description,
-                item.videos.map { if (it.id in watched) it.copy(watched = true) else it }, item.payload)
+        /** Runs [compute] with a fresh error list and returns its value with the errors it reported. */
+        fun <T> section(compute: () -> T): Pair<T, List<CoreError>> {
+            val outer = errors
+            errors = mutableListOf()
+            try { val value = compute(); return value to errors.toList() } finally { errors = outer }
         }
-        val streams = listOf("streams" to StreamOrigin.FETCHED, "metaStreams" to StreamOrigin.EMBEDDED).flatMap { (field, origin) ->
+        val runtimeErrors = errors.toList()
+        val discovering = root.obj("discover").obj("selected").obj("request").isNotEmpty()
+        val catalogSource: JsonElement = if (discovering) root.obj("discover").arr("catalog") else root.obj("board").arr("catalogs")
+        val (catalogRows, catalogErrors) = keptCatalogs.of(listOf(discovering, catalogSource, addons)) { section {
+            if (discovering) listOfNotNull(row(root.obj("discover").arr("catalog").mapNotNull { it as? JsonObject }, CoreOperation.CATALOG))
+            else rows("board", CoreOperation.CATALOG)
+        } }
+        val (searchRows, searchErrors) = keptSearch.of(listOf(root.obj("search").arr("catalogs"), addons)) { section { rows("search", CoreOperation.SEARCH) } }
+        val md = root.obj("metaDetails")
+        val (detail, detailsLoading, detailErrors) = keptDetails.of(listOf(md.arr("metaItems"), md.obj("libraryItem"))) {
+            val (value, reported) = section {
+                val detailResources = md.arr("metaItems").mapNotNull { it as? JsonObject }
+                val loading = detailResources.any { it.obj("content").str("type") == "Loading" }
+                detailResources.forEach { error(it.obj("content"), CoreOperation.DETAILS, opaqueKey(it.obj("request").toString())) }
+                detailResources.firstNotNullOfOrNull { (ready(it) as? JsonObject)?.let(::media) }?.let { item ->
+                    val saved = md.obj("libraryItem").takeIf { it.str("_id") == item.id }
+                    val watched = WatchedVideos.ids(saved?.obj("state")?.str("watched"), item.videos)
+                    if (watched.isEmpty()) item else MediaItem(item.id, item.type, item.name, item.poster, item.description,
+                        item.videos.map { if (it.id in watched) it.copy(watched = true) else it }, item.payload)
+                } to loading
+            }
+            Triple(value.first, value.second, reported)
+        }
+        val (streams, streamErrors) = keptStreams.of(listOf(md.arr("streams"), md.arr("metaStreams"))) { section {
+            listOf("streams" to StreamOrigin.FETCHED, "metaStreams" to StreamOrigin.EMBEDDED).flatMap { (field, origin) ->
             md.arr(field).mapNotNull { it as? JsonObject }.map { resource ->
                 val request = resource.obj("request"); val path = request.obj("path"); val key = opaqueKey(request.str("base").orEmpty())
                 val content = resource.obj("content")
@@ -86,23 +144,29 @@ internal object CoreProjection {
                 StreamGroup(key, path.str("id").orEmpty(), path.str("type").orEmpty(), values?.mapNotNull { it as? JsonObject }?.map { StreamDescriptor(key, it) } ?: emptyList(),
                     content.str("type") == "Loading", error(content, CoreOperation.STREAMS, opaqueKey(request.toString())), origin)
             }.distinctBy { it.key }
-        }
-        val library = root.obj("library").obj("items").values.mapNotNull { it as? JsonObject }.map { item ->
+            }
+        } }
+        val libraryJson = root.obj("library").obj("items")
+        val library = keptLibrary.of(libraryJson) { libraryJson.values.mapNotNull { it as? JsonObject }.map { item ->
             val state = item.obj("state")
             LibraryEntry(item.str("_id").orEmpty(), item.str("type").orEmpty(), text(item, "name"), item.str("poster"),
                 !item.bool("removed"), state.long("timesWatched") > 0,
                 state.str("video_id"), state.long("timeOffset"), state.long("duration"),
                 instant(item.str("_mtime")), instant(item.str("_ctime")))
         // The core keeps items in a hash map: order by the last change so the title watched last comes first.
-        }.sortedWith(compareByDescending<LibraryEntry> { it.modifiedAt }.thenBy { it.id })
-        error(root.obj("player").obj("metaItem").obj("content"), CoreOperation.PLAYBACK, "player-metadata")
-        val subtitles = root.obj("player").arr("subtitles").mapNotNull { it as? JsonObject }.flatMap { resource ->
-            val addonKey = opaqueKey(resource.obj("request").str("base").orEmpty())
-            error(resource.obj("content"), CoreOperation.PLAYBACK, opaqueKey(resource.obj("request").toString()))
-            (ready(resource) as? JsonArray)?.mapNotNull { it as? JsonObject }?.mapNotNull {
-                it.str("url")?.let { url -> AddonSubtitle(addonKey, it.str("id").orEmpty(), it.str("lang").orEmpty(), url) }
-            } ?: emptyList()
-        }
+        }.sortedWith(compareByDescending<LibraryEntry> { it.modifiedAt }.thenBy { it.id }) }
+        val (_, playerErrors) = section { error(root.obj("player").obj("metaItem").obj("content"), CoreOperation.PLAYBACK, "player-metadata") }
+        val subtitlesJson = root.obj("player").arr("subtitles")
+        val (subtitles, subtitleErrors) = keptSubtitles.of(subtitlesJson) { section {
+            subtitlesJson.mapNotNull { it as? JsonObject }.flatMap { resource ->
+                val addonKey = opaqueKey(resource.obj("request").str("base").orEmpty())
+                error(resource.obj("content"), CoreOperation.PLAYBACK, opaqueKey(resource.obj("request").toString()))
+                (ready(resource) as? JsonArray)?.mapNotNull { it as? JsonObject }?.mapNotNull {
+                    it.str("url")?.let { url -> AddonSubtitle(addonKey, it.str("id").orEmpty(), it.str("lang").orEmpty(), url) }
+                } ?: emptyList()
+            }
+        } }
+        val allErrors = runtimeErrors + catalogErrors + searchErrors + detailErrors + streamErrors + playerErrors + subtitleErrors
         val selected = root.obj("discover").obj("selected").obj("request")
         val selectedPath = selected.obj("path")
         fun listPairs(value: JsonArray) = value.mapNotNull { (it as? JsonArray)?.takeIf { it.size == 2 }?.let { pair -> pair[0].jsonPrimitive.content to pair[1].jsonPrimitive.content } }
@@ -113,7 +177,7 @@ internal object CoreProjection {
         }
         val optionNames = selectedCatalogManifest?.extra?.filter { it.options.isNotEmpty() }?.map { it.name }?.toSet().orEmpty()
         val selectedExtras = listPairs(selectedPath.arr("extra")).filter { it.first != "skip" }
-        return CoreSnapshot(addons, catalogRows, searchRows, detail, streams, library, errors,
+        return CoreSnapshot(addons, catalogRows, searchRows, detail, streams, library, allErrors,
             catalogRows.any { it.loading } || searchRows.any { it.loading } || streams.any { it.loading } || detailsLoading,
             searchQuery = pairs(root.obj("search").obj("selected").arr("extra"))["search"],
             selectedMetaId = md.obj("selected").obj("metaPath").str("id"), selectedVideoId = md.obj("selected").obj("streamPath").str("id"),
@@ -129,6 +193,8 @@ internal object CoreProjection {
     private fun ready(resource: JsonObject): JsonElement? = resource.obj("content").takeIf { it.str("type") == "Ready" }?.get("content")
     private fun instant(value: String?): Long = if (value.isNullOrEmpty()) 0L else
         try { java.time.Instant.parse(value).toEpochMilli() } catch (_: java.time.DateTimeException) { 0L }
+    private fun media(value: JsonObject): MediaItem = Companion.media(value)
+    companion object {
     private fun text(value: JsonObject, key: String) = SafeDiagnostics.displayText(value.str(key).orEmpty())
     internal fun media(value: JsonObject): MediaItem = MediaItem(value.str("id").orEmpty(), value.str("type").orEmpty(), text(value, "name"), value.str("poster"),
         value.str("description")?.let(SafeDiagnostics::displayText), value.arr("videos").mapNotNull { it as? JsonObject }.map {
@@ -136,4 +202,5 @@ internal object CoreProjection {
                 (it["episode"] as? JsonPrimitive)?.intOrNull, it.str("released"), it.str("thumbnail")?.takeIf(String::isNotBlank),
                 (it.str("overview") ?: it.str("description"))?.takeIf(String::isNotBlank)?.let(SafeDiagnostics::displayText))
         }, value)
+}
 }

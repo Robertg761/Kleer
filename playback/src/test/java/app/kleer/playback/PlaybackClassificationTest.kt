@@ -172,4 +172,22 @@ class PlaybackClassificationTest {
         assertEquals((204 * mb).toInt() / 1, bufferTargetBytes(512 * mb)!!.toLong().let { (it / mb * mb).toInt() })
         assertEquals((320 * mb).toInt(), bufferTargetBytes(1024 * mb))
     }
+    @Test fun narrationAndCommentaryGiveWayToAnOrdinaryTrackOfTheSameLanguage() {
+        fun audio(language: String, label: String?, channels: Int = 6, mime: String = "audio/ac3", described: Boolean = false) =
+            TrackDescription(TrackKind.AUDIO, language = language, label = label, sampleMimeType = mime, channelCount = channels, describesVideo = described)
+        // A disc rip: the device plays Dolby Digital natively, so Media3 lands on the narrated English track.
+        val disc = listOf(audio("ru", "DUB-Blu-ray 4K"), audio("en", "Original + Audiodescription"),
+            audio("ru", "DUB DTS-HD MA", mime = "audio/vnd.dts.hd"), audio("en", "Original", mime = "audio/vnd.dts.hd"))
+        assertEquals(3, ordinaryAudioInstead(disc, selected = 1))
+        assertNull("an ordinary track is left alone", ordinaryAudioInstead(disc, selected = 3))
+        assertNull(ordinaryAudioInstead(disc, selected = 0))
+        // Flags count as much as names, the fullest ordinary track wins, and another language is never substituted.
+        val flagged = listOf(audio("en", null, described = true), audio("en", "Stereo", channels = 2), audio("en", "Surround", channels = 6), audio("fr", "VF", channels = 8))
+        assertEquals(2, ordinaryAudioInstead(flagged, selected = 0))
+        assertNull(ordinaryAudioInstead(listOf(audio("en", "Director's Commentary"), audio("fr", "VF")), selected = 0))
+        assertNull(ordinaryAudioInstead(emptyList(), selected = -1))
+        assertTrue(isSecondaryAudio(audio("en", "Commentary with Christopher Nolan")))
+        assertFalse(isSecondaryAudio(audio("en", "Original")))
+        assertFalse(isSecondaryAudio(audio("en", "AD-free 5.1")))
+    }
 }

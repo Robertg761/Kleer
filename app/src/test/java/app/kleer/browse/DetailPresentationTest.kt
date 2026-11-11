@@ -145,6 +145,55 @@ class DetailPresentationTest {
         assertTrue(sourceScore(web) > sourceScore(cam))
     }
 
+    @Test fun aReleaseAdvertisesItsBestSound() {
+        assertEquals("TrueHD Atmos 7.1", parseStreamAudio("Film.2014.2160p.REMUX.DV.HDR10+.TrueHD.7.1.Atmos-GRP.mkv"))
+        assertEquals("DTS-HD 5.1", parseStreamAudio("📄 Film.UHD.BluRay.2160p.DTS-HD.MA.5.1.HEVC.REMUX.mkv\n📹 hevc | 🔊 DTS Lossless • 5.1"))
+        assertEquals("DTS-HD 5.1", parseStreamAudio("Film [2014].2160p.DDP+DTS.HDMA.5.1.Msub.mkv"))
+        assertEquals("DD+ Atmos 5.1", parseStreamAudio("Show.S01E06.2160p.WEB-DL.DDP5.1.Atmos.DV.HEVC"))
+        assertEquals("DD+ 5.1", parseStreamAudio("Film.2014.1080p.BluRay.DD+5.1.x264"))
+        assertEquals("DD 5.1", parseStreamAudio("Film 2014 BluRay 1080p DD 5 1 x264-GRP.mp4"))
+        assertEquals("DD 5.1", parseStreamAudio("Film AC3 5.1 ITA 1080p H265"))
+        assertEquals("AAC 5.1", parseStreamAudio("Film.2014.2160p.4K.BluRay.x265.10bit.AAC5.1-[YTS.MX].mkv"))
+        assertEquals("AAC 2.0", parseStreamAudio("Film.720p.BluRay.AAC2.0.H.264"))
+        assertEquals("5.1", parseStreamAudio("Film 2014 IMAX 1080p 10bit BluRay 6CH x265 HEVC-PSA.mkv"))
+        assertEquals("Opus 5.1", parseStreamAudio("film.2014.bluray.hdr.2160p.av1.5.1.opus.subs.mkv"))
+        assertNull(parseStreamAudio("Film 2014 1080p BluRay x265-GRP.mkv"))
+        assertNull(parseStreamAudio("Film.2014.H.264.1080p"))
+    }
+
+    @Test fun theFileNameIsShownWhenEveryRowSharesAHeadline() {
+        val comet = describeStream(stream("name" to "[RD⚡] Comet 2160p", "url" to "https://x.invalid/c",
+            "description" to "📄 Film.2014.2160p.REMUX.TrueHD.7.1-GRP.mkv\n📹 hevc • HDR10+ | 🔊 TrueHD • 7.1\n💾 67.0 GB 🔎 DMM"))
+        assertEquals("[RD⚡] Comet 2160p", comet.headline)
+        assertEquals("Film.2014.2160p.REMUX.TrueHD.7.1-GRP.mkv", comet.release)
+        assertEquals("TrueHD 7.1", comet.quality.audio)
+        // A provider whose headline already is the release does not repeat it.
+        val torrentio = describeStream(stream("name" to "Torrentio\n4k HDR", "title" to "The.Film.2160p\n👤 12 💾 8.1 GB",
+            "infoHash" to "0123456789012345678901234567890123456789"))
+        assertEquals("The.Film.2160p", torrentio.headline)
+        assertNull(torrentio.release)
+    }
+
+    @Test fun inventedFramesAndCallingCardsNeverLead() {
+        fun source(description: String, name: String = "[RD⚡] Comet 2160p") =
+            describeStream(stream("name" to name, "description" to description, "url" to "https://x.invalid/${description.hashCode()}"))
+        val interpolated = source("📄 Film [2014].2160p.10bit.DV.HDR10.[60FPS].Bluray.x265.mkv\n💾 36.1 GB")
+        val honest = source("📄 Film.2014.2160p.UHD.BluRay.x265-GRP.mkv\n💾 32.7 GB")
+        val lower = source("📄 Film.2014.1080p.BluRay.x264-GRP.mkv\n💾 10 GB", "[RD⚡] Comet 1080p")
+        assertTrue(interpolated.quality.interpolated)
+        assertFalse(honest.quality.interpolated)
+        assertFalse(parseStreamQuality("Film.2160p.59.94fps.sport").interpolated)
+        assertTrue(sourceScore(honest) > sourceScore(interpolated))
+        assertTrue(sourceScore(interpolated) > sourceScore(lower))
+        // A megabyte called a 2160p REMUX is somebody's advert.
+        val card = source("📄 RARBG.com.mp4\n📹 avc | 🔊 DTS Lossless • 5.1\n⭐ BluRay REMUX\n👤 0 💾 992.9 KB")
+        assertTrue(card.quality.tiny)
+        assertEquals("992.9 KB", card.quality.size)
+        assertTrue(sourceScore(lower) > sourceScore(card))
+        assertFalse(source("📄 Film (2014) BR-Rip - (AAC 2.0) - 650MB - ESub.mkv\n💾 662.1 MB").quality.tiny)
+        assertFalse(source("📄 Film.2014.1080p.AC3.384kb.mkv\n💾 2.1 GB").quality.tiny)
+    }
+
     @Test fun specialsSortLastAndAreNamed() {
         val videos = listOf(0, 2, 1, 2, 0).mapIndexed { i, season -> VideoInfo("v$i", "T$i", season, i, null) }
         assertEquals(listOf(1, 2, 0), orderedSeasons(videos))

@@ -101,11 +101,17 @@ private val TvPosterSlot = TvPosterWidth * 1.5f + 28.dp
 @Composable fun HomeScreen(state: BrowseUiState, model: BrowseViewModel, onOpen: (String, String) -> Unit, onResume: ((LibraryEntry) -> Unit)? = null,
     resetFocus: Boolean = false, onScrolled: (Boolean) -> Unit = {}, onAddons: () -> Unit) {
     var focus by rememberSaveable { mutableStateOf("") }
+    // Coming back to Home (Back from a film, from a title page) the shell hands focus to the first control, the
+    // billboard's button, before the row that held focus has been laid out. That report must not replace the saved
+    // card, or Back from a film lands on the billboard instead of the card that started it. The card has a moment
+    // to take focus back; if it is gone (the film was finished), focus stays where the shell put it.
+    var restoring by remember { mutableStateOf(focus.isNotEmpty() && focus != FeaturedFocusKey) }
+    LaunchedEffect(Unit) { if (restoring) { delay(2_000); restoring = false } }
     val resetting by rememberUpdatedState(resetFocus)
     LaunchedEffect(resetFocus) {
         // An explicit return to the rail supersedes saved content focus, including rows
         // that are still loading and will enter composition after the rail gains focus.
-        if (resetFocus) focus = ""
+        if (resetFocus) { focus = ""; restoring = false }
     }
     val television = LocalTelevision.current
     val featured = remember(state.catalogRows) { featuredTitles(state.catalogRows) }
@@ -114,7 +120,7 @@ private val TvPosterSlot = TvPosterWidth * 1.5f + 28.dp
     val gutter = cinemaMetrics().gutter
     // Read through lambdas so a focus move never recomposes the screen, only the item that gained it.
     val focusKey = remember { { if (resetting) "" else focus } }
-    val onFocusKey = remember { { key: String -> focus = key } }
+    val onFocusKey = remember { { key: String -> if (!(restoring && key == FeaturedFocusKey)) { focus = key; restoring = false } } }
     val latestOpen by rememberUpdatedState(onOpen)
     val latestResume by rememberUpdatedState(onResume)
     val latestAddons by rememberUpdatedState(onAddons)
@@ -201,10 +207,19 @@ internal fun episodeCaption(entry: LibraryEntry): String? {
     return "S${match.groupValues[1]} E${match.groupValues[2]}"
 }
 
+private val MetahubPoster = Regex("""^(https://images\.metahub\.space)/poster/[a-z]+/([^/]+)/img$""")
+
+/**
+ * The backdrop that goes with a Cinemeta poster. A title in progress that no shelf on Home happens to list has only
+ * its poster, and the billboard then kept the previous title's picture behind this one's name.
+ */
+internal fun backdropForPoster(poster: String?): String? =
+    poster?.let(MetahubPoster::matchEntire)?.let { "${it.groupValues[1]}/background/medium/${it.groupValues[2]}/img" }
+
 private fun LibraryEntry.toHero(catalog: MediaItem?): HeroTitle {
     val base = catalog?.toHero(null)
     return HeroTitle(key = "resume:$type:$id", id = id, type = type, name = name.trim().ifEmpty { "Untitled" },
-        backdrop = base?.backdrop, poster = poster ?: base?.poster, logo = base?.logo, synopsis = base?.synopsis,
+        backdrop = base?.backdrop ?: backdropForPoster(poster), poster = poster ?: base?.poster, logo = base?.logo, synopsis = base?.synopsis,
         facts = base?.facts ?: MetaFacts(), eyebrow = listOfNotNull("Continue watching", episodeCaption(this)).joinToString(" · "), resume = this)
 }
 

@@ -43,6 +43,25 @@ class DolbyVisionFallbackTest {
         assertNull(dolbyVisionBaseLayerChoice("dvhe.05.06", deviceDecodesProfile = false, forced = true))
     }
 
+    @Test fun rememberedFailuresArePerProfileAndPerFirmware() {
+        val stored = DolbyVisionMemory.format("google/kirkwood:14/A", setOf(8, 7))
+        assertEquals(setOf(7, 8), DolbyVisionMemory.parse(stored, "google/kirkwood:14/A"))
+        // A firmware update gets a fresh try, and nothing (or the old whole-device value) means nothing is known.
+        assertEquals(emptySet<Int>(), DolbyVisionMemory.parse(stored, "google/kirkwood:14/B"))
+        assertEquals(emptySet<Int>(), DolbyVisionMemory.parse(null, "google/kirkwood:14/A"))
+        assertEquals(emptySet<Int>(), DolbyVisionMemory.parse("google/kirkwood:14/A", "google/kirkwood:14/A"))
+        assertEquals(emptySet<Int>(), DolbyVisionMemory.parse(DolbyVisionMemory.format("google/kirkwood:14/A", emptySet()), "google/kirkwood:14/A"))
+    }
+
+    @Test fun theCodecADolbyVisionStringIsWrittenFor() {
+        assertEquals(MimeTypes.VIDEO_H265, dolbyVisionCodecMime("hev1.08.10"))
+        assertEquals(MimeTypes.VIDEO_H265, dolbyVisionCodecMime("dvhe.05.06"))
+        assertEquals(MimeTypes.VIDEO_H264, dolbyVisionCodecMime("avc3.09.05"))
+        assertEquals(MimeTypes.VIDEO_AV1, dolbyVisionCodecMime("dav1.10.09"))
+        assertNull(dolbyVisionCodecMime("vp09.00.10.08"))
+        assertNull(dolbyVisionCodecMime(null))
+    }
+
     @Test fun onlyDecoderFailuresOfAFallibleDolbyVisionTrackRetry() {
         val decoding = PlaybackException.ERROR_CODE_DECODING_FAILED
         val dv = MimeTypes.VIDEO_DOLBY_VISION

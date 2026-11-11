@@ -42,6 +42,14 @@ internal fun dolbyVisionBaseLayerMime(codecs: String?): String? {
     }
 }
 
+/** The codec a Dolby Vision codecs string is written for, whatever its profile; null when it names none. */
+internal fun dolbyVisionCodecMime(codecs: String?): String? = when (codecs?.trim()?.substringBefore('.')?.lowercase()) {
+    in hevcNames -> MimeTypes.VIDEO_H265
+    in avcNames -> MimeTypes.VIDEO_H264
+    "dav1", "av01" -> MimeTypes.VIDEO_AV1
+    else -> null
+}
+
 /**
  * The base layer's mime type when a Dolby Vision track should be decoded as its base layer: no Dolby Vision decoder
  * of this device declares the track's profile, or one did and then failed ([forced]). Null keeps Media3's choice.
@@ -65,20 +73,38 @@ private val avcNames = setOf("dvav", "dva1", "avc3", "avc1")
 private val dolbyVisionPrefixes = hevcNames + avcNames + setOf("dav1", "av01")
 
 /**
- * Remembers that this device's Dolby Vision decoder failed on real content, so later Dolby Vision tracks go straight to
- * their base layer instead of failing a second or two in and retrying. Keyed by the firmware build, so an update that
- * may fix the decoder gets another try.
+ * Remembers which Dolby Vision profiles this device's decoder failed on, so later tracks of that profile go straight
+ * to their base layer instead of failing a second or two in and retrying. A profile is recorded only when the same
+ * file's base layer then played: a file that fails both ways is a bad file, and says nothing about the decoder. (One
+ * mislabelled file used to switch Dolby Vision off for every title on a TV that plays it properly.) Kept per profile,
+ * because a decoder that cannot take a profile 7 remux may be fine with profile 8, and keyed by the firmware build,
+ * so an update that may fix the decoder gets another try.
  */
 internal object DolbyVisionMemory {
     private const val FILE = "kleer_playback_device"
-    private const val KEY = "dolby_vision_failed_on"
+    private const val KEY = "dolby_vision_profiles_failed"
+    /** The whole-device flag this replaced. It was set on the first failure of any kind, so it is not trusted. */
+    private const val LEGACY_KEY = "dolby_vision_failed_on"
 
-    fun failed(context: Context): Boolean = runCatching {
-        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getString(KEY, null) == android.os.Build.FINGERPRINT
-    }.getOrDefault(false)
+    fun failedProfiles(context: Context): Set<Int> = runCatching {
+        parse(context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getString(KEY, null), android.os.Build.FINGERPRINT)
+    }.getOrDefault(emptySet())
 
-    fun markFailed(context: Context) {
-        runCatching { context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putString(KEY, android.os.Build.FINGERPRINT).apply() }
+    fun markFailed(context: Context, profile: Int) {
+        runCatching {
+            val preferences = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+            val known = parse(preferences.getString(KEY, null), android.os.Build.FINGERPRINT)
+            preferences.edit().putString(KEY, format(android.os.Build.FINGERPRINT, known + profile)).remove(LEGACY_KEY).apply()
+        }
+    }
+
+    /** Stored as the firmware build on one line and the profiles on the next. */
+    internal fun format(fingerprint: String, profiles: Set<Int>): String = fingerprint + "\n" + profiles.sorted().joinToString(",")
+
+    internal fun parse(stored: String?, fingerprint: String): Set<Int> {
+        val lines = stored?.split('\n') ?: return emptySet()
+        if (lines.size != 2 || lines[0] != fingerprint) return emptySet()
+        return lines[1].split(',').mapNotNull { it.trim().toIntOrNull() }.toSet()
     }
 }
 
@@ -90,7 +116,8 @@ internal object DolbyVisionMemory {
 internal class KleerVideoRenderer(
     context: Context, adapters: MediaCodecAdapter.Factory, selector: MediaCodecSelector, joiningMs: Long,
     decoderFallback: Boolean, handler: Handler?, listener: VideoRendererEventListener?, droppedFrames: Int,
-    private val baseLayerOnly: () -> Boolean,
+    /** Whether a track with these codecs must be decoded as its base layer; read on the playback thread. */
+    private val baseLayerOnly: (codecs: String?) -> Boolean,
 ) : MediaCodecVideoRenderer(context, adapters, selector, joiningMs, decoderFallback, handler, listener, droppedFrames) {
     /**
      * A Dolby Vision track that no decoder declares (profile 7 on most TVs) is still playable through its base layer, so
@@ -108,7 +135,7 @@ internal class KleerVideoRenderer(
         val decoders = super.getDecoderInfos(selector, format, requiresSecureDecoder)
         if (format.sampleMimeType != MimeTypes.VIDEO_DOLBY_VISION) return decoders
         val native = decoders.any { it.mimeType == MimeTypes.VIDEO_DOLBY_VISION && it.isFormatSupported(format) }
-        val base = dolbyVisionBaseLayerChoice(format.codecs, native, baseLayerOnly()) ?: return decoders
+        val base = dolbyVisionBaseLayerChoice(format.codecs, native, baseLayerOnly(format.codecs)) ?: return decoders
         return selector.getDecoderInfos(base, requiresSecureDecoder, false).ifEmpty { decoders }
     }
 

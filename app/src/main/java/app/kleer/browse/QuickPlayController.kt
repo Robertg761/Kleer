@@ -20,7 +20,13 @@ class QuickPlayController internal constructor(private val source: StateFlow<Cor
     private val scope: CoroutineScope, private val timeoutMs: Long = 15_000,
     private val compatible: (StreamDescriptor) -> Boolean = { true },
     /** How long Play waits for every provider before choosing from the ones that have answered. */
-    private val providerWaitMs: Long = timeoutMs * 2 / 3) : ViewModel() {
+    private val providerWaitMs: Long = timeoutMs * 2 / 3,
+    /**
+     * Once a source that starts at once has arrived, how much longer the providers still out get. Nothing ranks above
+     * an instant source except a sharper instant one, so they get a moment to offer it, not the whole wait: on a TV
+     * with one addon that never answered, every Play and every next episode sat out the full ten seconds.
+     */
+    private val instantGraceMs: Long = minOf(1_500, providerWaitMs / 4)) : ViewModel() {
     constructor(core: CoreFacade) : this(core.state, core::dispatchWithResult,
         CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
         compatible = { stream -> compatibilityNote(streamTraits(stream), DeviceVideoSupport.current()) == null })
@@ -28,6 +34,8 @@ class QuickPlayController internal constructor(private val source: StateFlow<Cor
     val state = mutableState.asStateFlow()
     private var generation = 0L
     private var work: Job? = null
+    /** Providers that had not answered when the last Play chose its source. With an instant source in hand, they are not waited for again. */
+    private var silent: Set<String> = emptySet()
     /** After the provider wait, how much longer Play waits for a first startable source; the rest is left for the answer. */
     private val lateWaitMs = (timeoutMs - providerWaitMs - timeoutMs / 15).coerceAtLeast(0)
     /**
@@ -61,14 +69,23 @@ class QuickPlayController internal constructor(private val source: StateFlow<Cor
                             snapshot.errors.any { it.operation == CoreOperation.DETAILS })
                     fun groups(snapshot: CoreSnapshot) = snapshot.streams.filter { it.type == type && it.videoId == videoId }
                     fun settled(snapshot: CoreSnapshot) = matches(snapshot) && groups(snapshot).none { it.loading }
+                    fun instant(snapshot: CoreSnapshot) = matches(snapshot) &&
+                        bestSource(groups(snapshot), bingeGroup, compatible)?.let { sourceTier(it.display) == 2 } == true
+                    fun onlySilentOut(snapshot: CoreSnapshot) = instant(snapshot) && groups(snapshot).none { it.loading && it.addonKey !in silent }
                     // Every provider gets a fair chance to answer so a slow provider's better source is not missed.
                     // One that never answers only delays Play until the wait ends; then the answers so far decide.
                     // When none of those can start yet, Play uses the time it has left to wait for the slow provider
                     // instead of giving up on a source that is about to arrive.
-                    val fresh = withTimeoutOrNull(providerWaitMs) { source.first(::settled) }
+                    val fresh = withTimeoutOrNull(providerWaitMs) {
+                        val first = source.first { settled(it) || instant(it) }
+                        if (settled(first) || onlySilentOut(first)) first
+                        else withTimeoutOrNull(instantGraceMs) { source.first { settled(it) || onlySilentOut(it) } }
+                            ?: source.value.takeIf(::matches) ?: first
+                    }
                         ?: withTimeoutOrNull(lateWaitMs) { source.first { snapshot -> settled(snapshot) ||
                             matches(snapshot) && bestSource(groups(snapshot), bingeGroup, compatible) != null } }
                         ?: source.value.takeIf(::matches) ?: source.first(::matches)
+                    silent = groups(fresh).filter { it.loading }.mapTo(HashSet()) { it.addonKey }
                     val stream = bestSource(groups(fresh), bingeGroup, compatible)?.stream
                     if (stream != null && fresh.details?.id == metaId) {
                         val entry = fresh.library.firstOrNull { it.type == type && it.id == metaId &&

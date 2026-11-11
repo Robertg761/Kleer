@@ -8,7 +8,10 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class QuickPlayControllerTest {
-    private class Harness(timeoutMs: Long = 100, providerWaitMs: Long = timeoutMs * 2 / 3) : AutoCloseable {
+    // The grace defaults to the whole provider wait here, so the tests below that hand answers over one by one
+    // never race it; the tests about the grace itself set it.
+    private class Harness(timeoutMs: Long = 100, providerWaitMs: Long = timeoutMs * 2 / 3,
+        instantGraceMs: Long = providerWaitMs) : AutoCloseable {
         val job = SupervisorJob()
         val source = MutableStateFlow(CoreSnapshot())
         val commands = mutableListOf<CoreCommand>()
@@ -16,7 +19,8 @@ class QuickPlayControllerTest {
         val controller = QuickPlayController(source, {
             commands += it
             if (reject) CoreCommandResult.Failure(CoreError(CoreOperation.STREAMS, "command", CoreErrorCategory.NETWORK)) else CoreCommandResult.Success
-        }, CoroutineScope(job + Dispatchers.Unconfined), timeoutMs = timeoutMs, providerWaitMs = providerWaitMs)
+        }, CoroutineScope(job + Dispatchers.Unconfined), timeoutMs = timeoutMs, providerWaitMs = providerWaitMs,
+            instantGraceMs = instantGraceMs)
         fun ready(groups: List<StreamGroup>, position: Long = 90_000, id: String = "show") {
             source.value = CoreSnapshot(selectedMetaId = id, selectedVideoId = "$id:1:2",
                 details = MediaItem(id, "series", "Show", payload = buildJsonObject {}), streams = groups,
@@ -84,6 +88,56 @@ class QuickPlayControllerTest {
             assertNull(h.controller.state.value.result)
             withTimeout(2_000) { h.controller.state.first { it.result != null } }
             assertSame(chosen, h.controller.state.value.result?.selection?.stream)
+        }
+    }
+    @Test fun anInstantSourceWaitsOnlyAMomentForAProviderThatNeverAnswers() = runBlocking {
+        Harness(timeoutMs = 30_000, providerWaitMs = 20_000, instantGraceMs = 50).use { h ->
+            h.start()
+            val instant = stream("a", "[RD⚡] Comet 2160p")
+            h.ready(listOf(group("a", listOf(instant)), group("b", emptyList(), loading = true)))
+            assertNull("the other provider still gets its moment", h.controller.state.value.result)
+            withTimeout(5_000) { h.controller.state.first { it.result != null } }
+            assertSame(instant, h.controller.state.value.result?.selection?.stream)
+        }
+    }
+    @Test fun aProviderThatDidNotAnswerLastTimeIsNotWaitedForAgainOnceSomethingIsInstant() = runBlocking {
+        Harness(timeoutMs = 30_000, providerWaitMs = 20_000, instantGraceMs = 100).use { h ->
+            val instant = stream("a", "[RD⚡] Comet 2160p")
+            val answers = listOf(group("a", listOf(instant)), group("b", emptyList(), loading = true))
+            h.start(); h.ready(answers)
+            val first = withTimeout(5_000) { h.controller.state.first { it.result != null } }.result!!
+            assertTrue(h.controller.consume(first))
+            // The next Play starts the moment the instant source is back: no grace for the provider that stayed out.
+            h.source.value = CoreSnapshot()
+            h.start(); h.ready(answers)
+            assertSame(instant, h.controller.state.value.result?.selection?.stream)
+            // Without an instant source it is still waited for like any other.
+            assertTrue(h.controller.consume(h.controller.state.value.result!!))
+            h.source.value = CoreSnapshot()
+            h.start(); h.ready(listOf(group("a", listOf(stream("a", "Plain 1080p"))), group("b", emptyList(), loading = true)))
+            assertNull(h.controller.state.value.result)
+        }
+    }
+    @Test fun aSharperInstantSourceThatArrivesWithinTheGraceIsTheOnePlayed() = runBlocking {
+        Harness(timeoutMs = 30_000, providerWaitMs = 20_000, instantGraceMs = 5_000).use { h ->
+            h.start()
+            val first = stream("a", "[RD⚡] Comet 1080p")
+            h.ready(listOf(group("a", listOf(first)), group("b", emptyList(), loading = true)))
+            assertNull(h.controller.state.value.result)
+            val sharper = stream("b", "[RD⚡] Comet 2160p")
+            h.ready(listOf(group("a", listOf(first)), group("b", listOf(sharper))))
+            assertSame(sharper, h.controller.state.value.result?.selection?.stream)
+        }
+    }
+    @Test fun aSourceThatIsNotInstantStillWaitsOutEveryProvider() = runBlocking {
+        Harness(timeoutMs = 30_000, providerWaitMs = 20_000, instantGraceMs = 20).use { h ->
+            h.start()
+            h.ready(listOf(group("a", listOf(stream("a", "Plain 1080p"))), group("b", emptyList(), loading = true)))
+            delay(300)
+            assertNull("a plain link is no reason to stop waiting for a debrid provider", h.controller.state.value.result)
+            val instant = stream("b", "[RD⚡] Comet 1080p")
+            h.ready(listOf(group("a", listOf(stream("a", "Plain 1080p"))), group("b", listOf(instant))))
+            assertSame(instant, h.controller.state.value.result?.selection?.stream)
         }
     }
     @Test fun aSlowProviderIsStillPlayedWhenTheFastOnesHaveNothingToStart() = runBlocking {

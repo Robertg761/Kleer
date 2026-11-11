@@ -50,10 +50,16 @@ private val completeBluray = Regex("complete[ ._-]+(?:uhd[ ._-]+)?blu-?ray")
 fun streamTraits(stream: StreamDescriptor): StreamTraits {
     fun field(json: JsonObject, key: String) = (json[key] as? JsonPrimitive)?.contentOrNull.orEmpty()
     val hints = stream.payload["behaviorHints"] as? JsonObject ?: JsonObject(emptyMap())
+    val filename = field(hints, "filename")
     val text = listOf(field(stream.payload, "name"), field(stream.payload, "title"), field(stream.payload, "description"),
-        field(hints, "filename")).joinToString(" ").lowercase(Locale.ROOT)
-    return streamTraitsFromText(text)
+        filename).joinToString(" ").lowercase(Locale.ROOT)
+    // "COMPLETE BLURAY" in the name of one .mkv is a boast about its source, not a disc folder.
+    return streamTraitsFromText(text).let { if (it.discRelease && isSingleVideoFile(filename)) it.copy(discRelease = false) else it }
 }
+
+private val singleVideoExtensions = setOf("mkv", "mp4", "m4v", "avi", "mov", "webm", "wmv", "mpg", "mpeg")
+internal fun isSingleVideoFile(filename: String): Boolean =
+    filename.substringAfterLast('.', "").lowercase(Locale.ROOT) in singleVideoExtensions
 
 internal fun streamTraitsFromText(text: String): StreamTraits {
     val lower = text.lowercase(Locale.ROOT)

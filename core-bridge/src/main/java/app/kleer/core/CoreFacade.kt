@@ -43,6 +43,7 @@ class CoreFacade internal constructor(nativeDriver: CoreDriver,
     private var importPersistenceError: CoreError? = null
     private val imports = storage?.let(::ImportedMediaRegistry)
     private var lastSource: String? = null
+    private val projector = CoreProjector()
     private var lastError: CoreError? = null
     private var managementRevision = 0L
     private var projectedManagementRevision = -1L
@@ -92,7 +93,7 @@ class CoreFacade internal constructor(nativeDriver: CoreDriver,
         val activeKeys = active.mapNotNull { it as? JsonObject }.map { opaqueKey(it.str("transportUrl").orEmpty()) }.toSet()
         val merged = active + disabled.filter { opaqueKey(it.str("transportUrl").orEmpty()) !in activeKeys }
         val projectionRoot = JsonObject(raw + ("ctx" to JsonObject(raw.obj("ctx") + ("profile" to JsonObject(raw.obj("ctx").obj("profile") + ("addons" to JsonArray(merged)))))))
-        val projected = CoreProjection.project(projectionRoot)
+        val projected = projector.project(projectionRoot)
         val addons = projected.addons.map { it.copy(enabled = it.key in activeKeys, localLabel = addonLabels[it.key]) }
             .sortedBy { addonOrder.indexOf(it.key).let { index -> if (index < 0) Int.MAX_VALUE else index } }
         mutableState.value = CoreSnapshot(addons, projected.catalogRows, projected.searchRows, projected.details,

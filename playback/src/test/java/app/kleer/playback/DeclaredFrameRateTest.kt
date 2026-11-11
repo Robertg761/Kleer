@@ -148,6 +148,29 @@ class DeclaredFrameRateTest {
         assertSame(unchanged, sink.formats.single())
     }
 
+    @Test fun dolbyVisionRecordThatContradictsTheTrackCodecIsDropped() {
+        // An AV1 encode that kept the HEVC source's profile 8 record: Media3 calls it "hev1.08.10".
+        val mislabelled = Format.Builder().setSampleMimeType(MimeTypes.VIDEO_DOLBY_VISION).setCodecs("hev1.08.10")
+            .setWidth(3840).setHeight(1606).build()
+        val av1 = matroskaCodecFormat(mislabelled, "V_AV1")
+        assertEquals(MimeTypes.VIDEO_AV1, av1.sampleMimeType)
+        assertEquals(null, av1.codecs)
+        assertEquals(3840, av1.width)
+        // The same record on the HEVC track it was written for is left alone, as is anything that is not Dolby Vision.
+        assertSame(mislabelled, matroskaCodecFormat(mislabelled, "V_MPEGH/ISO/HEVC"))
+        assertSame(mislabelled, matroskaCodecFormat(mislabelled, null))
+        assertSame(mislabelled, matroskaCodecFormat(mislabelled, "V_SOMETHING_NEW"))
+        assertSame(video, matroskaCodecFormat(video, "V_AV1"))
+        val profile7 = mislabelled.buildUpon().setCodecs("dvhe.07.06").build()
+        assertSame(profile7, matroskaCodecFormat(profile7, "V_MPEGH/ISO/HEVC"))
+        assertEquals(MimeTypes.VIDEO_H264, matroskaCodecFormat(profile7, "V_MPEG4/ISO/AVC").sampleMimeType)
+        // Through the track output, with the frame rate still added afterwards.
+        val sink = RecordingTrackOutput()
+        FrameRateTrackOutput(sink, { "V_AV1" }) { 41_708_333 }.format(mislabelled)
+        assertEquals(MimeTypes.VIDEO_AV1, sink.formats.single().sampleMimeType)
+        assertEquals(ntsc24, sink.formats.single().frameRate, 0f)
+    }
+
     @Test fun trackOutputForwardsEverySampleCallVerbatim() {
         val sink = RecordingTrackOutput()
         val output = FrameRateTrackOutput(sink) { null }
@@ -211,11 +234,12 @@ class DeclaredFrameRateTest {
         val raw = (factory.createExtractors()[0].underlyingImplementation as DurationRecordingMatroskaExtractor)
         assertEquals(MatroskaExtractor.FLAG_EMIT_RAW_SUBTITLE_DATA, raw.flags)
 
-        val untouched = KleerExtractorsFactory(delegate, "mkv", matroskaFrameRate = false).createExtractors()
-        assertTrue(untouched[0].javaClass == MatroskaExtractor::class.java)
-        assertSame(other, untouched[1])
-        assertTrue(untouched[2] is BdavExtractor) // Blu-ray clips are always sniffed, last unless named .m2ts/.mts
-        assertEquals(3, untouched.size)
+        // Without frame-rate matching the substitute is still used: it also corrects a mislabelled Dolby Vision codec.
+        val untagged = KleerExtractorsFactory(delegate, "mkv", matroskaFrameRate = false).createExtractors()
+        assertTrue(untagged[0] is FrameRateTaggingExtractor)
+        assertSame(other, untagged[1])
+        assertTrue(untagged[2] is BdavExtractor) // Blu-ray clips are always sniffed, last unless named .m2ts/.mts
+        assertEquals(3, untagged.size)
         // Always wrapped now: the BDAV extractor must be offered even without a name hint (extensionless debrid links).
         assertTrue(kleerExtractors(null) is KleerExtractorsFactory)
         assertTrue(kleerExtractors(null, matroskaFrameRate = false) is KleerExtractorsFactory)

@@ -59,4 +59,14 @@ class StreamCompatibilityTest {
         assertNull(chooseStream(emptyList<StreamDescriptor>(), { it }, null, compatible))
         assertEquals("torrentio|4k|DV", streamBingeGroup(dv))
     }
+    @Test fun oneVideoFileNamedAfterItsDiscIsNotADiscFolder() {
+        fun named(filename: String) = streamTraits(StreamDescriptor("a", buildJsonObject {
+            put("name", "[RD⚡] Comet 2160p"); put("url", "https://x.test/v")
+            put("description", "📄 $filename"); put("behaviorHints", buildJsonObject { put("filename", filename) })
+        }))
+        assertFalse(named("Film_2014_COMPLETE_BLURAY_2160p_HDR_DTS-HD MA 5_1 Retail.mkv").discRelease)
+        assertTrue(named("Film.2014.COMPLETE.UHD.BLURAY-GRP").discRelease)
+        assertTrue(named("BDMV/STREAM/00800.m2ts").discRelease)
+        assertTrue(isSingleVideoFile("a.MKV")); assertFalse(isSingleVideoFile("a.m2ts")); assertFalse(isSingleVideoFile("folder"))
+    }
 }

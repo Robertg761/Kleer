@@ -73,7 +73,7 @@ internal fun isBitstreamAudio(sampleMimeType: String?): Boolean = sampleMimeType
 internal class KleerRenderersFactory(context: Context, private val pcmOnly: Boolean,
     private val subtitleDelay: SubtitleDelay = SubtitleDelay(),
     /** Read on the playback thread: decode Dolby Vision as its base layer (see [KleerVideoRenderer]). */
-    private val dolbyVisionBaseLayerOnly: () -> Boolean = { false }) : DefaultRenderersFactory(context) {
+    private val dolbyVisionBaseLayerOnly: (codecs: String?) -> Boolean = { false }) : DefaultRenderersFactory(context) {
     init {
         // Fall back to another (often software) decoder when the preferred hardware decoder cannot start.
         setEnableDecoderFallback(true)
@@ -226,16 +226,16 @@ internal class KleerExtractorsFactory(private val delegate: ExtractorsFactory, p
     /**
      * Mirrors DefaultExtractorsFactory's `MatroskaExtractor(subtitleParserFactory, matroskaFlags |
      * (textTrackTranscodingEnabled ? 0 : FLAG_EMIT_RAW_SUBTITLE_DATA))`. Kleer never sets matroskaFlags;
-     * if it starts to, pass them here too. Subclasses (none today) are left alone.
+     * if it starts to, pass them here too. Subclasses (none today) are left alone. The substitute is used on every
+     * device, because it also puts a mislabelled Dolby Vision codec right; only the frame rate is optional.
      */
-    private fun substitute(extractors: Array<Extractor>): Array<Extractor> {
-        if (!matroskaFrameRate) return extractors
-        return Array(extractors.size) { index ->
+    private fun substitute(extractors: Array<Extractor>): Array<Extractor> =
+        Array(extractors.size) { index ->
             val extractor = extractors[index]
             if (extractor.javaClass != MatroskaExtractor::class.java) extractor else FrameRateTaggingExtractor(
-                DurationRecordingMatroskaExtractor(subtitleParserFactory, if (textTranscoding) 0 else MatroskaExtractor.FLAG_EMIT_RAW_SUBTITLE_DATA))
+                DurationRecordingMatroskaExtractor(subtitleParserFactory, if (textTranscoding) 0 else MatroskaExtractor.FLAG_EMIT_RAW_SUBTITLE_DATA),
+                tagFrameRate = matroskaFrameRate)
         }
-    }
 }
 
 
@@ -318,7 +318,17 @@ internal class FrameRateMatcher(context: Context) {
     }
 
     private fun vote(rate: Float): Boolean {
-        if (rate != 0f) votes.source?.setVideoChangeFrameRateStrategy(androidx.media3.common.C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF)
+        val player = votes.source
+        if (rate != 0f && player != null) {
+            player.setVideoChangeFrameRateStrategy(androidx.media3.common.C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF)
+            // Media3 takes that in on its playback thread. A seamless-only vote it was just making there lands after
+            // ours and replaces it, and the film stays on 60 Hz (seen with a Dolby Vision file on a Google TV
+            // Streamer). This message is handled after the change, so asking again then is the last word.
+            try {
+                player.createMessage { _, _ -> if (votes.source === player && votes.standing == rate) set(rate) }
+                    .setLooper(main.looper).send()
+            } catch (_: RuntimeException) {}
+        }
         return set(rate)
     }
 
@@ -346,6 +356,8 @@ internal class FrameRateVote<P : Any>(private val enabled: Boolean, private val 
     private var lastRate: Float? = null
     private var rateChanges = 0
     private var requested = 0f
+    /** The rate the surface currently holds a vote for; 0 when none. */
+    val standing: Float get() = requested
 
     /** A new player. A vote still standing is withdrawn first: a source that never reports a rate must not keep the last mode. */
     fun begin(next: P) {

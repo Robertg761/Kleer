@@ -41,6 +41,7 @@ import coil.compose.AsyncImage
 import coil.imageLoader
 import coil.request.CachePolicy
 import coil.request.ImageRequest
+import coil.request.SuccessResult
 import coil.size.Size
 import app.kleer.core.LibraryEntry
 import app.kleer.core.MediaItem
@@ -76,8 +77,8 @@ private fun heroRequest(context: android.content.Context, url: String, size: Siz
     var shown by remember { mutableStateOf(art) }
     LaunchedEffect(art) {
         if (art != shown) {
-            if (art != null) context.imageLoader.execute(heroRequest(context, art, size))
-            shown = art
+            // A picture that does not load leaves the one on screen in place rather than an empty frame.
+            if (art == null || context.imageLoader.execute(heroRequest(context, art, size)) is SuccessResult) shown = art
         }
     }
     return shown

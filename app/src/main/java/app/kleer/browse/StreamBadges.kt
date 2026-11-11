@@ -25,7 +25,13 @@ import app.kleer.ui.*
     val hevc: Boolean = false, val av1: Boolean = false, val size: String? = null,
     val seeders: Int? = null, val instant: Boolean = false, val dualLayerDolbyVision: Boolean = false,
     /** The debrid service does not hold this release yet: playing it starts a download that can take many minutes. */
-    val needsDownload: Boolean = false, val lowQuality: Boolean = false) {
+    val needsDownload: Boolean = false, val lowQuality: Boolean = false,
+    /** The sound the release advertises, best track first: "TrueHD Atmos 7.1", "DD+ 5.1", "AAC 2.0". */
+    val audio: String? = null,
+    /** A fan re-encode with frames invented to reach 60 a second: sharp on paper, wrong in motion. */
+    val interpolated: Boolean = false,
+    /** Far too small to be the title: a sample, an advert or a site's calling card. */
+    val tiny: Boolean = false) {
     val resolutionLabel: String? get() = resolution?.let { if (it >= 2160) "4K" else "${it}p" }
     /** 0 unknown, 1 SD, 2 720p, 3 1080p, 4 1440p, 5 4K. */
     val resolutionRank: Int get() = when {
@@ -53,6 +59,49 @@ private val uncachedPattern = Regex("""⬇|⏳|\[[A-Za-z]{1,4}\s*download]|\b(?:
 /** Camera and telesync releases: recorded in a cinema, so their resolution label says nothing about the picture. */
 private val lowQualityPattern = Regex("""\b(?:CAM(?:Rip)?|HD-?CAM|TS|HD-?TS|TeleSync|TC|TeleCine|SCR|Screener|DVDScr)\b""")
 
+private val interpolatedPattern = Regex("""\b(?:48|50|60|120)[\s._-]?fps\b""", RegexOption.IGNORE_CASE)
+/** Under this a "film" or an "episode" is a few seconds of something else. */
+private const val TINY_BYTES = 40L * 1024 * 1024
+private fun sizeBytes(amount: String, unit: String): Long? = amount.replace(',', '.').toDoubleOrNull()?.let { value ->
+    (value * when (unit.uppercase().replace("IB", "B")) { "TB" -> 1e12; "GB" -> 1e9; "MB" -> 1e6; "KB" -> 1e3; else -> 1.0 }).toLong()
+}
+private val anySizePattern = Regex("""(\d+(?:[.,]\d+)?)\s*(TB|GB|GiB|MB|MiB|KB|KiB)\b""", RegexOption.IGNORE_CASE)
+
+private val atmosPattern = Regex("""\bAtmos\b""", RegexOption.IGNORE_CASE)
+private val trueHdPattern = Regex("""\bTrue[\s._-]?HD\b""", RegexOption.IGNORE_CASE)
+private val dtsXPattern = Regex("""\bDTS[\s._:-]?X\b""", RegexOption.IGNORE_CASE)
+private val dtsHdPattern = Regex("""\bDTS[\s._-]?HD(?:[\s._-]?(?:MA|HRA?))?\b|\bDTS[\s._-]?MA\b|\bDTS Lossless\b""", RegexOption.IGNORE_CASE)
+private val dtsPattern = Regex("""\bDTS\b""", RegexOption.IGNORE_CASE)
+private val ddPlusPattern = Regex("""\bDD\+|\bDDP(?:\b|\d)|\bE[\s._-]?AC[\s._-]?3\b|\bDolby Digital Plus\b""", RegexOption.IGNORE_CASE)
+private val ddPattern = Regex("""\bDD(?:\b|\d)|\bAC[\s._-]?3\b|\bDolby Digital\b""", RegexOption.IGNORE_CASE)
+private val aacPattern = Regex("""\bAAC(?:\b|\d)""", RegexOption.IGNORE_CASE)
+private val opusPattern = Regex("""\bOpus\b""", RegexOption.IGNORE_CASE)
+private val flacPattern = Regex("""\bFLAC\b""", RegexOption.IGNORE_CASE)
+private val channelPattern = Regex("""(?<!\d)([257])[\s._]([01])(?!\d)""")
+private val channelCountPattern = Regex("""\b([268])\s?CH\b""", RegexOption.IGNORE_CASE)
+
+/** The best audio a release name or an addon's description advertises, or null when it says nothing about sound. */
+internal fun parseStreamAudio(text: String): String? {
+    val atmos = atmosPattern.containsMatchIn(text)
+    val codec = when {
+        trueHdPattern.containsMatchIn(text) -> if (atmos) "TrueHD Atmos" else "TrueHD"
+        dtsXPattern.containsMatchIn(text) -> "DTS:X"
+        dtsHdPattern.containsMatchIn(text) -> "DTS-HD"
+        ddPlusPattern.containsMatchIn(text) -> if (atmos) "DD+ Atmos" else "DD+"
+        dtsPattern.containsMatchIn(text) -> "DTS"
+        ddPattern.containsMatchIn(text) -> "DD"
+        atmos -> "Atmos"
+        aacPattern.containsMatchIn(text) -> "AAC"
+        opusPattern.containsMatchIn(text) -> "Opus"
+        flacPattern.containsMatchIn(text) -> "FLAC"
+        else -> null
+    }
+    val channels = channelPattern.findAll(text).map { "${it.groupValues[1]}.${it.groupValues[2]}" }
+        .filter { it in setOf("7.1", "5.1", "2.0", "2.1") }.maxByOrNull { it.first() }
+        ?: channelCountPattern.find(text)?.groupValues?.get(1)?.let { mapOf("8" to "7.1", "6" to "5.1", "2" to "2.0")[it] }
+    return listOfNotNull(codec, channels).joinToString(" ").ifEmpty { null }
+}
+
 internal fun parseStreamQuality(text: String): StreamQuality {
     if (text.isBlank()) return StreamQuality()
     val resolution = resolutionPattern.findAll(text).mapNotNull { match ->
@@ -60,19 +109,22 @@ internal fun parseStreamQuality(text: String): StreamQuality {
             "2160p", "4k", "uhd" -> 2160; "1440p" -> 1440; "1080p" -> 1080; "720p" -> 720; "576p" -> 576; "480p" -> 480; else -> null
         }
     }.maxOrNull()
-    val size = sizePattern.find(text)?.let { match ->
+    val size = (sizePattern.find(text) ?: anySizePattern.find(text))?.let { match ->
         val unit = match.groupValues[2].uppercase().replace("IB", "B")
         "${match.groupValues[1].replace(',', '.')} $unit"
     }
     val seeders = (seedersPattern.find(text) ?: seedersSuffixPattern.find(text))?.groupValues?.get(1)?.toIntOrNull()
     val dolbyVision = dolbyPattern.containsMatchIn(text)
     val needsDownload = uncachedPattern.containsMatchIn(text)
+    // The largest size mentioned is the file's: a name can carry a smaller one of its own ("650MB").
+    val tiny = anySizePattern.findAll(text).mapNotNull { sizeBytes(it.groupValues[1], it.groupValues[2]) }.maxOrNull()?.let { it < TINY_BYTES } == true
     return StreamQuality(resolution = resolution, hdr = hdrPattern.containsMatchIn(text),
         dolbyVision = dolbyVision, hevc = hevcPattern.containsMatchIn(text),
         av1 = av1Pattern.containsMatchIn(text), size = size, seeders = seeders,
         instant = !needsDownload && instantPattern.containsMatchIn(text),
         dualLayerDolbyVision = dolbyVision && dualLayerPattern.containsMatchIn(text),
-        needsDownload = needsDownload, lowQuality = lowQualityPattern.containsMatchIn(text))
+        needsDownload = needsDownload, lowQuality = lowQualityPattern.containsMatchIn(text),
+        audio = parseStreamAudio(text), interpolated = interpolatedPattern.containsMatchIn(text), tiny = tiny)
 }
 
 /** A playable stream with the provider it came from; [key] is stable across result updates. */
@@ -101,6 +153,10 @@ internal fun sourceScore(display: StreamDisplay): Int {
     var score = q.resolutionRank * 10
     // Cinema recordings carry the label of their container, not the picture: rank them under any real release.
     if (q.lowQuality) score -= 60
+    // A file of a few megabytes is not the title at all; it must never be what Play starts.
+    if (q.tiny) score -= 80
+    // Invented frames: under every honest release of the same resolution, above the next resolution down.
+    if (q.interpolated) score -= 5
     // Dolby Vision earns nothing by itself: whether it plays depends on the device's decoders and the profile.
     // A dual-layer remux plays only as its HDR10 base layer here, so a plain HDR source of that resolution comes first.
     if (q.hdr) score += 2
@@ -152,6 +208,8 @@ private fun badgeSpecs(display: StreamDisplay): List<BadgeSpec> = buildList {
     if (q.hdr) add(BadgeSpec("HDR", BadgeTone.Outline))
     if (q.hevc) add(BadgeSpec("HEVC", BadgeTone.Outline))
     if (q.av1) add(BadgeSpec("AV1", BadgeTone.Outline))
+    q.audio?.let { add(BadgeSpec(it, BadgeTone.Outline)) }
+    if (q.interpolated) add(BadgeSpec("60 fps re-encode", BadgeTone.Outline))
     q.size?.let { add(BadgeSpec(it, BadgeTone.Outline)) }
     q.seeders?.let { add(BadgeSpec(if (it == 1) "1 seed" else "$it seeds", BadgeTone.Outline)) }
     when (display.kind) {
@@ -195,7 +253,7 @@ internal fun sourceDescription(display: StreamDisplay, provider: String, context
     val facts = listOfNotNull(
         if (best) "best match" else null,
         display.headline.takeIf { it.isNotBlank() && it != display.title },
-        q.resolutionLabel, if (q.hdr) "HDR" else null, if (q.dolbyVision) "Dolby Vision" else null, q.size,
+        display.release, q.resolutionLabel, if (q.hdr) "HDR" else null, if (q.dolbyVision) "Dolby Vision" else null, q.audio, q.size,
         q.seeders?.let { if (it == 1) "1 seed" else "$it seeds" }, if (q.instant) "instant" else null,
         if (q.needsDownload) "needs download before it plays" else null, display.kind.takeIf { display.playable })
     return "Select ${display.title} from $provider for $contextTitle" + if (facts.isEmpty()) "" else ", " + facts.joinToString(", ")
@@ -221,6 +279,8 @@ internal fun sourceDescription(display: StreamDisplay, provider: String, context
         horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             CinemaText(display.headline, style = CinemaStyle.TitleS, color = primary, maxLines = 2)
+            // The file's own name: with one addon every row carries the same headline, and this is what tells them apart.
+            display.release?.let { CinemaText(it, style = CinemaStyle.Caption, color = secondary, maxLines = 2) }
             SourceBadges(display, onLight = focusedTv)
             compatibilityNote(source)?.let { CinemaText(it, style = CinemaStyle.Caption, color = secondary, maxLines = 2) }
             CinemaText(provider, style = CinemaStyle.Caption, color = secondary, maxLines = 1)
@@ -238,6 +298,7 @@ internal fun sourceDescription(display: StreamDisplay, provider: String, context
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         CinemaBadge("Best match", tone = BadgeTone.Accent)
         CinemaText(display.headline, style = CinemaStyle.TitleM, maxLines = 2)
+        display.release?.let { CinemaText(it, style = CinemaStyle.BodyS, color = CinemaColors.TextTertiary, maxLines = 2) }
         SourceBadges(display)
         compatibilityNote(source)?.let { CinemaText(it, style = CinemaStyle.BodyS, color = CinemaColors.TextTertiary, maxLines = 2) }
         CinemaText(provider, style = CinemaStyle.Caption, color = CinemaColors.TextTertiary, maxLines = 1)

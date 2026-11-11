@@ -55,7 +55,13 @@ class Media3Engine internal constructor(
     private var timelineReady = false
     private var session: TorrentSession? = null
     /** Read on the playback thread: decode Dolby Vision as its base layer after a native decoder failed. */
+    /** This source's Dolby Vision decoder failed: its base layer is decoded instead. */
     @Volatile private var dolbyVisionBaseLayerOnly = false
+    /** Profiles this device is known to fail on (see [DolbyVisionMemory]); read on the playback thread. */
+    @Volatile private var dolbyVisionFailedProfiles: Set<Int> = emptySet()
+    /** The profile whose decoder just failed on this source; remembered for the device once the base layer plays. */
+    private var dolbyVisionRetryProfile: Int? = null
+    private fun decodesBaseLayerOnly(codecs: String?) = dolbyVisionBaseLayerOnly || dolbyVisionProfile(codecs) in dolbyVisionFailedProfiles
     private var metadata: PlaybackMetadata? = null
     private val sourceStates = PlaybackSourceObserver(scope)
     private val sourceProgress = PlaybackSourceObserver(scope)
@@ -85,7 +91,8 @@ class Media3Engine internal constructor(
                 if (video.width > 0 && video.height > 0) "${video.width}×${video.height}" else null,
                 video.frameRate.takeIf { it > 0 }?.let { String.format(Locale.ROOT, "%.3f fps", it) },
                 video.codecs ?: video.sampleMimeType?.substringAfter('/'),
-                if (dolbyVision) (if (dolbyVisionBaseLayerOnly) "Dolby Vision, base layer only" else "Dolby Vision") else null,
+                if (dolbyVision) (if (dolbyVisionBaseLayerMime(video.codecs) != null && decodesBaseLayerOnly(video.codecs))
+                    "Dolby Vision, base layer only" else "Dolby Vision") else null,
             ).joinToString(" · ")
             rows += "Video" to size
             rows += "Video decoder" to (videoDecoderName ?: "starting")
@@ -295,8 +302,10 @@ class Media3Engine internal constructor(
     private fun createPlayer(token: Long, uri: Uri, data: DataSource.Factory, container: StreamContainer, declaredMime: String?,
         direct: Boolean, nameHint: String?) {
         if (generation != token) return
-        dolbyVisionBaseLayerOnly = DolbyVisionMemory.failed(context)
-        val renderers = KleerRenderersFactory(context, pcmOnly = AudioOutputPolicy.passthroughDisabled, embeddedSubtitleDelay) { dolbyVisionBaseLayerOnly }
+        dolbyVisionBaseLayerOnly = false
+        dolbyVisionRetryProfile = null
+        dolbyVisionFailedProfiles = DolbyVisionMemory.failedProfiles(context)
+        val renderers = KleerRenderersFactory(context, pcmOnly = AudioOutputPolicy.passthroughDisabled, embeddedSubtitleDelay, ::decodesBaseLayerOnly)
         // MKV video tracks declare their frame rate only where TVs can match it; phones keep Media3's default.
         val sources = DefaultMediaSourceFactory(data, kleerExtractors(nameHint, matroskaFrameRate = frameRate.enabled))
         // Torrent reads keep Media3's defaults; network sources back off longer and fail fast on dead links.
@@ -426,7 +435,14 @@ class Media3Engine internal constructor(
                 if (active()) control { signals.intentChanged(playWhenReady).let { events?.invoke(it) } }
             }
             override fun onIsPlayingChanged(isPlaying: Boolean) {
-                if (active() && isPlaying) hasPlayed = true
+                if (active() && isPlaying) {
+                    hasPlayed = true
+                    // The base layer plays where the Dolby Vision decoder failed: that is the decoder, not the file.
+                    dolbyVisionRetryProfile?.let { profile ->
+                        dolbyVisionRetryProfile = null
+                        DolbyVisionMemory.markFailed(context, profile)
+                    }
+                }
                 if (active() && created.playbackState == Player.STATE_READY) {
                     updateTimeline(created)
                     if (!active()) return
@@ -447,14 +463,16 @@ class Media3Engine internal constructor(
                 if (!active()) return
                 updateWarnings()
                 if (active()) maybeAutoSelectExternal()
+                if (active()) avoidSecondaryAudio(created)
             }
             override fun onPlayerError(error: PlaybackException) {
                 if (!active()) return
-                if (!dolbyVisionBaseLayerOnly && canRetryOnDolbyVisionBaseLayer(error)) {
+                val failedCodecs = (error as? ExoPlaybackException)?.rendererFormat?.codecs
+                if (!decodesBaseLayerOnly(failedCodecs) && canRetryOnDolbyVisionBaseLayer(error)) {
                     // Once per source: the player kept its item and position, so this resumes where decoding failed.
-                    // Remembered for this firmware, so the next Dolby Vision title starts on its base layer.
+                    // The device remembers it only if the base layer then plays (see onIsPlayingChanged).
                     dolbyVisionBaseLayerOnly = true
-                    DolbyVisionMemory.markFailed(context)
+                    dolbyVisionRetryProfile = dolbyVisionProfile(failedCodecs)
                     created.prepare()
                     return
                 }
@@ -663,6 +681,25 @@ class Media3Engine internal constructor(
         else -> null
     }
 
+    /** The viewer picked an audio track for this source: their choice is not second-guessed. */
+    private var audioChosen = false
+
+    /**
+     * When the automatic choice landed on narration or commentary and the same language has an ordinary track, play
+     * that one. Done once per change of tracks; the override it sets is an ordinary track choice the viewer can undo.
+     */
+    private fun avoidSecondaryAudio(current: ExoPlayer) {
+        if (audioChosen) return
+        class Entry(val group: Tracks.Group, val index: Int, val description: TrackDescription)
+        val entries = current.currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }.flatMap { group ->
+            (0 until group.length).filter { group.isTrackSupported(it) }.map { Entry(group, it, describe(group.getTrackFormat(it), TrackKind.AUDIO)) }
+        }
+        val selected = entries.indexOfFirst { it.group.isTrackSelected(it.index) }
+        val better = ordinaryAudioInstead(entries.map { it.description }, selected)?.let(entries::get) ?: return
+        current.trackSelectionParameters = current.trackSelectionParameters.buildUpon().clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+            .setOverrideForType(TrackSelectionOverride(better.group.mediaTrackGroup, better.index)).build()
+    }
+
     private fun emitTracks() {
         // Source, torrent, then addon subtitles; see orderExternalSubtitles.
         val ordered = orderExternalSubtitles(external, normalizePlaybackLanguage(options.preferredSubtitleLanguage))
@@ -863,8 +900,9 @@ class Media3Engine internal constructor(
         val token = generation
         try { action() } catch (error: Exception) { fail(token, torrentFailure(error) ?: PlaybackFailure.SOURCE) }
     }
-    override fun selectAudio(trackId: String) { select(C.TRACK_TYPE_AUDIO, trackId) }
+    override fun selectAudio(trackId: String) { audioChosen = true; select(C.TRACK_TYPE_AUDIO, trackId) }
     override fun selectAudioAutomatically() {
+        audioChosen = false
         val current = player ?: return
         current.trackSelectionParameters = current.trackSelectionParameters.buildUpon()
             .clearOverridesOfType(C.TRACK_TYPE_AUDIO).build()
@@ -1100,6 +1138,7 @@ class Media3Engine internal constructor(
             if (priorControls != null) priorControls.release() else prior.release()
         }
         external = emptyList()
+        audioChosen = false
         recovery = RecoveryBudget(); hasPlayed = false; videoDecoderName = null; audioDecoderName = null; droppedVideoFrames = 0; recovering = false; startResolved = false; directUrl = null; liveReconnects = 0; lastLiveReconnectMs = 0L
         externalActive = null; externalLoading = null; subtitleDelayMs = 0; embeddedSubtitleDelay.delayUs = 0; manualTextChoice = false
         activeEntry = null; loadingEntry = null; activeAutomatic = false; loadingAutomatic = false; hashChecked = false

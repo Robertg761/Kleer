@@ -519,8 +519,22 @@ private val TvDetailPeek = 64.dp
                     status()
                     Box(Modifier.padding(top = 8.dp)) { refresh() }
                 }
-                LazyColumn(Modifier.weight(.62f).fillMaxHeight(), contentPadding = PaddingValues(top = 27.dp, bottom = 40.dp, start = 8.dp, end = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)) { sources() }
+                // A lazy list keeps its place by the key of its first visible item. While sources load that item is a
+                // placeholder, so when the sources arrived above it the list followed it to the bottom: the best match
+                // was off screen and focus stayed on Back. The first sources to arrive put the list back at its top.
+                val sourceList = rememberLazyListState()
+                var listed by remember(state.videoId) { mutableStateOf(ranked.isNotEmpty()) }
+                if (listed != ranked.isNotEmpty()) SideEffect {
+                    listed = ranked.isNotEmpty()
+                    if (listed) sourceList.requestScrollToItem(0)
+                }
+                // The TV default pivots whatever takes focus to 30% from the top, which pushed the top of the best
+                // match (its label and name) off the screen as soon as its button was focused.
+                CompositionLocalProvider(LocalBringIntoViewSpec provides DetailScroll) {
+                    LazyColumn(Modifier.weight(.62f).fillMaxHeight(), state = sourceList,
+                        contentPadding = PaddingValues(top = 27.dp, bottom = 40.dp, start = 8.dp, end = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)) { sources() }
+                }
             }
         } else {
             DetailBackdrop(state.details?.background ?: state.details?.poster, title, false, null, .6f,
@@ -586,7 +600,12 @@ fun prioritizeStreamGroups(groups: List<StreamGroup>): List<StreamGroup> =
  * clearer release name for display and [quality] holds parsed resolution, HDR, size and seeder signals.
  */
 data class StreamDisplay(val title: String, val description: String, val kind: String, val playable: Boolean,
-    val headline: String = title, val quality: StreamQuality = StreamQuality())
+    val headline: String = title, val quality: StreamQuality = StreamQuality(),
+    /** The file or release name, when it is not already the headline. */
+    val release: String? = null)
+
+/** Comet and its relatives put the file name on a line of its own behind a page emoji. */
+private val fileLinePattern = Regex("""^\s*📄\s*(.+?)\s*$""", RegexOption.MULTILINE)
 
 private fun meaningfulLine(text: String): String? = text.lines().map { it.trim() }
     .firstOrNull { line -> line.isNotEmpty() && (line.first().isLetterOrDigit() || line.first() in "[(") }
@@ -624,7 +643,10 @@ private fun parseStreamDisplay(stream: StreamDescriptor): StreamDisplay {
     val release = meaningfulLine(field("description")) ?: meaningfulLine(field("title"))
     // Providers like "Torrentio\n4k HDR" put the provider and quality in the name and the release in the description.
     val headline = if (nameLines.size > 1 || name == "Source") release ?: nameLines.joinToString(" ") else name.trim()
-    val quality = parseStreamQuality(listOf(field("name"), field("description"), field("title")).joinToString("\n"))
+    val filename = ((stream.payload["behaviorHints"] as? JsonObject)?.get("filename") as? JsonPrimitive)?.contentOrNull.orEmpty()
+    val quality = parseStreamQuality(listOf(field("name"), field("description"), field("title"), filename).joinToString("\n"))
+    val named = (fileLinePattern.find(description)?.groupValues?.get(1) ?: filename.ifBlank { null } ?: release)
+        ?.let(SafeDiagnostics::displayText)?.trim()?.takeIf { it.isNotEmpty() && it != headline }
     return StreamDisplay(name, description, kind,
-        !status && source in setOf(PlaybackSourceKind.DIRECT, PlaybackSourceKind.TORRENT), headline, quality)
+        !status && source in setOf(PlaybackSourceKind.DIRECT, PlaybackSourceKind.TORRENT), headline, quality, named)
 }

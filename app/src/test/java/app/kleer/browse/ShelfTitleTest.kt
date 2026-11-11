@@ -33,4 +33,12 @@ class ShelfTitleTest {
         assertFalse(words, words.dropLast(1).endsWith(" "))
         assertEquals("short", heroSynopsis("short", 30))
     }
+
+    @Test fun aCinemetaPosterNamesItsBackdrop() {
+        assertEquals("https://images.metahub.space/background/medium/tt32093575/img",
+            backdropForPoster("https://images.metahub.space/poster/small/tt32093575/img"))
+        assertEquals(null, backdropForPoster("https://example.test/poster/small/tt1/img"))
+        assertEquals(null, backdropForPoster("https://images.metahub.space/poster/small/tt1/extra/img"))
+        assertEquals(null, backdropForPoster(null))
+    }
 }

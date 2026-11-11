@@ -170,3 +170,29 @@ internal fun disambiguateLabels(labels: List<String>): List<String> {
         }
     }
 }
+
+private val secondaryAudioName = Regex("""audio[\s._-]?descri|descriptive|visually[\s._-]?impaired|commentar|kommentar|comentari""", RegexOption.IGNORE_CASE)
+
+/**
+ * Sound made for a particular listener: scenes narrated for blind viewers, or a director talking over the film.
+ * By the container's flags, or by the track's own name, because discs are often ripped with only the name
+ * ("Original + Audiodescription").
+ */
+internal fun isSecondaryAudio(track: TrackDescription): Boolean =
+    track.commentary || track.describesVideo || track.label?.let(secondaryAudioName::containsMatchIn) == true
+
+/**
+ * The ordinary track to play instead of [selected] when [selected] is narration or commentary: one in the same
+ * language, the fullest first. Null when [selected] is ordinary or nothing else speaks its language. Media3 prefers
+ * the codec the device handles natively, which on a TV is often the narrated Dolby Digital track of a disc whose
+ * main track is DTS.
+ */
+internal fun ordinaryAudioInstead(tracks: List<TrackDescription>, selected: Int): Int? {
+    val current = tracks.getOrNull(selected) ?: return null
+    if (!isSecondaryAudio(current)) return null
+    val language = normalizePlaybackLanguage(current.language)
+    return tracks.withIndex().filter { (index, track) -> index != selected && !isSecondaryAudio(track) &&
+        normalizePlaybackLanguage(track.language) == language }
+        .maxWithOrNull(compareBy<IndexedValue<TrackDescription>> { it.value.channelCount }.thenBy { it.value.bitrate }.thenBy { -it.index })?.index
+}
+
