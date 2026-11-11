@@ -379,7 +379,12 @@ internal class NoRangeCacheShelf(private val keepMs: Long, private val scheduler
  * response to the cache, so Media3 never sees the error and never skips through the body itself.
  */
 @androidx.annotation.OptIn(UnstableApi::class)
-internal class NoRangeAwareDataSource(private val upstream: DataSource, private val cache: NoRangeCache) : DataSource {
+internal class NoRangeAwareDataSource(private val upstream: DataSource, private val cache: NoRangeCache,
+    nowMs: () -> Long = { android.os.SystemClock.elapsedRealtime() }) : DataSource {
+    // Upstream reads only: the cache downloads on its own thread and is never left waiting on the player.
+    private val idle = StaleConnectionGuard(nowMs = nowMs)
+    private var spec: DataSpec? = null
+    private var consumed = 0L
     /** Reports cache reads; upstream reports its own transfers, so each byte is counted once. */
     private val reporter = object : BaseDataSource(true) {
         override fun open(dataSpec: DataSpec): Long = throw UnsupportedOperationException()
@@ -406,7 +411,7 @@ internal class NoRangeAwareDataSource(private val upstream: DataSource, private 
         uri = dataSpec.uri
         if (!cache.isActive) {
             try {
-                return upstream.open(dataSpec).also { cached = false }
+                return upstream.open(dataSpec).also { cached = false; spec = dataSpec; consumed = 0; idle.touched() }
             } catch (error: IOException) {
                 if (!error.isRangeHandover()) throw error
                 try { upstream.close() } catch (_: IOException) {}
@@ -426,7 +431,19 @@ internal class NoRangeAwareDataSource(private val upstream: DataSource, private 
     }
 
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
-        if (!cached) return upstream.read(buffer, offset, length)
+        if (!cached) {
+            // The player stopped reading for a while (buffer full, or the viewer paused): do not continue a
+            // connection the server may have given up on. An error here is an ordinary load error, retried upstream.
+            val opened = spec
+            if (opened != null && length > 0 && idle.stale()) {
+                try { upstream.close() } catch (_: IOException) {}
+                upstream.open(opened.subrange(consumed))
+            }
+            val read = upstream.read(buffer, offset, length)
+            if (read > 0) consumed += read
+            idle.touched()
+            return read
+        }
         if (length == 0) return 0
         if (remaining == 0L) return C.RESULT_END_OF_INPUT
         val wanted = if (remaining == C.LENGTH_UNSET.toLong()) length else minOf(length.toLong(), remaining).toInt()

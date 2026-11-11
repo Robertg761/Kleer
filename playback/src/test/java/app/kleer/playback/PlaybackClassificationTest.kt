@@ -190,4 +190,15 @@ class PlaybackClassificationTest {
         assertFalse(isSecondaryAudio(audio("en", "Original")))
         assertFalse(isSecondaryAudio(audio("en", "AD-free 5.1")))
     }
+    @Test fun aConnectionLeftUnreadTooLongIsNotTrusted() {
+        var now = 1_000L
+        val guard = StaleConnectionGuard(maxIdleMs = 30_000) { now }
+        assertFalse("nothing is open yet", guard.stale())
+        guard.touched()
+        now += 30_000; assertFalse(guard.stale())
+        now += 1; assertTrue("a pause, or a full buffer, outlasted what the server tolerates", guard.stale())
+        guard.touched(); assertFalse(guard.stale())
+        // Steady reading never trips it, however long the film.
+        repeat(1_000) { now += 20_000; assertFalse(guard.stale()); guard.touched() }
+    }
 }

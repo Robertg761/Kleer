@@ -197,14 +197,37 @@ internal fun bufferTargetBytes(maxHeapBytes: Long): Int? {
     return if (target <= 160L * 1024 * 1024) null else target.toInt()
 }
 
-/** Media3's defaults, with a larger byte budget where memory allows and up to two minutes buffered at low bitrates. */
+/** How far ahead the buffer is kept at low bitrates, where the byte budget is never the limit. */
+internal const val BUFFER_AHEAD_MS = 120_000
+
+/**
+ * Media3's defaults, with a larger byte budget where memory allows and up to two minutes buffered at low bitrates.
+ * The buffer is topped up continuously (minimum equal to maximum, as in Media3's own default) rather than filled to two
+ * minutes and left to drain to fifty seconds: that left the connection unread for seventy seconds at a time, and a
+ * debrid server that is not read for about a minute carries on with the wrong bytes (see [StaleConnectionGuard]).
+ */
 @androidx.annotation.OptIn(UnstableApi::class)
 internal fun kleerLoadControl(maxHeapBytes: Long): androidx.media3.exoplayer.DefaultLoadControl {
     val builder = androidx.media3.exoplayer.DefaultLoadControl.Builder()
     val target = bufferTargetBytes(maxHeapBytes) ?: return builder.build()
     return builder.setTargetBufferBytes(target)
-        .setBufferDurationsMs(androidx.media3.exoplayer.DefaultLoadControl.DEFAULT_MIN_BUFFER_MS, 120_000,
+        .setBufferDurationsMs(BUFFER_AHEAD_MS, BUFFER_AHEAD_MS,
             androidx.media3.exoplayer.DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_MS,
             androidx.media3.exoplayer.DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS)
         .build()
+}
+
+/**
+ * Says when an open download has gone unread for too long to trust. Measured against Real-Debrid on 2026-11-11: a
+ * response left unread for 75 seconds resumed with bytes that differ from the file (the first megabytes, already in
+ * flight, are right; what follows is not), while 20 and 40 seconds were harmless. Nothing in HTTP reports it, so the
+ * player met it as a malformed file a minute or two after any long pause. Past [maxIdleMs] the caller asks for the
+ * rest of the file on a fresh connection instead.
+ */
+internal class StaleConnectionGuard(private val maxIdleMs: Long = 30_000, private val nowMs: () -> Long) {
+    private var lastReadMs = Long.MIN_VALUE
+    /** A connection was opened, or a read on it returned. */
+    fun touched() { lastReadMs = nowMs() }
+    /** True when the next read would continue a connection left idle for longer than is safe. */
+    fun stale(): Boolean = lastReadMs != Long.MIN_VALUE && nowMs() - lastReadMs > maxIdleMs
 }
