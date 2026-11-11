@@ -292,7 +292,7 @@ internal val PhoneTopBarContent = 52.dp
     Box(modifier.fillMaxSize().background(CinemaColors.Ink)) {
         if (art != null) CinemaArtwork(art, title.orEmpty(), Modifier.fillMaxSize(), shape = androidx.compose.ui.graphics.RectangleShape,
             alignment = Alignment.TopCenter, showName = false)
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color.Black.copy(alpha = .55f), 1f to Color.Black.copy(alpha = .86f))))
+        Box(Modifier.fillMaxSize().cachedLayer().background(Brush.verticalGradient(0f to Color.Black.copy(alpha = .55f), 1f to Color.Black.copy(alpha = .86f))))
         Column(Modifier.align(Alignment.CenterStart).padding(horizontal = if (television) 96.dp else 24.dp).widthIn(max = 520.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
             AnimatedVisibility(showText, enter = fadeIn(motion.tween(Motion.Medium)) +

@@ -61,9 +61,11 @@ internal fun Modifier.lookupText(label: String) = semantics { text = AnnotatedSt
             if (loading) Box(Modifier.matchParentSize().shimmer(RectangleShape))
             else CinemaArtwork(url, name, Modifier.matchParentSize(), shape = RectangleShape, showName = false,
                 alignment = Alignment.TopCenter)
-            if (tv) Box(Modifier.matchParentSize().background(CinemaScrims.detailStart))
-            Box(Modifier.matchParentSize().background(CinemaScrims.detailBottom))
-            if (!tv) Box(Modifier.matchParentSize().background(CinemaScrims.topBar))
+            Box(Modifier.matchParentSize().cachedLayer()) {
+                if (tv) Box(Modifier.matchParentSize().background(CinemaScrims.detailStart))
+                Box(Modifier.matchParentSize().background(CinemaScrims.detailBottom))
+                if (!tv) Box(Modifier.matchParentSize().background(CinemaScrims.topBar))
+            }
         }
     }
 }

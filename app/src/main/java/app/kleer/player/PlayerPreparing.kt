@@ -39,8 +39,11 @@ private val PreparingScrim = Brush.verticalGradient(
     Box(modifier.fillMaxSize().background(Color.Black)) {
         if (!backdrop.isNullOrBlank()) CinemaArtwork(backdrop, title, Modifier.fillMaxSize(), shape = RectangleShape,
             alignment = Alignment.Center, showName = false)
-        Box(Modifier.fillMaxSize().background(PreparingScrim))
-        Box(Modifier.fillMaxSize().background(CinemaScrims.playerTop))
+        // Cached: the spinner above redraws the screen on every frame.
+        Box(Modifier.fillMaxSize().cachedLayer()) {
+            Box(Modifier.fillMaxSize().background(PreparingScrim))
+            Box(Modifier.fillMaxSize().background(CinemaScrims.playerTop))
+        }
         if (pictureInPicture) {
             if (status != null) CircularProgressIndicator(Modifier.align(Alignment.Center).size(28.dp), color = CinemaColors.Accent,
                 strokeWidth = 3.dp, trackColor = CinemaColors.ProgressTrack)

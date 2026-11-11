@@ -148,7 +148,7 @@ import app.kleer.core.SafeDiagnostics
         Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).artworkFocus(focused, scale = if (tv) 1.06f else 1f)
             .clip(CinemaShapes.Card).then(if (tv) Modifier else Modifier.indication(interaction, LocalIndication.current))) {
             CinemaArtwork(art, title, Modifier.matchParentSize(), showName = false, alignment = artAlignment)
-            Box(Modifier.matchParentSize().background(CinemaScrims.cardBottom))
+            Box(Modifier.matchParentSize().cachedLayer().background(CinemaScrims.cardBottom))
             if (playGlyph) Box(Modifier.align(Alignment.Center).size(if (tv) 46.dp else 42.dp).clip(CinemaShapes.Circle)
                 .background(if (focused && tv) CinemaColors.FocusFill else Color.Black.copy(alpha = .5f))
                 .border(1.5.dp, Color.White.copy(alpha = .7f), CinemaShapes.Circle), contentAlignment = Alignment.Center) {

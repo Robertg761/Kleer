@@ -248,17 +248,28 @@ private fun LibraryEntry.toHero(catalog: MediaItem?): HeroTitle {
     return Modifier.focusRequester(requester).onPlaced { if (!placed) placed = true }.onFocusChanged { if (it.isFocused) latest(key) }
 }
 
-/** Standard minimal-distance scroll, restored for horizontal rows nested inside a pivoting list. */
-private object MinimalScroll : BringIntoViewSpec {
+/**
+ * Minimal-distance scroll for a horizontal row nested inside the pivoting list, kept inside the row's own gutters.
+ * A TV row runs under the rail, so "in view" has to mean clear of [lead] and [trail]: measured against the bare
+ * viewport, the first card came back to rest behind the rail after a trip along the row.
+ */
+internal class RowScroll(private val lead: Float, private val trail: Float) : BringIntoViewSpec {
     override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
+        val start = lead.coerceIn(0f, containerSize / 2)
+        val end = (containerSize - trail).coerceAtLeast(start)
         val trailing = offset + size
         return when {
-            offset >= 0f && trailing <= containerSize -> 0f
-            offset < 0f && trailing > containerSize -> 0f
-            kotlin.math.abs(offset) < kotlin.math.abs(trailing - containerSize) -> offset
-            else -> trailing - containerSize
+            offset >= start && trailing <= end -> 0f
+            offset < start && trailing > end -> 0f
+            kotlin.math.abs(offset - start) < kotlin.math.abs(trailing - end) -> offset - start
+            else -> trailing - end
         }
     }
+}
+
+@Composable private fun rememberRowScroll(start: Dp, end: Dp): RowScroll {
+    val density = LocalDensity.current
+    return remember(start, end, density) { with(density) { RowScroll(start.toPx(), end.toPx()) } }
 }
 
 /** Vertical focus pins the focused shelf's poster row at a fixed height instead of wherever it first fit. */
@@ -323,9 +334,12 @@ private fun Modifier.topFade(height: Dp): Modifier = drawWithContent {
     // Clipped to the hero's own height: the push-in zooms past it and must not show through the shelf gaps.
     Box(Modifier.align(Alignment.TopStart).fillMaxWidth().height(heroHeight).clipToBounds()) {
         HeroBackdrop(backdrop, Modifier.fillMaxSize(), kenBurns = true)
-        Box(Modifier.fillMaxSize().background(CinemaScrims.heroTop))
-        Box(Modifier.fillMaxSize().background(CinemaScrims.heroStart))
-        Box(Modifier.fillMaxSize().background(CinemaScrims.heroBottom))
+        // One cached picture for all three: the art moves under them on every frame of its push-in.
+        Box(Modifier.fillMaxSize().cachedLayer()) {
+            Box(Modifier.fillMaxSize().background(CinemaScrims.heroTop))
+            Box(Modifier.fillMaxSize().background(CinemaScrims.heroStart))
+            Box(Modifier.fillMaxSize().background(CinemaScrims.heroBottom))
+        }
     }
     Column(Modifier.align(Alignment.TopStart).zIndex(1f).fillMaxWidth().height(infoHeight)
         .padding(start = env.gutterStart, end = env.gutterEnd, top = 27.dp)) {
@@ -504,9 +518,11 @@ private fun LazyListScope.homeRows(env: HomeEnv) {
     Column(verticalArrangement = Arrangement.spacedBy(metrics.headerGap)) {
         SectionHeader("Continue watching", Modifier.padding(start = env.gutterStart, end = env.gutterEnd))
         val bleed = metrics.focusBleed
-        CompositionLocalProvider(LocalBringIntoViewSpec provides MinimalScroll) {
+        val padStart = (env.gutterStart - bleed).coerceAtLeast(0.dp)
+        val padEnd = (env.gutterEnd - bleed).coerceAtLeast(0.dp)
+        CompositionLocalProvider(LocalBringIntoViewSpec provides rememberRowScroll(padStart, padEnd)) {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(metrics.cardGap - bleed * 2),
-                contentPadding = PaddingValues(start = (env.gutterStart - bleed).coerceAtLeast(0.dp), end = (env.gutterEnd - bleed).coerceAtLeast(0.dp))) {
+                contentPadding = PaddingValues(start = padStart, end = padEnd)) {
                 items(entries.distinctBy { it.type + it.id }, key = { it.type + it.id }) { entry ->
                     val open = { env.onOpen(entry.type, entry.id) }
                     val card = Modifier.detailsShortcut("View details", open)
@@ -631,9 +647,11 @@ private enum class ShelfPhase { Loading, Content, Error, Empty }
                 when (current) {
                     ShelfPhase.Loading -> Box { PosterRowSkeleton(gutter, posterWidth, showTitle) }
                     ShelfPhase.Content -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        CompositionLocalProvider(LocalBringIntoViewSpec provides MinimalScroll) {
+                        val padStart = (gutter - bleed).coerceAtLeast(0.dp)
+                        val padEnd = (gutterEnd - bleed).coerceAtLeast(0.dp)
+                        CompositionLocalProvider(LocalBringIntoViewSpec provides rememberRowScroll(padStart, padEnd)) {
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(metrics.cardGap - bleed * 2),
-                                contentPadding = PaddingValues(start = (gutter - bleed).coerceAtLeast(0.dp), end = (gutterEnd - bleed).coerceAtLeast(0.dp))) {
+                                contentPadding = PaddingValues(start = padStart, end = padEnd)) {
                                 items(items, key = { it.type + it.id }) { media ->
                                     PosterCard(media.name, media.poster, { onOpen(media.type, media.id) },
                                         restoreFocus("${row.key}:${media.id}", focusKey, onFocus),

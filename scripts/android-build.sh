@@ -31,6 +31,18 @@ gradle() {
 export_foundation() {
   python3 "$KLEER_ROOT/scripts/export-foundation.py" --aapt2 "$KLEER_TOOLCHAINS/bin/aapt2"
 }
+# The minified build onto one device, over the copy already there so its addons, accounts and history stay, then
+# compiled ahead of time. A sideloaded app otherwise runs interpreted until the device's idle maintenance reaches
+# it: on a Google TV Streamer that alone took vertical navigation from about 1% of frames late to 12%.
+install_release() {
+  local serial="${ANDROID_SERIAL:?Set ANDROID_SERIAL to the device, for example 192.168.2.141:5555}"
+  local abi
+  abi="$(adb -s "$serial" shell getprop ro.product.cpu.abi | tr -d '\r')"
+  [[ -n "$abi" ]] || { echo "No answer from $serial" >&2; return 1; }
+  KLEER_ABIS="$abi" gradle :app:assembleRelease
+  adb -s "$serial" install -r "$KLEER_ROOT/app/build/outputs/apk/release/app-release.apk"
+  adb -s "$serial" shell cmd package compile -m speed -f app.kleer
+}
 case "${1:-assemble}" in
   doctor) doctor ;;
   bootstrap) exec python3 "$KLEER_ROOT/scripts/bootstrap-toolchains.py" ;;
@@ -38,6 +50,7 @@ case "${1:-assemble}" in
   assemble) doctor; gradle :app:assembleDebug; export_foundation ;;
   # Minified build for everyday use on one device, e.g. KLEER_ABIS=arm64-v8a scripts/android-build.sh assemble-release
   assemble-release) doctor; gradle :app:assembleRelease; ls -l "$KLEER_ROOT/app/build/outputs/apk/release/" ;;
+  install-release) install_release ;;
   test) doctor; gradle testDebugUnitTest ;;
   test-core) exec "$KLEER_ROOT/scripts/test-native-host.sh" ;;
   verify-build)
@@ -61,5 +74,5 @@ case "${1:-assemble}" in
     ;;
   inspect) shift; exec python3 "$KLEER_ROOT/scripts/inspect-apk.py" "$@" ;;
   gradle) shift; gradle "$@" ;;
-  *) echo 'Usage: scripts/android-build.sh {bootstrap|doctor|native|assemble|assemble-release|test|test-core|verify-build|verify-foundation|verify-core|inspect APK|gradle ARGS...}' >&2; exit 2 ;;
+  *) echo 'Usage: scripts/android-build.sh {bootstrap|doctor|native|assemble|assemble-release|install-release|test|test-core|verify-build|verify-foundation|verify-core|inspect APK|gradle ARGS...}' >&2; exit 2 ;;
 esac
