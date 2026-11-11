@@ -43,6 +43,13 @@ class LanguageNamesTest {
         assertEquals(listOf("German", "Portuguese (Brazil)", "English", "Track 4"), rows.map { it.title })
     }
 
+    @Test fun numberedAddonSubtitlesKeepBothBrackets() {
+        val rows = LanguageNames.rows(listOf(
+            PlaybackTrack("external:1", "English · Addon (1)", language = "en"),
+            PlaybackTrack("external:2", "English · Addon (2)", language = "en")), en)
+        assertEquals(listOf("English · Addon (1)", "English · Addon (2)"), rows.map { it.title })
+    }
+
     @Test fun identicalNamesAreNumbered() {
         val rows = LanguageNames.rows(listOf(
             PlaybackTrack("a", "ger"), PlaybackTrack("b", "ger"), PlaybackTrack("c", "ger")), en)

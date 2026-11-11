@@ -81,7 +81,13 @@ internal object LanguageNames {
         if (label.isEmpty() || label.equals(name, ignoreCase = true) || label.equals(track.language?.trim(), ignoreCase = true)) return null
         if (languageName(label) != null && label.length <= 3) return null
         if (isUnknown(label) || genericTrack.matches(label)) return null
-        val withoutName = label.replace(name, "", ignoreCase = true).trim(' ', '-', '·', '(', ')', ':', ',', '_')
+        val trimmed = label.replace(name, "", ignoreCase = true).trim(' ', '-', '·', '(', ')', ':', ',', '_')
+        // Trimming the brackets a name sat in must not take half of a pair that belongs to the rest: "Addon (2)".
+        val withoutName = when {
+            trimmed.count { it == '(' } > trimmed.count { it == ')' } -> "$trimmed)"
+            trimmed.count { it == ')' } > trimmed.count { it == '(' } -> "($trimmed"
+            else -> trimmed
+        }
         return withoutName.takeIf { it.isNotEmpty() && !it.equals(track.language, ignoreCase = true) && languageName(it) == null }
     }
 

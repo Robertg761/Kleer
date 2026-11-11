@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+
 package app.kleer.ui
 
 import androidx.compose.animation.animateColorAsState
@@ -7,6 +9,12 @@ import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
@@ -88,7 +96,7 @@ private fun ButtonSize.icon(tv: Boolean): Dp = when (this) {
  */
 @Composable fun Modifier.cinemaControl(state: ControlState, shape: Shape, container: Color, border: Color?,
     enabled: Boolean, role: Role, selected: Boolean?, onClick: () -> Unit, focusScale: Float = 1.05f,
-    glow: Boolean = true): Modifier {
+    glow: Boolean = true, onLongClick: (() -> Unit)? = null, onLongClickLabel: String? = null): Modifier {
     val tv = LocalTelevision.current
     val motion = LocalMotion.current
     // Phones draw the accent ring only for keyboard/D-pad navigation, never after a programmatic touch-mode focus.
@@ -109,8 +117,37 @@ private fun ButtonSize.icon(tv: Boolean): Dp = when (this) {
         .drawBehind { drawRect(fill) }
         .then(border?.let { Modifier.border(1.dp, it, shape) } ?: Modifier)
         .semantics { if (selected != null) this.selected = selected }
-        .clickable(interactionSource = state.interaction, indication = if (tv) null else LocalIndication.current,
-            enabled = enabled, role = role, onClick = onClick)
+        .then(if (onLongClick == null) Modifier.clickable(interactionSource = state.interaction,
+            indication = if (tv) null else LocalIndication.current, enabled = enabled, role = role, onClick = onClick)
+        else Modifier.holdToAct(enabled, onClick, onLongClick).combinedClickable(interactionSource = state.interaction,
+            indication = if (tv) null else LocalIndication.current, enabled = enabled, role = role,
+            onLongClickLabel = onLongClickLabel, onLongClick = onLongClick, onClick = onClick))
+}
+
+/**
+ * A remote's OK held down is the long press. The key is taken whole so that letting go after a hold is not also a
+ * press: a short press acts when the key comes up, a hold acts once when the key first repeats. Touch is unaffected.
+ */
+@Composable private fun Modifier.holdToAct(enabled: Boolean, onClick: () -> Unit, onLongClick: () -> Unit): Modifier {
+    val held = remember { booleanArrayOf(false, false) } // [down seen, long press done]
+    val click by rememberUpdatedState(onClick)
+    val longClick by rememberUpdatedState(onLongClick)
+    return onPreviewKeyEvent { event ->
+        if (!enabled || event.key !in setOf(Key.DirectionCenter, Key.Enter, Key.NumPadEnter)) false
+        else {
+            when (event.type) {
+                KeyEventType.KeyDown -> {
+                    if (event.nativeKeyEvent.repeatCount == 0) { held[0] = true; held[1] = false }
+                    else if (held[0] && !held[1]) { held[1] = true; longClick() }
+                }
+                KeyEventType.KeyUp -> {
+                    if (held[0] && !held[1]) click()
+                    held[0] = false; held[1] = false
+                }
+            }
+            true
+        }
+    }
 }
 
 @Composable fun CinemaButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier,

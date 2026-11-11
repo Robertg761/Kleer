@@ -109,6 +109,8 @@ private val TvDetailPeek = 64.dp
     var season by rememberSaveable(media?.id) { mutableStateOf(resumeSeason(media, entry)) }
     var expanded by rememberSaveable(media?.id) { mutableStateOf(false) }
     var watchedUndo by remember(media?.id) { mutableStateOf(false) }
+    // What a held OK on an episode just did, shown briefly.
+    var episodeNote by remember(media?.id) { mutableStateOf<String?>(null) }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val focusToRestore = focus
@@ -162,6 +164,7 @@ private val TvDetailPeek = 64.dp
         }
     }
     LaunchedEffect(watchedUndo) { if (watchedUndo) { delay(MarkWatchedUndoMs); watchedUndo = false } }
+    LaunchedEffect(episodeNote) { if (episodeNote != null) { delay(3_000); episodeNote = null } }
     val hPad = if (television) 48.dp else 20.dp
     BoxWithConstraints(Modifier.fillMaxSize().background(CinemaColors.Canvas)) {
         val landscape = !television && maxWidth > maxHeight && maxWidth >= 520.dp
@@ -220,7 +223,8 @@ private val TvDetailPeek = 64.dp
                         if (!landscape) BackPill("Back", onBack, Modifier.align(Alignment.TopStart).then(restorationFocus("back", { focus }) { focus = it }))
                     }
                     DetailRow.EpisodesHeader -> SectionHeader("Episodes", Modifier.padding(top = 8.dp).animateItem(),
-                        supporting = media?.videos?.size?.let { if (it == 1) "1 episode" else "$it episodes" })
+                        supporting = media?.videos?.size?.let { (if (it == 1) "1 episode" else "$it episodes") +
+                            if (television) "  ·  hold OK to mark watched" else "  ·  long-press to mark watched" })
                     DetailRow.Seasons -> {
                         val seasons = media?.let { orderedSeasons(it.videos) }.orEmpty()
                         LazyRow(Modifier.animateItem(), horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -255,7 +259,14 @@ private val TvDetailPeek = 64.dp
                             onClick = { if (onQuickPlay != null) onQuickPlay(item.type, video.id, false) else onStreams(item.type, video.id) },
                             modifier = Modifier.animateItem().then(restorationFocus("episode:${video.id}", { focus }) { focus = it })
                                 .actionDescription("Play ${item.name}, $label" + if (video.watched) ", watched" else ""),
-                            runtime = formatRuntime(item.runtime), watched = video.watched)
+                            runtime = formatRuntime(item.runtime), watched = video.watched,
+                            // Holding OK (or a long press) ticks or unticks the episode: the way to mark one seen
+                            // elsewhere, or to take back a tick that playback put there.
+                            onToggleWatched = {
+                                watchedUndo = false
+                                model.setWatched(item.type, item.id, !video.watched, video.id)
+                                episodeNote = (if (video.watched) "Marked unwatched: " else "Marked watched: ") + shortLabel
+                            })
                     }
                     DetailRow.About -> media?.let { AboutSection(it, Modifier.padding(top = 12.dp).animateItem()) }
                     DetailRow.More -> MoreLikeThis(similar, { focus }, { focus = it }, onOpenTitle, hPad,
@@ -266,6 +277,8 @@ private val TvDetailPeek = 64.dp
         }
         if (landscape) BackPill("Back", onBack, Modifier.align(Alignment.TopStart).padding(start = hPad, top = 12.dp)
             .then(restorationFocus("back", { focus }) { focus = it }))
+        CinemaToast(episodeNote != null && !watchedUndo, episodeNote.orEmpty(), Modifier.align(Alignment.BottomCenter)
+            .padding(start = hPad, end = hPad, bottom = if (television) 32.dp else 24.dp))
         CinemaToast(watchedUndo, "Marked as watched", Modifier.align(Alignment.BottomCenter)
             .padding(start = hPad, end = hPad, bottom = if (television) 32.dp else 24.dp).inert(!watchedUndo)) {
             media?.let { item ->
