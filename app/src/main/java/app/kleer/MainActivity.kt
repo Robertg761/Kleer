@@ -151,19 +151,38 @@ class MainActivity : ComponentActivity() {
         super.onPictureInPictureModeChanged(inPictureInPicture, newConfig)
         pictureInPicture = inPictureInPicture
     }
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+    /**
+     * A TV freezes an app some seconds after it leaves the screen (Home, or the TV going to sleep). A frozen app that
+     * still holds a video decoder is then killed: the decoder keeps calling into it, and Android ends a frozen process
+     * that was called. Coming back meant a cold start on the title's page instead of the paused video. Letting the
+     * player go first (the place, the source and the screen are kept) leaves a process nothing calls, which survives.
+     */
+    private val parkWhenHidden = Runnable {
+        val controller = playback ?: return@Runnable
+        if (controller.state.value.phase !in setOf(PlaybackPhase.IDLE, PlaybackPhase.FAILED, PlaybackPhase.ENDED)) controller.park()
+    }
     override fun onStop() {
         // Video must not keep playing unseen: pause when PiP is dismissed, on Home/TV Home and on screen off.
         // The media notification can still resume audio deliberately.
         if (!isChangingConfigurations) {
             playback?.setForeground(false)
             playback?.pauseForBackground()
+            // Short enough to beat the freezer, long enough that a slip onto Home and straight back keeps the live player.
+            if (television) main.postDelayed(parkWhenHidden, HIDDEN_PARK_MS)
         }
         super.onStop()
     }
     override fun onStart() {
         super.onStart()
+        main.removeCallbacks(parkWhenHidden)
         playback?.setForeground(true)
     }
+    override fun onDestroy() {
+        main.removeCallbacks(parkWhenHidden)
+        super.onDestroy()
+    }
+    private companion object { const val HIDDEN_PARK_MS = 5_000L }
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)

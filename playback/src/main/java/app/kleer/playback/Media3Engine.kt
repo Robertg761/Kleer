@@ -72,8 +72,8 @@ class Media3Engine internal constructor(
     private var probeJob: Job? = null
     private var recoveryJob: Job? = null
     private var recovery = RecoveryBudget()
-    /** This source has shown playback; a decoder failure after that is worth reopening. */
-    private var hasPlayed = false
+    /** This source has shown playback; a failure after that is worth reopening. Read on loader threads too. */
+    @Volatile private var hasPlayed = false
     private var videoDecoderName: String? = null
     private var audioDecoderName: String? = null
     private var droppedVideoFrames = 0
@@ -154,6 +154,18 @@ class Media3Engine internal constructor(
     private var directUrl: String? = null
     private var liveReconnects = 0
     private var lastLiveReconnectMs = 0L
+    private var exactStart = false
+    /** Bytes the player has received from a direct source; written on loader threads. */
+    private val received = java.util.concurrent.atomic.AtomicLong()
+    private val receivedCounter = object : androidx.media3.datasource.TransferListener {
+        override fun onTransferInitializing(source: DataSource, dataSpec: androidx.media3.datasource.DataSpec, isNetwork: Boolean) {}
+        override fun onTransferStart(source: DataSource, dataSpec: androidx.media3.datasource.DataSpec, isNetwork: Boolean) {}
+        override fun onBytesTransferred(source: DataSource, dataSpec: androidx.media3.datasource.DataSpec, isNetwork: Boolean, bytesTransferred: Int) {
+            received.addAndGet(bytesTransferred.toLong())
+        }
+        override fun onTransferEnd(source: DataSource, dataSpec: androidx.media3.datasource.DataSpec, isNetwork: Boolean) {}
+    }
+    override val transferredBytes: Long get() = if (directUrl != null) received.get() else -1
     override val progressReady get() = timelineReady && player != null
     override val positionMs get() = if (progressReady) player!!.currentPosition.coerceAtLeast(0) else preparation.positionMs
     override val bufferedPositionMs get() = if (progressReady) player!!.bufferedPosition.coerceAtLeast(0) else preparation.positionMs
@@ -183,6 +195,8 @@ class Media3Engine internal constructor(
         events = listener
         metadata = request.metadata
         preparation.reset(request.resumeMs, request.playWhenReady)
+        exactStart = request.exactStart
+        received.set(0)
         options = request.options
         applyVideoFit()
         applySubtitleAppearance()
@@ -268,7 +282,7 @@ class Media3Engine internal constructor(
                 val progressiveClient by lazy { client.newBuilder().addInterceptor(detector).build() }
                 fun data(container: StreamContainer): DataSource.Factory {
                     val http = OkHttpDataSource.Factory(if (container == StreamContainer.PROGRESSIVE) progressiveClient else client)
-                        .setUserAgent("Kleer/0.1")
+                        .setUserAgent("Kleer/0.1").setTransferListener(receivedCounter)
                     if (container != StreamContainer.PROGRESSIVE) return http
                     // A web page served instead of a progressive file is a dead/expired link, not a format problem.
                     http.setContentTypePredicate { type -> isPlayableProgressiveType(type) }
@@ -311,7 +325,8 @@ class Media3Engine internal constructor(
         // Torrent reads keep Media3's defaults; network sources back off longer and fail fast on dead links.
         if (direct) {
             network.start()
-            sources.setLoadErrorHandlingPolicy(KleerLoadErrorPolicy(adaptive = container != StreamContainer.PROGRESSIVE, network = network))
+            sources.setLoadErrorHandlingPolicy(KleerLoadErrorPolicy(adaptive = container != StreamContainer.PROGRESSIVE, network = network,
+                established = { hasPlayed }))
         }
         val created = ExoPlayer.Builder(context, renderers).setMediaSourceFactory(sources)
             .setLoadControl(kleerLoadControl(Runtime.getRuntime().maxMemory())).build()
@@ -477,9 +492,13 @@ class Media3Engine internal constructor(
                     return
                 }
                 torrentFailure(error)?.let { fail(token, it); return }
-                // Right after an outage, DNS/connect errors are leftovers of being offline, not server facts.
-                if (direct) transportFailure(error, !network.unsettled)?.let { fail(token, it); return }
-                val decision = classifyPlaybackError(error.errorCode, httpStatusOf(error), live = created.isCurrentMediaItemLive, played = hasPlayed)
+                // Right after an outage, DNS/connect errors are leftovers of being offline, not server facts. Nor are
+                // they facts about a server that was sending this very file a moment ago: that is a network fault.
+                val transport = if (direct) transportFailure(error, !network.unsettled) else null
+                val passing = transport != null && hasPlayed && isPassingTransportFailure(transport, error)
+                if (transport != null && !passing) { fail(token, transport); return }
+                val decision = if (passing) ErrorDecision(PlaybackFailure.NETWORK, ErrorRecovery.REPREPARE)
+                    else classifyPlaybackError(error.errorCode, httpStatusOf(error), live = created.isCurrentMediaItemLive, played = hasPlayed)
                 if (decision.failure == PlaybackFailure.AUDIO_OUTPUT && !AudioOutputPolicy.passthroughDisabled &&
                     (bitstreamAudio || isBitstreamAudio(created.audioFormat?.sampleMimeType))) {
                     // The receiver refused bitstream audio. Decode to PCM from now on; the controller restarts once.
@@ -489,9 +508,12 @@ class Media3Engine internal constructor(
                 }
                 // Torrent reads never fail for connectivity; their errors were mapped above.
                 val recoverable = decision.recovery != ErrorRecovery.NONE && (direct || decision.failure != PlaybackFailure.NETWORK)
-                // A decoder that keeps failing at the same frame gets two reopenings, not the full budget.
+                // A decoder that keeps failing at the same frame, or a file that keeps reading as damaged at the same
+                // place, gets two reopenings, not the full budget.
                 val decoderRetry = error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED ||
-                    error.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED
+                    error.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED
                 if (recoverable && recover(token, created, decision, if (decoderRetry) 2 else null)) return
                 // A Dolby Vision track that still fails (no base layer, or the base layer failed too) says so.
                 val dolbyVision = decision.failure == PlaybackFailure.CODEC &&
@@ -555,7 +577,7 @@ class Media3Engine internal constructor(
         }
         val duration = window.durationMs.takeIf { it != C.TIME_UNSET && it > 0 } ?: return
         val position = created.currentPosition
-        if (position > 0 && shouldRestartFrom(position, duration)) {
+        if (position > 0 && !exactStart && shouldRestartFrom(position, duration)) {
             created.seekTo(0)
             preparation.seekTo(0)
             events?.invoke(EngineEvent.StartPosition(0))

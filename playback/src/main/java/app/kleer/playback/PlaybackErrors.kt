@@ -48,8 +48,11 @@ internal fun classifyPlaybackError(errorCode: Int, httpStatus: Int?, live: Boole
         PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND -> ErrorDecision(PlaybackFailure.EXPIRED, ErrorRecovery.NONE)
         PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
         PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED -> ErrorDecision(PlaybackFailure.FORMAT, ErrorRecovery.NONE)
+        // A file that was playing and then reads as damaged was damaged on the way (a connection that carried on with
+        // the wrong bytes, a cut-off response): reading it again from here usually works. One that never played is bad.
         PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
-        PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED -> ErrorDecision(PlaybackFailure.SOURCE, ErrorRecovery.NONE)
+        PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED ->
+            ErrorDecision(PlaybackFailure.SOURCE, if (played) ErrorRecovery.REPREPARE else ErrorRecovery.NONE)
         // The system took the decoder for another app (or a resource-constrained TV); it can be reacquired.
         PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED -> ErrorDecision(PlaybackFailure.CODEC, ErrorRecovery.REPREPARE)
         // Audio output can fail transiently when routes change (HDMI/Bluetooth hand-off, passthrough renegotiation).
@@ -108,8 +111,12 @@ internal class RecoveryBudget(private val maxAttempts: Int = 4, private val rese
  * pages instead of media, dead links) fail at once instead of spinning.
  */
 @androidx.annotation.OptIn(UnstableApi::class)
-internal class KleerLoadErrorPolicy(private val adaptive: Boolean, private val network: NetworkMonitor? = null) :
+internal class KleerLoadErrorPolicy(private val adaptive: Boolean, private val network: NetworkMonitor? = null,
+    /** The source has shown playback: its server and link are real, so trouble reaching it now is passing trouble. */
+    private val established: () -> Boolean = { false },
+    nowMs: () -> Long = { System.nanoTime() / 1_000_000 }) :
     DefaultLoadErrorHandlingPolicy(6) {
+    private val expired = ExpiredLinkRetries(established, nowMs)
     override fun getMinimumLoadableRetryCount(dataType: Int): Int {
         val offline = network?.offlineForMs
         if (offline != null && offline < OFFLINE_GRACE_MS) return Int.MAX_VALUE
@@ -125,14 +132,16 @@ internal class KleerLoadErrorPolicy(private val adaptive: Boolean, private val n
         transportFailure(error, network?.unsettled != true)?.let { failure ->
             // DNS hiccups and reset TLS handshakes are often transient: a few backed-off retries first.
             // Certificate problems, cleartext policy and web pages instead of media are final at once.
-            val transient = failure == PlaybackFailure.HOST_NOT_FOUND ||
-                failure == PlaybackFailure.SECURE_CONNECTION && !isCertificateProblem(error)
+            val transient = isPassingTransportFailure(failure, error)
+            // A name that stops resolving or a handshake that is reset while the film is playing is the network, not
+            // the server: giving up here would end playback when the buffer ran out, minutes after a ten-second blip.
+            if (transient && established()) return backoffMs(loadErrorInfo.errorCount)
             return if (transient && loadErrorInfo.errorCount <= 3) backoffMs(loadErrorInfo.errorCount) else C.TIME_UNSET
         }
         if (error is HttpDataSource.InvalidResponseCodeException) {
             val status = error.responseCode
             // Addon resolver URLs re-resolve on every request, so one quick retry heals an expired CDN link.
-            if (status in setOf(401, 403, 410) || (!adaptive && status == 404)) return if (loadErrorInfo.errorCount <= 1) 250 else C.TIME_UNSET
+            if (status in setOf(401, 403, 410) || (!adaptive && status == 404)) return expired.nextDelayMs() ?: C.TIME_UNSET
             if (status == 416) return C.TIME_UNSET
             if (status == 429 || status == 503) {
                 retryAfterMs(error.headerFields["Retry-After"] ?: error.headerFields["retry-after"])?.let { return it }
@@ -142,6 +151,30 @@ internal class KleerLoadErrorPolicy(private val adaptive: Boolean, private val n
         if (base == C.TIME_UNSET) return base
         if (!online) return 1_500
         return backoffMs(loadErrorInfo.errorCount)
+    }
+}
+
+/** DNS failures and reset TLS handshakes come and go with the network; a bad certificate or a blocked scheme does not. */
+internal fun isPassingTransportFailure(failure: PlaybackFailure, error: Throwable): Boolean =
+    failure == PlaybackFailure.HOST_NOT_FOUND || failure == PlaybackFailure.SECURE_CONNECTION && !isCertificateProblem(error)
+
+/**
+ * Whether a dead-link answer (401, 403, 404, 410) gets another quick try. The resolver hands out a fresh link on every
+ * request, so one try heals an expired link; a source that was playing gets three, spread over a few seconds, for a
+ * provider that stumbles. Counted here rather than by the load's own error count: an expired link usually shows up
+ * right after its connection was cut, that cut is an error too, and counting both gave up on the first dead-link
+ * answer. Answers more than [incidentMs] apart are separate incidents. Called on loader threads.
+ */
+internal class ExpiredLinkRetries(private val established: () -> Boolean, private val nowMs: () -> Long,
+    private val incidentMs: Long = 30_000) {
+    private var sinceMs = Long.MIN_VALUE
+    private var retries = 0
+    /** The wait before the next try, or null when this incident has had its tries. */
+    @Synchronized fun nextDelayMs(): Long? {
+        val now = nowMs()
+        if (sinceMs == Long.MIN_VALUE || now - sinceMs > incidentMs) { sinceMs = now; retries = 0 }
+        if (retries >= (if (established()) 3 else 1)) return null
+        return when (++retries) { 1 -> 250L; 2 -> 2_000L; else -> 4_000L }
     }
 }
 

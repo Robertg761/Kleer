@@ -91,7 +91,13 @@ data class PlaybackState(val phase: PlaybackPhase = PlaybackPhase.IDLE, val posi
     /** Displayed width/height of the video once known (PiP shape, phone orientation). */
     val videoAspect: Float? = null,
     /** The sleep timer ran out during this playback; autoplay must not continue. */
-    val sleepExpired: Boolean = false) {
+    val sleepExpired: Boolean = false,
+    /** Kleer is getting playback going again by itself: starting the source again, or another one in its place. */
+    val recovery: PlaybackRecovery? = null,
+    /** Times another source was started automatically since the viewer started this video. */
+    val sourceSwitches: Int = 0,
+    /** A connection failure is shown, and playback carries on by itself once the source's server answers again. */
+    val waitingForConnection: Boolean = false) {
     /** A short clip is playing in place of the title: its progress is not saved and nothing autoplays after it. */
     val shortSource: Boolean get() = warnings.any { it.kind == PlaybackWarningKind.SHORT_SOURCE }
 }
@@ -132,7 +138,12 @@ class PlaybackRequest(val selection: SelectedStream, val subtitles: List<Externa
     val resumeMs: Long = selection.resumeMs, val playWhenReady: Boolean = true,
     val options: PlaybackOptions = PlaybackOptions(), val metadata: PlaybackMetadata? = null,
     /** Not playing, but keep the source (torrent swarm) loading: the app was left during start-up. */
-    val keepLoading: Boolean = false) {
+    val keepLoading: Boolean = false,
+    /**
+     * Start at [resumeMs] even in the closing minutes. A saved place that near the end normally starts the video over,
+     * but a restart of what was on screen a moment ago (a retry, an automatic recovery) must come back where it was.
+     */
+    val exactStart: Boolean = false) {
     override fun toString() = "PlaybackRequest([private])"
 }
 interface PlaybackEngine {
@@ -144,6 +155,8 @@ interface PlaybackEngine {
     val durationMs: Long
     /** False while source preparation has no real media timeline; do not persist placeholder progress. */
     val progressReady: Boolean get() = true
+    /** Bytes received from the source so far, to tell a slow start from a dead one; -1 when not counted. */
+    val transferredBytes: Long get() = -1
     fun prepare(request: PlaybackRequest, listener: (EngineEvent) -> Unit)
     fun play()
     fun pause()
@@ -187,7 +200,10 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
     private val dispatch: suspend (CoreCommand) -> CoreCommandResult,
     private val subtitleResolver: SubtitleResolver = SubtitleResolver.StreamOnly,
     private val onStopped: () -> Unit = {},
-    runtimeErrors: Flow<List<CoreError>> = emptyFlow()) {
+    runtimeErrors: Flow<List<CoreError>> = emptyFlow(),
+    /** Automatic recovery from failures and stuck playback; null shows every failure as it happens. */
+    private val healing: HealingPolicy? = null,
+    private val connectivity: Connectivity = Connectivity.Always) {
     private val mutableState = MutableStateFlow(PlaybackState())
     val state = mutableState.asStateFlow()
     val sleepTimer = PlaybackSleepTimer(scope, { sleepExpired() })
@@ -226,6 +242,40 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
     private var backgroundHold = false
     private var foreground = true
     private var desiredPlaying = true
+    /** One viewing of a video, across the automatic restarts and changes of source that keep it going. */
+    private class Chain(val choice: SourceChoice, first: SelectedStream) {
+        /** Sources that were started and could not play. */
+        val tried = mutableListOf<SelectedStream>()
+        /** Starts of the current source since it last played for a while. */
+        var restarts = 0
+        var switches = 0
+        var playedMs = 0L
+        /** The last source that showed playback (the first one until then): what "Try again" goes back to. */
+        var preferred: SelectedStream = first
+        var shortSwapped = false
+        var waitingRetries = 0
+        /** Starts in a row that received nothing at all. */
+        var silentStarts = 0
+        /**
+         * Why [preferred] was given up for another source. If none of the others plays either, this is the failure shown:
+         * it is about the source the viewer was watching, and "Try again" goes back to that source.
+         */
+        var cause: PlaybackFailure? = null
+        /** The viewer asked again: every limit starts over. */
+        fun fresh() { tried.clear(); restarts = 0; switches = 0; shortSwapped = false; waitingRetries = 0; cause = null; silentStarts = 0 }
+    }
+    private var chain: Chain? = null
+    /** Supplies another source of the same video when the current one cannot play; null when there is none. */
+    var alternativeSource: ((AlternativeRequest) -> SelectedStream?)? = null
+    private var healJob: Job? = null
+    private var waitJob: Job? = null
+    /** This start of the source has shown playback. */
+    private var playedThisStart = false
+    // How long nothing has moved, for [watch].
+    private var startWaitMs = 0L
+    private var stallMs = 0L
+    private var frozenMs = 0L
+    private var watchMark = Triple(-1L, -1L, -1L)
     private var lastProgress: CoreCommand.ReportPlayback? = null
     private var finalReportAcknowledgment: Deferred<CoreCommandResult>? = null
     private var shutdownAcknowledgment: Deferred<CoreCommandResult>? = null
@@ -330,12 +380,26 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         }
         seekTo(target)
     }
-    fun play(selection: SelectedStream, metadata: PlaybackMetadata? = null) {
+    /** [choice]: how far Kleer may go by itself if this source does not work ([SourceChoice]). */
+    fun play(selection: SelectedStream, metadata: PlaybackMetadata? = null, choice: SourceChoice = SourceChoice.PICKED) {
+        chain = Chain(choice, selection)
+        launch(selection, metadata)
+    }
+    /**
+     * Starts [selection] within the current viewing. [startPlaying] false keeps a paused viewer paused across an automatic
+     * restart; [recovery] says why Kleer is starting it by itself; [exact] starts at the given place even near the end.
+     */
+    private fun launch(selection: SelectedStream, metadata: PlaybackMetadata?, startPlaying: Boolean = true,
+        recovery: PlaybackRecovery? = null, exact: Boolean = false, keepSleepTimer: Boolean = false) {
         // A retry of the same stream keeps its one automatic audio-output restart spent.
         val sameStream = activeSelection?.stream === selection.stream
         if (!sameStream) { audioRestarted = false; storageRestartedAtMs = null; titleResumeMs = selection.resumeMs.coerceAtLeast(0) }
-        // Restarting the same source (retry, automatic restart, parked resume) keeps the sleep timer.
-        clear(endService = false, keepSleepTimer = sameStream)
+        // Restarting the same source (retry, automatic restart, parked resume) keeps the sleep timer, and so does a
+        // source Kleer started in place of one that failed.
+        clear(endService = false, keepSleepTimer = sameStream || keepSleepTimer)
+        playedThisStart = false
+        resetWatch()
+        chain?.playedMs = 0
         coreOffsetMs = null
         lastPeriodicReport = null
         finalReportAcknowledgment = null
@@ -351,10 +415,11 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         if (failure != null) { mutableState.value = withProgressStatus(PlaybackState(PlaybackPhase.FAILED, selection.resumeMs, failure = failure, preferences = mutableState.value.preferences, effectiveSpeed = mutableState.value.effectiveSpeed, sourceGeneration = generation)); onStopped(); return }
         activeSelection = selection
         activeMetadata = metadata
-        desiredPlaying = true
+        desiredPlaying = startPlaying
         backgroundHold = false
-        mutableState.value = withProgressStatus(PlaybackState(PlaybackPhase.RESOLVING, selection.resumeMs, playWhenReady = true, preferences = mutableState.value.preferences, effectiveSpeed = mutableState.value.effectiveSpeed, sourceGeneration = generation,
-            startedFromMs = selection.resumeMs.coerceAtLeast(0)))
+        mutableState.value = withProgressStatus(PlaybackState(if (startPlaying) PlaybackPhase.RESOLVING else PlaybackPhase.PAUSED,
+            selection.resumeMs, playWhenReady = startPlaying, preferences = mutableState.value.preferences, effectiveSpeed = mutableState.value.effectiveSpeed, sourceGeneration = generation,
+            startedFromMs = selection.resumeMs.coerceAtLeast(0), recovery = recovery, sourceSwitches = chain?.switches ?: 0))
         resolving = scope.launch {
             val started = send(CoreCommand.StartPlayback(selection, selection.metaId ?: selection.videoId), token).await()
             if (generation != token) return@launch
@@ -381,7 +446,7 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
                 created.setSubtitleInset(subtitleInsetPx)
                 if (generation != token || engine !== created) return@launch
                 val request = PlaybackRequest(selection, streamSubtitles(selection.stream), mutableState.value.positionMs,
-                    desiredPlaying, mutableState.value.preferences.options, metadata, keepLoading = backgroundHold)
+                    desiredPlaying, mutableState.value.preferences.options, metadata, keepLoading = backgroundHold, exactStart = exact)
                 val applied = EngineOptions(request.options, applying = true)
                 engineOptions = applied
                 try {
@@ -414,6 +479,8 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
                         delay(500)
                         if (generation != token || engine !== created) break
                         updatePosition()
+                        watch(created, 500)
+                        if (generation != token || engine !== created) break
                         if (++samples == 10) {
                             samples = 0
                             // Each report rewrites the encrypted library; skip unchanged paused/buffering states.
@@ -426,7 +493,7 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                if (generation == token) clear(endService = true,
+                if (generation == token && !beginHealing(PlaybackFailure.SOURCE)) clear(endService = true,
                     retained = mutableState.value.copy(phase = PlaybackPhase.FAILED, failure = PlaybackFailure.SOURCE, playWhenReady = false))
             }
         }
@@ -479,23 +546,31 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
             val restartForStorage = event is EngineEvent.Failed && event.failure == PlaybackFailure.TORRENT_STORAGE &&
                 mutableState.value.positionMs - storageBaseline >= STORAGE_RESTART_PROGRESS_MS
             if (restartForStorage) storageRestartedAtMs = mutableState.value.positionMs
+            // Before any error is shown: start the source again where it stopped, or another one in its place.
+            if (event is EngineEvent.Failed && !restartForAudio && !restartForStorage && beginHealing(event.failure)) return
             clear(endService = true, retained = mutableState.value.copy(
                 phase = if (event is EngineEvent.Failed) PlaybackPhase.FAILED else PlaybackPhase.ENDED,
                 failure = (event as? EngineEvent.Failed)?.failure, playWhenReady = false,
                 reconnecting = false, subtitleLoading = false), ended = event == EngineEvent.Ended)
             if (restartForStorage) {
                 val token = generation
-                scope.launch { if (generation == token) retry() }
+                scope.launch { if (generation == token) restartFailed(activeSelection) }
             } else if (restartForAudio) {
                 // Audio output failed to start (often a receiver refusing bitstream audio): try once more.
                 audioRestarted = true
                 val token = generation
-                scope.launch { if (generation == token) retry() }
+                scope.launch { if (generation == token) restartFailed(activeSelection) }
             }
             return
         }
         if (event is EngineEvent.PlayIntent) desiredPlaying = event.playWhenReady
-        if (event == EngineEvent.Playing) desiredPlaying = true
+        if (event == EngineEvent.Playing) {
+            desiredPlaying = true
+            playedThisStart = true
+            activeSelection?.let { chain?.preferred = it }
+            chain?.cause = null
+            chain?.silentStarts = 0
+        }
         mutableState.value = when (event) {
             is EngineEvent.Parameters -> if (event.speed.isFinite() && event.speed > 0f && !event.persist) {
                 mutableState.value.copy(effectiveSpeed = event.speed)
@@ -509,8 +584,11 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
                 capabilitiesKnown = true, live = event.live, liveOffsetMs = if (event.live) mutableState.value.liveOffsetMs else null)
             EngineEvent.PositionDiscontinuity -> mutableState.value
             EngineEvent.Buffering -> mutableState.value.copy(phase = if (desiredPlaying) PlaybackPhase.BUFFERING else PlaybackPhase.PAUSED)
-            EngineEvent.Playing -> mutableState.value.copy(phase = PlaybackPhase.PLAYING, playWhenReady = true, reconnecting = false)
-            EngineEvent.Paused -> mutableState.value.copy(phase = PlaybackPhase.PAUSED)
+            EngineEvent.Playing -> mutableState.value.copy(phase = PlaybackPhase.PLAYING, playWhenReady = true, reconnecting = false,
+                recovery = null)
+            // Ready and paused: a recovery that started paused (the viewer had paused) is over as well.
+            EngineEvent.Paused -> mutableState.value.copy(phase = PlaybackPhase.PAUSED,
+                recovery = mutableState.value.recovery.takeIf { engine?.progressReady != true })
             EngineEvent.Ended -> mutableState.value.copy(phase = PlaybackPhase.ENDED)
             EngineEvent.Stopped -> mutableState.value
             is EngineEvent.Failed -> mutableState.value.copy(phase = PlaybackPhase.FAILED, failure = event.failure)
@@ -620,7 +698,8 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
     fun resume() {
         if (mutableState.value.parked) {
             val parked = mutableState.value
-            activeSelection?.let { play(it.withResume(if (parked.live) 0 else parked.positionMs), activeMetadata) }
+            chain?.fresh()
+            activeSelection?.let { launch(it.withResume(if (parked.live) 0 else parked.positionMs), activeMetadata, exact = true) }
             return
         }
         if (mutableState.value.phase in setOf(PlaybackPhase.IDLE, PlaybackPhase.FAILED, PlaybackPhase.ENDED)) return
@@ -644,7 +723,8 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
     /** A completed video is a fresh viewing session, even if its prior report is still being saved. */
     fun replay() {
         if (mutableState.value.phase != PlaybackPhase.ENDED) return
-        activeSelection?.let { play(it.withResume(0), activeMetadata) }
+        chain?.fresh()
+        activeSelection?.let { launch(it.withResume(0), activeMetadata) }
     }
     /** Episodes started by autoplay since anyone last touched the player; the UI asks "Still watching?". */
     var unattendedAutoplays = 0
@@ -670,10 +750,210 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
     fun setForeground(visible: Boolean) { foreground = visible }
     /** Restart a failed source where it stopped. Only offered for [PlaybackFailure.retryable] failures. */
     fun retry() {
+        // The viewer asked: every automatic limit starts over, on the source that last worked.
+        chain?.fresh()
+        restartFailed(chain?.preferred ?: activeSelection)
+    }
+    private fun restartFailed(selection: SelectedStream?, recovery: PlaybackRecovery? = null) {
         val current = mutableState.value
-        if (current.phase != PlaybackPhase.FAILED || current.failure?.retryable != true) return
+        if (current.phase != PlaybackPhase.FAILED || current.failure?.retryable != true || selection == null) return
+        launch(selection.withResume(if (current.live) 0 else current.positionMs), activeMetadata, recovery = recovery, exact = true)
+    }
+
+    /**
+     * A failure the engine could not get past by itself, or playback that stopped moving without one. Rather than leave
+     * the viewer on an error, start the source again where it stopped, or start another source of the same video; the
+     * error is shown only when neither is left. Returns false when nothing can be done by itself: the caller shows the
+     * failure as it is.
+     */
+    private fun beginHealing(failure: PlaybackFailure, giveUp: Boolean = false): Boolean {
+        val policy = healing ?: return false
+        val current = chain ?: return false
+        val selection = activeSelection ?: return false
+        if (healStep(failure, playedThisStart, restartLeft = true) == HealStep.SURFACE) return false
+        val played = playedThisStart
+        val wasPlaying = desiredPlaying
+        val before = mutableState.value
+        val limit = if (played) policy.restartsAfterPlaying else policy.restartsBeforePlaying
+        val step = if (giveUp) HealStep.SURFACE else healStep(failure, played, current.restarts < limit)
+        // What the screen says meanwhile. A source that had not started yet is simply still starting.
+        val restarting = PlaybackRecovery.RESTARTING.takeIf { played }
+        // The player goes now; the next step follows at once, or after a look at the connection.
+        clear(endService = true, retained = before.copy(phase = if (wasPlaying) PlaybackPhase.RESOLVING else PlaybackPhase.PAUSED,
+            positionMs = resumePosition(before), failure = null, playWhenReady = wasPlaying,
+            recovery = if (step == HealStep.ALTERNATIVE && !failure.isConnectionFailure()) PlaybackRecovery.SWITCHING else restarting,
+            reconnecting = false, subtitleLoading = false, subtitlesSearching = false, sourceStatus = null,
+            warnings = emptyList(), waitingForConnection = false))
+        val token = generation
+        healJob = scope.launch {
+            try {
+                // Nothing answering at all is not the source's fault: wait for the connection instead of using up
+                // restarts and other sources that would fail the same way.
+                if (failure.isConnectionFailure() && !reaches(selection)) { surface(failure, token, waiting = true); return@launch }
+                if (generation != token) return@launch
+                when (step) {
+                    HealStep.RESTART -> {
+                        current.restarts++
+                        delay(policy.restartDelayMs(current.restarts))
+                        if (generation == token) relaunch(selection, restarting)
+                    }
+                    HealStep.ALTERNATIVE -> if (!switchSource(selection, failure, token)) surface(failure, token)
+                    HealStep.SURFACE -> surface(failure, token)
+                }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { surface(failure, token) }
+        }
+        return true
+    }
+    /** Where a restart or another source picks up: the title's place after a short clip, the live edge for live. */
+    private fun resumePosition(state: PlaybackState) = when {
+        state.shortSource -> titleResumeMs
+        state.live -> 0L
+        else -> state.positionMs
+    }
+    private suspend fun reaches(selection: SelectedStream): Boolean =
+        connectivity.online && (directUrlOf(selection)?.let { connectivity.reachable(it) } ?: true)
+    /** Starts [selection] at the place the screen shows (a seek made while waiting counts), paused if the viewer paused. */
+    private fun relaunch(selection: SelectedStream, recovery: PlaybackRecovery?) {
+        healJob = null
+        val state = mutableState.value
+        launch(selection.withResume(state.positionMs), activeMetadata, startPlaying = desiredPlaying, recovery = recovery, exact = true,
+            keepSleepTimer = true)
+    }
+    /** Starts the next source the app offers for this video. False when there is none, or none may be used. */
+    private fun switchSource(selection: SelectedStream, failure: PlaybackFailure?, token: Long): Boolean {
+        val policy = healing ?: return false
+        val current = chain ?: return false
+        val provider = alternativeSource ?: return false
+        if (current.choice == SourceChoice.PICKED_SLOW || current.switches >= policy.maxSwitches) return false
+        if (current.tried.none { it.stream === selection.stream }) current.tried += selection
+        val next = try { provider(AlternativeRequest(selection, current.tried.toList(), failure, current.choice)) }
+            catch (_: Exception) { null } ?: return false
+        if (generation != token) return true
+        if (current.cause == null) current.cause = failure
+        current.switches++
+        // A stand-in gets one start: a second one for each would double the wait when every source is failing alike.
+        // Once it has played for a while it is restarted like any other.
+        current.restarts = policy.restartsBeforePlaying
+        relaunch(next, PlaybackRecovery.SWITCHING)
+        return true
+    }
+    /** Automatic recovery is spent: show the failure. [waiting]: keep trying the server and carry on once it answers. */
+    private fun surface(failure: PlaybackFailure, token: Long, waiting: Boolean = false) {
+        if (generation != token) return
+        healJob = null
+        val current = chain
+        val wait = waiting && healing != null && current != null && current.waitingRetries < healing.maxWaitingRetries
+        mutableState.value = mutableState.value.copy(phase = PlaybackPhase.FAILED, failure = current?.cause ?: failure, playWhenReady = false,
+            recovery = null, reconnecting = false, waitingForConnection = wait)
+        if (wait) awaitConnection(token)
+    }
+    private fun awaitConnection(token: Long) {
+        val policy = healing ?: return
+        val current = chain ?: return
+        waitJob?.cancel()
+        waitJob = scope.launch {
+            var waited = 0L
+            while (waited < policy.probeForMs) {
+                delay(policy.probeEveryMs)
+                waited += policy.probeEveryMs
+                if (generation != token || mutableState.value.phase != PlaybackPhase.FAILED) return@launch
+                if (!reaches(current.preferred)) continue
+                if (generation != token || mutableState.value.phase != PlaybackPhase.FAILED) return@launch
+                waitJob = null
+                if (!foreground) {
+                    // Nobody is watching: come back as a paused player at the same place instead of playing unseen.
+                    mutableState.value = mutableState.value.copy(phase = PlaybackPhase.PAUSED, failure = null, parked = true,
+                        waitingForConnection = false)
+                    return@launch
+                }
+                current.waitingRetries++
+                current.restarts = 0
+                current.tried.clear()
+                restartFailed(current.preferred, PlaybackRecovery.RESTARTING)
+                return@launch
+            }
+            if (generation == token) mutableState.value = mutableState.value.copy(waitingForConnection = false)
+        }
+    }
+    private fun resetWatch() { startWaitMs = 0; stallMs = 0; frozenMs = 0; watchMark = Triple(-1L, -1L, -1L); lastWatchedPosition = -1 }
+    /**
+     * Every [tickMs] while a player exists. Notices playback that has stopped without any error: a source that never
+     * starts, a buffer that nothing arrives for, a picture that is "playing" but not moving. Each is treated like the
+     * failure it amounts to. Also swaps out a short clip that an automatically chosen source turned out to be.
+     */
+    private fun watch(created: PlaybackEngine, tickMs: Long) {
+        val policy = healing ?: return
+        val current = chain ?: return
         val selection = activeSelection ?: return
-        play(selection.withResume(if (current.live) 0 else current.positionMs), activeMetadata)
+        val state = mutableState.value
+        if (state.phase == PlaybackPhase.PLAYING) {
+            current.playedMs += tickMs
+            // It has played for a while: whatever went wrong before is over.
+            if (current.playedMs >= policy.healthyMs) { current.restarts = 0; current.waitingRetries = 0 }
+        }
+        if (!foreground || !desiredPlaying || directUrlOf(selection) == null || !connectivity.online) { resetWatch(); return }
+        if (state.shortSource && current.choice == SourceChoice.AUTOMATIC && !current.shortSwapped && created.progressReady) {
+            current.shortSwapped = true
+            if (swapShortSource(selection)) return
+        }
+        val slow = if (state.warnings.any { it.kind == PlaybackWarningKind.SLOW_SEEKING }) policy.slowSourceFactor else 1
+        val mark = Triple(state.positionMs, state.bufferedPositionMs, created.transferredBytes)
+        val moved = mark != watchMark
+        watchMark = mark
+        when {
+            !created.progressReady -> {
+                stallMs = 0; frozenMs = 0
+                // A source the viewer chose knowing it is slow is waited for; the engine's own time-outs still apply.
+                startWaitMs = if (moved || current.choice == SourceChoice.PICKED_SLOW) 0 else startWaitMs + tickMs
+                if (startWaitMs >= policy.startTimeoutMs * slow) {
+                    // Silence from one source after another is not about the sources: the same start again, one other
+                    // source, and then the viewer is told rather than kept waiting through every source on the list.
+                    current.silentStarts++
+                    resetWatch()
+                    beginHealing(PlaybackFailure.NETWORK, giveUp = current.silentStarts >= policy.maxSilentStarts)
+                }
+            }
+            state.phase == PlaybackPhase.BUFFERING -> {
+                startWaitMs = 0; frozenMs = 0
+                stallMs = if (moved) 0 else stallMs + tickMs
+                if (stallMs >= policy.stallTimeoutMs * slow) stuck(PlaybackFailure.NETWORK)
+            }
+            state.phase == PlaybackPhase.PLAYING && !state.live &&
+                (state.durationMs <= 0 || state.positionMs < state.durationMs - 5_000) -> {
+                startWaitMs = 0; stallMs = 0
+                frozenMs = if (state.positionMs != lastWatchedPosition) 0 else frozenMs + tickMs
+                if (frozenMs >= policy.frozenTimeoutMs) stuck(PlaybackFailure.SOURCE)
+            }
+            else -> { startWaitMs = 0; stallMs = 0; frozenMs = 0 }
+        }
+        lastWatchedPosition = state.positionMs
+    }
+    private var lastWatchedPosition = -1L
+    private fun stuck(failure: PlaybackFailure) {
+        resetWatch()
+        // Stuck playback has "played" only if this start ever did; the step chosen follows from that as for any failure.
+        beginHealing(failure)
+    }
+    /** The automatically chosen source is a sample or a provider's notice clip: start the next source instead. */
+    private fun swapShortSource(selection: SelectedStream): Boolean {
+        val policy = healing ?: return false
+        val current = chain ?: return false
+        val provider = alternativeSource ?: return false
+        if (current.switches >= policy.maxSwitches) return false
+        if (current.tried.none { it.stream === selection.stream }) current.tried += selection
+        val next = try { provider(AlternativeRequest(selection, current.tried.toList(), null, current.choice)) }
+            catch (_: Exception) { null } ?: return false
+        val wasPlaying = desiredPlaying
+        val before = mutableState.value
+        clear(endService = true, retained = before.copy(phase = if (wasPlaying) PlaybackPhase.RESOLVING else PlaybackPhase.PAUSED,
+            positionMs = titleResumeMs, durationMs = 0, bufferedPositionMs = 0, failure = null, playWhenReady = wasPlaying,
+            recovery = PlaybackRecovery.SWITCHING, reconnecting = false, subtitleLoading = false, subtitlesSearching = false,
+            sourceStatus = null, warnings = emptyList()))
+        current.switches++
+        current.restarts = policy.restartsBeforePlaying
+        relaunch(next, PlaybackRecovery.SWITCHING)
+        return true
     }
     /** Null returns to automatic adaptive quality. */
     fun selectVideo(trackId: String?) {
@@ -822,6 +1102,8 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         generation++
         engineOptions = null
         retryJob?.cancel(); retryJob = null
+        healJob?.cancel(); healJob = null
+        waitJob?.cancel(); waitJob = null
         pendingProgress = null
         // Keep the warning through this engine's final report acknowledgment, without replaying
         // its older failed report. Replacement and an engine-less repeated stop clear attribution.

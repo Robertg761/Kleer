@@ -86,6 +86,14 @@ import app.kleer.imports.*
         player.state.map { PlaybackState(progressFailure = it.progressFailure, canRetryProgress = it.canRetryProgress) }
             .distinctUntilChanged()
     }.collectAsState(player.state.value.let { PlaybackState(progressFailure = it.progressFailure, canRetryProgress = it.canRetryProgress) })
+    // When a source cannot be played, the player asks here for the next one of the same video.
+    DisposableEffect(player, model) {
+        val offer: (AlternativeRequest) -> SelectedStream? = { request ->
+            nextSource(model.state.value, request) { stream -> compatibilityNote(streamTraits(stream), DeviceVideoSupport.current()) == null }
+        }
+        player.alternativeSource = offer
+        onDispose { if (player.alternativeSource === offer) player.alternativeSource = null }
+    }
     val playbackSettings = remember(core) { PlaybackSettingsRuntime.coordinator(context, core) }
     val playbackSettingsState by playbackSettings.state.collectAsState()
     val scope = rememberCoroutineScope()
@@ -157,7 +165,7 @@ import app.kleer.imports.*
         imports.pending(input); pane = "imports"; onImportConsumed()
     } }
     LaunchedEffect(importState.launch) { importState.launch?.let { selection ->
-        if (imports.consumeLaunch(selection)) { player.play(selection, playbackMetadata(null, selection)); throughBlack { pane = "player" } }
+        if (imports.consumeLaunch(selection)) { player.play(selection, playbackMetadata(null, selection), SourceChoice.PICKED_SLOW); throughBlack { pane = "player" } }
     } }
     LaunchedEffect(Unit) {
         if (pane == "preparing" && !quickState.loading && quickState.result == null) pane = "root"
@@ -178,7 +186,7 @@ import app.kleer.imports.*
             if (pane == "preparing" && quick.consume(result)) {
                 model.adoptPlaybackTarget(result)
                 val selection = result.selection
-                if (selection != null) { imports.clearPlayback(); player.play(selection, playbackMetadata(model.state.value.details, selection)); throughBlack { pane = "player" } }
+                if (selection != null) { imports.clearPlayback(); player.play(selection, playbackMetadata(model.state.value.details, selection), SourceChoice.AUTOMATIC); throughBlack { pane = "player" } }
                 else pane = if (model.state.value.details != null) "streams" else "details"
             }
         }
@@ -448,7 +456,7 @@ import app.kleer.imports.*
                                         player.updatePreferences(player.state.value.preferences.copy(preferredAddonKey = addonKey))
                                     }
                                     playbackOrigin = "streams"
-                                    imports.clearPlayback(); player.play(selection, playbackMetadata(shown.details, selection)); throughBlack { pane = "player" } }, onSetupProvider = { openAddons("streams") }) }
+                                    imports.clearPlayback(); player.play(selection, playbackMetadata(shown.details, selection), pickedChoice(selection.stream)); throughBlack { pane = "player" } }, onSetupProvider = { openAddons("streams") }) }
                             }
                             else -> if (television) Box(Modifier.fillMaxSize().onPreviewKeyEvent { userKeyed = true; false }) {
                                 // Composed before the content so its initial-focus request runs first and content focus

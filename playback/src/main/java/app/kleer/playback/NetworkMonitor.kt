@@ -6,6 +6,8 @@ import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.os.SystemClock
+import kotlinx.coroutines.async
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /**
  * Tracks whether the default network can currently reach the Internet. Read from loader threads
@@ -98,3 +100,23 @@ internal class NetworkMonitor(context: Context) {
 /** How long loads keep retrying (and the player keeps buffering) while the device is offline. */
 internal const val OFFLINE_GRACE_MS = 3 * 60_000L
 internal const val RECONNECT_SETTLE_MS = 15_000L
+
+/** [Connectivity] from the device's own network state and a plain connection attempt to the server in question. */
+internal class DeviceConnectivity(context: Context, private val scope: kotlinx.coroutines.CoroutineScope) : Connectivity {
+    private val monitor = NetworkMonitor(context).also { it.start() }
+    override val online: Boolean get() = monitor.online
+    override suspend fun reachable(url: String): Boolean {
+        val target = url.toHttpUrlOrNull() ?: return true
+        if (BuildConfig.FAULT_INJECTION && PlaybackFaults.blocksConnections(url)) return false
+        // Name lookups cannot be interrupted: the attempt runs to its own end, and the answer is only awaited so long.
+        val attempt = scope.async(kotlinx.coroutines.Dispatchers.IO) {
+            try {
+                val address = java.net.InetAddress.getAllByName(target.host).first()
+                java.net.Socket().use { it.connect(java.net.InetSocketAddress(address, target.port), CONNECT_PROBE_MS) }
+                true
+            } catch (_: Exception) { false }
+        }
+        return kotlinx.coroutines.withTimeoutOrNull(CONNECT_PROBE_MS + 2_000L) { attempt.await() } ?: false
+    }
+    private companion object { const val CONNECT_PROBE_MS = 4_000 }
+}

@@ -123,6 +123,20 @@ internal fun formatRate(bytesPerSecond: Long): String = when {
 internal fun PlaybackState.swarmSummary(): String? = torrentPeers?.let { peers ->
     listOfNotNull("$peers ${if (peers == 1) "peer" else "peers"}", torrentRateBps?.takeIf { it > 0 }?.let(::formatRate)).joinToString(" · ")
 }
+/** What Kleer is doing by itself to get playback going again; null when it is not. */
+internal fun PlaybackState.recoveryStatus(): String? = when (recovery) {
+    PlaybackRecovery.RESTARTING -> "Playback was interrupted. Picking up where it stopped…"
+    PlaybackRecovery.SWITCHING -> "That source isn't working. Trying another…"
+    null -> null
+}
+/** What the failure card says: the failure, and what Kleer already did or is still doing about it. */
+internal fun PlaybackState.failureText(): String? = failure?.let { failure ->
+    when {
+        waitingForConnection -> "The source can't be reached right now. Playback will carry on by itself when the connection is back."
+        sourceSwitches > 0 -> "${failure.message} ${if (sourceSwitches == 1) "One other source was" else "$sourceSwitches other sources were"} tried too."
+        else -> failure.message
+    }
+}
 internal fun PlaybackState.busyStatus(swarmEmpty: Boolean = false, includeSwarm: Boolean = true): String? {
     if (failure != null || phase !in setOf(PlaybackPhase.RESOLVING, PlaybackPhase.BUFFERING)) return null
     val swarm = if (includeSwarm) swarmSummary() else null
@@ -364,7 +378,7 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
     }
     // Keep subtitles above the visible controls (and back at the bottom once they hide).
     val syncOpen = selector == PlayerSelector.SYNC
-    val bottomShown = controlsVisible && active
+    val bottomShown = controlsVisible && active && !preparing
     LaunchedEffect(bottomShown, controlsLocked, pictureInPicture, controlsHeightPx, syncOpen) {
         controller.setSubtitleInset(if (bottomShown && !controlsLocked && !pictureInPicture && !syncOpen) controlsHeightPx else 0)
     }
@@ -549,16 +563,19 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
             // Preparing layer: backdrop, title and status until the picture exists, then a crossfade to video.
             // Screen readers hear changes of this status, so the peers/speed counter (every second) is left out for them.
             val status = preparingStatus(state.phase, state.sourceStatus)?.let { base ->
-                if (state.reconnecting || swarmEmpty) state.busyStatus(swarmEmpty, includeSwarm = !touchExploration) ?: base
+                if (state.recovery != null) state.recoveryStatus() ?: base
+                else if (state.reconnecting || swarmEmpty) state.busyStatus(swarmEmpty, includeSwarm = !touchExploration) ?: base
                 else if (touchExploration) base else state.swarmSummary()?.let { "$base · $it" } ?: base
             }
             val heldStatus = rememberHeld(status)
-            AnimatedVisibility(!frameRendered && !controlsLocked, Modifier.fillMaxSize(),
+            // A parked video (its player was let go while the app was out of sight) has no picture to show: the title's
+            // artwork stands in behind the paused controls instead of a black screen.
+            AnimatedVisibility((!frameRendered || state.parked) && !controlsLocked, Modifier.fillMaxSize(),
                 enter = fadeIn(motion.tween(Motion.Medium)), exit = fadeOut(motion.tween(Motion.XLong, easing = Motion.Linear))) {
-                PlayerPreparingLayer(backdrop, logo, headline.first, headline.second,
-                    if (isExiting()) heldStatus else status, onChooseSource, cancelFocus,
+                PlayerPreparingLayer(backdrop, logo, headline.first, headline.second.takeIf { !state.parked },
+                    if (state.parked) null else if (isExiting()) heldStatus else status, onChooseSource, cancelFocus,
                     interactive = !panelOpen && !isExiting(), pictureInPicture = pictureInPicture,
-                    modifier = Modifier.inert(isExiting()))
+                    modifier = Modifier.inert(isExiting()), aboveControls = state.parked)
             }
             // Mid-playback rebuffering keeps the quiet chip; the first start belongs to the preparing layer.
             val busyText = if (state.failure != null || !frameRendered) null
@@ -576,6 +593,24 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                     Modifier.align(if (forward) Alignment.CenterEnd else Alignment.CenterStart).padding(horizontal = 48.dp)
                         .clip(CinemaShapes.Pill).background(Color.Black.copy(alpha = .55f)).padding(horizontal = 16.dp, vertical = 8.dp)
                         .clearAndSetSemantics {}, style = CinemaStyle.LabelL, tabular = true)
+            }
+            // Another source was started in place of one that failed: say so once the picture is back, briefly.
+            var switchesNoted by remember { mutableIntStateOf(0) }
+            var switchNotice by remember { mutableStateOf(false) }
+            LaunchedEffect(state.sourceSwitches, frameRendered) {
+                if (state.sourceSwitches == 0) switchesNoted = 0
+                else if (frameRendered && state.sourceSwitches > switchesNoted) {
+                    switchesNoted = state.sourceSwitches
+                    switchNotice = true
+                    delay(8_000)
+                    switchNotice = false
+                }
+            }
+            if (!pictureInPicture) AnimatedVisibility(switchNotice && active && !controlsLocked, Modifier.align(Alignment.TopCenter).padding(top = 84.dp),
+                enter = fadeIn(motion.tween(Motion.Medium)), exit = fadeOut(motion.tween(Motion.Long))) {
+                CinemaText("That source didn't work, so this is another one.", Modifier.clip(CinemaShapes.Pill)
+                    .background(Color.Black.copy(alpha = .6f)).padding(horizontal = 16.dp, vertical = 8.dp)
+                    .semantics { liveRegion = LiveRegionMode.Polite }, style = CinemaStyle.LabelL)
             }
             if (lockHint && controlsLocked && !pictureInPicture) {
                 CinemaText("Controls locked · tap Unlock controls", Modifier.align(Alignment.Center)
@@ -678,7 +713,13 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                         if (focusSeekOnReveal) {
                             focusSeekOnReveal = false
                             try { seekFocus.requestFocus() } catch (_: IllegalStateException) { runCatching { sourceFocus.requestFocus() } }
-                        } else if (restoreFocus == null) runCatching { (if (preparing) cancelFocus else sourceFocus).requestFocus() }
+                        } else if (restoreFocus == null) {
+                            // The controls only join the screen once the picture is there, so their Play button may still
+                            // be a frame or two away. Focus must not be left to fall on the Back arrow meanwhile.
+                            val target = if (preparing) cancelFocus else sourceFocus
+                            var tries = 0
+                            while (tries++ < 12 && runCatching { target.requestFocus() }.isFailure) withFrameNanos { }
+                        }
                     }
                 }
                 // Touch: tapping the picture hides the controls; double-tap still seeks.
@@ -706,7 +747,7 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                 }
 
                 // Failure, stopped and ended states: a bounded card centered between the top bar and the bottom edge.
-                val failureMessage = state.failure?.message
+                val failureMessage = state.failureText()
                 val compactHeight = maxHeight < 480.dp
                 AnimatedVisibility(controlsVisible && (!active || failureMessage != null),
                     Modifier.fillMaxSize().padding(top = 72.dp, bottom = 16.dp, start = gutter, end = gutter),
@@ -784,8 +825,9 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                     }
                 }
 
-                // The scrubber and buttons give way to the ended/failed card instead of competing with it.
-                AnimatedVisibility(controlsVisible && active, Modifier.align(Alignment.BottomCenter),
+                // The scrubber and buttons give way to the ended/failed card instead of competing with it, and to the
+                // preparing layer: its status and Cancel sat on top of the seek bar and the transport buttons.
+                AnimatedVisibility(controlsVisible && active && !preparing, Modifier.align(Alignment.BottomCenter),
                     enter = enter + slideInVertically(motion.tween(Motion.Medium, easing = Motion.Decelerate)) { it / 5 },
                     exit = exit + slideOutVertically(motion.tween(Motion.Short, easing = Motion.Accelerate)) { it / 8 }) {
                     val narrow = maxWidth < 760.dp
@@ -812,7 +854,7 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                         // Compact keeps them in Playback settings; the busy chip shows them while loading.
                         if (!compact && state.failure == null && state.busyStatus() == null)
                             state.swarmSummary()?.let { CinemaText(it, style = CinemaStyle.BodyS, color = CinemaColors.TextTertiary) }
-                        if (state.startedFromMs > 0 && resumeDismissedFor != state.sourceGeneration && !state.live &&
+                        if (state.startedFromMs > 0 && resumeDismissedFor != state.sourceGeneration && !state.live && !state.parked &&
                             state.phase in setOf(PlaybackPhase.PLAYING, PlaybackPhase.PAUSED, PlaybackPhase.BUFFERING)) {
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 CinemaText("Resumed from ${formatPlaybackTime(state.startedFromMs)}",

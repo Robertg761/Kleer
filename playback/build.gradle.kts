@@ -8,7 +8,10 @@ android {
         minSdk = 28
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         consumerProguardFiles("consumer-rules.pro")
+        // Deliberate playback failures for checking recovery on a real device (PlaybackFaults): -Pkleer.faults=true.
+        buildConfigField("boolean", "FAULT_INJECTION", (providers.gradleProperty("kleer.faults").orNull == "true").toString())
     }
+    buildFeatures { buildConfig = true }
     sourceSets["main"].jniLibs.srcDir(layout.buildDirectory.dir("generated/torrentJniLibs"))
     // Media3 1.5.1's FFmpeg audio extension: vendored Java glue plus an in-tree native build (scripts/build-ffmpeg.sh).
     sourceSets["main"].java.srcDir(rootProject.file("vendor/media3-decoder-ffmpeg/java"))

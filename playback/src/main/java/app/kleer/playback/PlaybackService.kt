@@ -10,6 +10,7 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import app.kleer.core.CoreFacade
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
 /** Application-owned controller survives Activity rotation; the service owns the system media session. */
@@ -49,7 +50,21 @@ object PlaybackRuntime {
             service = null
             previous?.replaceSession(null)
             application.stopService(Intent(application, PlaybackService::class.java))
-        }, runtimeErrors = core.state.map { it.errors }).also { owner = it }
+        }, runtimeErrors = core.state.map { it.errors }, healing = HealingPolicy(),
+            connectivity = DeviceConnectivity(application, scope)).also { created ->
+            owner = created
+            if (BuildConfig.FAULT_INJECTION) {
+                PlaybackFaults.register(application)
+                // What the viewer would see, as one log line per change, with nothing from the source's address.
+                scope.launch {
+                    created.state.map { state -> "phase=${state.phase} failure=${state.failure} recovery=${state.recovery} " +
+                        "reconnecting=${state.reconnecting} waiting=${state.waitingForConnection} switches=${state.sourceSwitches} " +
+                        "parked=${state.parked} play=${state.playWhenReady} generation=${state.sourceGeneration} " +
+                        "warnings=${state.warnings.map { it.kind }} at=${state.positionMs / 5_000 * 5}s/${state.durationMs / 1_000}s"
+                    }.distinctUntilChanged().collect { PlaybackFaults.log(it) }
+                }
+            }
+        }
     }
     /** Android stops an idle background service: keep the video's place (parked) instead of ending it. */
     internal fun serviceDestroyed(previous: PlaybackService) {

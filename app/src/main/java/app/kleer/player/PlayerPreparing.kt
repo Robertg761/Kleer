@@ -34,7 +34,9 @@ private val PreparingScrim = Brush.verticalGradient(
  */
 @Composable internal fun PlayerPreparingLayer(backdrop: String?, logo: String?, title: String, episode: String?,
     status: String?, onCancel: () -> Unit, cancelFocus: FocusRequester, interactive: Boolean,
-    pictureInPicture: Boolean, modifier: Modifier = Modifier) {
+    pictureInPicture: Boolean, modifier: Modifier = Modifier,
+    /** The player's controls are on screen below (a paused video whose player was let go): keep to the top half. */
+    aboveControls: Boolean = false) {
     val tv = LocalTelevision.current
     Box(modifier.fillMaxSize().background(Color.Black)) {
         if (!backdrop.isNullOrBlank()) CinemaArtwork(backdrop, title, Modifier.fillMaxSize(), shape = RectangleShape,
@@ -52,8 +54,8 @@ private val PreparingScrim = Brush.verticalGradient(
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val compact = maxHeight < 420.dp
             val gutter = playerGutter() + 16.dp
-            Column(Modifier.align(Alignment.Center).fillMaxWidth()
-                .padding(start = gutter, end = gutter, top = 64.dp, bottom = if (compact) 150.dp else 64.dp),
+            Column(Modifier.align(if (aboveControls) Alignment.TopCenter else Alignment.Center).fillMaxWidth()
+                .padding(start = gutter, end = gutter, top = if (aboveControls && !compact) 96.dp else 64.dp, bottom = 64.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 14.dp)) {
                 TitleArt(logo, title, compact, tv)

@@ -36,6 +36,37 @@ class PlaybackClassificationTest {
         assertEquals(PlaybackFailure.SOURCE, classifyPlaybackError(PlaybackException.ERROR_CODE_UNSPECIFIED, null).failure)
     }
 
+    @Test fun aFileThatReadsAsDamagedIsReopenedOnlyIfItWasPlaying() {
+        for (code in listOf(PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED, PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED)) {
+            assertEquals(ErrorDecision(PlaybackFailure.SOURCE, ErrorRecovery.NONE), classifyPlaybackError(code, null))
+            assertEquals(ErrorDecision(PlaybackFailure.SOURCE, ErrorRecovery.REPREPARE), classifyPlaybackError(code, null, played = true))
+        }
+    }
+
+    @Test fun aDeadLinkAnswerGetsItsQuickRetriesWhateverCameBefore() {
+        var now = 0L
+        var playing = false
+        val retries = ExpiredLinkRetries({ playing }, { now })
+        // Starting: one quick try (the resolver hands out a fresh link), then the answer stands.
+        assertEquals(250L, retries.nextDelayMs())
+        assertNull(retries.nextDelayMs())
+        // A separate incident later starts again.
+        now += 31_000
+        assertEquals(250L, retries.nextDelayMs())
+        // A source that was playing gets three tries spread over a few seconds.
+        now += 31_000; playing = true
+        assertEquals(listOf(250L, 2_000L, 4_000L, null), List(4) { retries.nextDelayMs() })
+    }
+
+    @Test fun aNameThatStopsResolvingIsPassingTroubleButABadCertificateIsNot() {
+        assertTrue(isPassingTransportFailure(PlaybackFailure.HOST_NOT_FOUND, java.net.UnknownHostException("cdn")))
+        assertTrue(isPassingTransportFailure(PlaybackFailure.SECURE_CONNECTION, javax.net.ssl.SSLHandshakeException("reset")))
+        assertFalse(isPassingTransportFailure(PlaybackFailure.SECURE_CONNECTION,
+            javax.net.ssl.SSLHandshakeException("bad").apply { initCause(java.security.cert.CertificateException("expired")) }))
+        assertFalse(isPassingTransportFailure(PlaybackFailure.NOT_MEDIA, java.io.IOException()))
+        assertFalse(isPassingTransportFailure(PlaybackFailure.CLEARTEXT_BLOCKED, java.io.IOException()))
+    }
+
     @Test fun recoveryBudgetBacksOffResetsAndHonoursLimits() {
         val budget = RecoveryBudget(maxAttempts = 3, resetAfterMs = 60_000)
         assertEquals(500L, budget.nextDelayMs(0))

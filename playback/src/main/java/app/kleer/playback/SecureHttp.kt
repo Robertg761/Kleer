@@ -23,11 +23,12 @@ internal val playbackBaseClient: OkHttpClient by lazy {
  * Headers belong to the resolving origin, never arbitrary redirected hosts or subtitle origins.
  * Redirects may upgrade http→https (common for resolvers) but never downgrade an https origin.
  */
-internal fun secureClient(url: String, requested: Map<String, String>): OkHttpClient {
+internal fun secureClient(url: String, requested: Map<String, String>, bodyReadTimeoutMs: Long = BODY_READ_TIMEOUT_MS): OkHttpClient {
     val origin = url.toHttpUrl()
     val headers = validHeaders(requested)
     return playbackBaseClient.newBuilder()
         .addInterceptor(DefaultUserAgent)
+        .addInterceptor(BodyReadTimeout(bodyReadTimeoutMs))
         .addInterceptor(ResolvedUrlCache(origin))
         .addNetworkInterceptor { chain ->
             val request = chain.request()
@@ -40,7 +41,7 @@ internal fun secureClient(url: String, requested: Map<String, String>): OkHttpCl
             }
             if (!same) { builder.removeHeader("Authorization"); builder.removeHeader("Cookie") }
             chain.proceed(builder.build())
-        }.build()
+        }.apply { if (BuildConfig.FAULT_INJECTION) addNetworkInterceptor(PlaybackFaults.interceptor) }.build()
 }
 
 /** Plain http client for subtitles: same pool, the same no-downgrade redirect rule, no credentials. */
@@ -84,6 +85,26 @@ private object DefaultUserAgent : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
         return chain.proceed(if (request.header("User-Agent") == null) request.newBuilder().header("User-Agent", "Kleer/0.1").build() else request)
+    }
+}
+
+/** How long a download that has started may send nothing before its connection is given up for a new one. */
+internal const val BODY_READ_TIMEOUT_MS = 12_000L
+
+/**
+ * A shorter wait once a response is flowing. The client's thirty seconds are for the first byte, which a debrid service
+ * may take a while to send. After that, silence means the connection has hung (measured on the TV after its Wi-Fi came
+ * back: the download stopped and the player waited out the full thirty seconds twice before trying a new connection,
+ * finishing with three seconds of buffer left). The player only reads while it wants data, so a full buffer or a pause
+ * is not silence.
+ */
+private class BodyReadTimeout(private val timeoutMs: Long) : Interceptor {
+    override fun intercept(chain: Interceptor.Chain): Response {
+        val response = chain.proceed(chain.request())
+        if (response.isSuccessful) try {
+            response.body?.source()?.timeout()?.timeout(timeoutMs, TimeUnit.MILLISECONDS)
+        } catch (_: RuntimeException) { }
+        return response
     }
 }
 

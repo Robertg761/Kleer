@@ -23,6 +23,28 @@ class RedirectHeadersTest {
     }
 }
 
+class HungDownloadTest {
+    @Test fun aDownloadThatStopsSendingIsGivenUpSoonButASlowFirstByteIsWaitedFor() {
+        MockWebServer().use { server ->
+            server.start()
+            // Headers after a while (inside the client's own thirty seconds), then half a body and silence.
+            server.enqueue(MockResponse().setHeadersDelay(900, java.util.concurrent.TimeUnit.MILLISECONDS)
+                .setBody("x".repeat(64 * 1024))
+                .throttleBody(16 * 1024, 5, java.util.concurrent.TimeUnit.SECONDS))
+            val client = secureClient(server.url("/film.mkv").toString(), emptyMap(), bodyReadTimeoutMs = 400)
+            val started = System.nanoTime()
+            client.newCall(Request.Builder().url(server.url("/film.mkv")).build()).execute().use { response ->
+                assertEquals(200, response.code)
+                assertTrue("the first byte was waited for", (System.nanoTime() - started) / 1_000_000 >= 900)
+                val reading = System.nanoTime()
+                assertThrows(java.io.IOException::class.java) { response.body!!.bytes() }
+                assertTrue("silence ended the read well before the body's own pace would have",
+                    (System.nanoTime() - reading) / 1_000_000 < 4_000)
+            }
+        }
+    }
+}
+
 class RedirectOriginTest {
     private fun url(value: String) = okhttp3.HttpUrl.Builder().also { b ->
         val u = java.net.URI(value); b.scheme(u.scheme).host(u.host); if (u.port > 0) b.port(u.port); b.encodedPath(u.rawPath ?: "/")
