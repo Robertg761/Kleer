@@ -104,11 +104,11 @@ internal fun parseStreamAudio(text: String): String? {
 
 internal fun parseStreamQuality(text: String): StreamQuality {
     if (text.isBlank()) return StreamQuality()
-    val resolution = resolutionPattern.findAll(text).mapNotNull { match ->
-        when (match.value.lowercase()) {
-            "2160p", "4k", "uhd" -> 2160; "1440p" -> 1440; "1080p" -> 1080; "720p" -> 720; "576p" -> 576; "480p" -> 480; else -> null
-        }
-    }.maxOrNull()
+    // A stated height is the picture's; "UHD" or "4K" beside it names the disc it was made from ("1080p UHD BluRay").
+    val named = resolutionPattern.findAll(text).map { it.value.lowercase() }.toList()
+    val resolution = named.mapNotNull { when (it) {
+        "2160p" -> 2160; "1440p" -> 1440; "1080p" -> 1080; "720p" -> 720; "576p" -> 576; "480p" -> 480; else -> null
+    } }.maxOrNull() ?: if (named.any { it == "4k" || it == "uhd" }) 2160 else null
     val size = (sizePattern.find(text) ?: anySizePattern.find(text))?.let { match ->
         val unit = match.groupValues[2].uppercase().replace("IB", "B")
         "${match.groupValues[1].replace(',', '.')} $unit"

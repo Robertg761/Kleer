@@ -300,13 +300,18 @@ import app.kleer.imports.*
     // button times out. A remote cannot recover from that by itself, so once nothing has held focus for a moment,
     // hand it back to the content (or the rail). A dialog owns its own window, so this waits while one is open.
     val windowFocused = androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
-    LaunchedEffect(screenHasFocus, windowFocused, pane, rootEntering) {
-        if (!television || screenHasFocus || !windowFocused || rootEntering || pane == "player" || pane == "preparing") return@LaunchedEffect
+    // Recovery must never act while something holds focus: moving focus on from a control that has just, correctly,
+    // been given it back is worse than the problem it solves.
+    LaunchedEffect(screenHasFocus, shellHasFocus, windowFocused, pane, rootEntering) {
+        if (!television || screenHasFocus || shellHasFocus || !windowFocused || rootEntering || pane == "player" || pane == "preparing") return@LaunchedEffect
         delay(Motion.Long + 700L)
+        // Read again rather than trust that a change restarted this effect: after the player, focus came back within
+        // the same busy frames and this still ran, moving focus on from Resume to Start over.
+        if (screenHasFocus || shellHasFocus) return@LaunchedEffect
         if (pane == "root") {
             runCatching { contentFocus.requestFocus() }
             withFrameNanos { }
-            if (!screenHasFocus) runCatching { railFocus.getValue(section).requestFocus() }
+            if (!screenHasFocus && !shellHasFocus) runCatching { railFocus.getValue(section).requestFocus() }
         } else runCatching { focusManager.moveFocus(FocusDirection.Next) }
     }
     // The player may turn a phone to landscape; restore free rotation once playback (and any autoplay

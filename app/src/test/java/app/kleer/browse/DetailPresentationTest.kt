@@ -145,6 +145,14 @@ class DetailPresentationTest {
         assertTrue(sourceScore(web) > sourceScore(cam))
     }
 
+    @Test fun aStatedHeightBeatsTheNameOfTheDisc() {
+        assertEquals(1080, parseStreamQuality("Film 2014 IMAX Hybrid 1080p UHD BluRay DD 5 1 DV HDR x265-GRP.mkv").resolution)
+        assertEquals(2160, parseStreamQuality("Film.2014.2160p.4K.BluRay.x265").resolution)
+        assertEquals(2160, parseStreamQuality("Film 2014 UHD BluRay REMUX").resolution)
+        assertEquals(2160, parseStreamQuality("Torrentio\n4k HDR").resolution)
+        assertEquals(2160, parseStreamQuality("[RD⚡] Comet 2160p\n📄 Film.1080p.sample-of-2160p.mkv").resolution)
+    }
+
     @Test fun aReleaseAdvertisesItsBestSound() {
         assertEquals("TrueHD Atmos 7.1", parseStreamAudio("Film.2014.2160p.REMUX.DV.HDR10+.TrueHD.7.1.Atmos-GRP.mkv"))
         assertEquals("DTS-HD 5.1", parseStreamAudio("📄 Film.UHD.BluRay.2160p.DTS-HD.MA.5.1.HEVC.REMUX.mkv\n📹 hevc | 🔊 DTS Lossless • 5.1"))

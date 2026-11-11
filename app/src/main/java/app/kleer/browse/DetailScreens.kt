@@ -26,6 +26,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -426,7 +429,49 @@ private val TvDetailPeek = 64.dp
     val ranked = remember(state.streams) { rankedSources(state.streams) }
     // The best match owns first focus on every visit, so one press of OK plays; Back is the fallback. Not saved
     // across visits: row keys are provider positions, which a refresh reorders, so a saved key lands mid-list.
-    var focus by remember(state.videoId) { mutableStateOf(if (ranked.isNotEmpty()) "best" else "back") }
+    // Except on the way back from the player: then the row that was playing has it, and the list is where it was.
+    // The row is recognised by its key and its content together, so a reordered list never focuses a stranger.
+    var played by rememberSaveable(state.videoId) { mutableStateOf("") }
+    var playedMark by rememberSaveable(state.videoId) { mutableIntStateOf(0) }
+    val returning = remember(state.videoId) { ranked.firstOrNull { it.key == played && it.stream.payload.hashCode() == playedMark } }
+    // Where the list stood when that row was started. A visit that is not a return starts at the top, whatever an
+    // earlier visit scrolled to, so the best match is there to take focus.
+    var playedIndex by rememberSaveable(state.videoId) { mutableIntStateOf(0) }
+    var playedOffset by rememberSaveable(state.videoId) { mutableIntStateOf(0) }
+    val sourceList = remember(state.videoId) { if (returning != null) LazyListState(playedIndex, playedOffset) else LazyListState() }
+    // Set once a source has been started: focus changes after that belong to the screen leaving, not to the viewer.
+    val leaving = remember(state.videoId) { booleanArrayOf(false) }
+    val play = { source: RankedSource ->
+        model.selectStream(source.stream)?.let { selection ->
+            played = source.key; playedMark = source.stream.payload.hashCode(); leaving[0] = true
+            playedIndex = sourceList.firstVisibleItemIndex; playedOffset = sourceList.firstVisibleItemScrollOffset
+            onSelect(selection)
+        }
+        Unit
+    }
+    val playedFocus = returning?.let { if (it.key == ranked.first().key) "best" else it.key }
+    var focus by remember(state.videoId) { mutableStateOf(playedFocus ?: if (ranked.isNotEmpty()) "best" else "back") }
+    // While the screen arrives, the window hands focus to the first control it finds, which is Back; that must not
+    // count as the viewer choosing Back, or the row that should have focus never gets it. [entering] ends with the
+    // first key press or once the row has had its chance.
+    var entering by remember(state.videoId) { mutableStateOf(television) }
+    var listFocused by remember { mutableStateOf(false) }
+    // Once focus has moved on from the row that played, the next visit is an ordinary one again.
+    val onFocus = { key: String ->
+        if (!(entering && key == "back" && focus != "back")) {
+            focus = key
+            if (!leaving[0] && key != playedFocus) played = ""
+        }
+    }
+    LaunchedEffect(state.videoId) {
+        repeat(6) {
+            delay(250)
+            if (!entering) return@LaunchedEffect
+            // The row was asked for focus before the window was ready to give it: ask again.
+            if (!listFocused && focus != "back" && ranked.isNotEmpty()) { val wanted = focus; focus = ""; withFrameNanos { }; focus = wanted }
+        }
+        entering = false
+    }
     var autoFocused by remember(state.videoId) { mutableStateOf(ranked.isNotEmpty()) }
     val ready = remember(ranked) { ranked.drop(1).filter { sourceTier(it.display) > 0 } }
     val downloads = remember(ranked) { ranked.drop(1).filter { sourceTier(it.display) == 0 } }
@@ -465,24 +510,24 @@ private val TvDetailPeek = 64.dp
     fun LazyListScope.sources() {
         ranked.firstOrNull()?.let { best ->
             item(key = "best") {
-                BestMatchCard(best, provider(best.group), title, { model.selectStream(best.stream)?.let(onSelect) },
-                    Modifier.animateItem(), restorationFocus("best", { focus }) { focus = it })
+                BestMatchCard(best, provider(best.group), title, { play(best) },
+                    Modifier.animateItem(), restorationFocus("best", { focus }, onFocus))
             }
         }
         if (ready.isNotEmpty()) item(key = "others") {
             SectionHeader("Other sources", Modifier.padding(top = 8.dp).animateItem(), supporting = "${ready.size}")
         }
         items(ready, key = { it.key }) { source ->
-            SourceRow(source, provider(source.group), title, { model.selectStream(source.stream)?.let(onSelect) },
-                Modifier.animateItem().then(restorationFocus(source.key, { focus }) { focus = it }))
+            SourceRow(source, provider(source.group), title, { play(source) },
+                Modifier.animateItem().then(restorationFocus(source.key, { focus }, onFocus)))
         }
         // Releases the debrid service still has to fetch sit apart, after everything that starts now.
         if (downloads.isNotEmpty()) item(key = "downloads") {
             SectionHeader("Need downloading first", Modifier.padding(top = 8.dp).animateItem(), supporting = "${downloads.size}")
         }
         items(downloads, key = { it.key }) { source ->
-            SourceRow(source, provider(source.group), title, { model.selectStream(source.stream)?.let(onSelect) },
-                Modifier.animateItem().then(restorationFocus(source.key, { focus }) { focus = it }))
+            SourceRow(source, provider(source.group), title, { play(source) },
+                Modifier.animateItem().then(restorationFocus(source.key, { focus }, onFocus)))
         }
         if (state.streamsLoading) items(if (ranked.isEmpty()) 3 else 1, key = { "loading-$it" }) { SourceRowSkeleton(Modifier.animateItem()) }
         if (unavailable.isNotEmpty()) item(key = "unavailable") {
@@ -500,17 +545,19 @@ private val TvDetailPeek = 64.dp
         }
         if (unavailableOpen) items(unavailable, key = { "unavailable:${it.key}" }) { group ->
             UnavailableGroup(provider(group), group, Modifier.animateItem()
-                .then(restorationFocus("unavailable:${group.key}", { focus }) { focus = it }))
+                .then(restorationFocus("unavailable:${group.key}", { focus }, onFocus)))
         }
     }
-    Box(Modifier.fillMaxSize().background(CinemaColors.Canvas)) {
+    Box(Modifier.fillMaxSize().background(CinemaColors.Canvas)
+        // A press, not a release: the release of the key that opened this screen arrives here too.
+        .onPreviewKeyEvent { if (it.type == KeyEventType.KeyDown) entering = false; false }) {
         if (television) {
             // Two panes: the title holds still on the left over its art while the sources scroll on the right.
             DetailBackdrop(state.details?.background ?: state.details?.poster, title, false, null, 1f,
                 Modifier.graphicsLayer { alpha = .7f })
             Row(Modifier.fillMaxSize().padding(start = hPad, end = hPad - 8.dp), horizontalArrangement = Arrangement.spacedBy(40.dp)) {
                 Column(Modifier.weight(.38f).fillMaxHeight().padding(top = 27.dp, bottom = 40.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    BackPill("Back to details", onBack, restorationFocus("back", { focus }) { focus = it })
+                    BackPill("Back to details", onBack, restorationFocus("back", { focus }, onFocus))
                     Spacer(Modifier.weight(1f))
                     CinemaText("Choose your source", style = CinemaStyle.TitleS, color = CinemaColors.Accent, semanticHeading = true)
                     state.details?.let { TitleBlock(it.name, it.logo) }
@@ -522,7 +569,6 @@ private val TvDetailPeek = 64.dp
                 // A lazy list keeps its place by the key of its first visible item. While sources load that item is a
                 // placeholder, so when the sources arrived above it the list followed it to the bottom: the best match
                 // was off screen and focus stayed on Back. The first sources to arrive put the list back at its top.
-                val sourceList = rememberLazyListState()
                 var listed by remember(state.videoId) { mutableStateOf(ranked.isNotEmpty()) }
                 if (listed != ranked.isNotEmpty()) SideEffect {
                     listed = ranked.isNotEmpty()
@@ -531,7 +577,7 @@ private val TvDetailPeek = 64.dp
                 // The TV default pivots whatever takes focus to 30% from the top, which pushed the top of the best
                 // match (its label and name) off the screen as soon as its button was focused.
                 CompositionLocalProvider(LocalBringIntoViewSpec provides DetailScroll) {
-                    LazyColumn(Modifier.weight(.62f).fillMaxHeight(), state = sourceList,
+                    LazyColumn(Modifier.weight(.62f).fillMaxHeight().onFocusChanged { listFocused = it.hasFocus }, state = sourceList,
                         contentPadding = PaddingValues(top = 27.dp, bottom = 40.dp, start = 8.dp, end = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)) { sources() }
                 }
@@ -544,7 +590,7 @@ private val TvDetailPeek = 64.dp
                 item(key = "toolbar") {
                     // Back and Refresh share one row; provider setup moves into the empty state.
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        BackPill("Back to details", onBack, restorationFocus("back", { focus }) { focus = it })
+                        BackPill("Back to details", onBack, restorationFocus("back", { focus }, onFocus))
                         Spacer(Modifier.weight(1f))
                         refresh()
                     }
