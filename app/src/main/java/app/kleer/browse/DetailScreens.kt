@@ -250,8 +250,8 @@ private val TvDetailPeek = 64.dp
                             resumeMinutes = resume?.let { (it.positionMs / 60000).toInt() },
                             onClick = { onStreams(item.type, video.id) },
                             modifier = Modifier.animateItem().then(restorationFocus("episode:${video.id}", focus) { focus = it })
-                                .actionDescription("Choose source for ${item.name}, $label"),
-                            runtime = formatRuntime(item.runtime))
+                                .actionDescription("Choose source for ${item.name}, $label" + if (video.watched) ", watched" else ""),
+                            runtime = formatRuntime(item.runtime), watched = video.watched)
                     }
                     DetailRow.About -> media?.let { AboutSection(it, Modifier.padding(top = 12.dp).animateItem()) }
                     DetailRow.More -> MoreLikeThis(similar, focus, { focus = it }, onOpenTitle, hPad,

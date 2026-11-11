@@ -58,4 +58,42 @@ class CoreBrowseProjectionTest {
         assertTrue(snapshot.library.first { it.id == "middle" }.addedAt > snapshot.library.first { it.id == "old" }.addedAt)
         assertEquals(0L, snapshot.library.last().modifiedAt)
     }
+
+    private fun episodes(vararg ids: String) = ids.mapIndexed { i, id -> VideoInfo(id, "T", 1, i + 1, null) }
+
+    @Test fun watchedFieldMarksTheEpisodesTheCoreRecorded() {
+        // Bits 1,1,0,1 over four episodes; the anchor is the last watched one (index 3, length 4).
+        val videos = episodes("tt1:1:1", "tt1:1:2", "tt1:1:3", "tt1:1:4", "tt1:1:5")
+        assertEquals(setOf("tt1:1:1", "tt1:1:2", "tt1:1:4"), WatchedVideos.ids("tt1:1:4:4:eJzjBgAADAAM", videos))
+        // The core's own sample: five watched, anchored on the fifth.
+        val nine = episodes(*(1..9).map { "tt2934286:1:$it" }.toTypedArray())
+        assertEquals((1..5).map { "tt2934286:1:$it" }.toSet(), WatchedVideos.ids("tt2934286:1:5:5:eJyTZwAAAEAAIA==", nine))
+    }
+
+    @Test fun watchedFieldFollowsItsAnchorWhenEpisodesShiftAndIgnoresDamage() {
+        // An addon later lists a special ahead of the season: the anchor moves one place and the bits follow.
+        val shifted = listOf(VideoInfo("sp", "Special", 0, 1, null)) + episodes("tt1:1:1", "tt1:1:2", "tt1:1:3", "tt1:1:4")
+        assertEquals(setOf("tt1:1:1", "tt1:1:2", "tt1:1:4"), WatchedVideos.ids("tt1:1:4:4:eJzjBgAADAAM", shifted))
+        // The projection sorts by season then episode whatever order the addon sent.
+        assertEquals(setOf("tt1:1:1", "tt1:1:2", "tt1:1:4"), WatchedVideos.ids("tt1:1:4:4:eJzjBgAADAAM", shifted.reversed()))
+        val videos = episodes("tt1:1:1", "tt1:1:2")
+        assertTrue(WatchedVideos.ids("gone:1:9:4:eJzjBgAADAAM", videos).isEmpty())
+        assertTrue(WatchedVideos.ids("tt1:1:1:1:not-base64!", videos).isEmpty())
+        assertTrue(WatchedVideos.ids("tt1:1:1:1:AAAA", videos).isEmpty())
+        assertTrue(WatchedVideos.ids("nonsense", videos).isEmpty())
+        assertTrue(WatchedVideos.ids(null, videos).isEmpty())
+    }
+
+    @Test fun openTitleCarriesWatchedEpisodesFromItsLibraryItem() {
+        fun root(libraryId: String) = Json.parseToJsonElement("""{
+          "metaDetails":{"metaItems":[{"request":{"base":"https://provider.test","path":{"type":"series","id":"tt1"}},
+            "content":{"type":"Ready","content":{"id":"tt1","type":"series","name":"Show","videos":[
+              {"id":"tt1:1:1","title":"One","season":1,"episode":1},{"id":"tt1:1:2","title":"Two","season":1,"episode":2},
+              {"id":"tt1:1:3","title":"Three","season":1,"episode":3},{"id":"tt1:1:4","title":"Four","season":1,"episode":4}]}}}],
+            "libraryItem":{"_id":"$libraryId","state":{"watched":"tt1:1:4:4:eJzjBgAADAAM"}}},
+          "library":{"items":{}}
+        }""").jsonObject
+        assertEquals(listOf(true, true, false, true), CoreProjection.project(root("tt1")).details!!.videos.map { it.watched })
+        assertEquals(listOf(false, false, false, false), CoreProjection.project(root("other")).details!!.videos.map { it.watched })
+    }
 }

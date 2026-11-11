@@ -118,7 +118,9 @@ class MediaItem(val id: String, val type: String, val name: String, val poster: 
     override fun toString() = "MediaItem([private])"
 }
 data class VideoInfo(val id: String, val title: String, val season: Int?, val episode: Int?, val released: String?,
-    val thumbnail: String? = null, val overview: String? = null) { override fun toString() = "VideoInfo([private])" }
+    val thumbnail: String? = null, val overview: String? = null,
+    /** True when the account's library marks this episode watched; only filled in for the open title. */
+    val watched: Boolean = false) { override fun toString() = "VideoInfo([private])" }
 data class CatalogRow(val key: String, val addonKey: String, val type: String, val catalogId: String,
     val name: String, val items: List<MediaItem>, val loading: Boolean, val error: CoreError? = null) { override fun toString() = "CatalogRow([private])" }
 enum class StreamOrigin { FETCHED, EMBEDDED }

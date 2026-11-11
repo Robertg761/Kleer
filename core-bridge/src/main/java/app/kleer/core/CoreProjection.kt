@@ -72,7 +72,12 @@ internal object CoreProjection {
         val detailResources = md.arr("metaItems").mapNotNull { it as? JsonObject }
         val detailsLoading = detailResources.any { it.obj("content").str("type") == "Loading" }
         detailResources.forEach { error(it.obj("content"), CoreOperation.DETAILS, opaqueKey(it.obj("request").toString())) }
-        val detail = detailResources.firstNotNullOfOrNull { (ready(it) as? JsonObject)?.let(::media) }
+        val detail = detailResources.firstNotNullOfOrNull { (ready(it) as? JsonObject)?.let(::media) }?.let { item ->
+            val saved = md.obj("libraryItem").takeIf { it.str("_id") == item.id }
+            val watched = WatchedVideos.ids(saved?.obj("state")?.str("watched"), item.videos)
+            if (watched.isEmpty()) item else MediaItem(item.id, item.type, item.name, item.poster, item.description,
+                item.videos.map { if (it.id in watched) it.copy(watched = true) else it }, item.payload)
+        }
         val streams = listOf("streams" to StreamOrigin.FETCHED, "metaStreams" to StreamOrigin.EMBEDDED).flatMap { (field, origin) ->
             md.arr(field).mapNotNull { it as? JsonObject }.map { resource ->
                 val request = resource.obj("request"); val path = request.obj("path"); val key = opaqueKey(request.str("base").orEmpty())

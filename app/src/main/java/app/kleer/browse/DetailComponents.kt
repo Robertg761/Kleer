@@ -167,8 +167,16 @@ internal fun metaFacts(media: MediaItem): MetaFacts = MetaFacts(
  * bar when partly watched. Focus is a lifted Surface3 card with an accent ring (no white slab), so the still and
  * the text keep their colors. [lookupLabel] is merged as text so the long episode label stays findable.
  */
+/** Small tick over an episode's artwork once the library has it as watched. */
+@Composable private fun WatchedTick(modifier: Modifier = Modifier) {
+    Box(modifier.size(22.dp).clip(androidx.compose.foundation.shape.CircleShape).background(CinemaColors.Accent), contentAlignment = Alignment.Center) {
+        CinemaText("\u2713", style = CinemaStyle.Caption, color = CinemaColors.OnAccent)
+    }
+}
+
 @Composable internal fun EpisodeCard(title: String, lookupLabel: String, art: String?, airDate: String?, overview: String?,
-    progress: Float?, resumeMinutes: Int?, onClick: () -> Unit, modifier: Modifier = Modifier, runtime: String? = null) {
+    progress: Float?, resumeMinutes: Int?, onClick: () -> Unit, modifier: Modifier = Modifier, runtime: String? = null,
+    watched: Boolean = false) {
     val tv = LocalTelevision.current
     val state = rememberControlState()
     val focusedTv = state.focused && tv
@@ -182,10 +190,12 @@ internal fun metaFacts(media: MediaItem): MetaFacts = MetaFacts(
         Box(Modifier.width(thumbWidth).aspectRatio(16f / 9f).clip(CinemaShapes.M)) {
             CinemaArtwork(art, title, Modifier.matchParentSize(), showName = false, contentScale = ContentScale.Crop)
             if (focusedTv) PlayDisc(Modifier.align(Alignment.Center))
+            if (watched) WatchedTick(Modifier.align(Alignment.TopEnd).padding(6.dp))
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             CinemaText(title, style = CinemaStyle.TitleS, color = CinemaColors.TextPrimary, maxLines = 2)
-            val facts = listOfNotNull(airDate, runtime, resumeMinutes?.let { "In progress · $it min" })
+            val facts = listOfNotNull(airDate, runtime, resumeMinutes?.let { "In progress · $it min" }
+                ?: "Watched".takeIf { watched })
             if (facts.isNotEmpty()) CinemaText(facts.joinToString("  ·  "), style = CinemaStyle.Caption,
                 color = if (resumeMinutes != null) CinemaColors.Accent else CinemaColors.TextSecondary, maxLines = 1)
             if (!overview.isNullOrBlank()) CinemaText(overview, style = CinemaStyle.BodyS, color = CinemaColors.TextSecondary,
