@@ -385,7 +385,8 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
     // Leaving the app (other than into PiP) pauses the countdown rather than starting an episode unseen.
     val lifecycleState by androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
     val visible = lifecycleState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
-    val autoNext = visible && !state.sleepExpired && nextEpisodeLabel != null && state.phase == PlaybackPhase.ENDED &&
+    // A short clip that ended is not a finished episode: nothing follows it by itself.
+    val autoNext = visible && !state.sleepExpired && !state.shortSource && nextEpisodeLabel != null && state.phase == PlaybackPhase.ENDED &&
         nextCancelledFor != state.sourceGeneration && !touchExploration && sleepRemaining == null && !stillWatching
     val latestNext by rememberUpdatedState(onNextEpisode)
     LaunchedEffect(autoNext, state.sourceGeneration) {
@@ -398,7 +399,7 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
     }
     // During the credits, offer the next episode without waiting for the very last frame.
     var creditsDismissedFor by remember { mutableLongStateOf(-1L) }
-    val creditsNext = nextEpisodeLabel != null && !state.live && duration != null && creditsDismissedFor != state.sourceGeneration &&
+    val creditsNext = nextEpisodeLabel != null && !state.live && !state.shortSource && duration != null && creditsDismissedFor != state.sourceGeneration &&
         state.phase in setOf(PlaybackPhase.PLAYING, PlaybackPhase.PAUSED, PlaybackPhase.BUFFERING) &&
         duration - position <= maxOf(30_000L, duration / 40) && duration > 5 * 60_000L
     val creditsFocus = remember { FocusRequester() }
@@ -736,7 +737,10 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                             state.phase == PlaybackPhase.ENDED -> {
                                 CinemaText("Playback ended", live, style = if (compactHeight) CinemaStyle.TitleM else CinemaStyle.TitleL,
                                     textAlign = TextAlign.Center)
-                                if (nextEpisodeLabel != null) {
+                                // The bottom controls, where warnings normally show, are hidden behind this card.
+                                if (state.shortSource) CinemaText(PlaybackWarning(PlaybackWarningKind.SHORT_SOURCE).message,
+                                    style = CinemaStyle.BodyS, color = CinemaColors.Warning, textAlign = TextAlign.Center)
+                                else if (nextEpisodeLabel != null) {
                                     UpNextCard(nextEpisodeLabel, compact = compactHeight)
                                     val note = when {
                                         stillWatching -> "Still watching? Choose Next episode to continue."
@@ -757,13 +761,17 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                                 FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
                                     verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     val size = if (compactHeight) ButtonSize.Compact else ButtonSize.Regular
-                                    if (nextEpisodeLabel != null) {
+                                    if (state.shortSource) {
+                                        PlayerPill("Choose another source", KleerIcons.VideoLibrary, onChooseSource,
+                                            Modifier.focusRequester(sourceFocus), primary = true, size = size)
+                                        PlayerPill("Replay from beginning", KleerIcons.Replay, { controller.replay() }, size = size)
+                                    } else if (nextEpisodeLabel != null) {
                                         PlayerPill("Next episode", KleerIcons.SkipNext, onNextEpisode,
                                             Modifier.focusRequester(sourceFocus), primary = true, size = size)
                                         PlayerPill("Replay from beginning", KleerIcons.Replay, { controller.replay() }, size = size)
                                     } else PlayerPill("Replay from beginning", KleerIcons.Replay, { controller.replay() },
                                         Modifier.focusRequester(sourceFocus), primary = true, size = size)
-                                    PlayerPill("Choose another source", KleerIcons.VideoLibrary, onChooseSource, quiet = true, size = size)
+                                    if (!state.shortSource) PlayerPill("Choose another source", KleerIcons.VideoLibrary, onChooseSource, quiet = true, size = size)
                                 }
                             }
                             else -> {

@@ -233,6 +233,15 @@ fun formatRuntime(raw: String?): String? {
     return text
 }
 
+/** An addon's runtime text ("169 min", "2h 49min", "1h") in milliseconds, or null when it is not a plain length. */
+fun runtimeMs(raw: String?): Long? {
+    val match = Regex("""^(?:(\d{1,2})\s*h(?:ours?|rs?)?\.?)?\s*(?:(\d{1,4})\s*m(?:in(?:utes?|s)?)?\.?)?$""", RegexOption.IGNORE_CASE)
+        .find(raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null) ?: return null
+    val hours = match.groupValues[1].toLongOrNull(); val minutes = match.groupValues[2].toLongOrNull()
+    if (hours == null && minutes == null) return null
+    return ((hours ?: 0) * 60 + (minutes ?: 0)).takeIf { it > 0 }?.let { it * 60_000 }
+}
+
 /** "42m left" style remaining time, or null when unknown. */
 fun remainingLabel(positionMs: Long, durationMs: Long): String? {
     if (durationMs <= 0 || positionMs <= 0) return null

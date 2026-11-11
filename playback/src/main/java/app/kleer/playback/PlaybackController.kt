@@ -34,7 +34,7 @@ enum class PlaybackFailure(val message: String, val retryable: Boolean = false) 
     LIVE_STOPPED("The live stream stopped. Try again or choose another source.", true),
     INSECURE_REDIRECT("This source redirected to an unencrypted http:// address, which Kleer blocks. Choose another source."),
 }
-enum class PlaybackWarningKind { AUDIO_UNSUPPORTED, VIDEO_UNSUPPORTED, SUBTITLE_UNAVAILABLE, SLOW_SEEKING }
+enum class PlaybackWarningKind { AUDIO_UNSUPPORTED, VIDEO_UNSUPPORTED, SUBTITLE_UNAVAILABLE, SLOW_SEEKING, SHORT_SOURCE }
 /** Non-fatal problems: playback continues, but the user should know why something is missing. */
 data class PlaybackWarning(val kind: PlaybackWarningKind, val format: String? = null) {
     val message: String get() = when (kind) {
@@ -45,12 +45,27 @@ data class PlaybackWarning(val kind: PlaybackWarningKind, val format: String? = 
         PlaybackWarningKind.SUBTITLE_UNAVAILABLE -> "Those subtitles couldn't be loaded. Choose different subtitles."
         PlaybackWarningKind.SLOW_SEEKING -> "This server can't skip ahead in the file, so starting and seeking can take a long time. " +
             "Another source may be faster."
+        PlaybackWarningKind.SHORT_SOURCE -> "This source is only a short clip, not the full video, so your saved place is kept. " +
+            "Choose another source."
     }
 }
-/** Display data for system media surfaces (notification, lock screen, TV Now Playing). */
-class PlaybackMetadata(val title: String? = null, val subtitle: String? = null, val artworkUrl: String? = null) {
+/**
+ * Display data for system media surfaces (notification, lock screen, TV Now Playing).
+ * [expectedDurationMs]: the title's listed runtime when known, so a sample or a provider's placeholder clip can be
+ * told apart from the real video ([isShortSource]).
+ */
+class PlaybackMetadata(val title: String? = null, val subtitle: String? = null, val artworkUrl: String? = null,
+    val expectedDurationMs: Long? = null) {
     override fun toString() = "PlaybackMetadata([private])"
 }
+private const val SHORT_SOURCE_MAX_MS = 10 * 60_000L
+/**
+ * True for a video far shorter than its title: under a fifth of the listed runtime and at most ten minutes. Samples,
+ * trailers and the "not ready"/"removed" clips some providers return in place of a file are this short; a real
+ * episode or film is not, even when the listed runtime is rough.
+ */
+fun isShortSource(durationMs: Long, expectedDurationMs: Long?): Boolean = expectedDurationMs != null && expectedDurationMs > 0 &&
+    durationMs in 1..minOf(expectedDurationMs / 5, SHORT_SOURCE_MAX_MS)
 enum class TorrentPlaybackStatus { FINDING_PEERS, BUFFERING, READY, STALLED, PAUSED }
 data class PlaybackTrack(val id: String, val label: String, val selected: Boolean = false, val language: String? = null)
 data class PlaybackState(val phase: PlaybackPhase = PlaybackPhase.IDLE, val positionMs: Long = 0,
@@ -76,7 +91,10 @@ data class PlaybackState(val phase: PlaybackPhase = PlaybackPhase.IDLE, val posi
     /** Displayed width/height of the video once known (PiP shape, phone orientation). */
     val videoAspect: Float? = null,
     /** The sleep timer ran out during this playback; autoplay must not continue. */
-    val sleepExpired: Boolean = false)
+    val sleepExpired: Boolean = false) {
+    /** A short clip is playing in place of the title: its progress is not saved and nothing autoplays after it. */
+    val shortSource: Boolean get() = warnings.any { it.kind == PlaybackWarningKind.SHORT_SOURCE }
+}
 sealed interface EngineEvent {
     /** [persist] is false when the output forced this speed (bitstream audio); the user's choice stays saved. */
     data class Parameters(val speed: Float, val persist: Boolean = true) : EngineEvent
@@ -199,6 +217,8 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
     private var activeMetadata: PlaybackMetadata? = null
     private var audioRestarted = false
     private var storageRestartedAtMs: Long? = null
+    /** Where the title was left when this source was first started; restarts of the same source keep it. */
+    private var titleResumeMs = 0L
     private var subtitleInsetPx = 0
     /** What the core holds as this video's resume offset; null until this playback has synced it. */
     private var coreOffsetMs: Long? = null
@@ -313,7 +333,7 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
     fun play(selection: SelectedStream, metadata: PlaybackMetadata? = null) {
         // A retry of the same stream keeps its one automatic audio-output restart spent.
         val sameStream = activeSelection?.stream === selection.stream
-        if (!sameStream) { audioRestarted = false; storageRestartedAtMs = null }
+        if (!sameStream) { audioRestarted = false; storageRestartedAtMs = null; titleResumeMs = selection.resumeMs.coerceAtLeast(0) }
         // Restarting the same source (retry, automatic restart, parked resume) keeps the sleep timer.
         clear(endService = false, keepSleepTimer = sameStream)
         coreOffsetMs = null
@@ -496,7 +516,9 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
             is EngineEvent.Failed -> mutableState.value.copy(phase = PlaybackPhase.FAILED, failure = event.failure)
             is EngineEvent.Tracks -> mutableState.value.copy(audio = event.audio, subtitles = event.subtitles,
                 video = event.video, qualityAutomatic = event.qualityAutomatic)
-            is EngineEvent.Warnings -> mutableState.value.copy(warnings = event.warnings)
+            // The short-clip warning is this controller's own; the engine's list replaces only the engine's.
+            is EngineEvent.Warnings -> mutableState.value.copy(warnings = event.warnings +
+                mutableState.value.warnings.filter { it.kind == PlaybackWarningKind.SHORT_SOURCE })
             is EngineEvent.Recovering -> mutableState.value.copy(reconnecting = event.active,
                 phase = if (event.active && desiredPlaying) PlaybackPhase.BUFFERING else mutableState.value.phase)
             is EngineEvent.SubtitleStatus -> mutableState.value.copy(subtitleLoading = event.loading, subtitleDelayMs = event.delayMs)
@@ -515,10 +537,24 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         updatePosition()
         if (event == EngineEvent.Paused || event is EngineEvent.PlayIntent && !event.playWhenReady) report()
     }
-    private fun updatePosition() { engine?.takeIf { it.progressReady }?.let { mutableState.value = mutableState.value.copy(positionMs = it.positionMs.coerceAtLeast(0), durationMs = it.durationMs.coerceAtLeast(0), bufferedPositionMs = it.bufferedPositionMs.coerceAtLeast(0),
-        liveOffsetMs = if (mutableState.value.live) it.liveOffsetMs?.coerceAtLeast(0) else null) } }
+    private fun updatePosition() { engine?.takeIf { it.progressReady }?.let {
+        val current = mutableState.value
+        val duration = it.durationMs.coerceAtLeast(0)
+        val short = shortSource(duration, current.live)
+        mutableState.value = current.copy(positionMs = it.positionMs.coerceAtLeast(0), durationMs = duration, bufferedPositionMs = it.bufferedPositionMs.coerceAtLeast(0),
+            liveOffsetMs = if (current.live) it.liveOffsetMs?.coerceAtLeast(0) else null,
+            warnings = when {
+                short == current.shortSource -> current.warnings
+                short -> current.warnings + PlaybackWarning(PlaybackWarningKind.SHORT_SOURCE)
+                else -> current.warnings.filter { warning -> warning.kind != PlaybackWarningKind.SHORT_SOURCE }
+            })
+    } }
+    private fun shortSource(durationMs: Long, live: Boolean) = !live && isShortSource(durationMs, activeMetadata?.expectedDurationMs)
     private fun report(seek: Boolean = false, ended: Boolean = false, paused: Boolean = mutableState.value.phase != PlaybackPhase.PLAYING, token: Long = generation,
         live: Boolean = mutableState.value.live): Deferred<CoreCommandResult>? = engine?.takeIf { it.progressReady }?.let {
+        // A sample or placeholder clip playing under this title would overwrite the real video's saved place and
+        // length, and playing it through would mark the title watched. Nothing about it is saved.
+        if (shortSource(it.durationMs, live)) return@let null
         // A live window position is meaningless later: never save a resume point for live streams.
         val duration = if (live) 0 else it.durationMs.coerceAtLeast(0)
         val position = if (live) 0 else it.positionMs.coerceAtLeast(0)
@@ -718,7 +754,8 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
     fun stopForSourcePicker(): Long {
         val ended = mutableState.value.phase == PlaybackPhase.ENDED
         updatePosition()
-        val position = if (ended) 0L else mutableState.value.positionMs
+        // After a short clip the next source starts where the title was left, not where the clip stopped.
+        val position = if (mutableState.value.shortSource) titleResumeMs else if (ended) 0L else mutableState.value.positionMs
         stop()
         return position
     }

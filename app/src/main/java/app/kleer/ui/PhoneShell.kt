@@ -184,9 +184,13 @@ import app.kleer.imports.*
         }
     }
     fun beginQuick(type: String, metaId: String, videoId: String, startOver: Boolean = false, bingeGroup: String? = null) {
-        preparationBack = if (pane == "player") "details" else pane
-        // A next episode started inside the player keeps the origin of the first one.
-        if (pane != "player") playbackOrigin = pane
+        // A request that replaces one still being prepared (another card on the TV home row) keeps where Back
+        // returns to; otherwise Back would lead to the preparing page itself.
+        if (pane != "preparing") {
+            preparationBack = if (pane == "player") "details" else pane
+            // A next episode started inside the player keeps the origin of the first one.
+            if (pane != "player") playbackOrigin = pane
+        }
         preparingId = metaId
         pane = "preparing"
         quick.prepare(type, metaId, videoId, startOver, bingeGroup) {
@@ -543,12 +547,21 @@ import app.kleer.imports.*
     }
 }
 
-/** Title, episode and artwork for the notification, lock screen and TV Now Playing card. */
+/**
+ * Title, episode and artwork for the notification, lock screen and TV Now Playing card, and the length the video
+ * should roughly have: a film's runtime, or a series' episode runtime for a numbered episode (specials vary too much).
+ */
 internal fun playbackMetadata(details: MediaItem?, selection: SelectedStream): PlaybackMetadata {
     selection.importedMedia?.let { return PlaybackMetadata(title = it.name) }
     val current = details?.takeIf { it.id == selection.metaId || it.id == selection.videoId || it.videos.any { v -> v.id == selection.videoId } }
     val video = current?.videos?.firstOrNull { it.id == selection.videoId }
-    return PlaybackMetadata(current?.name, video?.let(::episodeLabel), current?.background ?: current?.poster)
+    val expected = when {
+        current == null -> null
+        current.type == "movie" && selection.type == "movie" -> runtimeMs(current.runtime)
+        current.type == "series" && (video?.season ?: 0) > 0 -> runtimeMs(current.runtime)
+        else -> null
+    }
+    return PlaybackMetadata(current?.name, video?.let(::episodeLabel), current?.background ?: current?.poster, expected)
 }
 
 /**

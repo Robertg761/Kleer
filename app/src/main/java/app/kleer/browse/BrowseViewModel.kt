@@ -260,9 +260,13 @@ class BrowseViewModel internal constructor(private val source: StateFlow<CoreSna
         val current = state.value
         val meta = current.details ?: return null
         val video = current.videoId ?: return null
-        if (current.streams.none { group -> group.streams.any { it === stream } }) return null
+        // Every refresh of the source list rebuilds its descriptors, so a press that lands between a refresh and the
+        // next frame still carries the previous object. The same source in the current list is the one that plays.
+        val listed = current.streams.firstNotNullOfOrNull { group ->
+            group.streams.firstOrNull { it === stream } ?: group.streams.firstOrNull { it.addonKey == stream.addonKey && it.payload == stream.payload }
+        } ?: return null
         val saved = current.library.firstOrNull { it.id == meta.id && it.type == meta.type && (it.videoId ?: it.id) == video && it.canResume }
-        return SelectedStream(meta.type, video, stream, resumeOverride ?: saved?.positionMs ?: 0, meta.id)
+        return SelectedStream(meta.type, video, listed, resumeOverride ?: saved?.positionMs ?: 0, meta.id)
     }
     private fun sendMembership(command: CoreCommand.SetLibraryMembership, undoEntry: LibraryEntry? = null) {
         val previous = membershipJob

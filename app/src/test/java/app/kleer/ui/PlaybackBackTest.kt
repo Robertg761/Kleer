@@ -82,6 +82,23 @@ class PlaybackBackTest {
             assertEquals(120_000, model.selectStream(stream)!!.resumeMs)
         } finally { scope.cancel() }
     }
+    @Test fun playbackKnowsHowLongAFilmOrNumberedEpisodeShouldBe() {
+        assertEquals(169 * 60_000L, runtimeMs("169 min")); assertEquals(169 * 60_000L, runtimeMs(" 2h 49min "))
+        assertEquals(60 * 60_000L, runtimeMs("1h")); assertEquals(90 * 60_000L, runtimeMs("1 hr 30 minutes"))
+        for (unclear in listOf(null, "", "N/A", "45", "20-30 min", "0 min", "2 seasons")) assertNull(unclear, runtimeMs(unclear))
+        fun stream() = StreamDescriptor("a", buildJsonObject { put("url", "https://example.test/video") })
+        val film = MediaItem("tt1", "movie", "Film", payload = buildJsonObject { put("runtime", "169 min") })
+        assertEquals(169 * 60_000L, playbackMetadata(film, SelectedStream("movie", "tt1", stream(), 0, "tt1")).expectedDurationMs)
+        val show = MediaItem("tt2", "series", "Show", payload = buildJsonObject { put("runtime", "45 min") }, videos = listOf(
+            VideoInfo("tt2:1:2", "Two", 1, 2, null), VideoInfo("tt2:0:1", "Special", 0, 1, null)))
+        assertEquals(45 * 60_000L, playbackMetadata(show, SelectedStream("series", "tt2:1:2", stream(), 0, "tt2")).expectedDurationMs)
+        // Specials, titles without a readable runtime and another title's page give no expectation.
+        assertNull(playbackMetadata(show, SelectedStream("series", "tt2:0:1", stream(), 0, "tt2")).expectedDurationMs)
+        assertNull(playbackMetadata(MediaItem("tt3", "movie", "Film", payload = buildJsonObject {}), SelectedStream("movie", "tt3", stream(), 0, "tt3")).expectedDurationMs)
+        assertNull(playbackMetadata(film, SelectedStream("movie", "tt9", stream(), 0, "tt9")).expectedDurationMs)
+        assertNull(playbackMetadata(MediaItem("ch", "tv", "Channel", payload = buildJsonObject { put("runtime", "60 min") }),
+            SelectedStream("tv", "ch", stream(), 0, "ch")).expectedDurationMs)
+    }
     @Test fun backFromThePlayerReturnsToWherePlaybackStarted() {
         assertEquals("root", playerBackTarget("root", importPlayback = false, failed = false, hasDetails = true))
         assertEquals("details", playerBackTarget("details", importPlayback = false, failed = false, hasDetails = true))

@@ -20,6 +20,12 @@ class WatchNextTest {
         assertEquals(8, WatchNext.rows((1..20).map { entry("m$it", at = it.toLong()) }).size)
     }
 
+    @Test fun aSeriesWaitingOnItsNextEpisodeIsANextCardAndOneInProgressIsNot() {
+        val rows = WatchNext.rows(listOf(entry("waiting", type = "series", position = 1, at = 3, video = "tt1:1:4"),
+            entry("midway", type = "series", position = 60_000, at = 2, video = "tt2:1:4"), entry("film", position = 1, at = 1)))
+        assertEquals(listOf(true, false, false), rows.map { it.nextEpisode })
+    }
+
     @Test fun planInsertsUpdatesAndRemovesOnlyWhatChanged() {
         val wanted = WatchNext.rows(listOf(entry("same", at = 5), entry("moved", position = 120_000, at = 9), entry("fresh", at = 3)))
         val stored = listOf(StoredWatchNext(1, "movie:same", 60_000, 5, true), StoredWatchNext(2, "movie:moved", 60_000, 4, true),

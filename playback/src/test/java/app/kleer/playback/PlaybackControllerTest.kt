@@ -89,6 +89,47 @@ class PlaybackControllerTest {
         assertTrue(commands.filterIsInstance<CoreCommand.ReportPlayback>().any { it.positionMs == 30_000L && it.paused })
         assertTrue(commands.last() is CoreCommand.StopPlayback)
     }
+    @Test fun aShortClipUnderTheTitleSavesNothingAndKeepsTheTitlesPlace() = runTest {
+        val film = PlaybackMetadata("Film", expectedDurationMs = 169 * 60_000L)
+        val engine = Engine().apply { durationMs = 5 * 60_000L }; val commands = mutableListOf<CoreCommand>()
+        val controller = PlaybackController(backgroundScope, { engine }, { commands += it; CoreCommandResult.Success })
+        controller.play(selection(80 * 60_000L), film); runCurrent()
+        engine.listener(EngineEvent.Capabilities(true, Seekability.SEEKABLE)); engine.listener(EngineEvent.Playing)
+        assertTrue(controller.state.value.shortSource)
+        // The engine's own warnings come and go without dropping the short-clip one.
+        engine.listener(EngineEvent.Warnings(listOf(PlaybackWarning(PlaybackWarningKind.SLOW_SEEKING))))
+        assertEquals(setOf(PlaybackWarningKind.SLOW_SEEKING, PlaybackWarningKind.SHORT_SOURCE), controller.state.value.warnings.map { it.kind }.toSet())
+        engine.listener(EngineEvent.Warnings(emptyList()))
+        assertTrue(controller.state.value.shortSource)
+        engine.positionMs = 120_000; advanceTimeBy(5_001); runCurrent()
+        controller.seekTo(200_000); controller.pause()
+        engine.positionMs = 5 * 60_000L; engine.listener(EngineEvent.Ended); runCurrent()
+        assertEquals(PlaybackPhase.ENDED, controller.state.value.phase)
+        assertTrue("the ended card still knows it was a clip", controller.state.value.shortSource)
+        assertTrue(commands.none { it is CoreCommand.ReportPlayback })
+        // The source chosen next starts where the film was left, not where the clip stopped.
+        assertEquals(80 * 60_000L, controller.stopForSourcePicker()); runCurrent()
+        assertTrue(commands.none { it is CoreCommand.ReportPlayback })
+        assertTrue(commands.last() is CoreCommand.StopPlayback)
+    }
+    @Test fun aFullLengthSourceAndAnUnknownRuntimeAreSavedAsUsual() = runTest {
+        for (metadata in listOf(PlaybackMetadata("Film", expectedDurationMs = 169 * 60_000L), PlaybackMetadata("Film"), null)) {
+            // 150 minutes for a listed 169, and a 5 minute video with no listed runtime: both are real.
+            val engine = Engine().apply { durationMs = if (metadata?.expectedDurationMs != null) 150 * 60_000L else 5 * 60_000L }
+            val commands = mutableListOf<CoreCommand>()
+            val controller = PlaybackController(backgroundScope, { engine }, { commands += it; CoreCommandResult.Success })
+            controller.play(selection(), metadata); runCurrent()
+            engine.listener(EngineEvent.Playing)
+            assertFalse(controller.state.value.shortSource)
+            controller.seekTo(30_000); controller.stop(); runCurrent()
+            assertTrue(commands.filterIsInstance<CoreCommand.ReportPlayback>().any { it.positionMs == 30_000L && it.seek })
+        }
+        // Under a fifth of the listed runtime, but never more than ten minutes: a 15 minute cut of a long film is kept.
+        assertTrue(isShortSource(5 * 60_000L, 169 * 60_000L))
+        assertFalse(isShortSource(15 * 60_000L, 169 * 60_000L))
+        assertTrue(isShortSource(4 * 60_000L, 22 * 60_000L)); assertFalse(isShortSource(5 * 60_000L, 22 * 60_000L))
+        assertFalse(isShortSource(0, 169 * 60_000L)); assertFalse(isShortSource(60_000, null)); assertFalse(isShortSource(60_000, 0))
+    }
     @Test fun unsupportedSourcesNeverInstantiateEngine() = runTest {
         var count = 0
         val controller = PlaybackController(backgroundScope, { count++; Engine() }, { CoreCommandResult.Success })

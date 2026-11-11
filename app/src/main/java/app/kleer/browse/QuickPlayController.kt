@@ -28,6 +28,8 @@ class QuickPlayController internal constructor(private val source: StateFlow<Cor
     val state = mutableState.asStateFlow()
     private var generation = 0L
     private var work: Job? = null
+    /** After the provider wait, how much longer Play waits for a first startable source; the rest is left for the answer. */
+    private val lateWaitMs = (timeoutMs - providerWaitMs - timeoutMs / 15).coerceAtLeast(0)
     /**
      * Refreshes sources from every provider and starts the best one ([bestSource]): instant before anything that must be
      * downloaded, then the highest resolution this device decodes. [bingeGroup]: the previous episode's release group,
@@ -58,11 +60,15 @@ class QuickPlayController internal constructor(private val source: StateFlow<Cor
                         (snapshot.details?.let { it.id == metaId && it.type == type } == true ||
                             snapshot.errors.any { it.operation == CoreOperation.DETAILS })
                     fun groups(snapshot: CoreSnapshot) = snapshot.streams.filter { it.type == type && it.videoId == videoId }
+                    fun settled(snapshot: CoreSnapshot) = matches(snapshot) && groups(snapshot).none { it.loading }
                     // Every provider gets a fair chance to answer so a slow provider's better source is not missed.
                     // One that never answers only delays Play until the wait ends; then the answers so far decide.
-                    val fresh = withTimeoutOrNull(providerWaitMs) {
-                        source.first { snapshot -> matches(snapshot) && groups(snapshot).none { it.loading } }
-                    } ?: source.value.takeIf(::matches) ?: source.first(::matches)
+                    // When none of those can start yet, Play uses the time it has left to wait for the slow provider
+                    // instead of giving up on a source that is about to arrive.
+                    val fresh = withTimeoutOrNull(providerWaitMs) { source.first(::settled) }
+                        ?: withTimeoutOrNull(lateWaitMs) { source.first { snapshot -> settled(snapshot) ||
+                            matches(snapshot) && bestSource(groups(snapshot), bingeGroup, compatible) != null } }
+                        ?: source.value.takeIf(::matches) ?: source.first(::matches)
                     val stream = bestSource(groups(fresh), bingeGroup, compatible)?.stream
                     if (stream != null && fresh.details?.id == metaId) {
                         val entry = fresh.library.firstOrNull { it.type == type && it.id == metaId &&

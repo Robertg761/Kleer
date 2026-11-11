@@ -8,7 +8,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class QuickPlayControllerTest {
-    private class Harness : AutoCloseable {
+    private class Harness(timeoutMs: Long = 100, providerWaitMs: Long = timeoutMs * 2 / 3) : AutoCloseable {
         val job = SupervisorJob()
         val source = MutableStateFlow(CoreSnapshot())
         val commands = mutableListOf<CoreCommand>()
@@ -16,7 +16,7 @@ class QuickPlayControllerTest {
         val controller = QuickPlayController(source, {
             commands += it
             if (reject) CoreCommandResult.Failure(CoreError(CoreOperation.STREAMS, "command", CoreErrorCategory.NETWORK)) else CoreCommandResult.Success
-        }, CoroutineScope(job + Dispatchers.Unconfined), timeoutMs = 100)
+        }, CoroutineScope(job + Dispatchers.Unconfined), timeoutMs = timeoutMs, providerWaitMs = providerWaitMs)
         fun ready(groups: List<StreamGroup>, position: Long = 90_000, id: String = "show") {
             source.value = CoreSnapshot(selectedMetaId = id, selectedVideoId = "$id:1:2",
                 details = MediaItem(id, "series", "Show", payload = buildJsonObject {}), streams = groups,
@@ -84,6 +84,29 @@ class QuickPlayControllerTest {
             assertNull(h.controller.state.value.result)
             withTimeout(2_000) { h.controller.state.first { it.result != null } }
             assertSame(chosen, h.controller.state.value.result?.selection?.stream)
+        }
+    }
+    @Test fun aSlowProviderIsStillPlayedWhenTheFastOnesHaveNothingToStart() = runBlocking {
+        Harness(timeoutMs = 5_000, providerWaitMs = 50).use { h ->
+            h.start()
+            val download = group("a", listOf(stream("a", "[RD⬇️] Comet 2160p")))
+            val never = group("c", emptyList(), loading = true)
+            h.ready(listOf(download, group("b", emptyList(), loading = true), never))
+            delay(200)
+            assertNull("Play waits for the slow provider after the fair wait", h.controller.state.value.result)
+            val late = stream("b", "[RD⚡] Comet 1080p")
+            h.ready(listOf(download, group("b", listOf(late)), never))
+            assertSame(late, h.controller.state.value.result?.selection?.stream)
+        }
+    }
+    @Test fun aProviderThatNeverAnswersWithNothingToStartStillExplainsWhatTheOthersFound() = runBlocking {
+        Harness(timeoutMs = 1_500, providerWaitMs = 50).use { h ->
+            h.start()
+            h.ready(listOf(group("a", listOf(stream("a", "[RD⬇️] Comet 2160p"))), group("b", emptyList(), loading = true)))
+            withTimeout(5_000) { h.controller.state.first { it.result != null } }
+            val result = h.controller.state.value.result!!
+            assertNull(result.selection)
+            assertTrue(result.message!!.contains("download"))
         }
     }
     @Test fun metadataMustSettleBeforeReadyStreamsCanLaunch() = Harness().use { h ->

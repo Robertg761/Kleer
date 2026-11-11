@@ -9,7 +9,13 @@ import app.kleer.core.LibraryEntry
 
 /** One card Kleer wants on the Google TV home screen's "Continue watching" row. */
 data class WatchNextRow(val key: String, val type: String, val id: String, val title: String, val poster: String?,
-    val season: Int?, val episode: Int?, val positionMs: Long, val durationMs: Long, val engagedAt: Long)
+    val season: Int?, val episode: Int?, val positionMs: Long, val durationMs: Long, val engagedAt: Long) {
+    /**
+     * A series whose last episode was finished waits at the first millisecond of the next one. The launcher shows that
+     * as the next episode to watch rather than one in progress with an empty bar.
+     */
+    val nextEpisode: Boolean get() = type == "series" && positionMs <= 1
+}
 
 /** A card of ours already stored by the TV provider. */
 data class StoredWatchNext(val rowId: Long, val key: String, val positionMs: Long, val engagedAt: Long, val browsable: Boolean)
@@ -81,7 +87,8 @@ object WatchNext {
 
     private fun values(context: Context, row: WatchNextRow) = ContentValues().apply {
         put(TvContract.WatchNextPrograms.COLUMN_INTERNAL_PROVIDER_ID, row.key)
-        put(TvContract.WatchNextPrograms.COLUMN_WATCH_NEXT_TYPE, TvContract.WatchNextPrograms.WATCH_NEXT_TYPE_CONTINUE)
+        put(TvContract.WatchNextPrograms.COLUMN_WATCH_NEXT_TYPE, if (row.nextEpisode) TvContract.WatchNextPrograms.WATCH_NEXT_TYPE_NEXT
+            else TvContract.WatchNextPrograms.WATCH_NEXT_TYPE_CONTINUE)
         put(TvContract.WatchNextPrograms.COLUMN_TYPE, when {
             row.type == "movie" -> TvContract.WatchNextPrograms.TYPE_MOVIE
             row.episode != null -> TvContract.WatchNextPrograms.TYPE_TV_EPISODE

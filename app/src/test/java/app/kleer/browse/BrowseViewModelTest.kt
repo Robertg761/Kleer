@@ -44,6 +44,23 @@ class BrowseViewModelTest {
         assertEquals("kitsu:123:7", selection.videoId)
         assertEquals("kitsu:123", selection.metaId)
     }
+    @Test fun aSourcePressedJustAfterTheListRefreshedStillPlaysAndAGoneSourceDoesNot() {
+        val h = Harness()
+        h.model.openDetails("series", "kitsu:123")
+        h.source.value = CoreSnapshot(selectedMetaId = "kitsu:123", details = media("kitsu:123"))
+        h.model.openStreams("series", "kitsu:123:7")
+        fun listed(url: String) = StreamDescriptor("a", buildJsonObject { put("url", url) })
+        fun show(vararg streams: StreamDescriptor) { h.source.value = CoreSnapshot(selectedMetaId = "kitsu:123", selectedVideoId = "kitsu:123:7",
+            details = media("kitsu:123"), streams = listOf(StreamGroup("a", "kitsu:123:7", "series", streams.toList(), false))) }
+        val pressed = listed("https://example.test/video")
+        show(pressed)
+        val refreshed = listed("https://example.test/video")
+        show(refreshed)
+        assertSame(refreshed, h.model.selectStream(pressed)?.stream)
+        show(listed("https://example.test/other"))
+        assertNull(h.model.selectStream(pressed))
+        assertNull(h.model.selectStream(StreamDescriptor("b", buildJsonObject { put("url", "https://example.test/other") })))
+    }
     @Test fun newerSearchWinsEvenWhenOldSnapshotArrivesLast() {
         val h = Harness()
         h.model.search("old"); h.model.search("new")
