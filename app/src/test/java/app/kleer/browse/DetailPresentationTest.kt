@@ -145,6 +145,22 @@ class DetailPresentationTest {
         assertTrue(sourceScore(web) > sourceScore(cam))
     }
 
+    @Test fun playPassesOverAFileTooSmallForTheRunningTime() {
+        fun source(description: String) = stream("name" to "[RD⚡] Comet 720p", "description" to description, "url" to "https://x.invalid/${description.hashCode()}")
+        val trailer = source("📄 Show.S01E01.Trailer.720p.mp4\n💾 48.0 MB")
+        val episode = source("📄 Show.S01E01.720p.x264-GRP.mkv\n💾 741.8 MB")
+        val hour = 53 * 60_000L
+        fun group(vararg streams: StreamDescriptor) = StreamGroup("comet", "show:1:1", "series", streams.toList(), false)
+        assertSame(episode, bestSource(listOf(group(trailer, episode)), runtimeMs = hour)!!.stream)
+        // Without a running time there is nothing to judge by, and with nothing else on offer the small file still plays.
+        assertSame(trailer, bestSource(listOf(group(trailer, episode)))!!.stream)
+        assertSame(trailer, bestSource(listOf(group(trailer)), runtimeMs = hour)!!.stream)
+        assertTrue(tooSmallFor(48_000_000, hour)); assertFalse(tooSmallFor(741_800_000, hour))
+        assertFalse(tooSmallFor(null, hour)); assertFalse(tooSmallFor(48_000_000, null))
+        // A two-hour film at the lowest quality anyone posts is still several hundred megabytes.
+        assertFalse(tooSmallFor(662_100_000, 169 * 60_000L)); assertTrue(tooSmallFor(200_000_000, 169 * 60_000L))
+    }
+
     @Test fun aStatedHeightBeatsTheNameOfTheDisc() {
         assertEquals(1080, parseStreamQuality("Film 2014 IMAX Hybrid 1080p UHD BluRay DD 5 1 DV HDR x265-GRP.mkv").resolution)
         assertEquals(2160, parseStreamQuality("Film.2014.2160p.4K.BluRay.x265").resolution)

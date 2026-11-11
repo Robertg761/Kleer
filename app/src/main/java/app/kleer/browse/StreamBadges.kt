@@ -31,7 +31,9 @@ import app.kleer.ui.*
     /** A fan re-encode with frames invented to reach 60 a second: sharp on paper, wrong in motion. */
     val interpolated: Boolean = false,
     /** Far too small to be the title: a sample, an advert or a site's calling card. */
-    val tiny: Boolean = false) {
+    val tiny: Boolean = false,
+    /** The file's size when the source states one: the largest size it mentions. */
+    val sizeBytes: Long? = null) {
     val resolutionLabel: String? get() = resolution?.let { if (it >= 2160) "4K" else "${it}p" }
     /** 0 unknown, 1 SD, 2 720p, 3 1080p, 4 1440p, 5 4K. */
     val resolutionRank: Int get() = when {
@@ -117,14 +119,15 @@ internal fun parseStreamQuality(text: String): StreamQuality {
     val dolbyVision = dolbyPattern.containsMatchIn(text)
     val needsDownload = uncachedPattern.containsMatchIn(text)
     // The largest size mentioned is the file's: a name can carry a smaller one of its own ("650MB").
-    val tiny = anySizePattern.findAll(text).mapNotNull { sizeBytes(it.groupValues[1], it.groupValues[2]) }.maxOrNull()?.let { it < TINY_BYTES } == true
+    val bytes = anySizePattern.findAll(text).mapNotNull { sizeBytes(it.groupValues[1], it.groupValues[2]) }.maxOrNull()
+    val tiny = bytes != null && bytes < TINY_BYTES
     return StreamQuality(resolution = resolution, hdr = hdrPattern.containsMatchIn(text),
         dolbyVision = dolbyVision, hevc = hevcPattern.containsMatchIn(text),
         av1 = av1Pattern.containsMatchIn(text), size = size, seeders = seeders,
         instant = !needsDownload && instantPattern.containsMatchIn(text),
         dualLayerDolbyVision = dolbyVision && dualLayerPattern.containsMatchIn(text),
         needsDownload = needsDownload, lowQuality = lowQualityPattern.containsMatchIn(text),
-        audio = parseStreamAudio(text), interpolated = interpolatedPattern.containsMatchIn(text), tiny = tiny)
+        audio = parseStreamAudio(text), interpolated = interpolatedPattern.containsMatchIn(text), tiny = tiny, sizeBytes = bytes)
 }
 
 /** A playable stream with the provider it came from; [key] is stable across result updates. */
@@ -185,16 +188,23 @@ internal fun rankedSources(groups: List<StreamGroup>): List<RankedSource> =
 /**
  * The source Play starts without showing the list: the first ranked source this device can decode, skipping
  * sources that must be downloaded first. [bingeGroup] keeps a series on the same release when that is still instant
- * and as good a tier as the best. Null when nothing can start now.
+ * and as good a tier as the best. Null when nothing can start now. [runtimeMs] is the title's length when the
+ * catalog gives one: a file too small to hold that much video (a trailer or a sample filed under the title) is
+ * passed over while anything plausible exists.
  */
-internal fun bestSource(groups: List<StreamGroup>, bingeGroup: String? = null,
+internal fun bestSource(groups: List<StreamGroup>, bingeGroup: String? = null, runtimeMs: Long? = null,
     compatible: (StreamDescriptor) -> Boolean = { true }): RankedSource? {
     val ready = rankedSources(groups).filter { sourceTier(it.display) > 0 }
     val top = ready.firstOrNull() ?: return null
+    fun fits(source: RankedSource) = compatible(source.stream) && !tooSmallFor(source.display.quality.sizeBytes, runtimeMs)
     if (bingeGroup != null) ready.firstOrNull { sourceTier(it.display) == sourceTier(top.display) &&
-        app.kleer.playback.streamBingeGroup(it.stream) == bingeGroup && compatible(it.stream) }?.let { return it }
-    return ready.firstOrNull { compatible(it.stream) } ?: top
+        app.kleer.playback.streamBingeGroup(it.stream) == bingeGroup && fits(it) }?.let { return it }
+    return ready.firstOrNull(::fits) ?: ready.firstOrNull { compatible(it.stream) } ?: top
 }
+
+/** Under about 200 kbit/s for the whole running time, a file cannot be the title even at the lowest quality on offer. */
+internal fun tooSmallFor(sizeBytes: Long?, runtimeMs: Long?): Boolean =
+    sizeBytes != null && runtimeMs != null && runtimeMs > 0 && sizeBytes < runtimeMs / 60_000 * 1_500_000
 
 private class BadgeSpec(val text: String, val tone: BadgeTone, val icon: ImageVector? = null)
 

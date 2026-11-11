@@ -69,8 +69,14 @@ class QuickPlayController internal constructor(private val source: StateFlow<Cor
                             snapshot.errors.any { it.operation == CoreOperation.DETAILS })
                     fun groups(snapshot: CoreSnapshot) = snapshot.streams.filter { it.type == type && it.videoId == videoId }
                     fun settled(snapshot: CoreSnapshot) = matches(snapshot) && groups(snapshot).none { it.loading }
+                    // A film's length, or an episode's (specials vary too much to judge by).
+                    fun runtime(snapshot: CoreSnapshot) = snapshot.details?.takeIf { it.id == metaId }?.let { details ->
+                        val numbered = type != "series" || (details.videos.firstOrNull { it.id == videoId }?.season ?: 0) > 0
+                        if (numbered) app.kleer.ui.runtimeMs(details.runtime) else null
+                    }
                     fun instant(snapshot: CoreSnapshot) = matches(snapshot) &&
-                        bestSource(groups(snapshot), bingeGroup, compatible)?.let { sourceTier(it.display) == 2 } == true
+                        bestSource(groups(snapshot), bingeGroup, runtime(snapshot), compatible)?.let { sourceTier(it.display) == 2 &&
+                            !tooSmallFor(it.display.quality.sizeBytes, runtime(snapshot)) } == true
                     fun onlySilentOut(snapshot: CoreSnapshot) = instant(snapshot) && groups(snapshot).none { it.loading && it.addonKey !in silent }
                     // Every provider gets a fair chance to answer so a slow provider's better source is not missed.
                     // One that never answers only delays Play until the wait ends; then the answers so far decide.
@@ -83,10 +89,10 @@ class QuickPlayController internal constructor(private val source: StateFlow<Cor
                             ?: source.value.takeIf(::matches) ?: first
                     }
                         ?: withTimeoutOrNull(lateWaitMs) { source.first { snapshot -> settled(snapshot) ||
-                            matches(snapshot) && bestSource(groups(snapshot), bingeGroup, compatible) != null } }
+                            matches(snapshot) && bestSource(groups(snapshot), bingeGroup, runtime(snapshot), compatible) != null } }
                         ?: source.value.takeIf(::matches) ?: source.first(::matches)
                     silent = groups(fresh).filter { it.loading }.mapTo(HashSet()) { it.addonKey }
-                    val stream = bestSource(groups(fresh), bingeGroup, compatible)?.stream
+                    val stream = bestSource(groups(fresh), bingeGroup, runtime(fresh), compatible)?.stream
                     if (stream != null && fresh.details?.id == metaId) {
                         val entry = fresh.library.firstOrNull { it.type == type && it.id == metaId &&
                             (it.videoId ?: it.id) == videoId && it.canResume }
