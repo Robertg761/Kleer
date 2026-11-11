@@ -357,7 +357,17 @@ import app.kleer.imports.*
                         nextEpisodeLabel = if (imports.hasPlayback) null else nextEpisode(state.details, state.videoId)?.let(::episodeLabel),
                         onNextEpisode = { nextEpisode(state.details, state.videoId)?.let { video ->
                             state.details?.let { beginQuick(it.type, it.id, video.id, startOver = true, bingeGroup = player.currentBingeGroup) }
-                        } }, pictureInPicture = pictureInPicture, onPictureInPicture = onPictureInPicture)
+                        } }, pictureInPicture = pictureInPicture, onPictureInPicture = onPictureInPicture,
+                        episodes = if (imports.hasPlayback) emptyList() else seasonEpisodes(state.details, state.videoId),
+                        seasonLabel = if (imports.hasPlayback) null
+                            else state.details?.videos?.firstOrNull { it.id == state.videoId }?.season?.let(::seasonLabel),
+                        previousEpisodeLabel = if (imports.hasPlayback) null else previousEpisode(state.details, state.videoId)?.let(::episodeLabel),
+                        onPlayEpisode = { videoId -> state.details?.let {
+                            beginQuick(it.type, it.id, videoId, startOver = true, bingeGroup = player.currentBingeGroup)
+                        } },
+                        onPreviousEpisode = { previousEpisode(state.details, state.videoId)?.let { video ->
+                            state.details?.let { beginQuick(it.type, it.id, video.id, startOver = true, bingeGroup = player.currentBingeGroup) }
+                        } })
                 }
                 else PaneHost(pane) { destination ->
                     Box(Modifier.fillMaxSize().then(if (television || destination == "root") Modifier else topInset)) {

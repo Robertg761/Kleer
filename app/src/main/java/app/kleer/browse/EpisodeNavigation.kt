@@ -26,6 +26,38 @@ internal fun nextEpisode(media: MediaItem?, currentId: String?, now: Instant = I
     return candidate.takeUnless { release?.isAfter(now) == true }
 }
 
+/** The regular episode just before the current one, across season boundaries; null for specials and the first episode. */
+internal fun previousEpisode(media: MediaItem?, currentId: String?): VideoInfo? {
+    if (media?.type != "series" || currentId == null) return null
+    val ordered = media.videos.filter { (it.season ?: 0) > 0 && it.episode != null }
+        .distinctBy { it.id }.sortedWith(compareBy<VideoInfo> { it.season }.thenBy { it.episode })
+    val index = ordered.indexOfFirst { it.id == currentId }
+    return if (index > 0) ordered[index - 1] else null
+}
+
+/** One row of the in-player episode list. */
+data class PlayerEpisode(val id: String, val label: String, val current: Boolean, val watched: Boolean, val upcoming: Boolean)
+
+/**
+ * The season of the playing episode in episode order, for switching episodes without leaving the player.
+ * Empty when the title is not a series, the playing video is unknown, or it is the season's only video.
+ */
+internal fun seasonEpisodes(media: MediaItem?, currentId: String?, now: Instant = Instant.now()): List<PlayerEpisode> {
+    if (media?.type != "series" || currentId == null) return emptyList()
+    val current = media.videos.firstOrNull { it.id == currentId } ?: return emptyList()
+    val season = media.videos.filter { it.season == current.season }.distinctBy { it.id }
+        .sortedWith(compareBy<VideoInfo>({ it.episode ?: Int.MAX_VALUE }, { it.released.orEmpty() }))
+    if (season.size < 2) return emptyList()
+    return season.map { video ->
+        val label = listOfNotNull(video.episode?.let { "E$it" }, video.title.takeIf(String::isNotBlank)).joinToString(" · ")
+        val release = video.released?.let { raw ->
+            runCatching { Instant.parse(raw) }.getOrNull()
+                ?: runCatching { LocalDate.parse(raw).atStartOfDay().toInstant(ZoneOffset.UTC) }.getOrNull()
+        }
+        PlayerEpisode(video.id, label.ifEmpty { "Episode" }, video.id == currentId, video.watched, release?.isAfter(now) == true)
+    }
+}
+
 /** Season numbers for the chip row: regular seasons ascending, then Season 0 ("Specials") last. */
 internal fun orderedSeasons(videos: List<VideoInfo>): List<Int> =
     videos.mapNotNull { it.season }.distinct().sortedWith(compareBy<Int> { it <= 0 }.thenBy { it })

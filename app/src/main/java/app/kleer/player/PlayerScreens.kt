@@ -94,7 +94,7 @@ import app.kleer.ui.*
 import java.util.Date
 import kotlinx.coroutines.delay
 
-private enum class PlayerSelector { SETTINGS, TRACKS, SUBTITLE_LANGUAGE, SLEEP, SPEED, PICTURE, SEEK, TIME, SYNC }
+private enum class PlayerSelector { SETTINGS, TRACKS, SUBTITLE_LANGUAGE, SLEEP, SPEED, PICTURE, SEEK, TIME, SYNC, EPISODES }
 private val speedPresets = listOf(.5f, .75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
 private val seekSteps = listOf(5_000L, 10_000L, 20_000L, 30_000L, 60_000L)
 private fun PlaybackState.canChooseSpeed(): Boolean =
@@ -158,7 +158,9 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
     nextEpisodeLabel: String? = null, onNextEpisode: () -> Unit = {},
     pictureInPicture: Boolean = false, onPictureInPicture: (() -> Unit)? = null,
     episodeLabel: String? = null, backdrop: String? = null, logo: String? = null, autoLandscape: Boolean = true,
-    onRefreshSources: (() -> Unit)? = null, onStopPlayback: (() -> Unit)? = null) {
+    onRefreshSources: (() -> Unit)? = null, onStopPlayback: (() -> Unit)? = null,
+    episodes: List<app.kleer.browse.PlayerEpisode> = emptyList(), seasonLabel: String? = null,
+    previousEpisodeLabel: String? = null, onPlayEpisode: (String) -> Unit = {}, onPreviousEpisode: () -> Unit = {}) {
     val state by controller.state.collectAsState()
     val input = rememberSeekInputOwner(controller)
     DisposableEffect(Unit) {
@@ -242,7 +244,8 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
     }
     fun close() {
         when (val closing = selector) {
-            PlayerSelector.SPEED, PlayerSelector.PICTURE, PlayerSelector.SEEK, PlayerSelector.TIME, PlayerSelector.SLEEP -> {
+            PlayerSelector.SPEED, PlayerSelector.PICTURE, PlayerSelector.SEEK, PlayerSelector.TIME, PlayerSelector.SLEEP,
+            PlayerSelector.EPISODES -> {
                 selector = PlayerSelector.SETTINGS
                 restoreFocus = closing
             }
@@ -918,7 +921,9 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                                     onOpenSubtitleLanguage = ::openSubtitleLanguage,
                                     onOpenSync = { selector = PlayerSelector.SYNC; controlsVisible = false },
                                     compactControls = compact, nextEpisodeLabel = nextEpisodeLabel, onNextEpisode = onNextEpisode,
-                                    onStopPlayback = onStopPlayback)
+                                    onStopPlayback = onStopPlayback, episodes = episodes, seasonLabel = seasonLabel,
+                                    previousEpisodeLabel = previousEpisodeLabel, onPlayEpisode = onPlayEpisode,
+                                    onPreviousEpisode = onPreviousEpisode)
                             }
                         }
                     }
@@ -983,7 +988,9 @@ private fun PlayerPanelBody(kind: PlayerSelector, controller: PlaybackController
     onAccept: ((PlaybackPreferences) -> PlaybackPreferences) -> Unit, onLock: () -> Unit,
     subtitleLanguage: String?, restoreSubtitleLanguage: String?, subtitleLanguageFocus: FocusRequester,
     clearSubtitleRestore: () -> Unit, onOpenSubtitleLanguage: (String) -> Unit, onOpenSync: () -> Unit,
-    compactControls: Boolean, nextEpisodeLabel: String?, onNextEpisode: () -> Unit, onStopPlayback: (() -> Unit)?) {
+    compactControls: Boolean, nextEpisodeLabel: String?, onNextEpisode: () -> Unit, onStopPlayback: (() -> Unit)?,
+    episodes: List<app.kleer.browse.PlayerEpisode>, seasonLabel: String?, previousEpisodeLabel: String?,
+    onPlayEpisode: (String) -> Unit, onPreviousEpisode: () -> Unit) {
     val currentChoiceFocus = remember(kind) { FocusRequester() }
     val pendingRestore by rememberUpdatedState(restoreFocus)
     val pendingLanguage by rememberUpdatedState(restoreSubtitleLanguage)
@@ -1016,6 +1023,7 @@ private fun PlayerPanelBody(kind: PlayerSelector, controller: PlaybackController
         PlayerSelector.PICTURE -> "Picture size"
         PlayerSelector.SEEK -> "Seeking"
         PlayerSelector.TIME -> "Time display"
+        PlayerSelector.EPISODES -> seasonLabel ?: "Episodes"
     }
     PlayerPanelPage(title, when (kind) {
         PlayerSelector.SETTINGS, PlayerSelector.TRACKS -> "Close"
@@ -1033,6 +1041,10 @@ private fun PlayerPanelBody(kind: PlayerSelector, controller: PlaybackController
                     if (nextEpisodeLabel != null && state.phase != PlaybackPhase.ENDED)
                         PanelRow("Next episode · $nextEpisodeLabel", { onCloseAll(false); onNextEpisode() }, icon = KleerIcons.SkipNext)
                 }
+                if (episodes.isNotEmpty()) PanelRow("Episodes", { onOpen(PlayerSelector.EPISODES) },
+                    Modifier.focusRequester(launcherFocus.getValue(PlayerSelector.EPISODES)), icon = KleerIcons.VideoLibrary)
+                if (previousEpisodeLabel != null)
+                    PanelRow("Previous episode · $previousEpisodeLabel", { onCloseAll(false); onPreviousEpisode() }, icon = KleerIcons.Replay)
                 PanelRow("Speed · ${speedLabel(options.speed)}", { onOpen(PlayerSelector.SPEED) },
                     Modifier.focusRequester(launcherFocus.getValue(PlayerSelector.SPEED)).semantics {
                         if (!speedAvailable) stateDescription = "Unavailable for this source"
@@ -1072,6 +1084,11 @@ private fun PlayerPanelBody(kind: PlayerSelector, controller: PlaybackController
                 }
             }
             PlayerSelector.SYNC -> Unit // Rendered as a non-modal strip over the video.
+            PlayerSelector.EPISODES -> episodes.forEach { episode -> key(episode.id) {
+                PanelRow(episode.label, { if (!episode.current) { onCloseAll(false); onPlayEpisode(episode.id) } else onCloseAll(true) },
+                    focusCurrent(episode.current), selected = episode.current, enabled = !episode.upcoming,
+                    supporting = when { episode.current -> "Playing now"; episode.upcoming -> "Not aired yet"; episode.watched -> "Watched"; else -> null })
+            } }
             PlayerSelector.SLEEP -> {
                 CinemaText("Pause playback after a while. Stopping or changing videos clears this timer.",
                     Modifier.padding(horizontal = 8.dp, vertical = 4.dp), style = CinemaStyle.BodyM, color = CinemaColors.TextSecondary)
