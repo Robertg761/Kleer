@@ -16,6 +16,11 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
@@ -38,7 +43,17 @@ import kotlinx.coroutines.launch
     if (tv) {
         Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
             LaunchedEffect(focus) { if (focus != null) { withFrameNanos { }; runCatching { focus.requestFocus() } } }
-            Column(Modifier.widthIn(max = 480.dp).fillMaxWidth(.92f).shadow(CinemaElevation.Overlay, CinemaShapes.Xl)
+            // A held OK that opened this sheet (Library's hold on a poster) keeps repeating and then comes up here:
+            // that press began before the sheet existed and must not press its first row. OK counts only from a
+            // fresh press.
+            val armed = remember { booleanArrayOf(false) }
+            Column(Modifier.onPreviewKeyEvent { event ->
+                if (event.key != Key.DirectionCenter && event.key != Key.Enter && event.key != Key.NumPadEnter) false
+                else {
+                    if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) armed[0] = true
+                    !armed[0]
+                }
+            }.widthIn(max = 480.dp).fillMaxWidth(.92f).shadow(CinemaElevation.Overlay, CinemaShapes.Xl)
                 .clip(CinemaShapes.Xl).background(CinemaColors.Surface3).border(1.dp, CinemaColors.Outline, CinemaShapes.Xl)
                 .padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 if (title != null) CinemaText(title, Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 10.dp),

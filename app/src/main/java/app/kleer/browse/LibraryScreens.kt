@@ -132,12 +132,7 @@ internal fun LibraryEntry.caption(): String = when {
                             val menuKey = entry.type + ":" + entry.id
                             BackdropCard(name, entry.poster, { primary(entry) },
                                 // Menu or a held OK opens the title's actions here too, as on the posters below.
-                                if (tv) restorationFocus("cw:${entry.type}:${entry.id}", { focus }) { focus = it }.onPreviewKeyEvent { event ->
-                                    if (event.type == KeyEventType.KeyDown && (event.key == Key.Menu ||
-                                            (event.nativeKeyEvent.isLongPress && (event.key == Key.DirectionCenter || event.key == Key.Enter)))) {
-                                        actionsFor = menuKey; true
-                                    } else false
-                                } else Modifier,
+                                if (tv) restorationFocus("cw:${entry.type}:${entry.id}", { focus }) { focus = it }.holdForActions { actionsFor = menuKey } else Modifier,
                                 supporting = mediaTypeSingular(entry.type), remaining = remainingLabel(entry),
                                 progress = entry.progress(), playGlyph = true, description = "Resume $name",
                                 artAlignment = BiasAlignment(0f, -.35f))
@@ -156,12 +151,7 @@ internal fun LibraryEntry.caption(): String = when {
             items(visible, key = { it.type + it.id }) { entry ->
                 val name = entry.name.trim().ifEmpty { "Untitled" }
                 val menuKey = entry.type + ":" + entry.id
-                Column(Modifier.width(spec.posterWidth + spec.bleed * 2).onPreviewKeyEvent { event ->
-                    if (event.type == KeyEventType.KeyDown && (event.key == Key.Menu ||
-                            (event.nativeKeyEvent.isLongPress && (event.key == Key.DirectionCenter || event.key == Key.Enter)))) {
-                        actionsFor = menuKey; true
-                    } else false
-                }) {
+                Column(Modifier.width(spec.posterWidth + spec.bleed * 2).holdForActions { actionsFor = menuKey }) {
                     Box {
                         PosterCard(name, entry.poster, { primary(entry) },
                             if (tv) restorationFocus("open:${entry.type}:${entry.id}", { focus }) { focus = it } else Modifier,
@@ -225,6 +215,26 @@ private class LibraryAction(val title: String, val description: String, val icon
         actions.forEachIndexed { index, action ->
             SheetRow(action.title, { action.run(); dismiss() }, if (index == 0) Modifier.focusRequester(first) else Modifier,
                 description = action.description, icon = action.icon)
+        }
+    }
+}
+
+/**
+ * Menu, or OK held down, opens a title's actions. Once a hold has opened them the rest of that press (its repeats and
+ * its release) is taken here, so letting go never also presses the poster; the sheet ignores it too.
+ */
+@Composable private fun Modifier.holdForActions(onActions: () -> Unit): Modifier {
+    val latest by rememberUpdatedState(onActions)
+    val holding = remember { booleanArrayOf(false) }
+    return onPreviewKeyEvent { event ->
+        val select = event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter
+        when {
+            event.key == Key.Menu -> { if (event.type == KeyEventType.KeyDown) latest(); true }
+            !select -> false
+            event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0 -> { holding[0] = false; false }
+            event.type == KeyEventType.KeyDown && event.nativeKeyEvent.isLongPress && !holding[0] -> { holding[0] = true; latest(); true }
+            holding[0] -> { if (event.type == KeyEventType.KeyUp) holding[0] = false; true }
+            else -> false
         }
     }
 }
