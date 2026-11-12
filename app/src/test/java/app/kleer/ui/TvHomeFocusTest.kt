@@ -84,6 +84,28 @@ class TvHomeFocusTest {
         compose.onNode(hasText("Resume") and hasClickAction()).assertIsFocused()
     }
 
+    @Test fun downFromTheBillboardGoesToTheCardWhoseTitleItShows() = withShell {
+        // On its own rotation the billboard belongs to no card: Down goes to the row below as it always did.
+        press(KeyEvent.KEYCODE_DPAD_DOWN)
+        assertEquals("Resume War", focused())
+        for ((steps, card) in listOf(1 to "Resume Dexter", 2 to "Resume Dune")) {
+            repeat(steps) { press(KeyEvent.KEYCODE_DPAD_RIGHT) }
+            assertEquals(card, focused())
+            settle(600)
+            press(KeyEvent.KEYCODE_DPAD_UP)
+            assertTrue(focused(), focused() == "More info" || focused().startsWith("Resume ") && focused() != card)
+            press(KeyEvent.KEYCODE_DPAD_DOWN)
+            assertEquals(card, focused())
+            // From either of the billboard's buttons.
+            press(KeyEvent.KEYCODE_DPAD_UP)
+            val first = focused()
+            press(if (first == "More info") KeyEvent.KEYCODE_DPAD_LEFT else KeyEvent.KEYCODE_DPAD_RIGHT)
+            assertNotEquals(first, focused())
+            press(KeyEvent.KEYCODE_DPAD_DOWN)
+            assertEquals(card, focused())
+        }
+    }
+
     @Test fun rightFromTheRailGoesBackToTheCardThatWasLeft() = withShell {
         repeat(3) { press(KeyEvent.KEYCODE_DPAD_DOWN) }
         assertEquals("Show 1", focused())

@@ -66,3 +66,9 @@ The cause given in section 2 is still read from the library: the old build was n
 Positions afterwards: War S1E4 at 2:20 as before (episode 5 holds about twenty seconds of progress that Home does not show); no other title was played.
 
 Seen during the pass and not part of this change: Down from the billboard goes to the first Continue watching card even when the billboard shows another card's title; after the countdown, episode 5 stayed on "Resolving source…" for several seconds, against under three after a press of "Next episode"; Kleer collects garbage about once a second during playback, and went on doing so for about 24 seconds after the Home button.
+
+## Afterwards: Down from the billboard
+
+The first of the things seen on the TV pass was taken up the same day (after the pass, so **this part has not been on the TV**): the billboard shows the title of the card last focused, but Down from it went by position, to the first Continue watching card. Down from either of the billboard's buttons now goes to that card when it is on screen (`LocalHomeCards`, the cards laid out now by focus key), and by position as before when the billboard is on its own rotation or the card is gone. `TvHomeFocusTest.downFromTheBillboardGoesToTheCardWhoseTitleItShows` fails without it ("expected Resume Dexter but was Resume War"). `testDebugUnitTest`: 901 tests, none failing (21 real-core tests skipped), with the lint and the instrumented tests' compile.
+
+To look at on the next TV build: focus the second or third Continue watching card, wait a second, Up, Down. Expected: back on the same card, from "Resume" and from "More info" alike.

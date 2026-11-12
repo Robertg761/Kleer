@@ -35,6 +35,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.layout.onPlaced
@@ -80,6 +81,12 @@ private const val FeaturedFocusKey = "featured"
 /** The billboard's second action: More info beside Resume, or My list beside More info. */
 private const val FeaturedSecondaryFocusKey = "featured:secondary"
 private fun onBillboard(key: String) = key == FeaturedFocusKey || key == FeaturedSecondaryFocusKey
+/**
+ * Home's cards that are laid out now, by focus key. The billboard takes up the title of the card last focused, and
+ * Down from it goes back to that card: by position alone it went to the first card of the row, whichever card's
+ * title was showing.
+ */
+private val LocalHomeCards = staticCompositionLocalOf<MutableMap<String, FocusRequester>?> { null }
 private val TvPosterWidth = 120.dp
 private val TvPosterSlot = TvPosterWidth * 1.5f + 28.dp
 
@@ -157,7 +164,10 @@ private val TvPosterSlot = TvPosterWidth * 1.5f + 28.dp
             focusKey = focusKey, onFocusKey = onFocusKey, showProvider = showProvider, onOpen = open, onResume = resume,
             onHeroFocus = {}, onAddons = addons, spotlitKey = spotlitKey, onUserKey = endRestore)
     }
-    if (television) TvHome(env, featured) else PhoneHome(env, featured, onScrolled)
+    val cards = remember { mutableMapOf<String, FocusRequester>() }
+    CompositionLocalProvider(LocalHomeCards provides cards) {
+        if (television) TvHome(env, featured) else PhoneHome(env, featured, onScrolled)
+    }
 }
 
 private fun typeNoun(type: String): String = when (val t = type.trim().lowercase()) {
@@ -308,7 +318,11 @@ private fun LibraryEntry.toHero(catalog: MediaItem?): HeroTitle {
     // that was left, and coming back to Home the shell's first focus goes straight to the saved control (it is named
     // here as soon as it is placed) instead of passing through another one first.
     val memory = LocalContentFocusMemory.current
-    DisposableEffect(requester, memory) { onDispose { if (memory?.last === requester) memory.last = null } }
+    val cards = LocalHomeCards.current
+    DisposableEffect(requester, memory, cards, key) { onDispose {
+        if (memory?.last === requester) memory.last = null
+        if (cards?.get(key) === requester) cards.remove(key)
+    } }
     var placed by remember { mutableStateOf(false) }
     val latest by rememberUpdatedState(onFocused)
     val read by rememberUpdatedState(saved)
@@ -318,6 +332,7 @@ private fun LibraryEntry.toHero(catalog: MediaItem?): HeroTitle {
     return Modifier.focusRequester(requester).onPlaced {
         if (!placed) {
             placed = true
+            cards?.put(key, requester)
             if (memory != null && androidx.compose.runtime.snapshots.Snapshot.withoutReadObservation { read() } == key) memory.last = requester
         }
     }.onFocusChanged { if (it.isFocused) { memory?.last = requester; latest(key) } }
@@ -450,8 +465,11 @@ private fun Modifier.topFade(height: Dp): Modifier = drawWithContent {
 @Composable private fun RowScope.HeroActions(hero: HeroTitle, env: HomeEnv, modifier: Modifier, size: ButtonSize = ButtonSize.Regular,
     compactSecondary: Boolean = false) {
     val resume = hero.resume
-    val primary = restoreFocus(FeaturedFocusKey, env.focusKey, env.onFocusKey)
-    val secondary = restoreFocus(FeaturedSecondaryFocusKey, env.focusKey, env.onFocusKey)
+    val cards = LocalHomeCards.current
+    // Read when Down is pressed, not when this is composed: the card may have come or gone since.
+    val toCard = Modifier.focusProperties { down = cards?.get(env.spotlitKey()) ?: FocusRequester.Default }
+    val primary = toCard.then(restoreFocus(FeaturedFocusKey, env.focusKey, env.onFocusKey))
+    val secondary = toCard.then(restoreFocus(FeaturedSecondaryFocusKey, env.focusKey, env.onFocusKey))
     if (resume != null) {
         CinemaButton("Resume", { env.onResume?.invoke(resume) ?: env.onOpen(resume.type, resume.id) },
             modifier.then(primary).semantics { contentDescription = SafeDiagnostics.displayText("Resume ${hero.name}") }, variant = ButtonVariant.Primary,
