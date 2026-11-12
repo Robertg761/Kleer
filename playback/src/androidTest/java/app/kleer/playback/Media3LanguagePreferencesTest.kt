@@ -94,7 +94,10 @@ class Media3LanguagePreferencesTest {
                 assertEquals(C.SELECTION_FLAG_DEFAULT, fixture.raw.trackSelectionParameters.ignoredTextSelectionFlags)
 
                 fixture.engine.applyOptions(options.copy(preferredAudioLanguage = null, preferredSubtitleLanguage = null, subtitlesEnabled = true))
-                assertTrue(fixture.raw.trackSelectionParameters.preferredAudioLanguages.isEmpty())
+                // No chosen audio language asks for the device's own, ahead of the track a file marks as its default.
+                val device = preferredAudioLanguages(null, androidx.media3.common.util.Util.getSystemLanguageCodes().toList())
+                assertTrue(device.isNotEmpty())
+                assertEquals(device, fixture.raw.trackSelectionParameters.preferredAudioLanguages)
                 assertTrue(fixture.raw.trackSelectionParameters.preferredTextLanguages.isEmpty())
                 assertFalse(C.TRACK_TYPE_TEXT in fixture.raw.trackSelectionParameters.disabledTrackTypes)
                 assertEquals(0, fixture.raw.trackSelectionParameters.ignoredTextSelectionFlags)

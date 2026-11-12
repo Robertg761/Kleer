@@ -230,6 +230,26 @@ class PlaybackClassificationTest {
         assertFalse(isSecondaryAudio(audio("en", "Original")))
         assertFalse(isSecondaryAudio(audio("en", "AD-free 5.1")))
     }
+    @Test fun aCommentaryWithNothingOrdinaryInItsLanguageGivesWayToTheMainTrack() {
+        fun audio(language: String, label: String?, default: Boolean = false) =
+            TrackDescription(TrackKind.AUDIO, language = language, label = label, sampleMimeType = "audio/ac3", channelCount = 6, default = default)
+        // A French film whose only English track is its director talking, on a device set to English.
+        assertEquals(1, mainAudioInstead(listOf(audio("en", "Director's Commentary"), audio("fr", "VF")), selected = 0))
+        // The track the file marks as its own comes before one that merely comes first.
+        assertEquals(2, mainAudioInstead(listOf(audio("en", "Commentary"), audio("it", "Italiano"), audio("fr", "VO", default = true)), selected = 0))
+        // The same language still wins, and an ordinary choice is left alone.
+        assertEquals(2, mainAudioInstead(listOf(audio("en", "Commentary"), audio("fr", "VF", default = true), audio("en", "English")), selected = 0))
+        assertNull(mainAudioInstead(listOf(audio("en", "English"), audio("de", "Deutsch", default = true)), selected = 0))
+        assertNull("nothing ordinary to play", mainAudioInstead(listOf(audio("en", "Commentary")), selected = 0))
+        assertNull(mainAudioInstead(emptyList(), selected = -1))
+    }
+    @Test fun theDevicesLanguagesAreAskedForUntilTheViewerChoosesOne() {
+        // A German release of an English show marks its dub as the default track; the device's language outranks that mark.
+        assertEquals(listOf("en-ca", "fr-ca"), preferredAudioLanguages(null, listOf("en-CA", "fr_CA", "en-ca")))
+        assertEquals(listOf("de"), preferredAudioLanguages("de", listOf("en-CA")))
+        assertEquals(listOf("en-us"), preferredAudioLanguages("not a language", listOf("en-US")))
+        assertEquals(emptyList<String>(), preferredAudioLanguages(null, listOf("und", "")))
+    }
     @Test fun aConnectionLeftUnreadTooLongIsNotTrusted() {
         var now = 1_000L
         val guard = StaleConnectionGuard(maxIdleMs = 30_000) { now }

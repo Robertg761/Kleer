@@ -201,6 +201,16 @@ internal fun resumeLabel(entry: LibraryEntry): String {
     }
 }
 
+/**
+ * "42m left" for a title in progress. An episode not begun has none: the length the core holds for it is still the
+ * finished episode's, and with episodes of unequal length the card promised "18m left" of a ten-minute one.
+ */
+internal fun remainingLabel(entry: LibraryEntry): String? = remainingLabel(entry.positionMs, entry.currentDurationMs)
+
+/** How far into its video a title is, for a progress bar; null when the video's length is not known. */
+internal fun progressFraction(entry: LibraryEntry): Float? =
+    if (entry.canResume && entry.currentDurationMs > 0) (entry.positionMs.toFloat() / entry.currentDurationMs).coerceIn(0f, 1f) else null
+
 internal fun episodeCaption(entry: LibraryEntry): String? {
     if (entry.type != "series") return null
     val match = entry.videoId?.let(EpisodeId::matchEntire) ?: return null
@@ -554,8 +564,8 @@ private fun LazyListScope.homeRows(env: HomeEnv) {
                         .then(restoreFocus("resume:${entry.type}:${entry.id}", env.focusKey, env.onFocusKey))
                     Box(Modifier.animateItem()) {
                         BackdropCard(entry.name.trim().ifEmpty { "Untitled" }, entry.poster, { env.onResume?.invoke(entry) ?: open() }, card,
-                            supporting = episodeCaption(entry), remaining = remainingLabel(entry.positionMs, entry.durationMs),
-                            progress = if (entry.durationMs > 0) entry.positionMs.toFloat() / entry.durationMs else null, playGlyph = true,
+                            supporting = episodeCaption(entry), remaining = remainingLabel(entry),
+                            progress = progressFraction(entry), playGlyph = true,
                             description = "Resume ${entry.name.trim().ifEmpty { "Untitled" }}", artAlignment = BiasAlignment(0f, -.35f),
                             onFocus = { focused ->
                                 if (focused) env.onHeroFocus(entry.toHero(env.state.catalogRows.firstNotNullOfOrNull { row ->

@@ -37,6 +37,8 @@ class CoreFacade internal constructor(nativeDriver: CoreDriver,
     private val mutableState = MutableStateFlow(CoreSnapshot())
     val state: StateFlow<CoreSnapshot> = mutableState.asStateFlow()
     @Volatile private var raw = JsonObject(emptyMap())
+    /** Where the title was before the loaded video replaced it, until something of that video is reported. */
+    private var placeBeforePlayback: LibraryEntry? = null
     @Volatile private var closed = false
     private var commandError: CoreError? = null
     private var managementPersistenceError: CoreError? = null
@@ -209,6 +211,9 @@ class CoreFacade internal constructor(nativeDriver: CoreDriver,
                             // Addon payload fields never opt into trusted inline metadata.
                             require(!s.videoId.startsWith("kleer-import:") && !command.metaId.startsWith("kleer-import:"))
                             ensureDetails(s.type, command.metaId)
+                            refresh()
+                            placeBeforePlayback = state.value.library.firstOrNull { it.id == command.metaId && it.type == s.type }
+                                ?.takeIf { it.videoId != null && it.videoId != s.videoId }
                             val meta = raw.obj("metaDetails").arr("metaItems").mapNotNull { it as? JsonObject }
                                 .firstOrNull { it.obj("content").str("type") == "Ready" }?.obj("request") ?: throw IllegalArgumentException()
                             val streamRequest = request(transport(s.stream.addonKey), "stream", s.type, s.videoId)
@@ -216,6 +221,7 @@ class CoreFacade internal constructor(nativeDriver: CoreDriver,
                                 "streamRequest" to streamRequest, "metaRequest" to meta, "subtitlesPath" to path("subtitles", s.type, s.videoId)))
                             awaitPlayer(s, command.metaId, meta, streamRequest)
                         } else {
+                            placeBeforePlayback = null
                             val trusted = requireNotNull(imports).requireCurrent(imported)
                             require(s.type == "other" && s.videoId == trusted.id && s.metaId == trusted.id && command.metaId == trusted.id)
                             require(s.stream.addonKey == IMPORT_ADDON_KEY && s.stream.payload == trusted.descriptor().payload)
@@ -231,6 +237,8 @@ class CoreFacade internal constructor(nativeDriver: CoreDriver,
                         "hash" to command.videoHash, "size" to command.videoSize, "filename" to command.filename)))
                     is CoreCommand.ReportPlayback -> {
                         require(command.positionMs >= 0 && command.durationMs >= 0)
+                        placeBeforePlayback = null
+                        adoptPlayingVideo()
                         send("Player", "Player", if (command.seek) "Seek" else "TimeChanged",
                             obj("time" to command.positionMs, "duration" to command.durationMs, "device" to "Kleer"))
                         // Core flushes current progress on PausedChanged, including final short sessions.
@@ -239,7 +247,7 @@ class CoreFacade internal constructor(nativeDriver: CoreDriver,
                     }
                     CoreCommand.RetryLibraryPersistence -> send("Ctx", "Ctx", "RetryLibraryPersistence")
                     CoreCommand.RetryProfilePersistence -> { saveManagement(); send("Ctx", "Ctx", "RetryProfilePersistence") }
-                    CoreCommand.StopPlayback -> driver.dispatch("Player", obj("action" to "Unload"))
+                    CoreCommand.StopPlayback -> { leaveUnplayedVideo(); driver.dispatch("Player", obj("action" to "Unload")) }
                 }
                 refresh()
             } catch (cancelled: CancellationException) {
@@ -408,6 +416,38 @@ class CoreFacade internal constructor(nativeDriver: CoreDriver,
         if (outcome != null) fail(CoreOperation.PLAYBACK, outcome)
         else if (item.str("_id") != metaId || item.str("type") != selection.type)
             fail(CoreOperation.PLAYBACK, CoreErrorCategory.TIMEOUT)
+    }
+    /** The video the core's player has loaded, when the title's saved place still names another one. */
+    private fun unadoptedVideo(): String? {
+        val player = raw.obj("player")
+        val playing = player.obj("selected").obj("streamRequest").obj("path").str("id") ?: return null
+        val item = player.obj("libraryItem").takeIf { it.isNotEmpty() } ?: return null
+        return playing.takeIf { item.obj("state").str("video_id") != it }
+    }
+    /**
+     * The core keeps one place per title: a video's id, a position and a length. Loading another episode clears the
+     * position at once but keeps the previous episode's id and length until a TimeChanged arrives, and a Seek, which
+     * is how every playback's first report is sent, moves the position and the length and never the id. Until the
+     * second report a card therefore named the previous episode with the new one's length, and each change of the
+     * library put its position back to the start. An empty TimeChanged names the playing video and changes nothing
+     * else, so the report that follows describes one video. The state read here can be a moment old; a repeated empty
+     * TimeChanged is harmless, and a missed one is made up by the next report.
+     */
+    private fun adoptPlayingVideo() {
+        if (unadoptedVideo() != null) send("Player", "Player", "TimeChanged", obj("time" to 0, "duration" to 0, "device" to "Kleer"))
+    }
+    /**
+     * A video that was loaded and stopped before anything of it was reported (backed out of while it loaded, a source
+     * that never started). The core cleared the title's place when it loaded, so the episode the viewer was in the
+     * middle of came back as that episode from its start. The place is put back as it was. Only a place already in
+     * the closing credits is not: the viewer had finished that episode, and the one just opened is next.
+     */
+    private fun leaveUnplayedVideo() {
+        val before = placeBeforePlayback ?: return
+        placeBeforePlayback = null
+        if (unadoptedVideo() == null || raw.obj("player").obj("libraryItem").str("_id") != before.id) return
+        if (before.durationMs > 0 && before.positionMs > before.durationMs / 10 * 9) adoptPlayingVideo()
+        else send("Player", "Player", "Seek", obj("time" to before.positionMs.coerceAtLeast(0), "duration" to before.durationMs.coerceAtLeast(0), "device" to "Kleer"))
     }
     private fun key(descriptor: JsonObject) = opaqueKey(descriptor.str("transportUrl").orEmpty())
     private fun installDescriptor(descriptor: JsonObject) {

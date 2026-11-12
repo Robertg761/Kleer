@@ -195,7 +195,12 @@ class Handler(BaseHTTPRequestHandler):
         meta = {"id": media_id, "type": media_type, "name": "Synthetic " + media_id,
                 "description": "Fixture metadata; playback is an original 125-second test pattern.",
                 "releaseInfo": "2026", "runtime": "2 min"}
-        if media_type == "series":
+        if media_type == "series" and media_id == "tt0000303":
+            # Three episodes, for moving from one to the next.
+            meta["videos"] = [{"id": "%s:1:%d" % (media_id, episode), "title": "Synthetic episode %d" % episode,
+                "season": 1, "episode": episode, "released": "2026-01-0%dT00:00:00.000Z" % episode}
+                for episode in (1, 2, 3)]
+        elif media_type == "series":
             kitsu = media_id.startswith("kitsu:")
             meta["videos"] = [{"id": media_id + (":7" if kitsu else ":1:1"),
                 "title": "Synthetic episode", "season": 1, "episode": 7 if kitsu else 1,

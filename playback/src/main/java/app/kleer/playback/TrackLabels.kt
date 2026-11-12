@@ -201,3 +201,25 @@ internal fun ordinaryAudioInstead(tracks: List<TrackDescription>, selected: Int)
         .maxWithOrNull(compareBy<IndexedValue<TrackDescription>> { it.value.channelCount }.thenBy { it.value.bitrate }.thenBy { -it.index })?.index
 }
 
+/**
+ * The track to play instead of [selected] when the automatic choice landed on narration or commentary:
+ * [ordinaryAudioInstead], or, when nothing ordinary speaks that language, the video's own main track (the one its
+ * file marks as the default, else its first). A commentary that happens to be in the viewer's language is no reason
+ * to play a film with somebody talking over it.
+ */
+internal fun mainAudioInstead(tracks: List<TrackDescription>, selected: Int): Int? {
+    ordinaryAudioInstead(tracks, selected)?.let { return it }
+    if (tracks.getOrNull(selected)?.let(::isSecondaryAudio) != true) return null
+    val ordinary = tracks.withIndex().filter { !isSecondaryAudio(it.value) }
+    return (ordinary.firstOrNull { it.value.default } ?: ordinary.firstOrNull())?.index
+}
+
+/**
+ * The audio languages asked of the player, best first: the language the viewer chose, or else the device's own.
+ * Without any, Media3 plays the track the file marks as its default before it looks at the device's language, and
+ * that mark is only the release's home market: a German or Brazilian release of an English show marks its dub, and
+ * its "forced" subtitles then follow the dub onto the screen with subtitles set to Off.
+ */
+internal fun preferredAudioLanguages(chosen: String?, device: List<String>): List<String> =
+    normalizePlaybackLanguage(chosen)?.let(::listOf) ?: device.mapNotNull(::normalizePlaybackLanguage).distinct()
+

@@ -292,6 +292,25 @@ class DetailPresentationTest {
         assertEquals("Resume S2 E5 · 7 min", resumeLabel(entry("series", "tt1:2:5", 7 * 60_000L)))
         assertEquals("Play S2 E6", resumeLabel(entry("series", "tt1:2:6", 1)))
     }
+    @Test fun anEpisodeNotBegunShowsNoTimeLeftAndNoProgress() {
+        fun entry(type: String, video: String?, position: Long, duration: Long) =
+            app.kleer.core.LibraryEntry("tt1", type, "Title", null, true, false, video, position, duration)
+        // Six minutes into a ten-minute episode.
+        val playing = entry("series", "tt1:1:11", 6 * 60_000L, 10 * 60_000L)
+        assertEquals("4m left", remainingLabel(playing))
+        assertEquals(0.6f, progressFraction(playing)!!, 0.001f)
+        assertEquals("4m left", playing.caption())
+        // The core has moved on to the next episode and still holds the finished one's eighteen minutes.
+        val waiting = entry("series", "tt1:1:12", 1, 18 * 60_000L)
+        assertNull("the next episode is not eighteen minutes from its end", remainingLabel(waiting))
+        assertNull(progressFraction(waiting))
+        assertEquals("Next: S1 E12", waiting.caption())
+        assertEquals("Play S1 E12", resumeLabel(waiting))
+        // A place without a known length keeps its plain wording, and a finished title has nothing to continue.
+        assertNull(remainingLabel(entry("movie", "tt1", 90_000, 0)))
+        assertEquals("Continue from 1 min", entry("movie", "tt1", 90_000, 0).caption())
+        assertEquals("Movie", entry("movie", "tt1", 0, 7_000_000).caption())
+    }
     @Test fun aSeriesInProgressOpensOnItsCurrentSeason() {
         fun video(id: String, season: Int) = VideoInfo(id, "Episode", season, 1, null)
         fun media(vararg videos: VideoInfo) = app.kleer.core.MediaItem("tt1", "series", "Show", videos = videos.toList(), payload = buildJsonObject { put("id", "tt1") })

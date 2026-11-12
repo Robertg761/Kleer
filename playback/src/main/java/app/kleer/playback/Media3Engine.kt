@@ -754,8 +754,9 @@ class Media3Engine internal constructor(
     private var audioChosen = false
 
     /**
-     * When the automatic choice landed on narration or commentary and the same language has an ordinary track, play
-     * that one. Done once per change of tracks; the override it sets is an ordinary track choice the viewer can undo.
+     * When the automatic choice landed on narration or commentary, play an ordinary track instead: one in the same
+     * language, or else the video's main track. Done once per change of tracks; the override it sets is an ordinary
+     * track choice the viewer can undo.
      */
     private fun avoidSecondaryAudio(current: ExoPlayer) {
         if (audioChosen) return
@@ -764,7 +765,7 @@ class Media3Engine internal constructor(
             (0 until group.length).filter { group.isTrackSupported(it) }.map { Entry(group, it, describe(group.getTrackFormat(it), TrackKind.AUDIO)) }
         }
         val selected = entries.indexOfFirst { it.group.isTrackSelected(it.index) }
-        val better = ordinaryAudioInstead(entries.map { it.description }, selected)?.let(entries::get) ?: return
+        val better = mainAudioInstead(entries.map { it.description }, selected)?.let(entries::get) ?: return
         current.trackSelectionParameters = current.trackSelectionParameters.buildUpon().clearOverridesOfType(C.TRACK_TYPE_AUDIO)
             .setOverrideForType(TrackSelectionOverride(better.group.mediaTrackGroup, better.index)).build()
     }
@@ -902,7 +903,8 @@ class Media3Engine internal constructor(
             previous.subtitlesEnabled != options.subtitlesEnabled
         if (!audioChanged && !textChanged) return
         val builder = current.trackSelectionParameters.buildUpon()
-        if (audioChanged) builder.clearOverridesOfType(C.TRACK_TYPE_AUDIO).setPreferredAudioLanguage(audio)
+        if (audioChanged) builder.clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+            .setPreferredAudioLanguages(*preferredAudioLanguages(audio, Util.getSystemLanguageCodes().toList()).toTypedArray())
         if (textChanged) {
             builder.clearOverridesOfType(C.TRACK_TYPE_TEXT)
             if (options.subtitlesEnabled) {

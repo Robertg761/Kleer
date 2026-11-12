@@ -137,6 +137,14 @@ data class LibraryEntry(val id: String, val type: String, val name: String, val 
     // Watched is title history; a later episode or a repeat viewing can still have progress.
     // The native core clears/advances the offset when a video has finished.
     val canResume: Boolean get() = positionMs > 0 && (durationMs <= 0 || positionMs < durationMs)
+    /**
+     * False while the title waits at the start of a video nothing has been played of. The core parks a series at the
+     * first millisecond of the episode that follows a finished one and keeps the finished episode's length, so
+     * [durationMs] is not that episode's and there is no "time left" to speak of.
+     */
+    val begun: Boolean get() = positionMs > 1
+    /** Length of the video [positionMs] is in; 0 when it is not known, which includes an episode not [begun]. */
+    val currentDurationMs: Long get() = if (begun) durationMs.coerceAtLeast(0) else 0
     override fun toString() = "LibraryEntry([private])"
 }
 class CoreSnapshot(val addons: List<AddonInfo> = emptyList(), val catalogRows: List<CatalogRow> = emptyList(),

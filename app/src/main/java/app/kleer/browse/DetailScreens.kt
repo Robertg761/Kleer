@@ -243,7 +243,8 @@ private val TvDetailPeek = 64.dp
                         val item = media ?: return@items
                         val video = row.video
                         val label = episodeLabel(video)
-                        val resume = entry?.takeIf { it.canResume && it.videoId == video.id }
+                        // An episode only queued behind a finished one is not "in progress · 0 min".
+                        val resume = entry?.takeIf { it.canResume && it.begun && it.videoId == video.id }
                         val multiSeason = season == null && orderedSeasons(item.videos).size > 1
                         val shortLabel = buildList {
                             if (multiSeason) video.season?.let { add(if (it <= 0) "Special" else "S$it") }

@@ -61,11 +61,12 @@ internal fun libraryView(saved: List<LibraryEntry>, filter: String, sort: String
     }
 }
 
-private fun LibraryEntry.progress(): Float? =
-    if (canResume && durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else null
+private fun LibraryEntry.progress(): Float? = progressFraction(this)
 
-private fun LibraryEntry.caption(): String = when {
-    canResume -> remainingLabel(positionMs, durationMs) ?: "Continue from ${positionMs / 60000} min"
+internal fun LibraryEntry.caption(): String = when {
+    // A series waiting at the start of its next episode has no place to continue from.
+    canResume && !begun -> episodeCaption(this)?.let { "Next: $it" } ?: "Ready to play"
+    canResume -> remainingLabel(this) ?: "Continue from ${positionMs / 60000} min"
     watched -> "Watched"
     else -> mediaTypeSingular(type)
 }
@@ -129,7 +130,7 @@ private fun LibraryEntry.caption(): String = when {
                             val name = entry.name.trim().ifEmpty { "Untitled" }
                             BackdropCard(name, entry.poster, { primary(entry) },
                                 if (tv) restorationFocus("cw:${entry.type}:${entry.id}", { focus }) { focus = it } else Modifier,
-                                supporting = mediaTypeSingular(entry.type), remaining = remainingLabel(entry.positionMs, entry.durationMs),
+                                supporting = mediaTypeSingular(entry.type), remaining = remainingLabel(entry),
                                 progress = entry.progress(), playGlyph = true, description = "Resume $name",
                                 artAlignment = BiasAlignment(0f, -.35f))
                         }
