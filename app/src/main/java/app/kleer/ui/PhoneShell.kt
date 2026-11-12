@@ -503,8 +503,11 @@ import app.kleer.imports.*
                                 val look = frozenWhileExiting(loadingLook())
                                 val cancelFocus = remember { FocusRequester() }
                                 LaunchedEffect(Unit) { if (television) runCatching { cancelFocus.requestFocus() } }
+                                // Cancel is the screen's only control, so on a TV it is drawn focused from the first frame:
+                                // from the player (Next episode) focus lands a frame or two after the screen appears.
                                 PlayerPreparingLayer(look.backdrop, look.logo, look.title, look.episode, FINDING_SOURCE_STATUS, ::back,
-                                    cancelFocus, interactive = !isExiting(), pictureInPicture = pictureInPicture)
+                                    cancelFocus, interactive = !isExiting(), pictureInPicture = pictureInPicture,
+                                    cancelLooksFocused = television)
                             }
                             "imports" -> ImportsScreen(imports, ::back)
                             "addons" -> AddonScreen(core, addonController, television, incomingLink, onLinkConsumed, ::leaveAddons)
