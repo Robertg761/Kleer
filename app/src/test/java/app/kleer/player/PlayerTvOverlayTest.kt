@@ -174,6 +174,24 @@ class PlayerTvOverlayTest {
         compose.waitUntil(5_000) { runCatching { compose.onNode(hasText("Audio & subtitles") and hasClickAction()).assertIsFocused() }.isSuccess }
     }
 
+    @Test fun openingAndClosingAMenuFromAHiddenOverlayNeverPauses() = withPlayer { f ->
+        press(KeyEvent.KEYCODE_DPAD_DOWN)
+        compose.onNodeWithContentDescription("Show controls").assertExists()
+        press(KeyEvent.KEYCODE_DPAD_UP) // the strip, timeline focused
+        seek().assertIsFocused()
+        press(KeyEvent.KEYCODE_DPAD_UP) // its actions
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        compose.onNodeWithText("Use system audio language").assertIsDisplayed()
+        press(KeyEvent.KEYCODE_BACK)
+        compose.waitUntil(5_000) { runCatching { compose.onNode(hasText("Audio & subtitles") and hasClickAction()).assertIsFocused() }.isSuccess }
+        assertEquals(0, f.engine.pauses)
+        assertTrue(f.controller.state.value.playWhenReady)
+        // Back from here hides the strip; it never brings a hidden strip up.
+        press(KeyEvent.KEYCODE_BACK)
+        compose.onNodeWithContentDescription("Show controls").assertExists()
+        seek().assertDoesNotExist()
+    }
+
     @Test fun endedCardTakesFocusAndOffersTheNextEpisode() = withPlayer { f ->
         compose.mainClock.advanceTimeBy(4_000) // the opening title card has long faded out when an episode ends
         compose.runOnIdle { f.engine.emit(EngineEvent.Ended) }
