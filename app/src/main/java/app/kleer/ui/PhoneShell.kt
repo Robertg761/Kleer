@@ -330,6 +330,9 @@ import app.kleer.imports.*
     val inPlayback = pane == "player" || pane == "preparing"
     LaunchedEffect(inPlayback) {
         if (!inPlayback && !television) shellActivity?.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        // A TV keeps the video's display mode while the next episode is being prepared; back among the browse
+        // screens it gets its own mode back at once.
+        if (!inPlayback) app.kleer.playback.releaseDisplayMode()
     }
     fun open(type: String, id: String) {
         quick.cancel()
