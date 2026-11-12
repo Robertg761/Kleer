@@ -119,6 +119,12 @@ class PlaybackClassificationTest {
         assertEquals("English · Stereo · AAC · Commentary · Director's commentary", trackLabel(commentary, java.util.Locale.ENGLISH))
         val forced = TrackDescription(TrackKind.TEXT, language = "en", label = "Forced", forced = true, sampleMimeType = "application/x-subrip")
         assertEquals("English · Forced", trackLabel(forced, java.util.Locale.ENGLISH))
+        // A container label that repeats the language and the role adds nothing; one that says more is kept.
+        fun french(label: String) = trackLabel(TrackDescription(TrackKind.TEXT, language = "fr", label = label, forced = true,
+            sampleMimeType = "application/x-subrip"), java.util.Locale.ENGLISH)
+        assertEquals("French · Forced", french("French (Forced)"))
+        assertEquals("French · Forced", french("French Forced"))
+        assertEquals("French · Forced · Signs & songs", french("Signs & songs"))
         val pgs = TrackDescription(TrackKind.TEXT, language = "fr", sampleMimeType = "application/pgs")
         assertEquals("French · PGS", trackLabel(pgs, java.util.Locale.ENGLISH))
         assertEquals("Unknown language", trackLabel(TrackDescription(TrackKind.TEXT), java.util.Locale.ENGLISH))

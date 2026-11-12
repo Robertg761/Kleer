@@ -142,6 +142,11 @@ class PlayerTvOverlayTest {
         compose.onNodeWithText("Close").assertDoesNotExist()
         val row = compose.onNodeWithText("Speed · 1×").fetchSemanticsNode().boundsInRoot
         assertTrue("The menu starts at ${row.left / DENSITY}dp of 960dp", row.left >= 960 * .6f * DENSITY)
+        // The longest menu a series has (ten rows) fits the screen: nothing is cut off at either end.
+        listOf("Episodes", "Stop playback").forEach { label ->
+            val node = compose.onNodeWithText(label).assertIsDisplayed().fetchSemanticsNode()
+            assertEquals("$label is fully on screen", node.size.height.toFloat(), node.boundsInRoot.height, .5f)
+        }
         shot("05-settings")
         press(KeyEvent.KEYCODE_DPAD_DOWN)
         compose.onNodeWithText("Picture · Fit").assertIsFocused()
@@ -236,7 +241,9 @@ class PlayerTvOverlayTest {
                 inputMode = LocalInputModeManager.current
                 KleerTheme(true) {
                     PlayerScreen(controller, onLeave, television = true, title = "Dexter: Resurrection",
-                        episodeLabel = "S1 · E3 · Backseat Driver", nextEpisodeLabel = nextEpisodeLabel, autoLandscape = false)
+                        episodeLabel = "S1 · E3 · Backseat Driver", nextEpisodeLabel = nextEpisodeLabel, autoLandscape = false,
+                        episodes = (1..10).map { app.kleer.browse.PlayerEpisode("e$it", "E$it", it == 3, it < 3, false) },
+                        seasonLabel = "Season 1", previousEpisodeLabel = "S1 · E2 · Camera Shy")
                 }
             }
             // A television is never in touch mode. Robolectric's window starts in it, and there a control that loses

@@ -135,8 +135,7 @@ internal fun trackLabel(track: TrackDescription, locale: Locale = Locale.getDefa
             if (track.forced) parts += "Forced"
             if (track.hearingImpaired) parts += "SDH"
             if (track.commentary) parts += "Commentary"
-            if (language != null) customLabel?.takeUnless { label -> parts.any { it.equals(label, true) } || isRedundantSubtitleLabel(label) }
-                ?.let(parts::add)
+            if (language != null) customLabel?.takeUnless { label -> isRedundantSubtitleLabel(label, parts) }?.let(parts::add)
             codecDisplayName(subtitleFormat(track))?.takeIf { it in setOf("PGS", "VobSub", "DVB", "CC") }?.let(parts::add)
         }
     }
@@ -153,9 +152,11 @@ internal const val MEDIA3_CUES_MIME_TYPE = "application/x-media3-cues"
 internal fun subtitleFormat(track: TrackDescription): String? =
     if (track.sampleMimeType.equals(MEDIA3_CUES_MIME_TYPE, ignoreCase = true)) track.codecs else track.sampleMimeType
 
-private fun isRedundantSubtitleLabel(label: String): Boolean {
-    val normalized = label.lowercase(Locale.ROOT)
-    return normalized in setOf("forced", "sdh", "subtitles", "subtitle", "full", "cc")
+/** A container label that only repeats what the row already says: "Forced", "French (Forced)", "English SDH". */
+private fun isRedundantSubtitleLabel(label: String, parts: List<String>): Boolean {
+    fun words(text: String) = text.lowercase(Locale.ROOT).split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }
+    val said = setOf("forced", "sdh", "subtitles", "subtitle", "full", "cc") + parts.flatMap(::words)
+    return words(label).all { it in said }
 }
 
 /** Append (2), (3)... to otherwise identical labels so every choice is distinguishable. */

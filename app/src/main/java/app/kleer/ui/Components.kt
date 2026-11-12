@@ -328,7 +328,7 @@ private fun FeedbackTone.colors(): Triple<Color, Color, ImageVector> = when (thi
     val interactive = if (onClick != null) Modifier.cinemaControl(state, CinemaShapes.M,
         if (focusedTv) CinemaColors.FocusFill else if (selected == true) CinemaColors.AccentContainer.copy(alpha = .55f) else Color.Transparent,
         null, enabled, role, selected, onClick, focusScale = 1.02f, glow = false) else Modifier
-    Row(modifier.fillMaxWidth().heightIn(min = if (dense) 46.dp else if (tv) 60.dp else 56.dp).then(interactive)
+    Row(modifier.fillMaxWidth().heightIn(min = if (dense) 42.dp else if (tv) 60.dp else 56.dp).then(interactive)
         .padding(horizontal = if (dense) 12.dp else 16.dp, vertical = if (dense) 6.dp else 10.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (dense) 12.dp else 14.dp)) {
         if (leading != null) leading()

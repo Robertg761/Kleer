@@ -248,7 +248,7 @@ private val RotateIcon: ImageVector by lazy {
     val shape = if (side) RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp) else RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
     Column(modifier.clip(shape).background(CinemaColors.Surface3).border(1.dp, CinemaColors.Outline, shape)
         .padding(start = if (tv) 12.dp else if (side) 24.dp else 16.dp, end = if (tv) 36.dp else if (side) 24.dp else 16.dp,
-            top = if (side) (if (tv) 27.dp else 20.dp) else 10.dp, bottom = if (tv) 27.dp else 16.dp)) {
+            top = if (side) (if (tv) 24.dp else 20.dp) else 10.dp, bottom = if (tv) 24.dp else 16.dp)) {
         if (!side) Box(Modifier.align(Alignment.CenterHorizontally).padding(bottom = 10.dp).size(width = 40.dp, height = 4.dp)
             .clip(CinemaShapes.Pill).background(CinemaColors.OutlineStrong))
         content()
@@ -266,7 +266,7 @@ private val RotateIcon: ImageVector by lazy {
         if (tv) CinemaText(title, Modifier.padding(horizontal = 12.dp, vertical = 4.dp), style = CinemaStyle.TitleM,
             semanticHeading = true, maxLines = 2)
         else CinemaText(title, Modifier.padding(horizontal = 8.dp, vertical = 6.dp), heading = true, maxLines = 2)
-        Column(Modifier.weight(1f, fill = fill).verticalScroll(rememberScrollState()).padding(vertical = if (tv) 4.dp else 8.dp),
+        Column(Modifier.weight(1f, fill = fill).verticalScroll(rememberScrollState()).padding(vertical = if (tv) 0.dp else 8.dp),
             verticalArrangement = Arrangement.spacedBy(if (tv) 2.dp else 4.dp), content = content)
         if (!tv) PlayerPill(footerLabel, null, onFooter, Modifier.fillMaxWidth().padding(top = 8.dp))
     }

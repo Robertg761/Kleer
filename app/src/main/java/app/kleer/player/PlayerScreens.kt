@@ -1215,7 +1215,9 @@ private fun PlayerPanelBody(kind: PlayerSelector, controller: PlaybackController
                 if (episodes.isNotEmpty()) PanelRow("Episodes", { onOpen(PlayerSelector.EPISODES) },
                     Modifier.focusRequester(launcherFocus.getValue(PlayerSelector.EPISODES)), icon = KleerIcons.VideoLibrary)
                 if (previousEpisodeLabel != null)
-                    PanelRow("Previous episode · $previousEpisodeLabel", { onCloseAll(false); onPreviousEpisode() }, icon = KleerIcons.Replay)
+                    // One line on a television, so the whole menu fits the screen without scrolling.
+                    PanelRow(if (television) "Previous episode" else "Previous episode · $previousEpisodeLabel",
+                        { onCloseAll(false); onPreviousEpisode() }, icon = KleerIcons.Replay)
                 PanelRow("Speed · ${speedLabel(options.speed)}", { onOpen(PlayerSelector.SPEED) },
                     Modifier.focusRequester(launcherFocus.getValue(PlayerSelector.SPEED)).semantics {
                         if (!speedAvailable) stateDescription = "Unavailable for this source"
