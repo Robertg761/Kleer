@@ -5,7 +5,7 @@ Date: 2026-11-12. Source at the start: `6b9c39d`; landed on `80c44cd`. Two thing
 1. Coming back to Home after a title's page often put focus on the billboard's "More info" instead of where it had been. Twice that opened another title's page by mistake.
 2. Pressing the TV's Home button on the "Up next" countdown and reopening Kleer went straight back to the countdown.
 
-Nothing here has been run on the TV. Both were worked out and checked on the JVM, with the television shell laid out at 960x540 dp and driven with the remote's keys.
+Both were worked out and checked on the JVM, with the television shell laid out at 960x540 dp and driven with the remote's keys, and then passed on the Streamer (the last section).
 
 ## 1. Focus on Home
 
@@ -47,14 +47,22 @@ What the JVM cannot show: the test's composition keeps running while the activit
 
 ## On the TV
 
-Not run. To check, on a release build installed over the app:
+Google TV Streamer, 2026-11-12, release build of main `6261812` (armeabi-v7a) installed over the app with its data kept, driven with adb key events and read from screenshots and the log. All nine checks pass.
 
-| Check | Expected |
+| Check | Result |
 | --- | --- |
-| A Continue watching card, wait a second, Up, Right to "More info", OK, Back. With the first card and with another. | The billboard still shows that card's title and "More info" has focus. OK opens the same title again, never another one. |
-| A card three or four shelves down and a few cards along, OK, Back. | The same card has focus, the list has not moved, and it does not visibly pass over another card first. |
-| A Continue watching card, Menu (key 82), Back. | The same card has focus. |
-| A card in a lower shelf, Left until the rail opens, Right. | The same card has focus. |
-| Back on Home with focus on a card, then Right. | Back opens the rail as before; Right returns to the card. |
-| An episode with a next one played to its end; on "Playing in N s" press the TV's Home button; wait half a minute; open Kleer. | The "Up next" card with "Next episode" in focus, no "Playing in", and nothing starts in the next twenty seconds. The log shows no playback starting while Kleer was away. OK plays the next episode. |
-| The same, but staying on the screen. | The next episode starts after ten seconds, as before. |
+| A Continue watching card, Up, Right to "More info", OK, Back. | Pass, three runs (War, Dexter: Resurrection, Love, Death & Robots). The billboard stayed on the same title with "More info" in focus, and OK opened that title again. Heart of the Beast never came up. |
+| A card far down the list, OK, Back. | Pass. Primetime, the fourth card four shelves down: the same card in focus and the list where it was, in the screenshot taken at once and the one three seconds later. Right moved one card along and stayed. |
+| A Continue watching card, Menu, Back. | Pass, on the second card. |
+| A card in a lower shelf, Left to the rail, Right. | Pass: back on the same card. |
+| Back on Home with focus on a card, then Right. | Pass: Back opened the rail, Right returned to the card. |
+| Resume from a card, play a few seconds, Back. | Pass: focus on the card, the billboard on its title. |
+| War S1E4 played to its end; the TV's Home button about two seconds into "Playing in 10 s"; thirty seconds away; Kleer opened again. | Pass. "Playback ended", "Up next" with S1 E5, "Next episode" in focus, no countdown, and the same twenty seconds later with nothing playing. The log has no decoder or playback start from Kleer while it was away. The same when Kleer was opened again after about three seconds. |
+| OK on "Next episode" on that card. | Pass: episode 5 started. |
+| The same ending, staying on the screen. | Pass: the countdown ran out and episode 5 started by itself. |
+
+The cause given in section 2 is still read from the library: the old build was not run on the TV to watch its countdown go on unseen.
+
+Positions afterwards: War S1E4 at 2:20 as before (episode 5 holds about twenty seconds of progress that Home does not show); no other title was played.
+
+Seen during the pass and not part of this change: Down from the billboard goes to the first Continue watching card even when the billboard shows another card's title; after the countdown, episode 5 stayed on "Resolving source…" for several seconds, against under three after a press of "Next episode"; Kleer collects garbage about once a second during playback, and went on doing so for about 24 seconds after the Home button.
