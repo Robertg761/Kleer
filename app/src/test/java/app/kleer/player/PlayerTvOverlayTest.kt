@@ -214,6 +214,43 @@ class PlayerTvOverlayTest {
         shot("08-ended")
     }
 
+    @Test fun leavingTheAppOnTheCountdownCallsItOff() {
+        var next = 0
+        withPlayer(onNext = { next++ }) { f ->
+            compose.mainClock.advanceTimeBy(4_000)
+            compose.runOnIdle { f.engine.emit(EngineEvent.Ended) }
+            compose.onNodeWithText("Playing in 10 s").assertIsDisplayed()
+            compose.mainClock.advanceTimeBy(2_000)
+            compose.onNodeWithText("Playing in 8 s").assertIsDisplayed()
+            // The TV's Home button, then Kleer again a while later.
+            compose.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
+            compose.mainClock.advanceTimeBy(30_000)
+            assertEquals("Nothing is asked for while Kleer is out of sight", 0, next)
+            compose.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+            compose.waitForIdle()
+            compose.onNodeWithText("Up next").assertIsDisplayed()
+            compose.onNode(hasText("Next episode") and hasClickAction()).assertIsDisplayed().assertIsFocused()
+            compose.onNode(hasText("Playing in", substring = true)).assertDoesNotExist()
+            compose.mainClock.advanceTimeBy(15_000)
+            assertEquals("Nothing starts by itself after coming back", 0, next)
+            compose.onNode(hasText("Playing in", substring = true)).assertDoesNotExist()
+            // The next episode is one press away.
+            press(KeyEvent.KEYCODE_DPAD_CENTER)
+            assertEquals(1, next)
+        }
+    }
+
+    @Test fun theCountdownStartsTheNextEpisodeWhenKleerStaysOnScreen() {
+        var next = 0
+        withPlayer(onNext = { next++ }) { f ->
+            compose.mainClock.advanceTimeBy(4_000)
+            compose.runOnIdle { f.engine.emit(EngineEvent.Ended) }
+            compose.onNodeWithText("Playing in 10 s").assertIsDisplayed()
+            compose.mainClock.advanceTimeBy(10_500)
+            assertEquals(1, next)
+        }
+    }
+
     @Test fun resumedPlaybackOffersStartOverInTheStrip() = withPlayer(resumeMs = START_MS) { f ->
         compose.onNodeWithText("Start over").assertIsDisplayed()
         seek().assertIsFocused()
@@ -258,7 +295,7 @@ class PlayerTvOverlayTest {
     private class Fixture(val controller: PlaybackController, val engine: Engine)
 
     private fun withPlayer(nextEpisodeLabel: String? = "S1 · E4 · Call Me Red", resumeMs: Long = 0, onLeave: () -> Unit = {},
-        test: (Fixture) -> Unit) {
+        onNext: () -> Unit = {}, test: (Fixture) -> Unit) {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         val engine = Engine()
         lateinit var controller: PlaybackController
@@ -273,7 +310,8 @@ class PlayerTvOverlayTest {
                 inputMode = LocalInputModeManager.current
                 KleerTheme(true) {
                     PlayerScreen(controller, onLeave, television = true, title = "Dexter: Resurrection",
-                        episodeLabel = "S1 · E3 · Backseat Driver", nextEpisodeLabel = nextEpisodeLabel, autoLandscape = false,
+                        episodeLabel = "S1 · E3 · Backseat Driver", nextEpisodeLabel = nextEpisodeLabel, onNextEpisode = onNext,
+                        autoLandscape = false,
                         episodes = (1..10).map { app.kleer.browse.PlayerEpisode("e$it", "E$it", it == 3, it < 3, false) },
                         seasonLabel = "Season 1", previousEpisodeLabel = "S1 · E2 · Camera Shy")
                 }

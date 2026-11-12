@@ -77,6 +77,9 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 
 private const val FeaturedFocusKey = "featured"
+/** The billboard's second action: More info beside Resume, or My list beside More info. */
+private const val FeaturedSecondaryFocusKey = "featured:secondary"
+private fun onBillboard(key: String) = key == FeaturedFocusKey || key == FeaturedSecondaryFocusKey
 private val TvPosterWidth = 120.dp
 private val TvPosterSlot = TvPosterWidth * 1.5f + 28.dp
 
@@ -93,20 +96,34 @@ private val TvPosterSlot = TvPosterWidth * 1.5f + 28.dp
     val state: BrowseUiState, val model: BrowseViewModel, val television: Boolean, val gutterStart: Dp, val gutterEnd: Dp,
     val focusKey: () -> String, val onFocusKey: (String) -> Unit, val showProvider: Boolean,
     val onOpen: (String, String) -> Unit, val onResume: ((LibraryEntry) -> Unit)?, val onHeroFocus: (HeroTitle) -> Unit,
-    val onAddons: () -> Unit) {
+    val onAddons: () -> Unit, val spotlitKey: () -> String = { "" }, val onUserKey: () -> Unit = {}) {
     fun withHeroFocus(onHeroFocus: (HeroTitle) -> Unit) = HomeEnv(state, model, television, gutterStart, gutterEnd, focusKey,
-        onFocusKey, showProvider, onOpen, onResume, onHeroFocus, onAddons)
+        onFocusKey, showProvider, onOpen, onResume, onHeroFocus, onAddons, spotlitKey, onUserKey)
 }
 
 @Composable fun HomeScreen(state: BrowseUiState, model: BrowseViewModel, onOpen: (String, String) -> Unit, onResume: ((LibraryEntry) -> Unit)? = null,
     resetFocus: Boolean = false, onScrolled: (Boolean) -> Unit = {}, onAddons: () -> Unit) {
     var focus by rememberSaveable { mutableStateOf("") }
-    // Coming back to Home (Back from a film, from a title page) the shell hands focus to the first control, the
-    // billboard's button, before the row that held focus has been laid out. That report must not replace the saved
-    // card, or Back from a film lands on the billboard instead of the card that started it. The card has a moment
-    // to take focus back; if it is gone (the film was finished), focus stays where the shell put it.
-    var restoring by remember { mutableStateOf(focus.isNotEmpty() && focus != FeaturedFocusKey) }
-    LaunchedEffect(Unit) { if (restoring) { delay(2_000); restoring = false } }
+    // The card whose title the billboard took up last. Kept with the focus, so a billboard action that opened that
+    // title's page comes back to the same title and not to whichever one the rotation is on.
+    var spotlit by rememberSaveable { mutableStateOf("") }
+    // Coming back to Home (Back from a film, from a title page) the control that held focus takes it again, but it
+    // may not be the first to have it: the shell, or the window when the page's focused button goes, hands focus to
+    // whatever is nearest the top left, and a card found that way used to replace the saved one, so Back from a
+    // shelf card landed on another shelf. Until the saved control has focus, what else reports it is only noted.
+    // It has a moment to take focus back; if it is gone (the film was finished), focus stays where it was put.
+    var restoring by remember { mutableStateOf(focus.isNotEmpty()) }
+    val stray = remember { arrayOfNulls<String>(1) }
+    val endRestore = remember { {
+        if (restoring) {
+            restoring = false
+            stray[0]?.let { held -> focus = held; if (!onBillboard(held)) spotlit = held }
+        }
+    } }
+    LaunchedEffect(Unit) { if (restoring) { delay(2_000); endRestore() } }
+    // The leaving copy of Home is still composed while the next screen fades in. Focus that passes through it then
+    // (its focused card is removed before the next screen has taken focus) says nothing about where the viewer was.
+    val leaving by rememberUpdatedState(LocalPaneExiting.current)
     val resetting by rememberUpdatedState(resetFocus)
     LaunchedEffect(resetFocus) {
         // An explicit return to the rail supersedes saved content focus, including rows
@@ -120,7 +137,14 @@ private val TvPosterSlot = TvPosterWidth * 1.5f + 28.dp
     val gutter = cinemaMetrics().gutter
     // Read through lambdas so a focus move never recomposes the screen, only the item that gained it.
     val focusKey = remember { { if (resetting) "" else focus } }
-    val onFocusKey = remember { { key: String -> if (!(restoring && key == FeaturedFocusKey)) { focus = key; restoring = false } } }
+    val onFocusKey = remember { { key: String ->
+        when {
+            leaving -> Unit
+            restoring && key != focus -> stray[0] = key
+            else -> { focus = key; restoring = false; if (!onBillboard(key)) spotlit = key }
+        }
+    } }
+    val spotlitKey = remember { { spotlit } }
     val latestOpen by rememberUpdatedState(onOpen)
     val latestResume by rememberUpdatedState(onResume)
     val latestAddons by rememberUpdatedState(onAddons)
@@ -131,7 +155,7 @@ private val TvPosterSlot = TvPosterWidth * 1.5f + 28.dp
         HomeEnv(state, model, television,
             gutterStart = if (television) railInset + 20.dp else gutter, gutterEnd = if (television) 48.dp else gutter,
             focusKey = focusKey, onFocusKey = onFocusKey, showProvider = showProvider, onOpen = open, onResume = resume,
-            onHeroFocus = {}, onAddons = addons)
+            onHeroFocus = {}, onAddons = addons, spotlitKey = spotlitKey, onUserKey = endRestore)
     }
     if (television) TvHome(env, featured) else PhoneHome(env, featured, onScrolled)
 }
@@ -226,6 +250,22 @@ private val MetahubPoster = Regex("""^(https://images\.metahub\.space)/poster/[a
 internal fun backdropForPoster(poster: String?): String? =
     poster?.let(MetahubPoster::matchEntire)?.let { "${it.groupValues[1]}/background/medium/${it.groupValues[2]}/img" }
 
+/** The billboard's version of a Continue watching card, with what a shelf on Home knows about the title. */
+private fun LibraryEntry.toHero(state: BrowseUiState): HeroTitle =
+    toHero(state.catalogRows.firstNotNullOfOrNull { row -> row.items.firstOrNull { it.id == id && it.type == type } })
+
+private fun resumeFocusKey(entry: LibraryEntry) = "resume:${entry.type}:${entry.id}"
+
+/** The billboard title a card proposes when it gains focus, found again from that card's focus key. */
+internal fun heroForCard(key: String, state: BrowseUiState): HeroTitle? {
+    if (key.isEmpty() || onBillboard(key)) return null
+    state.library.firstOrNull { it.canResume && resumeFocusKey(it) == key }?.let { return it.toHero(state) }
+    for (row in state.catalogRows) if (key.startsWith(row.key + ":")) {
+        row.items.firstOrNull { "${row.key}:${it.id}" == key }?.let { return it.toHero(shelfTitle(row.name, row.type).heading) }
+    }
+    return null
+}
+
 private fun LibraryEntry.toHero(catalog: MediaItem?): HeroTitle {
     val base = catalog?.toHero(null)
     return HeroTitle(key = "resume:$type:$id", id = id, type = type, name = name.trim().ifEmpty { "Untitled" },
@@ -264,13 +304,23 @@ private fun LibraryEntry.toHero(catalog: MediaItem?): HeroTitle {
  */
 @Composable private fun restoreFocus(key: String, saved: () -> String, onFocused: (String) -> Unit): Modifier {
     val requester = remember { FocusRequester() }
+    // On a television the content area enters at the control it remembers: Right from the rail goes back to the card
+    // that was left, and coming back to Home the shell's first focus goes straight to the saved control (it is named
+    // here as soon as it is placed) instead of passing through another one first.
+    val memory = LocalContentFocusMemory.current
+    DisposableEffect(requester, memory) { onDispose { if (memory?.last === requester) memory.last = null } }
     var placed by remember { mutableStateOf(false) }
     val latest by rememberUpdatedState(onFocused)
     val read by rememberUpdatedState(saved)
     LaunchedEffect(placed) {
         if (placed) snapshotFlow { read() == key }.distinctUntilChanged().collect { if (it) runCatching { requester.requestFocus() } }
     }
-    return Modifier.focusRequester(requester).onPlaced { if (!placed) placed = true }.onFocusChanged { if (it.isFocused) latest(key) }
+    return Modifier.focusRequester(requester).onPlaced {
+        if (!placed) {
+            placed = true
+            if (memory != null && androidx.compose.runtime.snapshots.Snapshot.withoutReadObservation { read() } == key) memory.last = requester
+        }
+    }.onFocusChanged { if (it.isFocused) { memory?.last = requester; latest(key) } }
 }
 
 /**
@@ -328,7 +378,8 @@ private fun Modifier.topFade(height: Dp): Modifier = drawWithContent {
 @Composable private fun TvHome(env: HomeEnv, featured: List<HeroTitle>) {
     val heroFocus = remember { HeroFocus() }
     val shelfEnv = remember(env, heroFocus) { env.withHeroFocus { heroFocus.pending = it } }
-    BoxWithConstraints(Modifier.fillMaxSize()) {
+    // A press of the remote ends the wait for the saved control: from then on focus is where the viewer puts it.
+    BoxWithConstraints(Modifier.fillMaxSize().onPreviewKeyEvent { if (it.type == KeyEventType.KeyDown) env.onUserKey(); false }) {
         val rowsNeeded = 12.dp + 46.dp + TvPosterSlot + 8.dp
         val infoHeight = minOf(maxHeight * .46f, maxHeight - rowsNeeded).coerceIn(190.dp, 300.dp)
         // The hero is composed ahead of the list so the primary action is the first thing focus search enters.
@@ -348,7 +399,8 @@ private fun Modifier.topFade(height: Dp): Modifier = drawWithContent {
     val exploring = rememberTouchExploration()
     var index by rememberSaveable { mutableIntStateOf(0) }
     var ctaFocused by remember { mutableStateOf(false) }
-    var spotlight by remember { mutableStateOf<HeroTitle?>(null) }
+    // Back on Home, the billboard is on the title it was showing: that of the card last focused, as it is now.
+    var spotlight by remember { mutableStateOf(heroForCard(env.spotlitKey(), env.state)) }
     LaunchedEffect(heroFocus) { snapshotFlow { heroFocus.pending }.filterNotNull().distinctUntilChanged().collectLatest { delay(350); spotlight = it } }
     val rotate = featured.size > 1 && spotlight == null && !ctaFocused && !reduced && resumed && !exploring
     LaunchedEffect(rotate, featured.size) { if (rotate) while (true) { delay(9_000); index = (index + 1) % featured.size } }
@@ -399,11 +451,12 @@ private fun Modifier.topFade(height: Dp): Modifier = drawWithContent {
     compactSecondary: Boolean = false) {
     val resume = hero.resume
     val primary = restoreFocus(FeaturedFocusKey, env.focusKey, env.onFocusKey)
+    val secondary = restoreFocus(FeaturedSecondaryFocusKey, env.focusKey, env.onFocusKey)
     if (resume != null) {
         CinemaButton("Resume", { env.onResume?.invoke(resume) ?: env.onOpen(resume.type, resume.id) },
             modifier.then(primary).semantics { contentDescription = SafeDiagnostics.displayText("Resume ${hero.name}") }, variant = ButtonVariant.Primary,
             size = size, icon = Icons.Default.PlayArrow)
-        CinemaButton("More info", { env.onOpen(hero.type, hero.id) }, modifier, variant = ButtonVariant.Glass, size = size, icon = Icons.Default.Info)
+        CinemaButton("More info", { env.onOpen(hero.type, hero.id) }, modifier.then(secondary), variant = ButtonVariant.Glass, size = size, icon = Icons.Default.Info)
     } else {
         // Not Play: it opens the details page, where the source is chosen.
         CinemaButton("More info", { env.onOpen(hero.type, hero.id) },
@@ -412,9 +465,9 @@ private fun Modifier.topFade(height: Dp): Modifier = drawWithContent {
         val saved = remember(env.state.library, hero.key) { env.state.library.any { it.type == hero.type && it.id == hero.id && it.inLibrary } }
         val description = SafeDiagnostics.displayText(if (saved) "Remove ${hero.name} from my list" else "Add ${hero.name} to my list")
         if (compactSecondary) CinemaIconButton(if (saved) Icons.Default.Check else Icons.Default.Add, description,
-            { env.model.setLibrary(hero.type, hero.id, !saved) }, modifier, variant = ButtonVariant.Glass, size = size)
+            { env.model.setLibrary(hero.type, hero.id, !saved) }, modifier.then(secondary), variant = ButtonVariant.Glass, size = size)
         else CinemaButton(if (saved) "In my list" else "My list", { env.model.setLibrary(hero.type, hero.id, !saved) },
-            modifier.semantics { contentDescription = description }, variant = ButtonVariant.Glass, size = size,
+            modifier.then(secondary).semantics { contentDescription = description }, variant = ButtonVariant.Glass, size = size,
             icon = if (saved) Icons.Default.Check else Icons.Default.Add)
     }
 }
@@ -550,7 +603,7 @@ private fun LazyListScope.homeRows(env: HomeEnv) {
         // The title just watched moves to the front of this row. The card that holds (or is owed) focus has to be
         // on screen to keep or take it, so the row follows it: on the way back from a film started from a card
         // far along the row, and when the order changes while that card is focused.
-        val order = remember(cards) { cards.map { "resume:${it.type}:${it.id}" } }
+        val order = remember(cards) { cards.map(::resumeFocusKey) }
         LaunchedEffect(order) {
             val index = order.indexOf(androidx.compose.runtime.snapshots.Snapshot.withoutReadObservation { env.focusKey() })
             if (index >= 0 && rowState.layoutInfo.visibleItemsInfo.none { it.index == index }) rowState.requestScrollToItem(index)
@@ -561,15 +614,14 @@ private fun LazyListScope.homeRows(env: HomeEnv) {
                 items(cards, key = { it.type + it.id }) { entry ->
                     val open = { env.onOpen(entry.type, entry.id) }
                     val card = Modifier.detailsShortcut("View details", open)
-                        .then(restoreFocus("resume:${entry.type}:${entry.id}", env.focusKey, env.onFocusKey))
+                        .then(restoreFocus(resumeFocusKey(entry), env.focusKey, env.onFocusKey))
                     Box(Modifier.animateItem()) {
                         BackdropCard(entry.name.trim().ifEmpty { "Untitled" }, entry.poster, { env.onResume?.invoke(entry) ?: open() }, card,
                             supporting = episodeCaption(entry), remaining = remainingLabel(entry),
                             progress = progressFraction(entry), playGlyph = true,
                             description = "Resume ${entry.name.trim().ifEmpty { "Untitled" }}", artAlignment = BiasAlignment(0f, -.35f),
                             onFocus = { focused ->
-                                if (focused) env.onHeroFocus(entry.toHero(env.state.catalogRows.firstNotNullOfOrNull { row ->
-                                    row.items.firstOrNull { it.id == entry.id && it.type == entry.type } }))
+                                if (focused) env.onHeroFocus(entry.toHero(env.state))
                             })
                         // Touch has no Menu key or long press on a D-pad: a small info affordance opens the details page.
                         if (!television) CinemaIconButton(Icons.Default.Info, "View details for ${entry.name}", open,

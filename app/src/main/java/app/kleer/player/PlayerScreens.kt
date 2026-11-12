@@ -412,17 +412,35 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
     }
     // No autoplay while a sleep timer runs, and none after several episodes with nobody touching anything.
     val stillWatching = controller.unattendedAutoplays >= MAX_UNATTENDED_AUTOPLAYS
-    // Leaving the app (other than into PiP) pauses the countdown rather than starting an episode unseen.
-    val lifecycleState by androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
-    val visible = lifecycleState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
+    // Leaving the app (other than into PiP) while an episode has ended calls its countdown off for good: nothing is
+    // started unseen, and nothing starts by itself seconds after Kleer is opened again, which may be the next evening.
+    // The card is still there with Next episode in focus. This is the lifecycle's own callback, not a value read
+    // during composition: Compose does not recompose a stopped activity, so a countdown that waited for composition
+    // to tell it never heard, ran out behind the TV's home screen and asked for the next episode.
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, controller) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            val now = controller.state.value
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP && now.phase == PlaybackPhase.ENDED &&
+                hostActivity?.isChangingConfigurations != true) nextCancelledFor = now.sourceGeneration
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     // A short clip that ended is not a finished episode: nothing follows it by itself.
-    val autoNext = visible && !state.sleepExpired && !state.shortSource && nextEpisodeLabel != null && state.phase == PlaybackPhase.ENDED &&
+    val autoNext = !state.sleepExpired && !state.shortSource && nextEpisodeLabel != null && state.phase == PlaybackPhase.ENDED &&
         nextCancelledFor != state.sourceGeneration && !touchExploration && sleepRemaining == null && !stillWatching
     val latestNext by rememberUpdatedState(onNextEpisode)
     LaunchedEffect(autoNext, state.sourceGeneration) {
         nextCountdown = null
         if (!autoNext) return@LaunchedEffect
-        for (remaining in NEXT_EPISODE_COUNTDOWN_S downTo 1) { nextCountdown = remaining; delay(1_000) }
+        val ending = state.sourceGeneration
+        for (remaining in NEXT_EPISODE_COUNTDOWN_S downTo 1) {
+            nextCountdown = remaining
+            delay(1_000)
+            // Called off while this screen was not being recomposed (see above): stop here, not at the next frame.
+            if (nextCancelledFor == ending) { nextCountdown = null; return@LaunchedEffect }
+        }
         nextCountdown = null
         controller.unattendedAutoplays++
         latestNext()
