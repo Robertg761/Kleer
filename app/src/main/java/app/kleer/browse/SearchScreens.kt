@@ -319,9 +319,9 @@ internal fun genreSource(addons: List<AddonInfo>): GenreSource? = addons.asSeque
                         genres.genres.chunked(perRow).forEachIndexed { index, chunk ->
                             full("genre-row-$index") {
                                 Row(Modifier.fillMaxWidth().padding(vertical = if (tv) 4.dp else 0.dp), horizontalArrangement = Arrangement.spacedBy(if (tv) 12.dp else 10.dp)) {
-                                    chunk.forEach { genre ->
+                                    chunk.forEachIndexed { index, genre ->
                                         GenreTile(genre, genreArt[genre], { model.openCatalog(genres.addonKey, genres.type, genres.catalogId, emptyMap(), mapOf("genre" to listOf(genre))) },
-                                            Modifier.weight(1f))
+                                            Modifier.weight(1f).then(if (tv) gridRowEnd(index, chunk.size, perRow) else Modifier))
                                     }
                                     repeat(perRow - chunk.size) { Spacer(Modifier.weight(1f)) }
                                 }
