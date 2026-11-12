@@ -206,6 +206,29 @@ class DeclaredFrameRateTest {
         assertFalse(nearlyShowsFrameRate(0f, 24f)); assertFalse(nearlyShowsFrameRate(24f, Float.NaN))
     }
 
+    @Test fun theWindowIsAskedForTheModeThatShowsTheVideoEvenly() {
+        val tv = floatArrayOf(ntsc24, 24f, 25f, 30000f / 1001, 30f, 50f, 60000f / 1001, 60f)
+        val none = floatArrayOf()
+        fun asked(current: Float, offered: FloatArray, content: Float, seamless: FloatArray = none): Float? =
+            modeFor(current, seamless, offered, content).takeIf { it >= 0 }?.let { offered[it] }
+        assertEquals(ntsc24, asked(60000f / 1001, tv, ntsc24)) // not 24: the two are 0.1% apart
+        assertEquals(24f, asked(60000f / 1001, tv, 24f))
+        assertEquals(25f, asked(60000f / 1001, tv, 25f)) // the rate itself before its double
+        assertEquals(50f, asked(60000f / 1001, floatArrayOf(60000f / 1001, 50f), 25f))
+        assertEquals(60000f / 1001, asked(ntsc24, tv, 60000f / 1001)) // back from the film mode the last source left
+        assertEquals(30000f / 1001, asked(ntsc24, tv, 30000f / 1001))
+        assertEquals(24f, asked(60f, floatArrayOf(60f, 24f), ntsc24)) // no exact mode: the close one
+        assertEquals(24f, asked(60f, floatArrayOf(60f, 48f, 24f), ntsc24))
+        assertEquals(120f, asked(60f, floatArrayOf(60f, 120f), 24f))
+        // Nothing to ask: the mode already shows it, a seamless change will, or the TV has no mode for it.
+        assertNull(asked(ntsc24, tv, ntsc24))
+        assertNull(asked(60000f / 1001, tv, 30000f / 1001))
+        assertNull(asked(50f, tv, 25f))
+        assertNull(asked(60f, tv, ntsc24, seamless = floatArrayOf(ntsc24)))
+        assertNull(asked(60f, floatArrayOf(60f, 50f), ntsc24))
+        assertNull(asked(60f, none, ntsc24))
+    }
+
     /** A [StartHold] on a virtual clock: [advance] runs the timers that come due. */
     private class HeldStart(maxWaitMs: Long = 3_000, settleMs: Long = 2_000) {
         private class Timer(val at: Long, val action: () -> Unit)
@@ -234,12 +257,10 @@ class DeclaredFrameRateTest {
         val start = HeldStart()
         start.arm()
         assertTrue(start.hold.holding); assertFalse(start.hold.decided)
-        start.hold.await(60f) // the vote is in; nothing happens before a frame is on screen
+        start.hold.await(60f) // the window has been asked for another mode
         assertTrue(start.hold.decided)
-        start.advance(10_000)
-        assertEquals(0, start.starts)
-        start.hold.firstFrame()
         start.advance(400)
+        assertEquals(0, start.starts)
         assertFalse(start.hold.displayChanged(60f)) // another property of the display changed (HDR), not its rate
         assertTrue(start.hold.displayChanged(ntsc24))
         assertFalse(start.hold.displayChanged(ntsc24))
@@ -249,34 +270,34 @@ class DeclaredFrameRateTest {
         assertEquals(1, start.starts)
         assertFalse(start.hold.holding); assertFalse(start.hold.declined)
         assertEquals(0, start.pending)
-        start.hold.release(); start.hold.firstFrame(); start.hold.displayChanged(60f); start.advance(10_000)
+        start.hold.release(); start.hold.await(60f); start.hold.displayChanged(60f); start.advance(10_000)
         assertEquals(1, start.starts) // started once
     }
 
     @Test fun aStartWithNothingToWaitForIsNotHeld() {
         val start = HeldStart()
         start.arm()
-        start.hold.firstFrame()
         start.hold.release() // the display already suits the video, or it declares no rate
         assertEquals(1, start.starts)
         start.advance(10_000)
         assertEquals(1, start.starts)
-        // The first frame may come before the vote (a slow surface): the wait then starts with the vote.
+        // The display may change just inside the wait: the settling time then runs in full.
         start.arm()
-        start.hold.firstFrame()
         start.hold.await(60f)
         start.advance(2_999)
         assertEquals(1, start.starts)
         assertTrue(start.hold.displayChanged(25f))
-        start.advance(2_000)
+        start.advance(1_999)
+        assertEquals(1, start.starts)
+        start.advance(1)
         assertEquals(2, start.starts)
+        assertFalse(start.hold.declined)
     }
 
     @Test fun aDisplayThatDoesNotChangeCostsOneWait() {
         val start = HeldStart()
         start.arm()
         start.hold.await(60f)
-        start.hold.firstFrame()
         start.advance(2_999)
         assertEquals(0, start.starts)
         start.advance(1)
@@ -288,14 +309,14 @@ class DeclaredFrameRateTest {
     @Test fun aSourceThatEndsWhileHeldIsNeverStarted() {
         val start = HeldStart()
         start.arm()
-        start.hold.await(60f); start.hold.firstFrame()
+        start.hold.await(60f)
         start.hold.cancel()
         start.advance(10_000)
         assertEquals(0, start.starts)
         assertFalse(start.hold.declined) // it was not the display that failed
         assertEquals(0, start.pending)
         // Settling, then gone.
-        start.arm(); start.hold.await(60f); start.hold.firstFrame(); start.hold.displayChanged(24f)
+        start.arm(); start.hold.await(60f); start.hold.displayChanged(24f)
         start.hold.cancel()
         start.advance(10_000)
         assertEquals(0, start.starts)

@@ -251,6 +251,12 @@ internal class KleerExtractorsFactory(private val delegate: ExtractorsFactory, p
  * episode, a restart after a fault, another source in place of a dead one) is a new engine with a new player on
  * the same surface. A TV blanks for seconds on each change of mode, so the mode a source leaves is kept for the
  * source that follows it, and a source does not start playing while the TV is changing mode for it ([StartHold]).
+ *
+ * The surface's vote alone does neither on a Google TV Streamer (seen 2026-11-12): the system acts on it only while
+ * frames are being shown, so a paused first frame changes nothing, and it falls back to the default mode the moment
+ * the old player's decoder leaves the surface. So where the viewer chose "Always", the mode is also asked for by the
+ * window (preferredDisplayModeId), which needs no frames and stays while the player screen does. The window request
+ * is not checked against the viewer's setting by the system, which is why it is made only under "Always".
  * Main thread.
  */
 @androidx.annotation.OptIn(UnstableApi::class)
@@ -271,6 +277,9 @@ internal class FrameRateMatcher private constructor(context: Context) {
         cancel
     })
     private var watchingDisplay = false
+    // The window asked for a display mode, and the mode; held weakly, the activity is not ours to keep.
+    private var windowAsked: java.lang.ref.WeakReference<android.view.Window>? = null
+    private var windowModeId = 0
     private val displayListener = object : android.hardware.display.DisplayManager.DisplayListener {
         override fun onDisplayAdded(displayId: Int) {}
         override fun onDisplayRemoved(displayId: Int) {}
@@ -322,11 +331,11 @@ internal class FrameRateMatcher private constructor(context: Context) {
         val declared = frameRate.isFinite() && frameRate in 10f..240f
         if (declared) votes.apply(frameRate) else giveUpInherited(from)
         if (!hold.holding || hold.decided) return
-        // Wait only for a vote the surface took, and only when the display has to change for it.
-        val rate = votes.standing
+        // Wait only for a mode the window was asked for and the display is not in yet. A surface vote alone is not
+        // waited for: the system does not act on it before the video plays.
         val mode = displayMode()
-        if (declared && rate != 0f && mode != null && expectsSwitch(mode, rate)) {
-            note("holding the start for ${hz(rate)} fps, display at ${hz(mode.refreshRate)} Hz")
+        if (declared && windowModeId != 0 && mode != null && mode.modeId != windowModeId) {
+            note("holding the start for mode $windowModeId, display at ${hz(mode.refreshRate)} Hz")
             hold.await(mode.refreshRate)
         } else hold.release()
     }
@@ -343,6 +352,7 @@ internal class FrameRateMatcher private constructor(context: Context) {
         val inherited = votes.standing != 0f
         votes.undeclared()
         if (inherited && votes.standing == 0f) setMedia3Matching(from, on = true)
+        if (votes.standing == 0f) askWindow(0f)
     }
 
     private fun setMedia3Matching(player: androidx.media3.exoplayer.ExoPlayer, on: Boolean) {
@@ -352,16 +362,9 @@ internal class FrameRateMatcher private constructor(context: Context) {
         } catch (_: RuntimeException) {}
     }
 
-    /** [from]'s first frame is on screen: from here the display can act on the vote. */
-    fun firstFrame(from: androidx.media3.exoplayer.ExoPlayer) { if (from === votes.source) hold.firstFrame() }
-
-    /**
-     * [from] is ready to play. A start still held without a mode being awaited (nothing reported a format) goes ahead,
-     * and one that is awaited counts its picture as shown, so a ready player is never held past the two time limits.
-     */
+    /** [from] is ready to play. A start still held without a mode being awaited (nothing reported a format) goes ahead. */
     fun ready(from: androidx.media3.exoplayer.ExoPlayer) {
-        if (from !== votes.source || !hold.holding) return
-        if (hold.decided) hold.firstFrame() else hold.release()
+        if (from === votes.source && hold.holding && !hold.decided) hold.release()
     }
 
     private var holder: android.view.SurfaceHolder? = null
@@ -379,7 +382,9 @@ internal class FrameRateMatcher private constructor(context: Context) {
 
     fun attach(next: androidx.media3.ui.PlayerView) {
         if (view === next) return
-        unbind()
+        // A replacement view in the same window keeps the mode asked of that window: dropping it and asking again
+        // could send the TV through its default mode.
+        unbind(keepWindow = votes.source != null && windowAsked?.get().let { it != null && it === windowOf(next) })
         view = next
         holder = if (enabled) (next.videoSurfaceView as? android.view.SurfaceView)?.holder?.also { it.addCallback(surfaceCallback) } else null
         // A replacement view keeps the source's rate: its surface callback requests it, or now if the surface exists.
@@ -415,9 +420,9 @@ internal class FrameRateMatcher private constructor(context: Context) {
 
     private fun unbindIfIdle() { if (votes.source == null && votes.standing == 0f) unbind() }
 
-    private fun unbind() {
+    private fun unbind(keepWindow: Boolean = false) {
         main.removeCallbacks(expire)
-        votes.withdraw()
+        if (keepWindow) votes.surfaceLost() else { votes.withdraw(); askWindow(0f) }
         holder?.removeCallback(surfaceCallback)
         holder = null
         view = null
@@ -443,12 +448,49 @@ internal class FrameRateMatcher private constructor(context: Context) {
         displays?.matchContentFrameRateUserPreference == android.hardware.display.DisplayManager.MATCH_CONTENT_FRAMERATE_ALWAYS
     } catch (_: RuntimeException) { false }
 
+    private fun windowOf(view: android.view.View?): android.view.Window? {
+        var context = view?.context
+        while (context is android.content.ContextWrapper) {
+            if (context is android.app.Activity) return context.window
+            context = context.baseContext
+        }
+        return null
+    }
+
+    /**
+     * Asks the player's window for the display mode that shows [rate] fps (0 gives the request up). Nothing is asked
+     * when the display's mode already shows the rate, or can reach one that does without blanking: a request made
+     * earlier then stands, and the surface's vote covers the rest.
+     */
     @android.annotation.SuppressLint("NewApi")
-    private fun expectsSwitch(mode: android.view.Display.Mode, rate: Float): Boolean = try {
-        val offered = displays?.getDisplay(android.view.Display.DEFAULT_DISPLAY)?.supportedModes.orEmpty()
-            .filter { it.physicalWidth == mode.physicalWidth && it.physicalHeight == mode.physicalHeight }
-        expectsModeSwitch(mode.refreshRate, mode.alternativeRefreshRates, FloatArray(offered.size) { offered[it].refreshRate }, rate)
-    } catch (_: RuntimeException) { false }
+    private fun askWindow(rate: Float) {
+        try {
+            if (rate == 0f || !blankingSwitchesAllowed()) { setWindowMode(windowAsked?.get(), 0); return }
+            val window = windowOf(view) ?: return
+            val mode = displayMode() ?: return
+            val offered = displays?.getDisplay(android.view.Display.DEFAULT_DISPLAY)?.supportedModes.orEmpty()
+                .filter { it.physicalWidth == mode.physicalWidth && it.physicalHeight == mode.physicalHeight }
+            val pick = modeFor(mode.refreshRate, mode.alternativeRefreshRates, FloatArray(offered.size) { offered[it].refreshRate }, rate)
+            if (pick < 0) return
+            windowAsked?.get()?.let { if (it !== window) setWindowMode(it, 0) }
+            setWindowMode(window, offered[pick].modeId)
+            note("window asked for mode ${offered[pick].modeId} (${hz(offered[pick].refreshRate)} Hz), display at ${hz(mode.refreshRate)} Hz")
+        } catch (_: RuntimeException) {}
+    }
+
+    private fun setWindowMode(window: android.view.Window?, modeId: Int) {
+        if (modeId == 0) {
+            if (windowModeId != 0) note("window mode given up")
+            windowAsked = null; windowModeId = 0
+        }
+        if (window == null) return
+        val attributes = window.attributes
+        if (attributes.preferredDisplayModeId != modeId) {
+            attributes.preferredDisplayModeId = modeId
+            window.attributes = attributes
+        }
+        if (modeId != 0) { windowAsked = java.lang.ref.WeakReference(window); windowModeId = modeId }
+    }
 
     private fun watchDisplay() {
         if (watchingDisplay) return
@@ -467,6 +509,7 @@ internal class FrameRateMatcher private constructor(context: Context) {
                     .setLooper(main.looper).send()
             } catch (_: RuntimeException) {}
         }
+        askWindow(rate)
         return set(rate).also { taken ->
             if (taken) note(if (rate == 0f) "vote withdrawn" else "vote ${hz(rate)} fps, display at ${displayMode()?.refreshRate?.let(::hz)} Hz")
         }
@@ -578,10 +621,21 @@ internal class FrameRateVote<P : Any>(private val enabled: Boolean, private val 
  * does not show the rate evenly, no mode it can reach without blanking ([seamless]) does, and one of the modes it
  * [offered] at this resolution does. 23.976 on 24 Hz or 59.94 on 60 Hz is not even: the system changes mode for those too.
  */
-internal fun expectsModeSwitch(current: Float, seamless: FloatArray, offered: FloatArray, content: Float): Boolean {
-    if (showsFrameRateEvenly(current, content)) return false
-    if (seamless.any { showsFrameRateEvenly(it, content) }) return false
-    return offered.any { nearlyShowsFrameRate(it, content) }
+internal fun expectsModeSwitch(current: Float, seamless: FloatArray, offered: FloatArray, content: Float): Boolean =
+    modeFor(current, seamless, offered, content) >= 0
+
+/**
+ * Which of the modes [offered] (refresh rates, at the display's resolution) to ask for so [content] fps is shown
+ * evenly, or -1 when there is nothing to ask: the mode at [current] Hz already shows it, one reachable without
+ * blanking ([seamless]) does, or no mode offered suits. The exact rate comes before a multiple of it (25 before 50),
+ * and both before a mode that is only close (24 for 23.976 on a display without 23.976).
+ */
+internal fun modeFor(current: Float, seamless: FloatArray, offered: FloatArray, content: Float): Int {
+    if (showsFrameRateEvenly(current, content) || seamless.any { showsFrameRateEvenly(it, content) }) return -1
+    val exact = offered.indices.filter { showsFrameRateEvenly(offered[it], content) }.minByOrNull { offered[it] }
+    if (exact != null) return exact
+    return offered.indices.filter { nearlyShowsFrameRate(offered[it], content) }
+        .minWithOrNull(compareBy({ kotlin.math.round(offered[it] / content) }, { kotlin.math.abs(offered[it] / kotlin.math.round(offered[it] / content) - content) })) ?: -1
 }
 
 /** Like [showsFrameRateEvenly] within 0.5%: a mode the system may pick for the rate when it has no exact one (24 for 23.976). */
@@ -592,7 +646,7 @@ internal fun nearlyShowsFrameRate(mode: Float, content: Float): Boolean {
     return multiple >= 1f && kotlin.math.abs(ratio - multiple) <= multiple * 0.005f
 }
 
-/** How long after the first frame the display may take to report its new mode before the video starts anyway. */
+/** How long after it is asked the display may take to report its new mode before the video starts anyway. */
 internal const val MODE_SWITCH_WAIT_MS = 3_000L
 /**
  * How long after the display reports its new mode the video starts. Android reports the change when the output has
@@ -601,21 +655,20 @@ internal const val MODE_SWITCH_WAIT_MS = 3_000L
 internal const val MODE_SETTLE_MS = 2_000L
 
 /**
- * Keeps a source from starting while the TV changes display mode for it. The change begins when the first frame
- * is on screen and blanks the TV (picture and its own speakers) for seconds; a video already playing loses those
- * seconds. So the player is created paused ([arm]), shows its first frame, and is started ([release]) when the
- * display has changed and settled, or at once when no change is coming. Kept apart from Android for unit tests:
- * [later] runs an action after a delay and returns its cancellation.
+ * Keeps a source from starting while the TV changes display mode for it. The change blanks the TV (picture and its
+ * own speakers) for seconds; a video already playing loses those seconds. So the player is created paused ([arm]),
+ * the mode is asked for as soon as the video's rate is known ([await]), and the player is started ([release]) when
+ * the display has changed and settled, or at once when no change is coming. It loads meanwhile. Kept apart from
+ * Android for unit tests: [later] runs an action after a delay and returns its cancellation.
  *
- * If the display does not change within [maxWaitMs] of the first frame, the video starts and no later source is
- * held in this process ([declined]): a device that does not act on a paused picture costs one wait, not one per video.
+ * If the display does not change within [maxWaitMs] of being asked, the video starts and no later source is held in
+ * this process ([declined]): a device that does not act on the request costs one wait, not one per video.
  */
 internal class StartHold(private val later: (delayMs: Long, action: () -> Unit) -> () -> Unit,
     private val maxWaitMs: Long = MODE_SWITCH_WAIT_MS, private val settleMs: Long = MODE_SETTLE_MS) {
     private var start: (() -> Unit)? = null
     // The display's rate when the wait for its change began; NaN while none is awaited.
     private var awaitedFrom = Float.NaN
-    private var shown = false
     private var settling = false
     private var cancelTimer: (() -> Unit)? = null
     var declined = false
@@ -636,7 +689,6 @@ internal class StartHold(private val later: (delayMs: Long, action: () -> Unit) 
         cancelTimer = null
         start = null
         awaitedFrom = Float.NaN
-        shown = false
         settling = false
     }
 
@@ -646,20 +698,10 @@ internal class StartHold(private val later: (delayMs: Long, action: () -> Unit) 
         action?.invoke()
     }
 
-    /** The display, now at [displayRate] Hz, is expected to change mode for the vote just made. */
+    /** The display, now at [displayRate] Hz, has just been asked to change mode. */
     fun await(displayRate: Float) {
         if (start == null || decided) return
         awaitedFrom = displayRate
-        if (shown) startWaiting()
-    }
-
-    fun firstFrame() {
-        if (start == null || shown) return
-        shown = true
-        if (!awaitedFrom.isNaN() && !settling) startWaiting()
-    }
-
-    private fun startWaiting() {
         cancelTimer?.invoke()
         cancelTimer = later(maxWaitMs) { cancelTimer = null; declined = true; release() }
     }

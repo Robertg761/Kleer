@@ -480,7 +480,6 @@ class Media3Engine internal constructor(
                     events?.invoke(if (isPlaying) EngineEvent.Playing else EngineEvent.Paused)
                 }
             }
-            override fun onRenderedFirstFrame() { if (active()) frameRate.firstFrame(created) }
             override fun onVideoSizeChanged(videoSize: VideoSize) {
                 if (!active()) return
                 matchDisplay(created)
