@@ -246,26 +246,68 @@ internal class KleerExtractorsFactory(private val delegate: ExtractorsFactory, p
  * 60 Hz output for users who chose "Always". Phones keep Media3's default behaviour.
  * The rate comes from the container (MP4, MKV DefaultDuration, HLS/DASH manifests) or, when it
  * declares none, from the timestamps of rendered frames (TS, AVI, MPG).
+ *
+ * One matcher serves the process ([shared]), because the mode outlives a player: every start of a source (the next
+ * episode, a restart after a fault, another source in place of a dead one) is a new engine with a new player on
+ * the same surface. A TV blanks for seconds on each change of mode, so the mode a source leaves is kept for the
+ * source that follows it, and a source does not start playing while the TV is changing mode for it ([StartHold]).
+ * Main thread.
  */
 @androidx.annotation.OptIn(UnstableApi::class)
-internal class FrameRateMatcher(context: Context) {
+internal class FrameRateMatcher private constructor(context: Context) {
     private val television = context.getSystemService(android.app.UiModeManager::class.java)?.currentModeType ==
         android.content.res.Configuration.UI_MODE_TYPE_TELEVISION
     internal val enabled = television && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S
     private val main = Handler(android.os.Looper.getMainLooper())
+    private val displays = if (enabled) context.getSystemService(android.hardware.display.DisplayManager::class.java) else null
     private var view: androidx.media3.ui.PlayerView? = null
     private var frameListener: RenderedFrameRateListener? = null
     // Its source is the current player; the bookkeeping lives apart from Android (see FrameRateVote).
     private val votes = FrameRateVote<androidx.media3.exoplayer.ExoPlayer>(enabled, ::vote)
+    private val hold = StartHold({ delayMs, action ->
+        val posted = Runnable(action)
+        main.postDelayed(posted, delayMs)
+        val cancel = { main.removeCallbacks(posted) }
+        cancel
+    })
+    private var watchingDisplay = false
+    private val displayListener = object : android.hardware.display.DisplayManager.DisplayListener {
+        override fun onDisplayAdded(displayId: Int) {}
+        override fun onDisplayRemoved(displayId: Int) {}
+        override fun onDisplayChanged(displayId: Int) {
+            if (displayId != android.view.Display.DEFAULT_DISPLAY) return
+            val rate = displayMode()?.refreshRate ?: return
+            if (hold.displayChanged(rate)) note("display at ${hz(rate)} Hz, starting in $MODE_SETTLE_MS ms")
+        }
+    }
+    /** No source took over the mode the last one left: give the display back. */
+    private val expire = Runnable { if (votes.source == null) { note("mode given back: nothing followed"); unbind() } }
 
-    /** Media3 keeps its seamless-only estimate until the content frame rate is actually known. */
-    fun configure(next: androidx.media3.exoplayer.ExoPlayer) {
+    /**
+     * A new player on this display. Media3 keeps its seamless-only estimate until the content frame rate is actually
+     * known. Returns true when the player must not be started yet: [start] is then called, once, when the display
+     * is ready for it (at once when no change of mode is coming). A source that ends first is never started.
+     */
+    fun configure(next: androidx.media3.exoplayer.ExoPlayer, start: () -> Unit = {}): Boolean {
         removeFrameListener()
+        main.removeCallbacks(expire)
+        hold.cancel()
         votes.begin(next)
-        if (!enabled) return
+        if (!enabled) return false
+        // Media3 clears the frame rate of every surface it is newly given (it cannot know what was set before), which
+        // would undo the mode the last source left. Called before the player gets the surface, this stops it.
+        if (votes.standing != 0f) setMedia3Matching(next, on = false)
         // The listener reports at most once, on the playback thread; a report for a replaced or cleared player is dropped.
         val listener = RenderedFrameRateListener { rate -> main.post { votes.report(next, rate) } }
         try { next.setVideoFrameMetadataListener(listener); frameListener = listener } catch (_: RuntimeException) {}
+        // Only a change the viewer allowed to blank the screen is waited for; a seamless one needs no wait.
+        if (!blankingSwitchesAllowed() || hold.declined) return false
+        watchDisplay()
+        hold.arm {
+            if (hold.declined) note("the display did not change in $MODE_SWITCH_WAIT_MS ms: starting, and not waiting again")
+            start()
+        }
+        return true
     }
 
     private fun removeFrameListener() {
@@ -274,53 +316,149 @@ internal class FrameRateMatcher(context: Context) {
         try { votes.source?.clearVideoFrameMetadataListener(listener) } catch (_: RuntimeException) {}
     }
 
+    /** [from]'s video format is known. A rate it declares is voted for; without one, a mode left by the source before goes. */
+    fun video(from: androidx.media3.exoplayer.ExoPlayer, frameRate: Float) {
+        if (from !== votes.source) return
+        val declared = frameRate.isFinite() && frameRate in 10f..240f
+        if (declared) votes.apply(frameRate) else giveUpInherited(from)
+        if (!hold.holding || hold.decided) return
+        // Wait only for a vote the surface took, and only when the display has to change for it.
+        val rate = votes.standing
+        val mode = displayMode()
+        if (declared && rate != 0f && mode != null && expectsSwitch(mode, rate)) {
+            note("holding the start for ${hz(rate)} fps, display at ${hz(mode.refreshRate)} Hz")
+            hold.await(mode.refreshRate)
+        } else hold.release()
+    }
+
+    /** [from] plays no video (audio only, or no video track this device can decode). */
+    fun noVideo(from: androidx.media3.exoplayer.ExoPlayer) {
+        if (from !== votes.source) return
+        giveUpInherited(from)
+        hold.release()
+    }
+
+    /** No rate is known for [from]: a mode it inherited goes, and Media3's own seamless-only matching is its again. */
+    private fun giveUpInherited(from: androidx.media3.exoplayer.ExoPlayer) {
+        val inherited = votes.standing != 0f
+        votes.undeclared()
+        if (inherited && votes.standing == 0f) setMedia3Matching(from, on = true)
+    }
+
+    private fun setMedia3Matching(player: androidx.media3.exoplayer.ExoPlayer, on: Boolean) {
+        try {
+            player.setVideoChangeFrameRateStrategy(if (on) androidx.media3.common.C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS
+                else androidx.media3.common.C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF)
+        } catch (_: RuntimeException) {}
+    }
+
+    /** [from]'s first frame is on screen: from here the display can act on the vote. */
+    fun firstFrame(from: androidx.media3.exoplayer.ExoPlayer) { if (from === votes.source) hold.firstFrame() }
+
+    /**
+     * [from] is ready to play. A start still held without a mode being awaited (nothing reported a format) goes ahead,
+     * and one that is awaited counts its picture as shown, so a ready player is never held past the two time limits.
+     */
+    fun ready(from: androidx.media3.exoplayer.ExoPlayer) {
+        if (from !== votes.source || !hold.holding) return
+        if (hold.decided) hold.firstFrame() else hold.release()
+    }
+
     private var holder: android.view.SurfaceHolder? = null
     // A recreated surface (screensaver, Home and back) has no frame-rate vote: request it again.
     private val surfaceCallback = object : android.view.SurfaceHolder.Callback {
         override fun surfaceCreated(h: android.view.SurfaceHolder) { votes.surfaceLost(); votes.renew() }
         override fun surfaceChanged(h: android.view.SurfaceHolder, format: Int, width: Int, height: Int) {}
-        override fun surfaceDestroyed(h: android.view.SurfaceHolder) { votes.surfaceLost() }
+        override fun surfaceDestroyed(h: android.view.SurfaceHolder) {
+            votes.surfaceLost()
+            // Its vote went with it, so a held start has nothing to wait for; between sources the view is let go.
+            hold.release()
+            if (votes.source == null) unbind()
+        }
     }
 
     fun attach(next: androidx.media3.ui.PlayerView) {
         if (view === next) return
-        votes.withdraw()
-        holder?.removeCallback(surfaceCallback)
+        unbind()
         view = next
         holder = if (enabled) (next.videoSurfaceView as? android.view.SurfaceView)?.holder?.also { it.addCallback(surfaceCallback) } else null
         // A replacement view keeps the source's rate: its surface callback requests it, or now if the surface exists.
         if (holder?.surface?.isValid == true) votes.renew()
     }
 
-    fun apply(frameRate: Float?) = votes.apply(frameRate)
-
     /**
-     * The source ended: withdraw the vote, forget its rate and let go of its player. A rate report the
-     * player posted just before (or during) its release then finds no source and cannot vote again.
+     * [player]'s source ended. Its player is let go, so a rate report it posted just before (or during) its release
+     * finds no source and cannot vote. Its mode stays for [HANDOVER_MS]: the next source on this surface (which is
+     * usually at the same rate) then plays without the TV changing mode twice in between.
      */
-    fun clear() {
+    fun clear(player: androidx.media3.exoplayer.ExoPlayer?) {
+        if (player == null || player !== votes.source) return
         removeFrameListener()
+        hold.cancel()
         votes.end()
+        main.removeCallbacks(expire)
+        if (votes.standing != 0f) main.postDelayed(expire, HANDOVER_MS) else unbindIfIdle()
     }
 
-    /** The view went away: stop listening to its surface so the long-lived holder does not keep us. */
-    fun detach() {
+    /** [gone] left the screen: withdraw the vote and stop listening to its surface so the long-lived holder does not keep us. */
+    fun detach(gone: androidx.media3.ui.PlayerView) {
+        if (view !== gone) return
+        hold.release()
+        unbind()
+    }
+
+    /** The engine that played [player] (null when it never made one) is released. A mode it leaves is kept as in [clear]. */
+    fun release(player: androidx.media3.exoplayer.ExoPlayer?) {
+        clear(player)
+        unbindIfIdle()
+    }
+
+    private fun unbindIfIdle() { if (votes.source == null && votes.standing == 0f) unbind() }
+
+    private fun unbind() {
+        main.removeCallbacks(expire)
         votes.withdraw()
         holder?.removeCallback(surfaceCallback)
         holder = null
         view = null
     }
 
-    /** Engine released: also drop the player. */
-    fun release() {
-        detach()
-        clear()
+    /** The display and what was asked of it, for the playback details; null where nothing is matched (phones). */
+    fun describe(): String? {
+        if (!enabled) return null
+        val mode = displayMode() ?: return null
+        val asked = votes.standing
+        return "${mode.physicalWidth}×${mode.physicalHeight} · ${hz(mode.refreshRate)} Hz" + when {
+            asked == 0f -> " · not matched to the video"
+            showsFrameRateEvenly(mode.refreshRate, asked) -> " · matched"
+            else -> " · asked for ${hz(asked)}"
+        }
+    }
+
+    private fun displayMode(): android.view.Display.Mode? =
+        try { displays?.getDisplay(android.view.Display.DEFAULT_DISPLAY)?.mode } catch (_: RuntimeException) { null }
+
+    @android.annotation.SuppressLint("NewApi")
+    private fun blankingSwitchesAllowed(): Boolean = try {
+        displays?.matchContentFrameRateUserPreference == android.hardware.display.DisplayManager.MATCH_CONTENT_FRAMERATE_ALWAYS
+    } catch (_: RuntimeException) { false }
+
+    @android.annotation.SuppressLint("NewApi")
+    private fun expectsSwitch(mode: android.view.Display.Mode, rate: Float): Boolean = try {
+        val offered = displays?.getDisplay(android.view.Display.DEFAULT_DISPLAY)?.supportedModes.orEmpty()
+            .filter { it.physicalWidth == mode.physicalWidth && it.physicalHeight == mode.physicalHeight }
+        expectsModeSwitch(mode.refreshRate, mode.alternativeRefreshRates, FloatArray(offered.size) { offered[it].refreshRate }, rate)
+    } catch (_: RuntimeException) { false }
+
+    private fun watchDisplay() {
+        if (watchingDisplay) return
+        try { displays?.registerDisplayListener(displayListener, main); watchingDisplay = true } catch (_: RuntimeException) {}
     }
 
     private fun vote(rate: Float): Boolean {
         val player = votes.source
         if (rate != 0f && player != null) {
-            player.setVideoChangeFrameRateStrategy(androidx.media3.common.C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF)
+            setMedia3Matching(player, on = false)
             // Media3 takes that in on its playback thread. A seamless-only vote it was just making there lands after
             // ours and replaces it, and the film stays on 60 Hz (seen with a Dolby Vision file on a Google TV
             // Streamer). This message is handled after the change, so asking again then is the last word.
@@ -329,7 +467,9 @@ internal class FrameRateMatcher(context: Context) {
                     .setLooper(main.looper).send()
             } catch (_: RuntimeException) {}
         }
-        return set(rate)
+        return set(rate).also { taken ->
+            if (taken) note(if (rate == 0f) "vote withdrawn" else "vote ${hz(rate)} fps, display at ${displayMode()?.refreshRate?.let(::hz)} Hz")
+        }
     }
 
     @android.annotation.SuppressLint("NewApi")
@@ -341,6 +481,23 @@ internal class FrameRateMatcher(context: Context) {
                 android.view.Surface.CHANGE_FRAME_RATE_ALWAYS)
             true
         } catch (_: RuntimeException) { false }
+    }
+
+    /** Numbers only (rates and times): what the display was asked and when, readable afterwards with `adb logcat -s KleerVideo`. */
+    private fun note(message: String) { try { android.util.Log.i(TAG, message) } catch (_: RuntimeException) {} }
+
+    companion object {
+        private const val TAG = "KleerVideo"
+        /**
+         * How long a mode outlives its source. Covers the countdown to the next episode (10 s) and a slow start of
+         * it, and a restart after a fault; past it the ended or error screen gets the display's own mode back.
+         */
+        const val HANDOVER_MS = 45_000L
+        @Volatile private var instance: FrameRateMatcher? = null
+        fun shared(context: Context): FrameRateMatcher = instance ?: synchronized(this) {
+            instance ?: FrameRateMatcher(context.applicationContext).also { instance = it }
+        }
+        private fun hz(rate: Float) = String.format(Locale.ROOT, "%.3f", rate)
     }
 }
 
@@ -356,19 +513,23 @@ internal class FrameRateVote<P : Any>(private val enabled: Boolean, private val 
     private var lastRate: Float? = null
     private var rateChanges = 0
     private var requested = 0f
+    // Whether this source has asked for [requested] itself; a vote it inherited was the previous player's.
+    private var asserted = false
     /** The rate the surface currently holds a vote for; 0 when none. */
     val standing: Float get() = requested
 
-    /** A new player. A vote still standing is withdrawn first: a source that never reports a rate must not keep the last mode. */
+    /**
+     * A new player. The vote of the source before it is left standing: most sources follow one of the same rate (the
+     * next episode, the same source started again), and withdrawing it would send the TV through its default mode
+     * and back, blanking twice. The new source keeps it, replaces it, or drops it ([undeclared]).
+     */
     fun begin(next: P) {
-        withdraw()
         forget()
         source = next
     }
 
-    /** The source ended: withdraw its vote and forget it, so reports its player still has queued are dropped. */
+    /** The source ended: forget it, so reports its player still has queued are dropped. Its vote stands (see [begin]). */
     fun end() {
-        withdraw()
         forget()
         source = null
     }
@@ -378,14 +539,23 @@ internal class FrameRateVote<P : Any>(private val enabled: Boolean, private val 
 
     fun apply(frameRate: Float?) {
         if (!enabled || source == null || frameRate == null || !frameRate.isFinite() || frameRate < 10f || frameRate > 240f) return
-        val target = frameRateTarget(lastRate, rateChanges, snapFrameRate(frameRate))
+        // A mode inherited from the source before counts as held: one that shows this rate evenly is kept.
+        val target = frameRateTarget(lastRate ?: requested.takeIf { it != 0f }, rateChanges, snapFrameRate(frameRate))
         if (target != lastRate) rateChanges++
         lastRate = target
-        if (target != requested && vote(target)) requested = target
+        // Asked even when the surface already holds this rate from the source before: the vote also takes the
+        // decision away from this player's Media3, which would otherwise replace it with a seamless-only one.
+        if ((target != requested || !asserted) && vote(target)) { requested = target; asserted = true }
     }
 
+    /**
+     * The source's video declares no rate, or it has no video. A mode inherited from the source before is given up,
+     * so a source whose rate is never known does not keep the last one's mode; a rate measured later votes afresh.
+     */
+    fun undeclared() { if (source != null && lastRate == null) withdraw() }
+
     /** The surface was destroyed or recreated, and its vote with it. */
-    fun surfaceLost() { requested = 0f }
+    fun surfaceLost() { requested = 0f; asserted = false }
 
     /** Ask again for the source's rate: a recreated surface or a new view. */
     fun renew() { lastRate?.let(::apply) }
@@ -393,11 +563,115 @@ internal class FrameRateVote<P : Any>(private val enabled: Boolean, private val 
     fun withdraw() {
         if (enabled && requested != 0f) vote(0f)
         requested = 0f
+        asserted = false
     }
 
     private fun forget() {
         lastRate = null
         rateChanges = 0
+        asserted = false
+    }
+}
+
+/**
+ * True when the display is about to change mode, with a blank screen, for [content] fps: its mode at [current] Hz
+ * does not show the rate evenly, no mode it can reach without blanking ([seamless]) does, and one of the modes it
+ * [offered] at this resolution does. 23.976 on 24 Hz or 59.94 on 60 Hz is not even: the system changes mode for those too.
+ */
+internal fun expectsModeSwitch(current: Float, seamless: FloatArray, offered: FloatArray, content: Float): Boolean {
+    if (showsFrameRateEvenly(current, content)) return false
+    if (seamless.any { showsFrameRateEvenly(it, content) }) return false
+    return offered.any { nearlyShowsFrameRate(it, content) }
+}
+
+/** Like [showsFrameRateEvenly] within 0.5%: a mode the system may pick for the rate when it has no exact one (24 for 23.976). */
+internal fun nearlyShowsFrameRate(mode: Float, content: Float): Boolean {
+    if (!(mode > 0f) || !(content > 0f) || !mode.isFinite() || !content.isFinite()) return false
+    val ratio = mode / content
+    val multiple = kotlin.math.round(ratio)
+    return multiple >= 1f && kotlin.math.abs(ratio - multiple) <= multiple * 0.005f
+}
+
+/** How long after the first frame the display may take to report its new mode before the video starts anyway. */
+internal const val MODE_SWITCH_WAIT_MS = 3_000L
+/**
+ * How long after the display reports its new mode the video starts. Android reports the change when the output has
+ * switched; the TV then needs a moment to lock onto the new signal, and shows and plays nothing until it has.
+ */
+internal const val MODE_SETTLE_MS = 2_000L
+
+/**
+ * Keeps a source from starting while the TV changes display mode for it. The change begins when the first frame
+ * is on screen and blanks the TV (picture and its own speakers) for seconds; a video already playing loses those
+ * seconds. So the player is created paused ([arm]), shows its first frame, and is started ([release]) when the
+ * display has changed and settled, or at once when no change is coming. Kept apart from Android for unit tests:
+ * [later] runs an action after a delay and returns its cancellation.
+ *
+ * If the display does not change within [maxWaitMs] of the first frame, the video starts and no later source is
+ * held in this process ([declined]): a device that does not act on a paused picture costs one wait, not one per video.
+ */
+internal class StartHold(private val later: (delayMs: Long, action: () -> Unit) -> () -> Unit,
+    private val maxWaitMs: Long = MODE_SWITCH_WAIT_MS, private val settleMs: Long = MODE_SETTLE_MS) {
+    private var start: (() -> Unit)? = null
+    // The display's rate when the wait for its change began; NaN while none is awaited.
+    private var awaitedFrom = Float.NaN
+    private var shown = false
+    private var settling = false
+    private var cancelTimer: (() -> Unit)? = null
+    var declined = false
+        private set
+
+    val holding: Boolean get() = start != null
+    /** A change of mode is awaited or settling: the start is no longer released for want of one. */
+    val decided: Boolean get() = !awaitedFrom.isNaN() || settling
+
+    fun arm(onStart: () -> Unit) {
+        cancel()
+        start = onStart
+    }
+
+    /** The source is gone: it is never started. */
+    fun cancel() {
+        cancelTimer?.invoke()
+        cancelTimer = null
+        start = null
+        awaitedFrom = Float.NaN
+        shown = false
+        settling = false
+    }
+
+    fun release() {
+        val action = start
+        cancel()
+        action?.invoke()
+    }
+
+    /** The display, now at [displayRate] Hz, is expected to change mode for the vote just made. */
+    fun await(displayRate: Float) {
+        if (start == null || decided) return
+        awaitedFrom = displayRate
+        if (shown) startWaiting()
+    }
+
+    fun firstFrame() {
+        if (start == null || shown) return
+        shown = true
+        if (!awaitedFrom.isNaN() && !settling) startWaiting()
+    }
+
+    private fun startWaiting() {
+        cancelTimer?.invoke()
+        cancelTimer = later(maxWaitMs) { cancelTimer = null; declined = true; release() }
+    }
+
+    /** The display is now at [displayRate] Hz. True when that is the awaited change and the start follows after the settling time. */
+    fun displayChanged(displayRate: Float): Boolean {
+        if (start == null || awaitedFrom.isNaN() || settling || kotlin.math.abs(displayRate - awaitedFrom) < 0.01f) return false
+        settling = true
+        awaitedFrom = Float.NaN
+        cancelTimer?.invoke()
+        cancelTimer = later(settleMs) { cancelTimer = null; release() }
+        return true
     }
 }
 

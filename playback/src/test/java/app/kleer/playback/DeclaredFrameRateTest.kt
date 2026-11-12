@@ -96,21 +96,75 @@ class DeclaredFrameRateTest {
         surface.votes.apply(25f) // the same rate again: no new request
         assertEquals(listOf(25f), surface.requests)
         surface.votes.end()
-        surface.votes.apply(30f) // nothing plays: no vote
+        surface.votes.apply(30f) // nothing plays: no vote, and the mode it left stands for the source that follows
+        assertEquals(listOf(25f), surface.requests)
+        assertEquals(25f, surface.votes.standing, 0f)
+        surface.votes.withdraw() // nothing followed
         assertEquals(listOf(25f, 0f), surface.requests)
     }
 
-    @Test fun aNewPlayerWithdrawsAVoteStillStanding() {
+    @Test fun theNextSourceKeepsTheModeTheLastOneLeft() {
+        // An episode, then the next at the same rate: the TV is asked for the same mode again and never for its default.
         val surface = VotingSurface()
-        val first = Any()
+        val first = Any(); val second = Any()
         surface.votes.begin(first)
-        surface.votes.report(first, 24f)
-        // Configured again without the source being cleared: a next source that never reports a rate keeps no stale mode.
-        surface.votes.begin(Any())
-        assertEquals(listOf(24f, 0f), surface.requests)
+        surface.votes.apply(ntsc24)
         surface.votes.end()
-        surface.votes.begin(Any())
-        assertEquals(listOf(24f, 0f), surface.requests) // nothing to withdraw twice
+        surface.votes.begin(second)
+        assertEquals(listOf(ntsc24), surface.requests) // nothing withdrawn in between
+        surface.votes.apply(ntsc24)
+        // Asked once more: that is what stops the new player's Media3 from replacing the vote with its own.
+        assertEquals(listOf(ntsc24, ntsc24), surface.requests)
+        surface.votes.apply(ntsc24)
+        assertEquals(listOf(ntsc24, ntsc24), surface.requests)
+
+        // A mode that shows the next source evenly is kept (50 Hz for 25 fps); one that does not is replaced directly.
+        val evenly = VotingSurface()
+        evenly.votes.begin(first); evenly.votes.apply(50f); evenly.votes.end()
+        evenly.votes.begin(second); evenly.votes.apply(25f)
+        assertEquals(listOf(50f, 50f), evenly.requests)
+        val changed = VotingSurface()
+        changed.votes.begin(first); changed.votes.apply(ntsc24); changed.votes.end()
+        changed.votes.begin(second); changed.votes.apply(25f)
+        assertEquals(listOf(ntsc24, 25f), changed.requests) // one change of mode, not two
+        // The kept mode is not one of the new source's two changes: it may still correct itself once.
+        changed.votes.apply(60f)
+        assertEquals(listOf(ntsc24, 25f, 60f), changed.requests)
+        changed.votes.apply(ntsc24)
+        assertEquals(listOf(ntsc24, 25f, 60f), changed.requests)
+    }
+
+    @Test fun aSourceWithoutADeclaredRateGivesUpTheModeItInherited() {
+        val surface = VotingSurface()
+        val first = Any(); val second = Any()
+        surface.votes.begin(first)
+        surface.votes.apply(ntsc24)
+        surface.votes.undeclared() // its own rate is known: a later rate-less format (an adaptive rendition) changes nothing
+        assertEquals(listOf(ntsc24), surface.requests)
+        surface.votes.end()
+        surface.votes.begin(second)
+        surface.votes.undeclared() // audio only, or a video whose rate has to be measured first
+        assertEquals(listOf(ntsc24, 0f), surface.requests)
+        surface.votes.undeclared()
+        assertEquals(listOf(ntsc24, 0f), surface.requests)
+        surface.votes.report(second, 25f) // measured a few seconds in
+        assertEquals(listOf(ntsc24, 0f, 25f), surface.requests)
+        // Between sources there is nothing to give up on anyone's behalf.
+        surface.votes.end()
+        surface.votes.undeclared()
+        assertEquals(listOf(ntsc24, 0f, 25f), surface.requests)
+    }
+
+    @Test fun anInheritedModeOnALostSurfaceIsNotAskedForAgain() {
+        val surface = VotingSurface()
+        val first = Any(); val second = Any()
+        surface.votes.begin(first); surface.votes.apply(ntsc24); surface.votes.end()
+        surface.votes.surfaceLost(); surface.votes.renew() // Home and back between two sources
+        surface.votes.begin(second)
+        surface.votes.renew() // the new source's rate is not known yet
+        assertEquals(listOf(ntsc24), surface.requests)
+        surface.votes.apply(25f)
+        assertEquals(listOf(ntsc24, 25f), surface.requests)
     }
 
     @Test fun aLostSurfaceIsAskedAgainAndAFailedRequestIsRetried() {
@@ -130,6 +184,126 @@ class DeclaredFrameRateTest {
         // Phones never vote.
         val phone = FrameRateVote<Any>(enabled = false) { error("a phone must not vote") }
         phone.begin(player); phone.apply(24f); phone.renew(); phone.end()
+    }
+
+    @Test fun aBlankingChangeOfModeIsExpectedOnlyWhenTheDisplayHasToMove() {
+        val tv = floatArrayOf(ntsc24, 24f, 25f, 30000f / 1001, 30f, 50f, 60000f / 1001, 60f)
+        val none = floatArrayOf()
+        assertTrue(expectsModeSwitch(60f, none, tv, ntsc24)) // a film on the TV's default mode
+        assertTrue(expectsModeSwitch(60000f / 1001, none, tv, 25f))
+        assertTrue(expectsModeSwitch(60f, none, tv, 60000f / 1001)) // 59.94 on 60 is not even either
+        assertTrue(expectsModeSwitch(24f, none, tv, ntsc24))
+        assertFalse(expectsModeSwitch(ntsc24, none, tv, ntsc24)) // the mode the last episode left
+        assertFalse(expectsModeSwitch(50f, none, tv, 25f))
+        assertFalse(expectsModeSwitch(60f, none, tv, 30f))
+        assertFalse(expectsModeSwitch(60f, floatArrayOf(ntsc24), tv, ntsc24)) // reachable without blanking: nothing to wait for
+        assertFalse(expectsModeSwitch(60f, none, floatArrayOf(60f, 50f), ntsc24)) // the TV has no mode for it
+        assertTrue(expectsModeSwitch(60f, none, floatArrayOf(60f, 24f), ntsc24)) // no exact mode: the system takes 24
+        assertTrue(expectsModeSwitch(60f, none, floatArrayOf(60f, 120f), 24f)) // a multiple will do
+        assertFalse(expectsModeSwitch(60f, none, tv, 48f))
+        assertTrue(nearlyShowsFrameRate(24f, ntsc24)); assertTrue(nearlyShowsFrameRate(60f, 30000f / 1001))
+        assertFalse(nearlyShowsFrameRate(25f, 24f)); assertFalse(nearlyShowsFrameRate(60f, 24f)); assertFalse(nearlyShowsFrameRate(24f, 60f))
+        assertFalse(nearlyShowsFrameRate(0f, 24f)); assertFalse(nearlyShowsFrameRate(24f, Float.NaN))
+    }
+
+    /** A [StartHold] on a virtual clock: [advance] runs the timers that come due. */
+    private class HeldStart(maxWaitMs: Long = 3_000, settleMs: Long = 2_000) {
+        private class Timer(val at: Long, val action: () -> Unit)
+        private val timers = mutableListOf<Timer>()
+        private var now = 0L
+        var starts = 0
+        val hold = StartHold({ delayMs, action ->
+            val timer = Timer(now + delayMs, action)
+            timers += timer
+            val cancel = { timers.remove(timer); Unit }
+            cancel
+        }, maxWaitMs, settleMs)
+        fun arm() = hold.arm { starts++ }
+        fun advance(ms: Long) {
+            val until = now + ms
+            while (true) {
+                val due = timers.filter { it.at <= until }.minByOrNull { it.at } ?: break
+                timers.remove(due); now = due.at; due.action()
+            }
+            now = until
+        }
+        val pending: Int get() = timers.size
+    }
+
+    @Test fun aStartWaitsForTheDisplayToChangeAndSettle() {
+        val start = HeldStart()
+        start.arm()
+        assertTrue(start.hold.holding); assertFalse(start.hold.decided)
+        start.hold.await(60f) // the vote is in; nothing happens before a frame is on screen
+        assertTrue(start.hold.decided)
+        start.advance(10_000)
+        assertEquals(0, start.starts)
+        start.hold.firstFrame()
+        start.advance(400)
+        assertFalse(start.hold.displayChanged(60f)) // another property of the display changed (HDR), not its rate
+        assertTrue(start.hold.displayChanged(ntsc24))
+        assertFalse(start.hold.displayChanged(ntsc24))
+        start.advance(1_999)
+        assertEquals(0, start.starts)
+        start.advance(1)
+        assertEquals(1, start.starts)
+        assertFalse(start.hold.holding); assertFalse(start.hold.declined)
+        assertEquals(0, start.pending)
+        start.hold.release(); start.hold.firstFrame(); start.hold.displayChanged(60f); start.advance(10_000)
+        assertEquals(1, start.starts) // started once
+    }
+
+    @Test fun aStartWithNothingToWaitForIsNotHeld() {
+        val start = HeldStart()
+        start.arm()
+        start.hold.firstFrame()
+        start.hold.release() // the display already suits the video, or it declares no rate
+        assertEquals(1, start.starts)
+        start.advance(10_000)
+        assertEquals(1, start.starts)
+        // The first frame may come before the vote (a slow surface): the wait then starts with the vote.
+        start.arm()
+        start.hold.firstFrame()
+        start.hold.await(60f)
+        start.advance(2_999)
+        assertEquals(1, start.starts)
+        assertTrue(start.hold.displayChanged(25f))
+        start.advance(2_000)
+        assertEquals(2, start.starts)
+    }
+
+    @Test fun aDisplayThatDoesNotChangeCostsOneWait() {
+        val start = HeldStart()
+        start.arm()
+        start.hold.await(60f)
+        start.hold.firstFrame()
+        start.advance(2_999)
+        assertEquals(0, start.starts)
+        start.advance(1)
+        assertEquals(1, start.starts)
+        assertTrue(start.hold.declined) // the caller holds no later start
+        assertFalse(start.hold.holding)
+    }
+
+    @Test fun aSourceThatEndsWhileHeldIsNeverStarted() {
+        val start = HeldStart()
+        start.arm()
+        start.hold.await(60f); start.hold.firstFrame()
+        start.hold.cancel()
+        start.advance(10_000)
+        assertEquals(0, start.starts)
+        assertFalse(start.hold.declined) // it was not the display that failed
+        assertEquals(0, start.pending)
+        // Settling, then gone.
+        start.arm(); start.hold.await(60f); start.hold.firstFrame(); start.hold.displayChanged(24f)
+        start.hold.cancel()
+        start.advance(10_000)
+        assertEquals(0, start.starts)
+        // Armed again for the next source, the old one's state is gone.
+        start.arm()
+        assertFalse(start.hold.decided)
+        start.hold.release()
+        assertEquals(1, start.starts)
     }
 
     @Test fun trackOutputTagsOnlyUnknownRates() {

@@ -66,7 +66,11 @@ class Media3Engine internal constructor(
     private val sourceStates = PlaybackSourceObserver(scope)
     private val sourceProgress = PlaybackSourceObserver(scope)
     private val network = NetworkMonitor(context)
-    private val frameRate = FrameRateMatcher(context)
+    private val frameRate = FrameRateMatcher.shared(context)
+    /** The player is ready to play but kept paused while the TV changes display mode for it (see [StartHold]). */
+    private var startHeld = false
+    /** A "paused" was reported as "buffering" during the held start; if the viewer paused meanwhile it is owed. */
+    private var heldPauseHidden = false
     private val preparation = PlaybackPreparation<TorrentSession, TorrentSelection>(scope, { it.cancel() }, { it.close() })
     // Direct-source helpers: container probing, automatic recovery and the start-position check.
     private var probeJob: Job? = null
@@ -96,6 +100,7 @@ class Media3Engine internal constructor(
             ).joinToString(" · ")
             rows += "Video" to size
             rows += "Video decoder" to (videoDecoderName ?: "starting")
+            frameRate.describe()?.let { rows += "Display" to it }
         }
         current.audioFormat?.let { audio ->
             rows += "Audio" to listOfNotNull(audio.sampleMimeType?.substringAfter('/'),
@@ -175,7 +180,8 @@ class Media3Engine internal constructor(
      * playlist/manifest refresh, so this works without EXT-X-PROGRAM-DATE-TIME (most IPTV) and is 0
      * at the live edge. Null for on-demand media and for unseekable live streams.
      */
-    override val playWhenReadyNow: Boolean? get() = player?.playWhenReady
+    // A held start is not a refusal to play: it reports what will happen when it is released.
+    override val playWhenReadyNow: Boolean? get() = player?.let { if (startHeld) preparation.playWhenReady else it.playWhenReady }
     override val liveOffsetMs: Long? get() {
         val current = player?.takeIf { progressReady && it.isCurrentMediaItemLive } ?: return null
         val timeline = current.currentTimeline
@@ -332,7 +338,8 @@ class Media3Engine internal constructor(
             .setLoadControl(kleerLoadControl(Runtime.getRuntime().maxMemory())).build()
         player = created
         directContainer = if (direct) container else null
-        frameRate.configure(created)
+        heldPauseHidden = false
+        startHeld = frameRate.configure(created) { releaseStart(token, created) }
         bitstreamAudio = false
         bitstreamTracks = 0
         output?.player = created
@@ -373,6 +380,11 @@ class Media3Engine internal constructor(
                 initializedTimestampMs: Long, initializationDurationMs: Long) { if (player === created) audioDecoderName = decoderName }
             override fun onDroppedVideoFrames(eventTime: AnalyticsListener.EventTime, droppedFrames: Int, elapsedMs: Long) {
                 if (player === created) droppedVideoFrames += droppedFrames
+            }
+            override fun onVideoInputFormatChanged(eventTime: AnalyticsListener.EventTime, format: Format,
+                decoderReuseEvaluation: androidx.media3.exoplayer.DecoderReuseEvaluation?) {
+                // The earliest the video's rate is known for every kind of source: before its decoder starts.
+                if (generation == token && player === created) frameRate.video(created, format.frameRate)
             }
             override fun onAudioTrackReleased(eventTime: AnalyticsListener.EventTime, audioTrackConfig: AudioSink.AudioTrackConfig) {
                 if (generation != token || player !== created || Util.isEncodingLinearPcm(audioTrackConfig.encoding)) return
@@ -443,8 +455,12 @@ class Media3Engine internal constructor(
                     events?.invoke(EngineEvent.Recovering(false))
                     if (!active()) return
                 }
+                // Ready, wanted playing and kept paused for the display: to the viewer that is still loading.
+                val heldStart = startHeld && preparation.playWhenReady
+                if (playbackState == Player.STATE_READY) { frameRate.ready(created); if (!active()) return }
                 val event = signals.stateChanged(playbackState, created.isPlaying, created.playerError != null)
-                event?.let { events?.invoke(it) }
+                if (heldStart && event == EngineEvent.Paused) { heldPauseHidden = true; events?.invoke(EngineEvent.Buffering) }
+                else event?.let { events?.invoke(it) }
             }
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 if (active()) control { signals.intentChanged(playWhenReady).let { events?.invoke(it) } }
@@ -464,16 +480,19 @@ class Media3Engine internal constructor(
                     events?.invoke(if (isPlaying) EngineEvent.Playing else EngineEvent.Paused)
                 }
             }
+            override fun onRenderedFirstFrame() { if (active()) frameRate.firstFrame(created) }
             override fun onVideoSizeChanged(videoSize: VideoSize) {
                 if (!active()) return
-                frameRate.apply(created.videoFormat?.frameRate)
+                matchDisplay(created)
+                if (!active()) return
                 if (videoSize.width > 0 && videoSize.height > 0) {
                     events?.invoke(EngineEvent.VideoAspect(videoSize.width * videoSize.pixelWidthHeightRatio / videoSize.height))
                 }
             }
             override fun onTracksChanged(tracks: Tracks) {
                 if (!active()) return
-                frameRate.apply(created.videoFormat?.frameRate)
+                matchDisplay(created)
+                if (!active()) return
                 emitTracks()
                 if (!active()) return
                 updateWarnings()
@@ -524,7 +543,8 @@ class Media3Engine internal constructor(
         val absoluteSeek = sessionSeekTo
         val relativeSeek = sessionSeekBy
         sessionControls = PlaybackSessionPlayer(created, seekStepMs,
-            active = { generation == token && player === created }, seekTo = absoluteSeek, seekBy = relativeSeek)
+            active = { generation == token && player === created }, seekTo = absoluteSeek, seekBy = relativeSeek,
+            heldStart = ::heldStartIntent)
         val item = MediaItem.Builder().setUri(uri).setMediaId("kleer-current").setMediaMetadata(mediaMetadata())
         (container.mimeType ?: declaredMime)?.let(item::setMimeType)
         events?.invoke(EngineEvent.Parameters(created.playbackParameters.speed))
@@ -539,8 +559,36 @@ class Media3Engine internal constructor(
         else created.setMediaItem(item.build(), true)
         if (generation != token || player !== created) return
         created.prepare()
-        if (generation == token && player === created) created.playWhenReady = preparation.playWhenReady
+        if (generation == token && player === created) created.playWhenReady = preparation.playWhenReady && !startHeld
         if (generation == token && player === created) emitTracks()
+    }
+
+    /** Tells the display matcher what video [created] plays, once the player knows. */
+    private fun matchDisplay(created: ExoPlayer) {
+        val format = created.videoFormat
+        if (format != null) frameRate.video(created, format.frameRate)
+        else if (created.currentTracks.groups.let { groups -> groups.isNotEmpty() && groups.none { it.type == C.TRACK_TYPE_VIDEO && it.isSelected } })
+            frameRate.noVideo(created)
+    }
+
+    /** The display is ready for this source: start it now, unless the viewer paused in the meantime. */
+    private fun releaseStart(token: Long, created: ExoPlayer) {
+        if (generation != token || player !== created || !startHeld) return
+        startHeld = false
+        val owed = heldPauseHidden
+        heldPauseHidden = false
+        control {
+            if (preparation.playWhenReady) created.play()
+            else if (owed && created.playbackState == Player.STATE_READY) events?.invoke(EngineEvent.Paused)
+        }
+    }
+
+    /** Play or pause from the system (media session) during a held start: taken as the intent for when it is released. */
+    private fun heldStartIntent(wanted: Boolean): Boolean {
+        if (!startHeld) return false
+        control { if (wanted) { preparation.play(); session?.resume() } else { preparation.pause(); session?.pause() } }
+        events?.invoke(EngineEvent.PlayIntent(wanted))
+        return true
     }
 
     private fun mediaMetadata(): MediaMetadata {
@@ -902,14 +950,18 @@ class Media3Engine internal constructor(
         applySubtitleAppearance()
     }
     fun detachVideo(view: PlayerView) {
-        if (output === view) frameRate.detach()
+        if (output === view) frameRate.detach(view)
         overlay.detach(view); placement.detach(view); view.player = null; if (output === view) output = null
     }
     override fun setSubtitleInset(px: Int) {
         subtitleInsetPx = px.coerceAtLeast(0)
         placement.setInsetPx(subtitleInsetPx)
     }
-    override fun play() = control { preparation.play(); session?.resume(); player?.play() }
+    override fun play() = control {
+        preparation.play(); session?.resume()
+        // During a held start the player is not touched; the intent is reported as the player would report it.
+        if (startHeld) events?.invoke(EngineEvent.PlayIntent(true)) else player?.play()
+    }
     override fun pause() = control { preparation.pause(); session?.pause(); player?.pause() }
     /** Keep the torrent swarm running while not playing (start-up in the background). */
     override fun holdStart() = control { preparation.pause(); player?.pause() }
@@ -1151,10 +1203,11 @@ class Media3Engine internal constructor(
         sessionControls = null
         player = null
         timelineReady = false
-        frameRate.clear()
+        frameRate.clear(prior)
+        startHeld = false; heldPauseHidden = false
         output?.player = null
         overlay.clear()
-        if (detachOutput) { output?.let(overlay::detach); output?.let(placement::detach); frameRate.release(); output = null }
+        if (detachOutput) { output?.let(overlay::detach); output?.let(placement::detach); frameRate.release(prior); output = null }
         if (prior != null) {
             onPlayer(null) // Detach the MediaSession before its engine-owned player is released.
             if (priorControls != null) priorControls.release() else prior.release()

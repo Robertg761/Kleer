@@ -18,6 +18,8 @@ internal class PlaybackSessionPlayer(
     private val active: () -> Boolean,
     private val seekTo: (Long) -> Unit,
     private val seekBy: (Long) -> Unit,
+    /** True when the engine is holding the player's start and has taken this play (true) or pause itself. */
+    private val heldStart: (Boolean) -> Boolean = { false },
 ) : ForwardingSimpleBasePlayer(LoadingNormalizedPlayer(raw)) {
     private var releasedState: SimpleBasePlayer.State? = null
 
@@ -55,6 +57,9 @@ internal class PlaybackSessionPlayer(
         }
         return Futures.immediateVoidFuture()
     }
+
+    override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> =
+        if (active() && heldStart(playWhenReady)) Futures.immediateVoidFuture() else super.handleSetPlayWhenReady(playWhenReady)
 
     override fun handleSetPlaybackParameters(playbackParameters: PlaybackParameters): ListenableFuture<*> {
         if (!playbackParameters.speed.isFinite() || playbackParameters.speed <= 0f ||
