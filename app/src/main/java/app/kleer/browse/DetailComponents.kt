@@ -2,6 +2,8 @@
 
 package app.kleer.browse
 
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -75,12 +77,33 @@ internal fun Modifier.lookupText(label: String) = semantics { text = AnnotatedSt
  * up and cut its art. Here a child already in view stays put, one below the fold pivots as before, and one above
  * lands low on the screen, so going back up to the actions shows the whole hero again.
  */
-internal object DetailScroll : BringIntoViewSpec {
-    override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float = when {
-        offset >= 0f && offset + size <= containerSize -> 0f
-        offset >= 0f -> offset - containerSize * .3f
-        else -> offset + size - containerSize * .8f
+internal class DetailScrollSpec(private val hidden: Float = 0f) : BringIntoViewSpec {
+    /** [hidden] is how much of the list's height lies below the screen's edge (see [DetailLookahead]). */
+    override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
+        val visible = (containerSize - hidden).coerceAtLeast(size)
+        return when {
+            offset >= 0f && offset + size <= visible -> 0f
+            offset >= 0f -> offset - visible * .3f
+            else -> offset + size - visible * .8f
+        }
     }
+}
+internal val DetailScroll = DetailScrollSpec()
+
+/**
+ * How far a television list is laid out past the bottom of the screen. Focus search can only go to what is laid out:
+ * a row below the screen's edge was composed on the spot when Down was pressed, and a nested horizontal row then handed
+ * focus to a card at its far edge instead of its first. Measured this much taller (the excess clipped), the next row
+ * is always placed. The list adds the same to its end padding, so its last row still scrolls into view.
+ */
+internal val DetailLookahead = 300.dp
+
+/** Lays the list out [extra] taller than the space it is given, clipped to that space. */
+internal fun Modifier.lookahead(extra: androidx.compose.ui.unit.Dp): Modifier = clipToBounds().layout { measurable, constraints ->
+    if (!constraints.hasBoundedHeight) return@layout measurable.measure(constraints).let { layout(it.width, it.height) { it.place(0, 0) } }
+    val tall = constraints.maxHeight + extra.roundToPx()
+    val placeable = measurable.measure(constraints.copy(minHeight = tall, maxHeight = tall))
+    layout(placeable.width, constraints.maxHeight) { placeable.place(0, 0) }
 }
 
 /** Compact glass pill with an arrow. The visible text stays "Back" (or a caller label) for tests and focus lookups. */

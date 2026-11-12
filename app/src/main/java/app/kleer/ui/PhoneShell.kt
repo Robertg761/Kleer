@@ -129,7 +129,10 @@ import app.kleer.imports.*
     var phoneNavPx by remember { mutableIntStateOf(0) }
     var homeRailRequested by remember { mutableStateOf(false) }
     var searchEntryRequested by remember { mutableStateOf(false) }
-    var restoreManageAddons by rememberSaveable { mutableStateOf(false) }
+    // The Settings row that opened a full screen (Manage addons, Open torrent), focused again when Back returns there.
+    var settingsReturn by rememberSaveable { mutableStateOf<String?>(null) }
+    // The rail item that opened a full screen (Addons), focused again when Back returns there.
+    var railReturn by rememberSaveable { mutableStateOf<String?>(null) }
     var homeScrolled by remember { mutableStateOf(false) }
     var preparingId by remember { mutableStateOf<String?>(null) }
 
@@ -243,8 +246,9 @@ import app.kleer.imports.*
         } else "root"
         addonReturnPane = "root"
     }
-    fun openAddons(returnPane: String = "root") {
+    fun openAddons(returnPane: String = "root", fromRail: Boolean = false) {
         addonReturnPane = returnPane
+        railReturn = if (television && fromRail && returnPane == "root") "Addons" else null
         pane = "addons"
     }
     fun back() {
@@ -279,6 +283,8 @@ import app.kleer.imports.*
     BackHandler(pane != "root" || (television && (section != "Home" || !railHasFocus)) || (!television && section != "Home")) {
         if (pane != "root") back()
         else if (!television) { section = "Home"; model.openHome() }
+        // Television: Back in a section's content goes to that section on the rail; Back on the rail goes Home.
+        else if (section != "Home" && !railHasFocus) runCatching { railFocus.getValue(section).requestFocus() }
         else {
             if (section != "Home") { section = "Home"; model.openHome() }
             homeRailRequested = true
@@ -371,21 +377,21 @@ import app.kleer.imports.*
     }
     fun navigate(name: String) {
         quick.cancel()
-        if (name == "Addons") openAddons()
+        if (name == "Addons") openAddons(fromRail = true)
         else { section = name; if (name == "Home") model.openHome() }
     }
     val topInset = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
     val sectionContent: @Composable (String, BrowseUiState) -> Unit = { s, state ->
         when (s) {
             "Home" -> HomeScreen(state, model, ::open, onResume = ::resume,
-                resetFocus = homeRailRequested, onScrolled = { homeScrolled = it }) { openAddons() }
+                resetFocus = homeRailRequested || railReturn != null, onScrolled = { homeScrolled = it }) { openAddons() }
             "Search" -> SearchScreen(state, model, ::open, onAddons = { openAddons() },
                 entryFocusRequest = searchEntryRequested, onEntryFocusHandled = { searchEntryRequested = false })
             "Library" -> LibraryScreen(state, model, ::open, onResume = ::resume, onClearProgress = ::clearProgress,
                 onBrowseHome = { navigate("Home"); if (television) homeRailRequested = true })
-            else -> SettingsScreen(onAddons = { restoreManageAddons = television; openAddons() },
-                onImports = { imports.refresh(); pane = "imports" }, restoreManageAddons = restoreManageAddons,
-                onFocusRestored = { restoreManageAddons = false }, playback = player)
+            else -> SettingsScreen(onAddons = { openAddons(); settingsReturn = if (television) "addons" else null },
+                onImports = { imports.refresh(); settingsReturn = if (television) "imports" else null; pane = "imports" },
+                restoreRow = settingsReturn, onFocusRestored = { settingsReturn = null }, playback = player)
         }
     }
     // Side and bottom insets belong to the shell. The top inset is per destination, so Home can bleed art under the status bar.
@@ -475,7 +481,14 @@ import app.kleer.imports.*
                                     // Focus state left over from the previous visit to this pane says nothing about this one.
                                     contentHasFocus = false
                                     railHasFocus = false
-                                    if (section == "Home") {
+                                    val returnTo = railReturn
+                                    if (returnTo != null) {
+                                        // Back from a screen the rail opened: the rail item that opened it. Home's saved card
+                                        // would otherwise take focus as it comes back.
+                                        try {
+                                            repeat(10) { if (!railHasFocus) runCatching { railFocus.getValue(returnTo).requestFocus() }; delay(100) }
+                                        } finally { railReturn = null }
+                                    } else if (section == "Home") {
                                         // Cold start (or a return to Home): land on the billboard, not on an expanded rail. Home's
                                         // content may still be loading, so keep offering focus until it takes it, or the user does.
                                         var attempts = 0
@@ -493,7 +506,7 @@ import app.kleer.imports.*
                                             }
                                         } finally { rootEntering = false }
                                         if (!contentHasFocus && !railHasFocus && !userKeyed) runCatching { railFocus.getValue(section).requestFocus() }
-                                    } else if (section != "Settings" || !restoreManageAddons) railFocus.getValue(section).requestFocus()
+                                    } else if (section != "Settings" || settingsReturn == null) railFocus.getValue(section).requestFocus()
                                 }
                                 Box(Modifier.fillMaxSize().focusProperties {
                                     exit = { direction ->

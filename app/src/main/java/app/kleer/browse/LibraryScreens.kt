@@ -109,7 +109,8 @@ internal fun LibraryEntry.caption(): String = when {
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Bottom) {
                         CinemaText("Your library", style = CinemaStyle.Headline, semanticHeading = true)
                         if (saved.isNotEmpty()) CinemaText(
-                            if (visible.size != saved.size) "${visible.size} of ${saved.size}" else if (saved.size == 1) "1 title" else "${saved.size} titles",
+                            (if (visible.size != saved.size) "${visible.size} of ${saved.size}" else if (saved.size == 1) "1 title" else "${saved.size} titles") +
+                                if (tv) "  ·  hold OK for more" else "",
                             Modifier.padding(bottom = 3.dp), style = CinemaStyle.Caption, color = CinemaColors.TextTertiary, tabular = true)
                     }
                     if (saved.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -128,8 +129,15 @@ internal fun LibraryEntry.caption(): String = when {
                         horizontalArrangement = Arrangement.spacedBy(if (tv) 0.dp else 12.dp)) {
                         rowItems(continuing, key = { "cw:" + it.type + it.id }) { entry ->
                             val name = entry.name.trim().ifEmpty { "Untitled" }
+                            val menuKey = entry.type + ":" + entry.id
                             BackdropCard(name, entry.poster, { primary(entry) },
-                                if (tv) restorationFocus("cw:${entry.type}:${entry.id}", { focus }) { focus = it } else Modifier,
+                                // Menu or a held OK opens the title's actions here too, as on the posters below.
+                                if (tv) restorationFocus("cw:${entry.type}:${entry.id}", { focus }) { focus = it }.onPreviewKeyEvent { event ->
+                                    if (event.type == KeyEventType.KeyDown && (event.key == Key.Menu ||
+                                            (event.nativeKeyEvent.isLongPress && (event.key == Key.DirectionCenter || event.key == Key.Enter)))) {
+                                        actionsFor = menuKey; true
+                                    } else false
+                                } else Modifier,
                                 supporting = mediaTypeSingular(entry.type), remaining = remainingLabel(entry),
                                 progress = entry.progress(), playGlyph = true, description = "Resume $name",
                                 artAlignment = BiasAlignment(0f, -.35f))
@@ -169,7 +177,12 @@ internal fun LibraryEntry.caption(): String = when {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             CinemaText(entry.caption(), Modifier.weight(1f), style = CinemaStyle.Caption,
                                 color = CinemaColors.TextTertiary, maxLines = 1)
-                            CinemaIconButton(Icons.Default.MoreVert, "More actions for $name", { actionsFor = menuKey },
+                            // A remote opens the actions with a held OK (or Menu) on the poster. As a second stop under
+                            // every poster the button doubled the presses it took to go down the grid, so on a
+                            // television it is only a mark.
+                            if (tv) androidx.compose.material3.Icon(Icons.Default.MoreVert, null,
+                                Modifier.padding(end = 6.dp).size(18.dp), tint = CinemaColors.TextTertiary)
+                            else CinemaIconButton(Icons.Default.MoreVert, "More actions for $name", { actionsFor = menuKey },
                                 variant = ButtonVariant.Ghost, size = ButtonSize.Compact)
                         }
                     }

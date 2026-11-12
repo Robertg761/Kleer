@@ -29,6 +29,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.key
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -185,9 +186,10 @@ private val TvDetailPeek = 64.dp
             heightFraction = if (television) 1f else heroFraction + .12f)
         val shown = rememberHeld(media)
         val startPad = if (landscape) artPane + 8.dp else hPad
-        CompositionLocalProvider(LocalBringIntoViewSpec provides if (television) DetailScroll else LocalBringIntoViewSpec.current) {
-        LazyColumn(Modifier.fillMaxSize(), state = listState,
-            contentPadding = PaddingValues(start = startPad, end = hPad, top = if (television) 27.dp else 12.dp, bottom = if (television) 40.dp else 24.dp),
+        val lookaheadPx = with(androidx.compose.ui.platform.LocalDensity.current) { DetailLookahead.toPx() }
+        CompositionLocalProvider(LocalBringIntoViewSpec provides if (television) remember(lookaheadPx) { DetailScrollSpec(lookaheadPx) } else LocalBringIntoViewSpec.current) {
+        LazyColumn(if (television) Modifier.fillMaxSize().lookahead(DetailLookahead) else Modifier.fillMaxSize(), state = listState,
+            contentPadding = PaddingValues(start = startPad, end = hPad, top = if (television) 27.dp else 12.dp, bottom = if (television) 40.dp + DetailLookahead else 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             items(rows, key = { it.key }) { row ->
                 when (row) {
@@ -252,13 +254,22 @@ private val TvDetailPeek = 64.dp
                             add(video.title)
                         }.joinToString(" · ")
                         val progress = resume?.takeIf { it.durationMs > 0 }?.let { it.positionMs.toFloat() / it.durationMs }
+                        // Up from the first episode goes to the season chip that is selected, not to whichever chip is
+                        // nearest by position.
+                        val upToSeason = if (television && media.videos.any { it.season != null } &&
+                            visibleEpisodes(item, season).firstOrNull()?.id == video.id) Modifier.onPreviewKeyEvent { event ->
+                            if (event.key == androidx.compose.ui.input.key.Key.DirectionUp) {
+                                if (event.type == KeyEventType.KeyDown) focus = season?.let { "season:$it" } ?: "season:all"
+                                true
+                            } else false
+                        } else Modifier
                         EpisodeCard(shortLabel, label, video.thumbnail ?: item.background ?: item.poster,
                             formatAirDate(video.released), video.overview,
                             progress = progress,
                             resumeMinutes = resume?.let { (it.positionMs / 60000).toInt() },
                             // One press plays the best source; the player's source button and Choose source pick another.
                             onClick = { if (onQuickPlay != null) onQuickPlay(item.type, video.id, false) else onStreams(item.type, video.id) },
-                            modifier = Modifier.animateItem().then(restorationFocus("episode:${video.id}", { focus }) { focus = it })
+                            modifier = Modifier.animateItem().then(upToSeason).then(restorationFocus("episode:${video.id}", { focus }) { focus = it })
                                 .actionDescription("Play ${item.name}, $label" + if (video.watched) ", watched" else ""),
                             runtime = formatRuntime(item.runtime), watched = video.watched,
                             // Holding OK (or a long press) ticks or unticks the episode: the way to mark one seen

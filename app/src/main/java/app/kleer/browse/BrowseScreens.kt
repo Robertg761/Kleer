@@ -401,9 +401,14 @@ private fun Modifier.topFade(height: Dp): Modifier = drawWithContent {
         TvHero(featured, heroFocus, env, infoHeight, maxHeight * .66f)
         val pivotPx = with(LocalDensity.current) { 58.dp.toPx() }
         CompositionLocalProvider(LocalBringIntoViewSpec provides remember(pivotPx) { ShelfPivot(pivotPx) }) {
-            LazyColumn(Modifier.fillMaxSize().padding(top = infoHeight),
+            // Only one shelf fits under the billboard, so the next one down was not laid out when Down was pressed:
+            // focus search composed it on the spot, and its row handed focus to a card at the far edge (Down from the
+            // first card of a shelf landed on the seventh of the next). The list is laid out a shelf further than the
+            // screen ([lookahead]); the shelf pivot does not depend on the list's height.
+            val beyond = TvPosterSlot + 64.dp
+            LazyColumn(Modifier.fillMaxSize().padding(top = infoHeight).lookahead(beyond),
                 verticalArrangement = Arrangement.spacedBy(cinemaMetrics().shelfGap),
-                contentPadding = PaddingValues(top = 12.dp, bottom = 27.dp)) { homeRows(shelfEnv) }
+                contentPadding = PaddingValues(top = 12.dp, bottom = 27.dp + beyond)) { homeRows(shelfEnv) }
         }
     }
 }

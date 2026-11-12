@@ -30,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
@@ -93,6 +94,9 @@ internal fun genreSource(addons: List<AddonInfo>): GenreSource? = addons.asSeque
     val scope = rememberCoroutineScope()
     val queryFocus = remember { FocusRequester() }
     val firstResultFocus = remember { FocusRequester() }
+    // TV: Down from the field goes to the control right under it (the first type chip, or Browse catalog filters).
+    // By geometry it went to whichever poster was nearest the middle of the wide field, skipping those controls.
+    val underField = remember { FocusRequester() }
     // TV: after the keyboard's Search key, focus should land on the first result instead of staying in the field.
     var pendingResultFocus by remember { mutableStateOf<String?>(null) }
     fun search() {
@@ -193,7 +197,8 @@ internal fun genreSource(addons: List<AddonInfo>): GenreSource? = addons.asSeque
             // Search keeps only the field and its type chips pinned; everything else scrolls with the results.
             if (!discovering) Column(Modifier.fillMaxWidth().padding(horizontal = metrics.gutter, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                QueryField("Search movies and series", query, { query = it }, ::search, Modifier.focusRequester(queryFocus),
+                QueryField("Search movies and series", query, { query = it }, ::search, Modifier.focusRequester(queryFocus)
+                    .then(if (tv) Modifier.focusProperties { down = underField } else Modifier),
                     leadingIcon = Icons.Default.Search, placeholder = "Search movies and series", showLabel = false,
                     onClear = if (query.isNotEmpty()) ({
                         query = ""; model.search(""); keyboard?.hide()
@@ -210,12 +215,14 @@ internal fun genreSource(addons: List<AddonInfo>): GenreSource? = addons.asSeque
                             true
                         } else false
                     }, horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ResultTypes.forEach { type -> CinemaChip(type, resultType == type, { resultType = type }) }
+                    ResultTypes.forEachIndexed { index, type ->
+                        CinemaChip(type, resultType == type, { resultType = type }, if (index == 0) Modifier.focusRequester(underField) else Modifier)
+                    }
                     if (!loading && count > 0) CinemaText(if (count == 1) "1 result" else "$count results",
                         Modifier.align(Alignment.CenterVertically).padding(start = 4.dp).statusRegion(),
                         style = CinemaStyle.Caption, color = CinemaColors.TextTertiary, tabular = true)
                 } else CinemaButton(if (showCatalogs) "Hide catalog filters" else "Browse catalog filters", { showCatalogs = !showCatalogs },
-                    variant = ButtonVariant.Secondary, size = ButtonSize.Compact, icon = KleerIcons.Tune)
+                    Modifier.focusRequester(underField), variant = ButtonVariant.Secondary, size = ButtonSize.Compact, icon = KleerIcons.Tune)
             }
             LazyVerticalGrid(GridCells.Fixed(spec.columns), Modifier.fillMaxWidth().weight(1f), state = gridState,
                 contentPadding = PaddingValues(start = spec.padding, end = spec.padding, top = 8.dp, bottom = 32.dp),

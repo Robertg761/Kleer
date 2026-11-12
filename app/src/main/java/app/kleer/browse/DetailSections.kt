@@ -1,5 +1,12 @@
 package app.kleer.browse
 
+import androidx.compose.runtime.*
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.focusGroup
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
@@ -83,21 +90,35 @@ internal fun hasAboutContent(media: MediaItem) = media.cast.isNotEmpty() || deta
  * A shelf of related posters; selecting one opens that title through [onOpen] (type, id). The row runs edge to edge
  * through the list's [gutter] so posters scroll off the screen, not off the content margin.
  */
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable internal fun MoreLikeThis(items: List<MediaItem>, focus: () -> String, onFocused: (String) -> Unit,
     onOpen: (String, String) -> Unit, gutter: Dp, modifier: Modifier = Modifier) {
     val tv = LocalTelevision.current
     val metrics = cinemaMetrics()
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(metrics.headerGap)) {
         SectionHeader("More like this")
+        // Down from a full-width episode card went, by geometry, to the card under its middle (the third). The row is
+        // entered at the card last focused in it, or else at its first.
+        val first = remember { FocusRequester() }
+        val last = remember { arrayOfNulls<FocusRequester>(1) }
+        // The first card is only a way in while it is composed; a requester with nothing attached cannot take focus.
+        val firstComposed = remember { booleanArrayOf(false) }
         LazyRow(Modifier.layout { measurable, constraints ->
             val edge = gutter.roundToPx()
             val placeable = measurable.measure(constraints.copy(minWidth = constraints.maxWidth + edge * 2, maxWidth = constraints.maxWidth + edge * 2))
             layout(constraints.maxWidth, placeable.height) { placeable.place(-edge, 0) }
-        }, horizontalArrangement = Arrangement.spacedBy((metrics.cardGap - metrics.focusBleed * 2).coerceAtLeast(0.dp)),
+        }.then(if (tv) Modifier.focusProperties { enter = { last[0] ?: if (firstComposed[0]) first else FocusRequester.Default } }.focusGroup() else Modifier), horizontalArrangement = Arrangement.spacedBy((metrics.cardGap - metrics.focusBleed * 2).coerceAtLeast(0.dp)),
             contentPadding = PaddingValues(start = gutter - metrics.focusBleed, end = gutter)) {
-            items(items, key = { similarFocusKey(it) }) { item ->
+            itemsIndexed(items, key = { _, item -> similarFocusKey(item) }) { index, item ->
+                val own = remember { FocusRequester() }
+                DisposableEffect(own, index) {
+                    if (index == 0) firstComposed[0] = true
+                    onDispose { if (last[0] === own) last[0] = null; if (index == 0) firstComposed[0] = false }
+                }
                 PosterCard(item.name, item.poster, { onOpen(item.type, item.id) },
-                    if (tv) restorationFocus(similarFocusKey(item), focus, onFocused) else Modifier, showTitle = true)
+                    if (tv) Modifier.focusRequester(own).then(if (index == 0) Modifier.focusRequester(first) else Modifier)
+                        .onFocusChanged { if (it.isFocused) last[0] = own }
+                        .then(restorationFocus(similarFocusKey(item), focus, onFocused)) else Modifier, showTitle = true)
             }
         }
     }

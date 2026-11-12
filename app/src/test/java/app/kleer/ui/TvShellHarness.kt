@@ -1,0 +1,200 @@
+package app.kleer.ui
+
+import android.view.KeyEvent
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.InputModeManager
+import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.isFocused
+import androidx.compose.ui.test.junit4.AndroidComposeTestRule
+import androidx.test.ext.junit.rules.ActivityScenarioRule
+import app.kleer.core.CoreFacade
+import app.kleer.core.SafeDiagnostics
+import kotlinx.serialization.json.*
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import java.lang.reflect.Proxy
+
+/**
+ * Drives the television shell ([TvShell]) on the JVM with a stand-in core, pressing the remote's keys and reading
+ * where focus is. Shared by the television navigation tests.
+ */
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+internal class TvShellDriver(private val compose: AndroidComposeTestRule<ActivityScenarioRule<ComponentActivity>, ComponentActivity>) {
+    /** Content description (or text) of every focused node, joined; "(nothing)" when focus is nowhere. */
+    fun focused(): String = compose.onAllNodes(isFocused(), useUnmergedTree = false).fetchSemanticsNodes().joinToString(" | ") { node ->
+        (node.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString() ?: node.config.getOrNull(SemanticsProperties.Text)?.joinToString { it.text }).toString()
+    }.ifEmpty { "(nothing)" }
+
+    /** Waits, within reason, for the stand-in core's answer to put focus on [expected]. */
+    fun awaitFocus(expected: String, settleAfter: Long = 1_000) {
+        val deadline = System.currentTimeMillis() + 10_000
+        while (focused() != expected && System.currentTimeMillis() < deadline) settle(100)
+        assertEquals(expected, focused())
+        settle(settleAfter)
+    }
+
+    /** Waits for focus to satisfy [check] and returns where it is. */
+    fun awaitFocusWhere(check: (String) -> Boolean): String {
+        val deadline = System.currentTimeMillis() + 10_000
+        while (!check(focused()) && System.currentTimeMillis() < deadline) settle(100)
+        assertTrue("focus on ${focused()}", check(focused()))
+        return focused()
+    }
+
+    /** Lets [ms] of the screen's own time pass, with the stand-in core's updates delivered along the way. */
+    fun settle(ms: Long) {
+        var left = ms
+        while (left > 0) {
+            compose.mainClock.advanceTimeBy(minOf(50, left)); left -= 50
+            Thread.sleep(5)
+            org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        }
+    }
+
+    fun press(key: Int, settleAfter: Long = 400) {
+        val at = android.os.SystemClock.uptimeMillis()
+        compose.runOnUiThread {
+            // The activity's window only: Robolectric gives a dialog (a sheet on TV) no window focus, so sheets are
+            // left to the television checks.
+            compose.activity.dispatchKeyEvent(KeyEvent(at, at, KeyEvent.ACTION_DOWN, key, 0))
+            compose.activity.dispatchKeyEvent(KeyEvent(at, at, KeyEvent.ACTION_UP, key, 0))
+        }
+        settle(settleAfter)
+    }
+
+    /** Keys sent faster than a frame apart, the way a held D-pad repeats. */
+    fun burst(key: Int, count: Int, gapMs: Long = 16) {
+        repeat(count) { press(key, settleAfter = gapMs) }
+        settle(400)
+    }
+
+    private var core: CoreFacade? = null
+
+    /** Closes the stand-in core [start] was given. */
+    fun close() { core?.close(); core = null }
+
+    fun start(core: CoreFacade = standInCore(), initialFocus: String = "More info about Film 1") {
+        this.core = core
+        compose.mainClock.autoAdvance = false
+        lateinit var inputMode: InputModeManager
+        compose.setContent {
+            inputMode = LocalInputModeManager.current
+            KleerTheme(true) { TvShell(core, null, {}) }
+        }
+        compose.mainClock.advanceTimeByFrame()
+        // A television is never in touch mode; Robolectric's window starts in it.
+        compose.runOnUiThread { assertTrue(inputMode.requestInputMode(InputMode.Keyboard)) }
+        settle(1_000)
+        awaitFocus(initialFocus)
+    }
+
+    companion object {
+        const val BASE = "https://provider.test/manifest.json"
+        fun title(id: String, type: String, name: String) = buildJsonObject { put("id", id); put("type", type); put("name", name) }
+        fun shelf(type: String, catalog: String, prefix: String, count: Int) = buildJsonArray { add(buildJsonObject {
+            put("request", buildJsonObject { put("base", BASE); put("path", buildJsonObject { put("type", type); put("id", catalog) }) })
+            put("content", buildJsonObject { put("type", "Ready"); put("content", buildJsonArray {
+                repeat(count) { add(title("$catalog-$type-$it", type, "$prefix ${it + 1}")) } }) })
+        }) }
+        fun watching(id: String, type: String, name: String, video: String?, minute: Int, modified: String) = buildJsonObject {
+            put("_id", id); put("type", type); put("name", name); put("_mtime", modified); put("_ctime", "2026-01-01T00:00:00Z")
+            put("state", buildJsonObject { put("timeOffset", minute * 60_000L); put("duration", 50 * 60_000L); video?.let { put("video_id", it) } })
+        }
+
+        /** Two seasons of eight episodes, with ids "<series>:<season>:<episode>". */
+        fun episodes(id: String) = buildJsonArray {
+            for (season in 1..2) for (episode in 1..8) add(buildJsonObject {
+                put("id", "$id:$season:$episode"); put("title", "Chapter $season.$episode"); put("season", season); put("episode", episode)
+                put("released", "2024-0$season-${10 + episode}T00:00:00Z")
+            })
+        }
+
+        /**
+         * A core whose model is this document: four shelves, five titles in progress, whichever title's page was asked
+         * for (series with [withEpisodes] get two seasons), three sources for any video, and search results for any query.
+         */
+        fun standInCore(withEpisodes: Boolean = false): CoreFacade {
+            var model = buildJsonObject {
+                put("ctx", buildJsonObject { put("profile", buildJsonObject { put("addons", buildJsonArray { add(buildJsonObject {
+                    put("transportUrl", BASE)
+                    put("manifest", buildJsonObject {
+                        put("id", "provider"); put("name", "Provider"); put("types", buildJsonArray { add("movie"); add("series") })
+                        put("resources", buildJsonArray { add("catalog"); add("meta"); add("stream") })
+                        put("catalogs", buildJsonArray {
+                            add(buildJsonObject { put("type", "movie"); put("id", "top"); put("name", "Popular") })
+                            add(buildJsonObject { put("type", "series"); put("id", "top"); put("name", "Popular") })
+                            add(buildJsonObject { put("type", "movie"); put("id", "new"); put("name", "New") })
+                            add(buildJsonObject { put("type", "series"); put("id", "new"); put("name", "New") })
+                        })
+                    })
+                }) }) }) })
+                put("board", buildJsonObject { put("catalogs", buildJsonArray {
+                    add(shelf("movie", "top", "Film", 14)); add(shelf("series", "top", "Show", 14))
+                    add(shelf("movie", "new", "Premiere", 14)); add(shelf("series", "new", "Pilot", 14))
+                }) })
+                put("library", buildJsonObject { put("items", buildJsonObject {
+                    put("w1", watching("w1", "series", "War", "w1:1:4", 2, "2026-11-12T05:00:00Z"))
+                    put("w2", watching("w2", "series", "Dexter", "w2:1:7", 1, "2026-11-12T04:00:00Z"))
+                    put("w3", watching("w3", "movie", "Interstellar", null, 20, "2026-11-11T05:00:00Z"))
+                    put("w4", watching("w4", "movie", "Dune", null, 30, "2026-11-10T05:00:00Z"))
+                    put("w5", watching("w5", "series", "Nocturne", "w5:1:1", 5, "2026-11-09T05:00:00Z"))
+                }) })
+            }
+            fun page(path: JsonObject): JsonObject {
+                val id = path["id"]!!.jsonPrimitive.content; val type = path["type"]!!.jsonPrimitive.content
+                return if (withEpisodes && type == "series") JsonObject(title(id, type, "The title's page") + ("videos" to episodes(id)))
+                else title(id, type, "The title's page")
+            }
+            fun streams(path: JsonObject) = buildJsonArray { add(buildJsonObject {
+                put("request", buildJsonObject { put("base", BASE); put("path", path) })
+                put("content", buildJsonObject { put("type", "Ready"); put("content", buildJsonArray {
+                    for (quality in listOf("2160p", "1080p", "720p")) add(buildJsonObject {
+                        put("name", "Provider $quality"); put("title", "Source $quality")
+                        put("url", "https://media.test/${path["id"]!!.jsonPrimitive.content}/$quality.mkv")
+                    })
+                }) })
+            }) }
+            fun dispatch(field: String, action: JsonObject) {
+                val args = (action["args"] as? JsonObject)?.get("args") as? JsonObject
+                when (field) {
+                    "MetaDetails" -> {
+                        val path = args?.get("metaPath") as? JsonObject
+                        val streamPath = args?.get("streamPath") as? JsonObject
+                        val details = if (action["action"]?.jsonPrimitive?.content == "Load" && path != null) buildJsonObject {
+                            put("selected", buildJsonObject { put("metaPath", path); streamPath?.let { put("streamPath", it) } })
+                            put("metaItems", buildJsonArray { add(buildJsonObject {
+                                put("request", buildJsonObject { put("base", BASE); put("path", path) })
+                                put("content", buildJsonObject { put("type", "Ready"); put("content", page(path)) })
+                            }) })
+                            if (streamPath != null) put("streams", streams(streamPath))
+                        } else JsonObject(emptyMap())
+                        synchronized(this) { model = JsonObject(model + ("metaDetails" to details)) }
+                    }
+                    "Search" -> if (action["action"]?.jsonPrimitive?.content == "Load") {
+                        val query = (args?.get("extra") as? JsonArray)?.firstNotNullOfOrNull { (it as? JsonArray)?.getOrNull(1)?.jsonPrimitive?.content }.orEmpty()
+                        val search = buildJsonObject {
+                            put("selected", buildJsonObject { put("extra", buildJsonArray { add(buildJsonArray { add("search"); add(query) }) }) })
+                            put("catalogs", buildJsonArray { add(shelf("movie", "top", "Found", 10)) })
+                        }
+                        synchronized(this) { model = JsonObject(model + ("search" to search)) }
+                    }
+                }
+            }
+            // The facade's constructor and its driver are internal to the core module: reach them as the JVM sees them.
+            val driverType = Class.forName("app.kleer.core.CoreDriver")
+            val driver = Proxy.newProxyInstance(driverType.classLoader, arrayOf(driverType)) { _, method, arguments ->
+                when (method.name) {
+                    "snapshot" -> synchronized(this) { model }.toString()
+                    "dispatch" -> { dispatch(arguments[0] as String, arguments[1] as JsonObject); null }
+                    else -> null
+                }
+            }
+            val constructor = CoreFacade::class.java.declaredConstructors.first { it.parameterTypes.size == 3 && it.parameterTypes[0] == driverType }
+            constructor.isAccessible = true
+            return constructor.newInstance(driver, SafeDiagnostics(), null) as CoreFacade
+        }
+    }
+}

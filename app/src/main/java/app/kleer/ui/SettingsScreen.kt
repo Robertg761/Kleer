@@ -84,25 +84,27 @@ private fun VideoFit.label() = when (this) { VideoFit.FIT -> "Fit"; VideoFit.CRO
 }
 
 @Composable internal fun SettingsScreen(onAddons: () -> Unit, onImports: () -> Unit,
-    restoreManageAddons: Boolean = false, onFocusRestored: () -> Unit = {},
+    restoreRow: String? = null, onFocusRestored: () -> Unit = {},
     playback: PlaybackController? = null) {
     val listState = rememberLazyListState()
     val addonsFocus = remember { FocusRequester() }
-    var addonsFocused by remember { mutableStateOf(false) }
+    val importsFocus = remember { FocusRequester() }
+    var rowFocused by remember { mutableStateOf(false) }
     // Sections are keyed, never indexed by hand, so inserting a group cannot break focus restoration.
     val sections = remember(playback != null) {
         buildList { add("header"); add("files"); if (playback != null) add("playback"); add("addons"); add("privacy"); add("about") }
     }
-    LaunchedEffect(restoreManageAddons) {
-        if (restoreManageAddons) {
-            listState.scrollToItem(sections.indexOf("addons").coerceAtLeast(0))
-            withFrameNanos { }
-            runCatching { addonsFocus.requestFocus() }
-            // The returning pane fades in while the Addons pane leaves; re-assert once the transition has settled.
-            delay(Motion.Long + 160L)
-            if (!addonsFocused) runCatching { addonsFocus.requestFocus() }
-            onFocusRestored()
-        }
+    // Back from a screen a row opened (Manage addons, Open torrent) lands on that row.
+    LaunchedEffect(restoreRow) {
+        val row = restoreRow ?: return@LaunchedEffect
+        val requester = if (row == "imports") importsFocus else addonsFocus
+        listState.scrollToItem(sections.indexOf(if (row == "imports") "files" else "addons").coerceAtLeast(0))
+        withFrameNanos { }
+        runCatching { requester.requestFocus() }
+        // The returning pane fades in while the other one leaves; re-assert once the transition has settled.
+        delay(Motion.Long + 160L)
+        if (!rowFocused) runCatching { requester.requestFocus() }
+        onFocusRestored()
     }
     val gutter = cinemaMetrics().gutter
     LazyColumn(Modifier.fillMaxSize(), state = listState,
@@ -112,11 +114,12 @@ private fun VideoFit.label() = when (this) { VideoFit.FIT -> "Fit"; VideoFit.CRO
             when (section) {
                 "header" -> CinemaText("Settings", style = CinemaStyle.Headline, semanticHeading = true)
                 "files" -> SettingsCard("Your files") {
-                    CinemaListRow("Open torrent", supporting = "Play a magnet link or a .torrent file", icon = KleerIcons.Folder, onClick = onImports)
+                    CinemaListRow("Open torrent", Modifier.focusRequester(importsFocus).onFocusChanged { if (restoreRow == "imports") rowFocused = it.isFocused },
+                        supporting = "Play a magnet link or a .torrent file", icon = KleerIcons.Folder, onClick = onImports)
                 }
                 "playback" -> if (playback != null) PlaybackGroup(playback)
                 "addons" -> SettingsCard("Addons") {
-                    CinemaListRow("Manage addons", Modifier.focusRequester(addonsFocus).onFocusChanged { addonsFocused = it.isFocused },
+                    CinemaListRow("Manage addons", Modifier.focusRequester(addonsFocus).onFocusChanged { if (restoreRow != "imports") rowFocused = it.isFocused },
                         supporting = "Catalogs and sources, their order and setup", icon = KleerIcons.Extension, onClick = onAddons)
                 }
                 "privacy" -> SettingsCard("Privacy") {
