@@ -133,6 +133,20 @@ class PlayerTvOverlayTest {
         }
     }
 
+    @Test fun backWhileTheTimelineAloneIsShowingHidesItAndStaysInThePlayer() = withPlayer { f ->
+        press(KeyEvent.KEYCODE_DPAD_DOWN)
+        press(KeyEvent.KEYCODE_DPAD_RIGHT)
+        compose.waitUntil(5_000) { f.engine.seeks.isNotEmpty() }
+        seek().assertIsDisplayed()
+        press(KeyEvent.KEYCODE_BACK)
+        assertTrue("Back with a bar on screen takes the bar away; it does not leave", !compose.activity.isFinishing)
+        seek().assertDoesNotExist()
+        compose.onNodeWithContentDescription("Show controls").assertExists()
+        // With nothing showing, Back leaves.
+        press(KeyEvent.KEYCODE_BACK)
+        assertTrue(compose.activity.isFinishing)
+    }
+
     @Test fun settingsMenuIsANarrowSheetAndBackStepsOutOfIt() = withPlayer { f ->
         press(KeyEvent.KEYCODE_DPAD_UP); press(KeyEvent.KEYCODE_DPAD_RIGHT)
         compose.onNodeWithText("Playback settings").assertIsFocused()

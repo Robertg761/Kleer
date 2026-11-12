@@ -163,7 +163,9 @@ private val RotateIcon: ImageVector by lazy {
                 }
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Icon(if (paused) KleerIcons.Pause else Icons.Default.PlayArrow, null, Modifier.size(18.dp),
+                // What OK will do, as on a button: pause while playing, play while paused. Shown the other way round
+                // (the current state) it read as "paused" during playback.
+                Icon(if (paused) Icons.Default.PlayArrow else KleerIcons.Pause, null, Modifier.size(18.dp),
                     tint = if (paused) CinemaColors.TextPrimary else CinemaColors.TextSecondary)
                 Clock(elapsed, if (previewing) CinemaColors.Accent else CinemaColors.TextPrimary, Modifier.padding(start = 8.dp))
                 timeline(Modifier.weight(1f))

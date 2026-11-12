@@ -59,4 +59,4 @@ One run each, so the tail figures are indicative only. The steady gain is the GP
 
 - A held Left/Right (scrubbing) and the remote's own media keys were not driven on the Streamer in this pass.
 - The instrumented tests (`PlaybackInputTest`, `PlayerLayoutTest`) were updated and compile; they were not run on a device, because the Gradle connected tasks uninstall the app.
-- Known and left as is: the icon beside the time shows the current state (▶ while playing); with the "Start over" chip present the focused action's label sits to the left of the chip.
+- Known and left as is: with the "Start over" chip present the focused action's label sits to the left of the chip. The icon beside the time showed the current state in this pass (▶ while playing), which read as "paused"; it now shows what OK will do (changed after the pass, rendered off the device only).
