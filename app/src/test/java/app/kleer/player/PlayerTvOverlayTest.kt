@@ -337,7 +337,76 @@ class PlayerTvOverlayTest {
         }
     }
 
-    private class Engine : PlaybackEngine {
+    /**
+     * A TV changing display mode for the video holds its start: the first frame is on screen, paused, and the engine
+     * reports buffering until the mode has settled. The loading screen covers all of it, so the viewer sees one screen
+     * from Play to moving picture: no frozen frame under a "Buffering…" chip, no controls, no second spinner.
+     */
+    @Test fun aHeldStartKeepsTheLoadingScreenUntilThePictureMoves() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val engine = Engine(startPlaying = false)
+        lateinit var controller: PlaybackController
+        compose.runOnUiThread {
+            controller = PlaybackController(scope, { engine }, { CoreCommandResult.Success })
+            controller.play(SelectedStream("series", "tv-fixture", StreamDescriptor("fixture",
+                buildJsonObject { put("url", "https://fixture.invalid/video") }), 0, "tv-fixture-show"))
+        }
+        try {
+            compose.mainClock.autoAdvance = false
+            compose.setContent {
+                KleerTheme(true) {
+                    PlayerScreen(controller, {}, television = true, title = "Dexter: Resurrection",
+                        episodeLabel = "S1 · E3 · Backseat Driver", autoLandscape = false)
+                }
+            }
+            compose.waitForIdle()
+            compose.onNodeWithText("Loading…").assertIsDisplayed()
+            // The first frame arrives while the start is held.
+            val picture = FirstFramePlayer()
+            compose.runOnIdle { playerView()!!.player = picture }
+            compose.mainClock.advanceTimeBy(300)
+            compose.runOnIdle { picture.renderFirstFrame() }
+            compose.mainClock.advanceTimeBy(2_000)
+            assertEquals(PlaybackPhase.BUFFERING, controller.state.value.phase)
+            compose.onNodeWithText("Loading…").assertIsDisplayed()
+            compose.onNodeWithText("Dexter: Resurrection").assertIsDisplayed()
+            compose.onNodeWithText("Cancel").assertIsDisplayed()
+            compose.onNodeWithText("Buffering…").assertDoesNotExist()
+            seek().assertDoesNotExist()
+            shot("09-held-start")
+            // The mode has settled and the video plays: the loading screen fades into the picture.
+            compose.runOnIdle { engine.emit(EngineEvent.Playing) }
+            compose.mainClock.advanceTimeBy(1_500)
+            compose.onNodeWithText("Loading…").assertDoesNotExist()
+            compose.onNodeWithText("Cancel").assertDoesNotExist()
+            seek().assertIsDisplayed()
+        } finally {
+            compose.runOnUiThread { controller.stop(); scope.cancel() }
+        }
+    }
+
+    private fun playerView(): PlayerView? {
+        fun find(view: View): PlayerView? = when (view) {
+            is PlayerView -> view
+            is ViewGroup -> (0 until view.childCount).firstNotNullOfOrNull { find(view.getChildAt(it)) }
+            else -> null
+        }
+        return find(compose.activity.window.decorView)
+    }
+
+    /** Stands in for Media3's player on the view, only to say that the first frame has been drawn. */
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    private class FirstFramePlayer : androidx.media3.common.SimpleBasePlayer(android.os.Looper.getMainLooper()) {
+        private var firstFrame = false
+        override fun getState(): State = State.Builder()
+            .setAvailableCommands(androidx.media3.common.Player.Commands.Builder().addAllCommands().build())
+            .setNewlyRenderedFirstFrame(firstFrame).build()
+        fun renderFirstFrame() { firstFrame = true; invalidateState(); firstFrame = false }
+        override fun handleSetVideoOutput(videoOutput: Any) = com.google.common.util.concurrent.Futures.immediateVoidFuture()
+        override fun handleClearVideoOutput(videoOutput: Any?) = com.google.common.util.concurrent.Futures.immediateVoidFuture()
+    }
+
+    private class Engine(private val startPlaying: Boolean = true) : PlaybackEngine {
         var emit: (EngineEvent) -> Unit = {}
         val seeks = mutableListOf<Long>()
         var pauses = 0
@@ -350,7 +419,7 @@ class PlayerTvOverlayTest {
             emit = listener
             if (request.resumeMs > 0) positionMs = request.resumeMs
             listener(EngineEvent.Capabilities(true, Seekability.SEEKABLE))
-            listener(EngineEvent.Playing)
+            listener(if (startPlaying) EngineEvent.Playing else EngineEvent.Buffering)
         }
         override fun play() { emit(EngineEvent.Playing) }
         override fun pause() { pauses++; emit(EngineEvent.Paused) }

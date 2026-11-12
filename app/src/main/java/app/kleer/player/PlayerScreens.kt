@@ -207,9 +207,17 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
     var videoView by remember { mutableStateOf<PlayerView?>(null) }
     val revealFocus = remember { FocusRequester() }
     val cancelFocus = remember { FocusRequester() }
-    // First picture of this source. Until then the preparing layer (backdrop, title, status) owns the screen.
+    // First picture of this source.
     var frameRendered by remember(state.sourceGeneration) { mutableStateOf(false) }
-    val preparing = !frameRendered && (state.phase == PlaybackPhase.RESOLVING || state.phase == PlaybackPhase.BUFFERING)
+    // Playback of this source has begun: the picture is there and the player is no longer loading or holding its start
+    // (a TV changing display mode for the video keeps the first frame paused for a few seconds). The loading screen
+    // stays up until then, so a start is one screen from Play to moving picture, not a frozen first frame under a
+    // "Buffering…" chip and the controls while the TV blanks for its change of mode.
+    var started by remember(state.sourceGeneration) { mutableStateOf(false) }
+    LaunchedEffect(frameRendered, state.phase) {
+        if (frameRendered && state.phase != PlaybackPhase.RESOLVING && state.phase != PlaybackPhase.BUFFERING) started = true
+    }
+    val preparing = !started && (state.phase == PlaybackPhase.RESOLVING || state.phase == PlaybackPhase.BUFFERING)
     val seekFocus = remember { FocusRequester() }
     var focusSeekOnReveal by remember { mutableStateOf(false) }
     var revealFocused by remember { mutableStateOf(false) }
@@ -615,7 +623,7 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                     frameRendered = true
                 }
             }
-            // Preparing layer: backdrop, title and status until the picture exists, then a crossfade to video.
+            // Preparing layer: backdrop, title and status until playback has begun ([started]), then a crossfade to video.
             // Screen readers hear changes of this status, so the peers/speed counter (every second) is left out for them.
             val status = preparingStatus(state.phase, state.sourceStatus)?.let { base ->
                 if (state.recovery != null) state.recoveryStatus() ?: base
@@ -625,7 +633,7 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
             val heldStatus = rememberHeld(status)
             // A parked video (its player was let go while the app was out of sight) has no picture to show: the title's
             // artwork stands in behind the paused controls instead of a black screen.
-            AnimatedVisibility((!frameRendered || state.parked) && !controlsLocked, Modifier.fillMaxSize(),
+            AnimatedVisibility((!started || state.parked) && !controlsLocked, Modifier.fillMaxSize(),
                 enter = fadeIn(motion.tween(Motion.Medium)), exit = fadeOut(motion.tween(Motion.XLong, easing = Motion.Linear))) {
                 PlayerPreparingLayer(backdrop, logo, headline.first, headline.second.takeIf { !state.parked },
                     if (state.parked) null else if (isExiting()) heldStatus else status, onChooseSource, cancelFocus,
@@ -634,7 +642,7 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                     titled = active && state.failure == null)
             }
             // Mid-playback rebuffering keeps the quiet chip; the first start belongs to the preparing layer.
-            val busyText = if (state.failure != null || !frameRendered) null
+            val busyText = if (state.failure != null || !started) null
                 else state.busyStatus(swarmEmpty, includeSwarm = !touchExploration)?.let { if (it == "Starting playback…") "Resolving source…" else it }
             val heldBusy = rememberHeld(busyText)
             if (!pictureInPicture) AnimatedVisibility(busyText != null && !controlsLocked, Modifier.align(Alignment.Center),
@@ -653,9 +661,9 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
             // Another source was started in place of one that failed: say so once the picture is back, briefly.
             var switchesNoted by remember { mutableIntStateOf(0) }
             var switchNotice by remember { mutableStateOf(false) }
-            LaunchedEffect(state.sourceSwitches, frameRendered) {
+            LaunchedEffect(state.sourceSwitches, started) {
                 if (state.sourceSwitches == 0) switchesNoted = 0
-                else if (frameRendered && state.sourceSwitches > switchesNoted) {
+                else if (started && state.sourceSwitches > switchesNoted) {
                     switchesNoted = state.sourceSwitches
                     switchNotice = true
                     delay(8_000)
@@ -710,8 +718,8 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
             if (pictureInPicture) {
                 // The system owns PiP controls; only a small status keeps a stalled/failed window explicable.
                 when {
-                    // Before the first picture the preparing layer already shows its own spinner.
-                    frameRendered && state.busyStatus(swarmEmpty) != null -> CircularProgressIndicator(
+                    // Until playback has begun the preparing layer already shows its own spinner.
+                    started && state.busyStatus(swarmEmpty) != null -> CircularProgressIndicator(
                         Modifier.align(Alignment.Center).size(28.dp), color = CinemaColors.Accent, strokeWidth = 3.dp,
                         trackColor = CinemaColors.ProgressTrack)
                     state.phase == PlaybackPhase.FAILED -> CinemaText("Playback stopped", Modifier.align(Alignment.Center)
@@ -806,7 +814,7 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                         onHide = { controlsVisible = false },
                         modifier = Modifier.focusProperties { canFocus = !panelOpen }.inert(isExiting()),
                         // Compact: no title band while playing; Back, Hide controls and the rest stay.
-                        showTitle = frameRendered && (!compact || !state.playWhenReady ||
+                        showTitle = started && (!compact || !state.playWhenReady ||
                             state.phase !in setOf(PlaybackPhase.PLAYING, PlaybackPhase.BUFFERING)),
                         rotateLabel = if (landscapeWanted) "Rotate to portrait" else "Rotate to landscape",
                         onRotate = if (rotatable) { { landscapeWanted = !landscapeWanted } } else null)
@@ -938,7 +946,7 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                                     }, named("Resumed from ${formatPlaybackTime(state.startedFromMs)}"), enabled = state.canSeekRelative(),
                                         size = ButtonSize.Compact)
                                     if (behindLive) PlayerPill("Go live", null, { controller.seekToLiveEdge() }, size = ButtonSize.Compact)
-                                    if (frameRendered && state.phase == PlaybackPhase.BUFFERING)
+                                    if (started && state.phase == PlaybackPhase.BUFFERING)
                                         PlayerPill("Cancel", Icons.Default.Close, onChooseSource, quiet = true, size = ButtonSize.Compact)
                                     if (nextEpisodeLabel != null && state.phase != PlaybackPhase.ENDED)
                                         PlayerIconButton(KleerIcons.SkipNext, "Next episode", onNextEpisode,
@@ -1047,7 +1055,7 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 if (behindLive) PlayerPill("Go live", null, { controller.seekToLiveEdge() }, size = pillSize)
                                 // The preparing layer owns the only Cancel until the first picture arrives.
-                                if (frameRendered && state.phase == PlaybackPhase.BUFFERING)
+                                if (started && state.phase == PlaybackPhase.BUFFERING)
                                     PlayerPill("Cancel", Icons.Default.Close, onChooseSource, quiet = true, size = pillSize)
                                 PlayerPill("Audio & subtitles", KleerIcons.Subtitles, { open(PlayerSelector.TRACKS) },
                                     Modifier.focusRequester(launcherFocus.getValue(PlayerSelector.TRACKS)), size = pillSize)

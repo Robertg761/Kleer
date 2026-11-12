@@ -28,9 +28,11 @@ private val PreparingScrim = Brush.verticalGradient(
     0.00f to Color.Black.copy(alpha = .62f), 0.45f to Color.Black.copy(alpha = .70f), 1.00f to Color.Black.copy(alpha = .90f))
 
 /**
- * Everything the viewer sees before the first video frame: the title's backdrop under eased scrims, its logo (or the
- * title as text), a spinner with a plain status line and a single Cancel. It sits under the player controls and fades
- * out when the picture arrives. [status] is null for terminal states, which keep only the quiet backdrop.
+ * The one loading screen between Play and moving picture: the title's backdrop under eased scrims, its logo (or the
+ * title as text), a spinner with a plain status line and a single Cancel. The shell shows it while a source is chosen
+ * and the player shows the same screen while that source loads, so the hand-over between them does not show. It sits
+ * under the player controls and fades out when playback begins. [status] is null for terminal states, which keep
+ * only the quiet backdrop.
  */
 @Composable internal fun PlayerPreparingLayer(backdrop: String?, logo: String?, title: String, episode: String?,
     status: String?, onCancel: () -> Unit, cancelFocus: FocusRequester, interactive: Boolean,
@@ -89,13 +91,21 @@ private val PreparingScrim = Brush.verticalGradient(
     }
 }
 
-/** What the player is waiting on, in words a viewer uses. Null once there is nothing to wait for. */
+/** The loading screen's line while the shell is still choosing a source, before the player has one. */
+internal const val FINDING_SOURCE_STATUS = "Finding the best source…"
+/** The loading screen's line from the chosen source to moving picture. */
+internal const val LOADING_STATUS = "Loading…"
+
+/**
+ * What the player is waiting on, in words a viewer uses. Null once there is nothing to wait for. Opening the source,
+ * filling the buffer and waiting for the TV's change of display mode are one wait to a viewer and read as one line:
+ * the steps used to flick through three words in as many seconds. Only a wait the viewer can do something about
+ * (torrent peers) says more.
+ */
 internal fun preparingStatus(phase: PlaybackPhase, source: TorrentPlaybackStatus?): String? = when {
     phase == PlaybackPhase.IDLE || phase == PlaybackPhase.FAILED ||
         phase == PlaybackPhase.ENDED -> null
     source == TorrentPlaybackStatus.FINDING_PEERS -> "Finding torrent peers…"
     source == TorrentPlaybackStatus.STALLED -> "Waiting for torrent peers…"
-    phase == PlaybackPhase.RESOLVING -> "Resolving source…"
-    phase == PlaybackPhase.BUFFERING -> "Buffering…"
-    else -> "Starting…"
+    else -> LOADING_STATUS
 }

@@ -52,6 +52,9 @@ import app.kleer.core.MediaItem
 import app.kleer.core.SelectedStream
 import app.kleer.playback.*
 import app.kleer.player.PlayerScreen
+import app.kleer.player.PlayerPreparingLayer
+import app.kleer.player.FINDING_SOURCE_STATUS
+import androidx.compose.ui.graphics.graphicsLayer
 import app.kleer.player.PlaybackSettingsRuntime
 import app.kleer.imports.*
 
@@ -135,6 +138,11 @@ import app.kleer.imports.*
     var railReturn by rememberSaveable { mutableStateOf<String?>(null) }
     var homeScrolled by remember { mutableStateOf(false) }
     var preparingId by remember { mutableStateOf<String?>(null) }
+    var preparingVideo by remember { mutableStateOf<String?>(null) }
+    // The loading screen the viewer was watching when the player took it over (see handOver).
+    var handoff by remember { mutableStateOf<LoadingLook?>(null) }
+    val handoffAlpha = remember { Animatable(0f) }
+    var handoffJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
 
     // Shell-level black, drawn only: fade to black, swap, then reveal. Playback stays outside every animated layer.
     val scrim = remember { Animatable(0f) }
@@ -149,6 +157,32 @@ import app.kleer.imports.*
             withFrameNanos { }
             scrim.animateTo(0f, motion.tween(Motion.Long, easing = Motion.Standard))
         }
+    }
+
+    /**
+     * From the shell's loading screen to the player's, which looks the same: no dip to black between them. The shell's
+     * copy stays drawn over the player for a moment while the player's artwork decodes, then fades, so the change is
+     * the status line's words and nothing else.
+     */
+    fun handOver(look: LoadingLook, swap: () -> Unit) {
+        handoffJob?.cancel()
+        handoffJob = scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            try {
+                handoffAlpha.snapTo(1f)
+                handoff = look
+                swap()
+                delay(HANDOFF_HOLD_MS)
+                if (!motion.reduced) handoffAlpha.animateTo(0f, motion.tween(Motion.Medium, easing = Motion.Linear))
+            } finally { handoff = null }
+        }
+    }
+    fun loadingLook(): LoadingLook {
+        val details = state.details?.takeIf { it.id == preparingId }
+        val entry = state.library.firstOrNull { it.id == preparingId }
+        // Only the title's own backdrop: a library entry knows just its poster, which would be swapped for the
+        // backdrop the moment the title's details arrive (they load with the sources) and again at the hand-over.
+        return LoadingLook(details?.let { it.background ?: it.poster }, details?.logo, details?.name ?: entry?.name.orEmpty(),
+            details?.videos?.firstOrNull { it.id == preparingVideo }?.let(::episodeLabel))
     }
 
     fun returnImport() {
@@ -189,7 +223,11 @@ import app.kleer.imports.*
             if (pane == "preparing" && quick.consume(result)) {
                 model.adoptPlaybackTarget(result)
                 val selection = result.selection
-                if (selection != null) { imports.clearPlayback(); player.play(selection, playbackMetadata(model.state.value.details, selection), SourceChoice.AUTOMATIC); throughBlack { pane = "player" } }
+                if (selection != null) {
+                    val look = loadingLook()
+                    imports.clearPlayback(); player.play(selection, playbackMetadata(model.state.value.details, selection), SourceChoice.AUTOMATIC)
+                    handOver(look) { pane = "player" }
+                }
                 else pane = if (model.state.value.details != null) "streams" else "details"
             }
         }
@@ -203,6 +241,7 @@ import app.kleer.imports.*
             if (pane != "player") playbackOrigin = pane
         }
         preparingId = metaId
+        preparingVideo = videoId
         pane = "preparing"
         quick.prepare(type, metaId, videoId, startOver, bingeGroup) {
             player.stop()
@@ -438,15 +477,21 @@ import app.kleer.imports.*
                         onPreviousEpisode = { previousEpisode(state.details, state.videoId)?.let { video ->
                             state.details?.let { beginQuick(it.type, it.id, video.id, startOver = true, bingeGroup = player.currentBingeGroup) }
                         } })
+                    handoff?.let { look ->
+                        PlayerPreparingLayer(look.backdrop, look.logo, look.title, look.episode, FINDING_SOURCE_STATUS, {},
+                            remember { FocusRequester() }, interactive = false, pictureInPicture = pictureInPicture,
+                            modifier = Modifier.graphicsLayer { alpha = handoffAlpha.value }.inert(true))
+                    }
                 }
                 else PaneHost(pane) { destination ->
                     Box(Modifier.fillMaxSize().then(if (television || destination == "root") Modifier else topInset)) {
                         when (destination) {
                             "preparing" -> {
-                                val target = preparingId
-                                val details = state.details?.takeIf { it.id == target }
-                                val entry = state.library.firstOrNull { it.id == target }
-                                PreparingPane(details?.let { it.background ?: it.poster } ?: entry?.poster, details?.name ?: entry?.name, ::back)
+                                val look = frozenWhileExiting(loadingLook())
+                                val cancelFocus = remember { FocusRequester() }
+                                LaunchedEffect(Unit) { if (television) runCatching { cancelFocus.requestFocus() } }
+                                PlayerPreparingLayer(look.backdrop, look.logo, look.title, look.episode, FINDING_SOURCE_STATUS, ::back,
+                                    cancelFocus, interactive = !isExiting(), pictureInPicture = pictureInPicture)
                             }
                             "imports" -> ImportsScreen(imports, ::back)
                             "addons" -> AddonScreen(core, addonController, television, incomingLink, onLinkConsumed, ::leaveAddons)
@@ -610,3 +655,9 @@ internal fun stopPlaybackForSourcePicker(player: PlaybackController, model: Brow
     model.resumeAt(player.stopForSourcePicker())
     if (failed) model.retryStreams()
 }
+
+/** What the loading screen shows of the title being started. */
+internal data class LoadingLook(val backdrop: String?, val logo: String?, val title: String, val episode: String?)
+
+/** How long the shell's loading screen stays over the player's identical one before it fades: a few frames for its artwork. */
+private const val HANDOFF_HOLD_MS = 200L
