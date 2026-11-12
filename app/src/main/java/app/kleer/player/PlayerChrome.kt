@@ -1,6 +1,11 @@
 package app.kleer.player
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -18,6 +23,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -117,6 +123,62 @@ private val RotateIcon: ImageVector by lazy {
     }
 }
 
+/**
+ * The television overlay: one strip along the bottom edge and nothing else on the picture. The title shares its line
+ * with a few small round actions, and the timeline below holds focus, so OK pauses and Left/Right seek at once
+ * without first finding a button. [quiet] (a seek that began with the overlay hidden) leaves only the timeline.
+ * [actions] wraps each control in the modifier it is handed to show that control's name beside the row while focused.
+ */
+@Composable internal fun TvPlayerBar(title: String, episode: String?, quiet: Boolean, paused: Boolean, elapsed: () -> String,
+    trailing: () -> String, previewing: Boolean, modifier: Modifier = Modifier, notes: @Composable ColumnScope.() -> Unit = {},
+    actions: @Composable RowScope.(named: (String) -> Modifier) -> Unit, timeline: @Composable (Modifier) -> Unit) {
+    val motion = LocalMotion.current
+    var hint by remember { mutableStateOf<String?>(null) }
+    val named: (String) -> Modifier = { name ->
+        Modifier.onFocusChanged { focus -> if (focus.isFocused) hint = name else if (hint == name) hint = null }
+    }
+    Box(modifier.fillMaxWidth()) {
+        // Cached: focus springs and the timeline redraw this strip, and a gradient costs a TV's GPU a full blended pass
+        // on every one of those frames.
+        Box(Modifier.matchParentSize().cachedLayer().background(CinemaScrims.playerBar))
+        Column(Modifier.fillMaxWidth().padding(start = playerGutter(), end = playerGutter(), top = 40.dp, bottom = 27.dp)) {
+            AnimatedVisibility(!quiet, enter = fadeIn(motion.tween(Motion.Short)) + expandVertically(motion.tween(Motion.Short)),
+                exit = fadeOut(motion.tween(Motion.Micro)) + shrinkVertically(motion.tween(Motion.Short))) {
+                Column(Modifier.fillMaxWidth().padding(bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    notes()
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                        Column(Modifier.weight(1f)) {
+                            if (title.isNotBlank()) CinemaText(title, style = CinemaStyle.TitleM, maxLines = 1)
+                            if (!episode.isNullOrBlank()) CinemaText(episode, style = CinemaStyle.BodyS,
+                                color = CinemaColors.TextSecondary, maxLines = 1)
+                        }
+                        // The focused action's name. It takes its own slot, so nothing shifts as focus moves.
+                        Row(Modifier.heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            hint?.let { CinemaText(it, Modifier.padding(end = 4.dp).clearAndSetSemantics { }, style = CinemaStyle.LabelM,
+                                color = CinemaColors.TextSecondary, maxLines = 1) }
+                            actions(named)
+                        }
+                    }
+                }
+            }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Icon(if (paused) KleerIcons.Pause else Icons.Default.PlayArrow, null, Modifier.size(18.dp),
+                    tint = if (paused) CinemaColors.TextPrimary else CinemaColors.TextSecondary)
+                Clock(elapsed, if (previewing) CinemaColors.Accent else CinemaColors.TextPrimary, Modifier.padding(start = 8.dp))
+                timeline(Modifier.weight(1f))
+                Clock(trailing, CinemaColors.TextSecondary)
+            }
+        }
+    }
+}
+
+/** A time that ticks. It reads [text] itself, so each tick recomposes these few characters and nothing around them. */
+@Composable private fun Clock(text: () -> String, color: Color, modifier: Modifier = Modifier) {
+    val now = text()
+    if (now.isNotEmpty()) CinemaText(now, modifier, style = CinemaStyle.LabelM, tabular = true, maxLines = 1, color = color)
+}
+
 /** Rewind, play/pause and forward. The seek step is printed inside the arrows. */
 @Composable internal fun PlayerTransport(playing: Boolean, seekSeconds: Long, canSeek: Boolean, onToggle: () -> Unit,
     onRewind: () -> Unit, onForward: () -> Unit, playModifier: Modifier = Modifier, modifier: Modifier = Modifier,
@@ -185,7 +247,7 @@ private val RotateIcon: ImageVector by lazy {
     val tv = LocalTelevision.current
     val shape = if (side) RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp) else RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
     Column(modifier.clip(shape).background(CinemaColors.Surface3).border(1.dp, CinemaColors.Outline, shape)
-        .padding(start = if (side) 24.dp else 16.dp, end = if (side) 24.dp + (if (tv) 24.dp else 0.dp) else 16.dp,
+        .padding(start = if (tv) 12.dp else if (side) 24.dp else 16.dp, end = if (tv) 36.dp else if (side) 24.dp else 16.dp,
             top = if (side) (if (tv) 27.dp else 20.dp) else 10.dp, bottom = if (tv) 27.dp else 16.dp)) {
         if (!side) Box(Modifier.align(Alignment.CenterHorizontally).padding(bottom = 10.dp).size(width = 40.dp, height = 4.dp)
             .clip(CinemaShapes.Pill).background(CinemaColors.OutlineStrong))
@@ -193,19 +255,25 @@ private val RotateIcon: ImageVector by lazy {
     }
 }
 
-/** One menu page: fixed title and closing action, scrolling body (so the last item is never clipped). */
+/**
+ * One menu page: fixed title and closing action, scrolling body (so the last item is never clipped). A television has
+ * no closing button: the remote's Back does that, and a button would be one more stop at the end of every list.
+ */
 @Composable internal fun PlayerPanelPage(title: String, footerLabel: String, onFooter: () -> Unit, fill: Boolean,
     modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    val tv = LocalTelevision.current
     Column(modifier) {
-        CinemaText(title, Modifier.padding(horizontal = 8.dp, vertical = 6.dp), heading = true, maxLines = 2)
-        Column(Modifier.weight(1f, fill = fill).verticalScroll(rememberScrollState()).padding(vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp), content = content)
-        PlayerPill(footerLabel, null, onFooter, Modifier.fillMaxWidth().padding(top = 8.dp))
+        if (tv) CinemaText(title, Modifier.padding(horizontal = 12.dp, vertical = 4.dp), style = CinemaStyle.TitleM,
+            semanticHeading = true, maxLines = 2)
+        else CinemaText(title, Modifier.padding(horizontal = 8.dp, vertical = 6.dp), heading = true, maxLines = 2)
+        Column(Modifier.weight(1f, fill = fill).verticalScroll(rememberScrollState()).padding(vertical = if (tv) 4.dp else 8.dp),
+            verticalArrangement = Arrangement.spacedBy(if (tv) 2.dp else 4.dp), content = content)
+        if (!tv) PlayerPill(footerLabel, null, onFooter, Modifier.fillMaxWidth().padding(top = 8.dp))
     }
 }
 
 @Composable internal fun PanelSection(text: String, modifier: Modifier = Modifier) {
-    CinemaText(text, modifier.padding(start = 8.dp, top = 12.dp, bottom = 4.dp), style = CinemaStyle.LabelM,
+    CinemaText(text, modifier.padding(start = if (LocalTelevision.current) 12.dp else 8.dp, top = 12.dp, bottom = 4.dp), style = CinemaStyle.LabelM,
         color = CinemaColors.TextTertiary, semanticHeading = true)
 }
 
@@ -214,5 +282,5 @@ private val RotateIcon: ImageVector by lazy {
     selected: Boolean? = null, enabled: Boolean = true, supporting: String? = null, trailing: (@Composable () -> Unit)? = null,
     role: Role = if (selected != null) Role.RadioButton else Role.Button) {
     CinemaListRow(title, modifier, supporting = supporting, icon = icon, trailing = trailing, selected = selected,
-        enabled = enabled, role = role, onClick = onClick)
+        enabled = enabled, role = role, dense = LocalTelevision.current, onClick = onClick)
 }

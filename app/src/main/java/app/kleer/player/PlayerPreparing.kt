@@ -36,7 +36,9 @@ private val PreparingScrim = Brush.verticalGradient(
     status: String?, onCancel: () -> Unit, cancelFocus: FocusRequester, interactive: Boolean,
     pictureInPicture: Boolean, modifier: Modifier = Modifier,
     /** The player's controls are on screen below (a paused video whose player was let go): keep to the top half. */
-    aboveControls: Boolean = false) {
+    aboveControls: Boolean = false,
+    /** False under the ended and failed cards: the title showed through them as a ghost line. */
+    titled: Boolean = true) {
     val tv = LocalTelevision.current
     Box(modifier.fillMaxSize().background(Color.Black)) {
         if (!backdrop.isNullOrBlank()) CinemaArtwork(backdrop, title, Modifier.fillMaxSize(), shape = RectangleShape,
@@ -58,8 +60,8 @@ private val PreparingScrim = Brush.verticalGradient(
                 .padding(start = gutter, end = gutter, top = if (aboveControls && !compact) 96.dp else 64.dp, bottom = 64.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 14.dp)) {
-                TitleArt(logo, title, compact, tv)
-                if (!episode.isNullOrBlank()) CinemaText(episode, style = CinemaStyle.BodyL, color = CinemaColors.TextSecondary,
+                if (titled) TitleArt(logo, title, compact, tv)
+                if (titled && !episode.isNullOrBlank()) CinemaText(episode, style = CinemaStyle.BodyL, color = CinemaColors.TextSecondary,
                     maxLines = 1, textAlign = TextAlign.Center)
                 if (status != null) {
                     Spacer(Modifier.height(if (compact) 0.dp else 6.dp))

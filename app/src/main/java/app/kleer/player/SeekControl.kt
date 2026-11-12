@@ -13,6 +13,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import app.kleer.ui.CinemaStyle
@@ -250,9 +251,12 @@ internal fun rememberSeekInputOwner(controller: PlaybackController): SeekInputOw
             owner.dispose()
         }
     }
-    val state by controller.state.collectAsState()
-    LaunchedEffect(owner, state.sourceGeneration, state.preferences, state.seekability, state.phase,
-        state.knownDuration()) { owner.contextChanged() }
+    // Derived: this function cannot be skipped, so reading the whole state here would recompose its caller on every
+    // position tick.
+    val state = controller.state.collectAsState()
+    val seekContext by remember(state) { derivedStateOf { state.value.run {
+        listOf(sourceGeneration, preferences, seekability, phase, knownDuration()) } } }
+    LaunchedEffect(owner, seekContext) { owner.contextChanged() }
     val expiry = owner.gesture.expiry
     LaunchedEffect(owner, expiry) {
         if (expiry != null) {
@@ -267,7 +271,9 @@ internal fun rememberSeekInputOwner(controller: PlaybackController): SeekInputOw
 }
 
 @Composable
-internal fun SeekControl(owner: SeekInputOwner, state: PlaybackState, modifier: Modifier = Modifier, barHeight: Dp = 48.dp) {
+internal fun SeekControl(owner: SeekInputOwner, state: PlaybackState, modifier: Modifier = Modifier, barHeight: Dp = 48.dp,
+    /** The television timeline: a thinner track and thumb, and focusable even when the source cannot seek. */
+    slim: Boolean = false) {
     val duration = state.knownDuration()
     val position = owner.gesture.previewMs ?: state.positionMs
     val fraction = duration?.let { (position.coerceIn(0, it).toDouble() / it).toFloat() } ?: 0f
@@ -281,12 +287,16 @@ internal fun SeekControl(owner: SeekInputOwner, state: PlaybackState, modifier: 
     // Fill the gap between ~1 Hz position ticks; jumps (seek, commit, skip) snap instead of gliding.
     val gliding = state.phase == PlaybackPhase.PLAYING && state.playWhenReady && !previewing && !motion.reduced
     val shown = remember { Animatable(fraction) }
+    var widthPx by remember { mutableIntStateOf(0) }
     LaunchedEffect(fraction, gliding) {
-        val jump = kotlin.math.abs(fraction - shown.value) > 0.02f
-        if (!gliding || jump) shown.snapTo(fraction) else shown.animateTo(fraction, tween(1000, easing = LinearEasing))
+        val change = kotlin.math.abs(fraction - shown.value)
+        // A film moves the thumb a fraction of a pixel per tick. Gliding that would redraw the overlay on every frame
+        // for a movement nobody can see, so only a step of a few pixels (a short video) is animated.
+        if (!gliding || change > 0.02f || change * widthPx < 3f) shown.snapTo(fraction)
+        else shown.animateTo(fraction, tween(500, easing = LinearEasing))
     }
     val played = if (enabled) CinemaColors.Accent else CinemaColors.TextDisabled
-    Box(modifier.fillMaxWidth().height(barHeight)
+    Box(modifier.fillMaxWidth().height(barHeight).onSizeChanged { widthPx = it.width }
         .semantics {
             contentDescription = "Seek position"
             stateDescription = when {
@@ -301,7 +311,7 @@ internal fun SeekControl(owner: SeekInputOwner, state: PlaybackState, modifier: 
         }
         .onFocusChanged { owner.focusChanged(it.isFocused) }
         .onPreviewKeyEvent { owner.nativeKey(it.nativeKeyEvent) }
-        .focusable(enabled)
+        .focusable(enabled || slim)
         // A tap on the track seeks there. Drags consume their pointer first, so the two never both fire.
         .pointerInput(owner) {
             detectTapGestures { offset ->
@@ -341,7 +351,7 @@ internal fun SeekControl(owner: SeekInputOwner, state: PlaybackState, modifier: 
         Canvas(Modifier.fillMaxSize().padding(horizontal = SeekTrackInset)) {
             val e = engaged.value
             val y = size.height / 2
-            val thickness = (4.dp + 4.dp * e).toPx()
+            val thickness = (if (slim) 3.dp + 2.dp * e else 4.dp + 4.dp * e).toPx()
             val half = thickness / 2
             val inner = (size.width - thickness).coerceAtLeast(0f)
             fun x(f: Float) = half + inner * f.coerceIn(0f, 1f)
@@ -350,8 +360,8 @@ internal fun SeekControl(owner: SeekInputOwner, state: PlaybackState, modifier: 
             val f = shown.value
             drawLine(played, Offset(x(0f), y), Offset(x(f), y), thickness, StrokeCap.Round)
             if (enabled || duration != null) {
-                val radius = (6.dp + 3.dp * e).toPx()
-                if (e > 0f) drawCircle(CinemaColors.Accent.copy(alpha = .35f * e), radius + 8.dp.toPx() * e, Offset(x(f), y))
+                val radius = (if (slim) 4.dp + 3.dp * e else 6.dp + 3.dp * e).toPx()
+                if (e > 0f) drawCircle(CinemaColors.Accent.copy(alpha = .35f * e), radius + (if (slim) 5.dp else 8.dp).toPx() * e, Offset(x(f), y))
                 drawCircle(played, radius, Offset(x(f), y))
             }
         }

@@ -318,7 +318,8 @@ private fun FeedbackTone.colors(): Triple<Color, Color, ImageVector> = when (thi
 @Composable fun CinemaListRow(title: String, modifier: Modifier = Modifier, supporting: String? = null,
     icon: ImageVector? = null, leading: (@Composable () -> Unit)? = null, trailing: (@Composable () -> Unit)? = null,
     selected: Boolean? = null, enabled: Boolean = true, role: Role = Role.Button, chevron: Boolean = selected == null,
-    onClick: (() -> Unit)? = null) {
+    /** A shorter row for menus drawn over video, where every row covers picture. */
+    dense: Boolean = false, onClick: (() -> Unit)? = null) {
     val tv = LocalTelevision.current
     val state = rememberControlState()
     val focusedTv = state.focused && tv
@@ -327,11 +328,12 @@ private fun FeedbackTone.colors(): Triple<Color, Color, ImageVector> = when (thi
     val interactive = if (onClick != null) Modifier.cinemaControl(state, CinemaShapes.M,
         if (focusedTv) CinemaColors.FocusFill else if (selected == true) CinemaColors.AccentContainer.copy(alpha = .55f) else Color.Transparent,
         null, enabled, role, selected, onClick, focusScale = 1.02f, glow = false) else Modifier
-    Row(modifier.fillMaxWidth().heightIn(min = if (tv) 60.dp else 56.dp).then(interactive).padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+    Row(modifier.fillMaxWidth().heightIn(min = if (dense) 46.dp else if (tv) 60.dp else 56.dp).then(interactive)
+        .padding(horizontal = if (dense) 12.dp else 16.dp, vertical = if (dense) 6.dp else 10.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (dense) 12.dp else 14.dp)) {
         if (leading != null) leading()
-        else if (icon != null) Box(Modifier.size(36.dp).clip(CinemaShapes.S).background(if (focusedTv) CinemaColors.OnLight.copy(alpha = .08f) else CinemaColors.Surface3),
-            contentAlignment = Alignment.Center) { Icon(icon, null, Modifier.size(20.dp), tint = if (focusedTv) CinemaColors.OnLight else CinemaColors.Accent) }
+        else if (icon != null) Box(Modifier.size(if (dense) 30.dp else 36.dp).clip(CinemaShapes.S).background(if (focusedTv) CinemaColors.OnLight.copy(alpha = .08f) else CinemaColors.Surface3),
+            contentAlignment = Alignment.Center) { Icon(icon, null, Modifier.size(if (dense) 18.dp else 20.dp), tint = if (focusedTv) CinemaColors.OnLight else CinemaColors.Accent) }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             CinemaText(title, style = CinemaStyle.TitleS, color = content, maxLines = 2)
             if (supporting != null) CinemaText(supporting, style = CinemaStyle.BodyS, color = secondary, maxLines = 3)

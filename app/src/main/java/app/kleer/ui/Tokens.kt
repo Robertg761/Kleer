@@ -107,6 +107,9 @@ object CinemaScrims {
         0.00f to Color.Transparent, 0.50f to Color.Black.copy(alpha = .30f), 1.00f to Color.Black.copy(alpha = .86f))
     val topBar = Brush.verticalGradient(0.00f to c.copy(alpha = .88f), 0.60f to c.copy(alpha = .38f), 1.00f to Color.Transparent)
     val playerTop = Brush.verticalGradient(0.00f to Color.Black.copy(alpha = .80f), 0.55f to Color.Black.copy(alpha = .30f), 1.00f to Color.Transparent)
+    // The television overlay is one short strip, so its fade is steeper than the phone's tall one.
+    val playerBar = Brush.verticalGradient(0.00f to Color.Transparent, 0.26f to Color.Black.copy(alpha = .36f),
+        0.60f to Color.Black.copy(alpha = .70f), 1.00f to Color.Black.copy(alpha = .90f))
     val playerBottom = Brush.verticalGradient(0.00f to Color.Transparent, 0.30f to Color.Black.copy(alpha = .50f), 1.00f to Color.Black.copy(alpha = .92f))
     val detailStart = Brush.horizontalGradient(
         0.00f to c.copy(alpha = .97f), 0.36f to c.copy(alpha = .86f), 0.60f to c.copy(alpha = .38f), 1.00f to c.copy(alpha = .10f))

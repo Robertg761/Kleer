@@ -35,6 +35,8 @@ android {
         keepDebugSymbols += setOf("**/libstremio_core_kotlin.so", "**/libtorrent4j.so", "**/libkleer_piececopy.so")
     } }
     sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("generated/noticeAssets"))
+    // The player's television overlay is rendered and driven with remote keys on the JVM (Robolectric).
+    testOptions { unitTests { isIncludeAndroidResources = true } }
 }
 val bundleThirdPartyNotices by tasks.registering(Sync::class) {
     into(layout.buildDirectory.dir("generated/noticeAssets/third_party"))
@@ -91,6 +93,10 @@ dependencies {
     implementation("com.google.zxing:core:3.5.3")
     implementation("androidx.datastore:datastore-preferences:1.1.7")
     testImplementation(libs.junit)
+    testImplementation("org.robolectric:robolectric:4.14.1")
+    testImplementation(platform(libs.compose.bom))
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    testImplementation(libs.androidx.test.core)
     androidTestImplementation(libs.androidx.test.core)
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.test.junit)
@@ -111,4 +117,17 @@ tasks.matching { it.name == "preDebugAndroidTestBuild" }.configureEach { depends
 dependencies {
     androidTestImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
     androidTestImplementation("org.libtorrent4j:libtorrent4j:2.1.0-39")
+}
+
+// The television player overlay is rendered and driven with remote keys on the JVM (PlayerTvOverlayTest, Robolectric).
+// Robolectric downloads its Android runtime jars itself: -Drobolectric.dependency.repo.url=<mirror> points it at a
+// mirror, and -Dkleer.shots=<folder> makes the test save a PNG of each state it checks.
+tasks.withType<Test>().configureEach {
+    listOf("robolectric.dependency.repo.url", "kleer.shots").forEach { key ->
+        System.getProperty(key)?.let { systemProperty(key, it) }
+    }
+    systemProperty("robolectric.pixelCopyRenderMode", "hardware")
+    // Robolectric's native graphics have no Linux arm64 build; the rendered checks run on x86_64 and macOS hosts.
+    if (System.getProperty("os.name").startsWith("Linux") && System.getProperty("os.arch") in setOf("aarch64", "arm64"))
+        exclude("**/PlayerTvOverlayTest*")
 }

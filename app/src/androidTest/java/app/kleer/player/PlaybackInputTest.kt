@@ -241,23 +241,61 @@ class PlaybackInputTest {
     }
 
     @Test fun ordinaryTvDpadNavigationAndButtonActivationDoNotSeek() = withPlayer(television = true, keyboard = true) { f ->
-        val pause = compose.onNodeWithText("Pause")
-        pause.performScrollTo().assertIsDisplayed().performSemanticsAction(SemanticsActions.RequestFocus)
+        // Left/Right between the overlay's actions is navigation, never a seek.
+        val tracks = compose.onNodeWithText("Audio & subtitles")
+        tracks.assertIsDisplayed().performSemanticsAction(SemanticsActions.RequestFocus)
         val at = SystemClock.uptimeMillis() - 100
         compose.runOnIdle {
             native(at, at, KeyEvent.ACTION_DOWN)
             native(at, at + 1, KeyEvent.ACTION_UP)
         }
-        pause.assertIsNotFocused()
+        tracks.assertIsNotFocused()
+        compose.onNodeWithText("Playback settings").assertIsFocused()
         assertNoSeek(f)
-        pause.performScrollTo().assertIsDisplayed().performSemanticsAction(SemanticsActions.RequestFocus)
+        // Down returns to the timeline, where OK is play/pause.
         compose.runOnIdle {
-            native(at + 2, at + 2, KeyEvent.ACTION_DOWN, key = KeyEvent.KEYCODE_DPAD_CENTER)
-            native(at + 2, at + 3, KeyEvent.ACTION_UP, key = KeyEvent.KEYCODE_DPAD_CENTER)
+            native(at + 2, at + 2, KeyEvent.ACTION_DOWN, key = KeyEvent.KEYCODE_DPAD_DOWN)
+            native(at + 2, at + 3, KeyEvent.ACTION_UP, key = KeyEvent.KEYCODE_DPAD_DOWN)
+        }
+        seek().assertIsFocused()
+        compose.runOnIdle {
+            native(at + 4, at + 4, KeyEvent.ACTION_DOWN, key = KeyEvent.KEYCODE_DPAD_CENTER)
+            native(at + 4, at + 5, KeyEvent.ACTION_UP, key = KeyEvent.KEYCODE_DPAD_CENTER)
         }
         compose.waitUntil(5_000) { !f.controller.state.value.playWhenReady }
         assertEquals(1, f.engine.pauses)
         assertNoSeek(f)
+    }
+
+    @Test fun tvOverlayOpensOnTheTimelineAndUpReachesItsActions() = withPlayer(television = true, keyboard = true) { f ->
+        compose.waitUntil(5_000) { runCatching { seek().assertIsFocused() }.isSuccess }
+        // No top bar and no transport buttons on a television: the remote has Back, OK and the arrows.
+        for (label in listOf("Back", "Hide controls", "Pause", "Rewind 10 seconds", "Forward 10 seconds"))
+            compose.onNodeWithText(label).assertDoesNotExist()
+        val at = SystemClock.uptimeMillis() - 100
+        compose.runOnIdle {
+            native(at, at, KeyEvent.ACTION_DOWN, key = KeyEvent.KEYCODE_DPAD_UP)
+            native(at, at + 1, KeyEvent.ACTION_UP, key = KeyEvent.KEYCODE_DPAD_UP)
+        }
+        compose.onNodeWithText("Audio & subtitles").assertIsFocused()
+        assertNoSeek(f)
+    }
+
+    @Test fun tvSeekFromAHiddenOverlayShowsTheTimelineAlone() = withPlayer(television = true, keyboard = true) { f ->
+        fun press(key: Int) {
+            val at = SystemClock.uptimeMillis()
+            compose.runOnIdle { native(at, at, KeyEvent.ACTION_DOWN, key = key); native(at, at + 1, KeyEvent.ACTION_UP, key = key) }
+            compose.waitForIdle()
+        }
+        compose.waitUntil(5_000) { runCatching { seek().assertIsFocused() }.isSuccess }
+        press(KeyEvent.KEYCODE_DPAD_DOWN) // Down on the timeline puts the overlay away.
+        compose.onNodeWithContentDescription("Show controls").assertExists()
+        press(KeyEvent.KEYCODE_DPAD_RIGHT)
+        seek().assertIsDisplayed()
+        compose.onNodeWithText("Audio & subtitles").assertDoesNotExist()
+        compose.waitUntil(5_000) { f.engine.seeks.isNotEmpty() }
+        press(KeyEvent.KEYCODE_DPAD_UP) // Up brings the rest of the overlay.
+        compose.onNodeWithText("Audio & subtitles").assertIsDisplayed()
     }
 
     @Test fun selectorsExposeChoicesRetainCustomSpeedAndRestoreLaunchingFocus() = withPlayer(keyboard = true) { f ->
@@ -291,14 +329,15 @@ class PlaybackInputTest {
 
     @Test fun currentPlaybackOptionsAreSelectedAndReceiveInitialRemoteFocus() = withPlayer(television = true, keyboard = true) { f ->
         fun current(launcher: String, choice: String) {
-            activateRemote(settings().performScrollTo())
+            activateRemote(settings())
             activateRemote(reveal(compose.onNodeWithText(launcher)))
             reveal(compose.onNodeWithText(choice))
                 .assert(SemanticsMatcher.expectValue(SemanticsProperties.Selected, true))
                 .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
                 .assertIsFocused()
-            activateRemote(reveal(compose.onNodeWithText("Back to settings")))
-            activateRemote(reveal(compose.onNodeWithText("Close")))
+            // A television menu has no closing buttons: Back steps out of the page, then out of the menu.
+            repeat(2) { InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK); compose.waitForIdle() }
+            compose.onNodeWithText(launcher).assertDoesNotExist()
         }
         current("Speed · 1×", "1×")
         current("Picture · Fit", "Fit")
@@ -387,7 +426,7 @@ class PlaybackInputTest {
     }
 
     @Test fun firstTvBackHidesVisibleControlsWithoutLeavingPlayback() = withPlayer(television = true, keyboard = true) { f ->
-        compose.onNodeWithText("Pause").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Audio & subtitles").assertIsDisplayed()
         val at = SystemClock.uptimeMillis()
         compose.runOnIdle {
             native(at, at, KeyEvent.ACTION_DOWN, key = KeyEvent.KEYCODE_BACK)
@@ -396,11 +435,11 @@ class PlaybackInputTest {
         compose.onNodeWithContentDescription("Show controls").assertExists()
         assertEquals(PlaybackPhase.PLAYING, f.controller.state.value.phase)
         compose.onNodeWithContentDescription("Show controls").performClick()
-        compose.onNodeWithText("Pause").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Audio & subtitles").assertIsDisplayed()
     }
 
     @Test fun tvBackClosesNestedMenuBeforeHidingOverlay() = withPlayer(television = true, keyboard = true) { f ->
-        activateRemote(settings().performScrollTo())
+        activateRemote(settings())
         activateRemote(reveal(compose.onNodeWithText("Picture · Fit")))
         compose.onNodeWithText("Crop").assertExists()
         fun back() {
@@ -411,8 +450,8 @@ class PlaybackInputTest {
         compose.onNodeWithText("Crop").assertDoesNotExist()
         reveal(compose.onNodeWithText("Picture · Fit")).assertExists()
         back()
-        compose.onNodeWithText("Close").assertDoesNotExist()
-        compose.onNodeWithText("Pause").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Picture · Fit").assertDoesNotExist()
+        compose.onNodeWithText("Audio & subtitles").assertIsDisplayed()
         assertEquals(PlaybackPhase.PLAYING, f.controller.state.value.phase)
         back()
         compose.onNodeWithContentDescription("Show controls").assertExists()
@@ -428,12 +467,12 @@ class PlaybackInputTest {
     }
 
     @Test fun tvControlsHideAfterInactivityAndCanBeRevealed() = withPlayer(television = true, keyboard = true) { _ ->
-        compose.onNodeWithText("Pause").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Audio & subtitles").assertIsDisplayed()
         compose.waitUntil(8_000) {
             compose.onAllNodesWithContentDescription("Show controls").fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNodeWithContentDescription("Show controls").performClick()
-        compose.onNodeWithText("Pause").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Audio & subtitles").assertIsDisplayed()
     }
 
     @Test fun speedCanBeChosenBeforePlayerCreationButKnownUnavailableCapabilitiesAreDisabled() = withPlayer(gated = true, playing = false, keyboard = true) { f ->

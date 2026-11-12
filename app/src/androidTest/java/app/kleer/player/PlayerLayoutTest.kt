@@ -162,10 +162,19 @@ class PlayerLayoutTest {
         compose.onNodeWithText("−10s").performScrollTo().assertIsDisplayed()
     }) { view -> assertTrue(view.keepScreenOn) }
 
-    @Test fun televisionIsNeverCompacted() = withPlayer(television = true, interact = { _, _ ->
+    @Test fun televisionOverlayIsOneShortStripAtTheBottom() = withPlayer(television = true, width = 960.dp, height = 540.dp,
+        interact = { _, engine ->
         // Asserted before the TV overlay's inactivity hide (about 5 s).
-        compose.onNodeWithText("Now playing").assertIsDisplayed()
-        compose.onNodeWithText("−10s").assertExists()
+        compose.onNodeWithContentDescription("Seek position").assertIsDisplayed()
+        compose.onNodeWithText("Audio & subtitles").assertIsDisplayed()
+        compose.onNodeWithText("Playback settings").assertIsDisplayed()
+        // No top bar and no transport row: the remote's Back, OK and arrows do those jobs.
+        for (label in listOf("Back", "Hide controls", "Pause")) compose.onNodeWithText(label).assertDoesNotExist()
+        compose.waitUntil(5_000) { engine.insetPx > 0 }
+        val density = compose.activity.resources.displayMetrics.density
+        assertTrue("Controls cover ${engine.insetPx / density}dp of 540dp", engine.insetPx <= 540 * .25f * density)
+        val top = compose.onNodeWithText("Audio & subtitles").fetchSemanticsNode().boundsInRoot.top
+        assertTrue("The strip starts at ${top / density}dp of 540dp", top >= 540 * .72f * density)
     }) { view -> assertTrue(view.keepScreenOn) }
 
     private class CompactSeekRowBounds(val density: Float, val time: Rect, val minus: Rect, val bar: Rect, val plus: Rect)

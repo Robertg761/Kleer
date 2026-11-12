@@ -1,0 +1,290 @@
+package app.kleer.player
+
+import android.graphics.Bitmap
+import android.graphics.drawable.GradientDrawable
+import android.view.KeyEvent
+import android.view.View
+import android.view.ViewGroup
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.InputModeManager
+import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.media3.ui.PlayerView
+import app.kleer.core.*
+import app.kleer.playback.*
+import app.kleer.ui.KleerTheme
+import kotlinx.coroutines.*
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+
+/** The television overlay, laid out at 960x540 dp and driven with the remote's keys. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], qualifiers = "w960dp-h540dp-land-television-xhdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+class PlayerTvOverlayTest {
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test fun overlayIsOneShortStripThatOpensOnTheTimeline() = withPlayer { f ->
+        seek().assertIsDisplayed().assertIsFocused()
+        // No top bar and no transport row on a television: the remote's Back, OK and arrows do those jobs.
+        for (label in listOf("Back", "Hide controls", "Pause", "Play", "Rewind 10 seconds", "Forward 10 seconds"))
+            compose.onNodeWithText(label).assertDoesNotExist()
+        val top = compose.onNodeWithText("Dexter: Resurrection").fetchSemanticsNode().boundsInRoot.top
+        assertTrue("The strip's content starts at ${top / DENSITY}dp of 540dp", top >= 540 * .78f * DENSITY)
+        compose.waitUntil(5_000) { f.engine.insetPx > 0 }
+        assertTrue("Subtitles are lifted ${f.engine.insetPx / DENSITY}dp of 540dp", f.engine.insetPx <= 540 * .25f * DENSITY)
+        shot("01-overlay")
+    }
+
+    @Test fun everyActionIsOneMoveFromTheTimeline() = withPlayer { f ->
+        press(KeyEvent.KEYCODE_DPAD_UP)
+        compose.onNodeWithText("Audio & subtitles").assertIsFocused()
+        shot("02-action-focused")
+        press(KeyEvent.KEYCODE_DPAD_LEFT)
+        compose.onNodeWithText("Next episode").assertIsFocused()
+        press(KeyEvent.KEYCODE_DPAD_RIGHT); press(KeyEvent.KEYCODE_DPAD_RIGHT)
+        compose.onNodeWithText("Playback settings").assertIsFocused()
+        press(KeyEvent.KEYCODE_DPAD_RIGHT) // nothing further right: focus stays
+        compose.onNodeWithText("Playback settings").assertIsFocused()
+        press(KeyEvent.KEYCODE_DPAD_DOWN)
+        seek().assertIsFocused()
+        assertTrue("Moving between actions never seeks", f.engine.seeks.isEmpty())
+    }
+
+    @Test fun okOnTheTimelineIsPlayPause() = withPlayer { f ->
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        assertEquals(1, f.engine.pauses)
+        assertFalse(f.controller.state.value.playWhenReady)
+        seek().assertIsFocused()
+        shot("03-paused")
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        assertTrue(f.controller.state.value.playWhenReady)
+        assertEquals(1, f.engine.pauses)
+        // Play was the last thing asked for: the overlay leaves by itself, sooner than after browsing it.
+        compose.mainClock.advanceTimeBy(2_500)
+        compose.onNodeWithContentDescription("Show controls").assertExists()
+        seek().assertDoesNotExist()
+    }
+
+    @Test fun okWhileHiddenPausesAndBringsTheOverlayWithTheTimelineFocused() = withPlayer { f ->
+        press(KeyEvent.KEYCODE_DPAD_DOWN) // Down on the timeline puts the overlay away.
+        compose.onNodeWithContentDescription("Show controls").assertExists()
+        seek().assertDoesNotExist()
+        assertTrue(f.controller.state.value.playWhenReady)
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        assertEquals(1, f.engine.pauses)
+        seek().assertIsDisplayed().assertIsFocused()
+        compose.onNodeWithText("Audio & subtitles").assertIsDisplayed()
+        press(KeyEvent.KEYCODE_DPAD_CENTER) // the same key undoes it
+        assertTrue(f.controller.state.value.playWhenReady)
+    }
+
+    @Test fun seekingFromAHiddenOverlayShowsTheTimelineAlone() = withPlayer { f ->
+        press(KeyEvent.KEYCODE_DPAD_DOWN)
+        compose.onNodeWithContentDescription("Show controls").assertExists()
+        press(KeyEvent.KEYCODE_DPAD_RIGHT)
+        compose.waitUntil(5_000) { f.engine.seeks.isNotEmpty() }
+        assertEquals(START_MS + 10_000L, f.engine.seeks.single())
+        seek().assertIsDisplayed().assertIsFocused()
+        compose.onNodeWithText("Audio & subtitles").assertDoesNotExist()
+        compose.onNodeWithText("Dexter: Resurrection").assertDoesNotExist()
+        shot("04-seek-only")
+        press(KeyEvent.KEYCODE_DPAD_UP) // Up brings the rest of the overlay; the next Up reaches its actions.
+        compose.onNodeWithText("Audio & subtitles").assertIsDisplayed()
+        seek().assertIsFocused()
+        press(KeyEvent.KEYCODE_DPAD_UP)
+        compose.onNodeWithText("Audio & subtitles").assertIsFocused()
+    }
+
+    @Test fun theTimelineAloneLeavesQuicklyAfterASeek() = withPlayer { f ->
+        press(KeyEvent.KEYCODE_DPAD_DOWN)
+        press(KeyEvent.KEYCODE_DPAD_LEFT)
+        seek().assertIsDisplayed()
+        compose.mainClock.advanceTimeBy(2_500)
+        seek().assertDoesNotExist()
+        compose.onNodeWithContentDescription("Show controls").assertExists()
+    }
+
+    @Test fun overlayLeavesByItselfWhilePlaying() = withPlayer { _ ->
+        compose.mainClock.advanceTimeBy(2_500)
+        seek().assertIsDisplayed() // five seconds when it was opened in full
+        compose.mainClock.advanceTimeBy(3_000)
+        seek().assertDoesNotExist()
+    }
+
+    @Test fun backHidesTheOverlayBeforeItLeavesPlayback() {
+        var left = 0
+        withPlayer(onLeave = { left++ }) { f ->
+            press(KeyEvent.KEYCODE_BACK)
+            compose.onNodeWithContentDescription("Show controls").assertExists()
+            assertEquals(0, left)
+            assertEquals(PlaybackPhase.PLAYING, f.controller.state.value.phase)
+        }
+    }
+
+    @Test fun settingsMenuIsANarrowSheetAndBackStepsOutOfIt() = withPlayer { f ->
+        press(KeyEvent.KEYCODE_DPAD_UP); press(KeyEvent.KEYCODE_DPAD_RIGHT)
+        compose.onNodeWithText("Playback settings").assertIsFocused()
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        compose.onNodeWithText("Speed · 1×").assertIsDisplayed().assertIsFocused()
+        // A television menu has no closing buttons: Back does that.
+        compose.onNodeWithText("Close").assertDoesNotExist()
+        val row = compose.onNodeWithText("Speed · 1×").fetchSemanticsNode().boundsInRoot
+        assertTrue("The menu starts at ${row.left / DENSITY}dp of 960dp", row.left >= 960 * .6f * DENSITY)
+        shot("05-settings")
+        press(KeyEvent.KEYCODE_DPAD_DOWN)
+        compose.onNodeWithText("Picture · Fit").assertIsFocused()
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        compose.onNodeWithText("Fit").assertIsFocused()
+        shot("06-settings-page")
+        press(KeyEvent.KEYCODE_BACK)
+        compose.onNodeWithText("Picture · Fit").assertIsFocused()
+        press(KeyEvent.KEYCODE_BACK)
+        compose.onNodeWithText("Speed · 1×").assertDoesNotExist()
+        compose.waitUntil(5_000) { runCatching { compose.onNode(hasText("Playback settings") and hasClickAction()).assertIsFocused() }.isSuccess }
+        assertEquals(PlaybackPhase.PLAYING, f.controller.state.value.phase)
+    }
+
+    @Test fun audioAndSubtitlesMenu() = withPlayer { f ->
+        compose.runOnIdle { f.engine.emit(EngineEvent.Tracks(
+            listOf(PlaybackTrack("a1", "English · 5.1", true, "en"), PlaybackTrack("a2", "Spanish · Stereo", false, "es")),
+            listOf(PlaybackTrack("s1", "English", true, "en"), PlaybackTrack("s2", "English · SDH", false, "en"),
+                PlaybackTrack("s3", "French", false, "fr"), PlaybackTrack("s4", "Spanish", false, "es")))) }
+        press(KeyEvent.KEYCODE_DPAD_UP)
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        compose.onNodeWithText("Use system audio language").assertIsDisplayed()
+        shot("07-audio-subtitles")
+        press(KeyEvent.KEYCODE_BACK)
+        compose.waitUntil(5_000) { runCatching { compose.onNode(hasText("Audio & subtitles") and hasClickAction()).assertIsFocused() }.isSuccess }
+    }
+
+    @Test fun endedCardTakesFocusAndOffersTheNextEpisode() = withPlayer { f ->
+        compose.mainClock.advanceTimeBy(4_000) // the opening title card has long faded out when an episode ends
+        compose.runOnIdle { f.engine.emit(EngineEvent.Ended) }
+        compose.onNodeWithText("Next episode").assertIsDisplayed()
+        seek().assertDoesNotExist()
+        shot("08-ended")
+    }
+
+    @Test fun resumedPlaybackOffersStartOverInTheStrip() = withPlayer(resumeMs = START_MS) { f ->
+        compose.onNodeWithText("Start over").assertIsDisplayed()
+        seek().assertIsFocused()
+        press(KeyEvent.KEYCODE_DPAD_UP)
+        compose.onNodeWithText("Audio & subtitles").assertIsFocused()
+        press(KeyEvent.KEYCODE_DPAD_LEFT); press(KeyEvent.KEYCODE_DPAD_LEFT)
+        compose.onNodeWithText("Start over").assertIsFocused()
+        shot("09-start-over")
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        assertEquals(listOf(0L), f.engine.seeks)
+        compose.onNodeWithText("Start over").assertDoesNotExist()
+        seek().assertIsFocused()
+    }
+
+    private fun seek() = compose.onNodeWithContentDescription("Seek position")
+
+    private fun shot(name: String) {
+        val dir = System.getProperty("kleer.shots") ?: return
+        compose.waitForIdle()
+        val window = compose.activity.window
+        val bitmap = Bitmap.createBitmap(window.decorView.width, window.decorView.height, Bitmap.Config.ARGB_8888)
+        var result = -1
+        compose.runOnUiThread {
+            android.view.PixelCopy.request(window, bitmap, { result = it }, android.os.Handler(android.os.Looper.getMainLooper()))
+        }
+        compose.waitUntil(5_000) { result != -1 }
+        assertEquals(android.view.PixelCopy.SUCCESS, result)
+        File(dir).mkdirs()
+        File(dir, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    private fun press(key: Int) {
+        val at = android.os.SystemClock.uptimeMillis()
+        compose.runOnIdle {
+            compose.activity.dispatchKeyEvent(KeyEvent(at, at, KeyEvent.ACTION_DOWN, key, 0))
+            // Released at once, like a quick tap: before the frame in which focus could move.
+            compose.activity.dispatchKeyEvent(KeyEvent(at, at, KeyEvent.ACTION_UP, key, 0))
+        }
+        compose.waitForIdle()
+    }
+
+    private class Fixture(val controller: PlaybackController, val engine: Engine)
+
+    private fun withPlayer(nextEpisodeLabel: String? = "S1 · E4 · Call Me Red", resumeMs: Long = 0, onLeave: () -> Unit = {},
+        test: (Fixture) -> Unit) {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val engine = Engine()
+        lateinit var controller: PlaybackController
+        compose.runOnUiThread {
+            controller = PlaybackController(scope, { engine }, { CoreCommandResult.Success })
+            controller.play(SelectedStream("series", "tv-fixture", StreamDescriptor("fixture",
+                buildJsonObject { put("url", "https://fixture.invalid/video") }), resumeMs, "tv-fixture-show"))
+        }
+        try {
+            lateinit var inputMode: InputModeManager
+            compose.setContent {
+                inputMode = LocalInputModeManager.current
+                KleerTheme(true) {
+                    PlayerScreen(controller, onLeave, television = true, title = "Dexter: Resurrection",
+                        episodeLabel = "S1 · E3 · Backseat Driver", nextEpisodeLabel = nextEpisodeLabel, autoLandscape = false)
+                }
+            }
+            // A television is never in touch mode. Robolectric's window starts in it, and there a control that loses
+            // focus takes the whole view's focus with it, which no remote-driven screen ever sees.
+            compose.runOnIdle { assertTrue(inputMode.requestInputMode(InputMode.Keyboard)) }
+            compose.waitUntil(5_000) { inputMode.inputMode == InputMode.Keyboard }
+            compose.waitForIdle()
+            // A bright stand-in for the picture, so the screenshots show the overlay over something.
+            compose.runOnIdle {
+                fun find(view: View): PlayerView? = when (view) {
+                    is PlayerView -> view
+                    is ViewGroup -> (0 until view.childCount).firstNotNullOfOrNull { find(view.getChildAt(it)) }
+                    else -> null
+                }
+                find(compose.activity.window.decorView)?.foreground = GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                    intArrayOf(0xFF2F6FB5.toInt(), 0xFFE9D8A6.toInt(), 0xFFB5532F.toInt()))
+            }
+            test(Fixture(controller, engine))
+        } finally {
+            compose.runOnUiThread { controller.stop(); scope.cancel() }
+        }
+    }
+
+    private class Engine : PlaybackEngine {
+        var emit: (EngineEvent) -> Unit = {}
+        val seeks = mutableListOf<Long>()
+        var pauses = 0
+        @Volatile var insetPx = -1
+        override fun setSubtitleInset(px: Int) { insetPx = px }
+        override val durationMs = 52 * 60_000L
+        override var positionMs = START_MS
+        override val bufferedPositionMs get() = positionMs + 90_000L
+        override fun prepare(request: PlaybackRequest, listener: (EngineEvent) -> Unit) {
+            emit = listener
+            if (request.resumeMs > 0) positionMs = request.resumeMs
+            listener(EngineEvent.Capabilities(true, Seekability.SEEKABLE))
+            listener(EngineEvent.Playing)
+        }
+        override fun play() { emit(EngineEvent.Playing) }
+        override fun pause() { pauses++; emit(EngineEvent.Paused) }
+        override fun seekTo(positionMs: Long) { seeks += positionMs; this.positionMs = positionMs }
+        override fun selectAudio(trackId: String) {}
+        override fun selectSubtitle(trackId: String?) {}
+        override fun release() {}
+    }
+
+    private companion object {
+        const val DENSITY = 2f // xhdpi
+        const val START_MS = 17 * 60_000L + 42_000L
+    }
+}
