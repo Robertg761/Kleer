@@ -40,7 +40,9 @@ private val PreparingScrim = Brush.verticalGradient(
     /** The player's controls are on screen below (a paused video whose player was let go): keep to the top half. */
     aboveControls: Boolean = false,
     /** False under the ended and failed cards: the title showed through them as a ghost line. */
-    titled: Boolean = true) {
+    titled: Boolean = true,
+    /** A stand-in copy drawn over the real screen while it takes over: Cancel looks as the focused one beneath does. */
+    cancelLooksFocused: Boolean = false) {
     val tv = LocalTelevision.current
     Box(modifier.fillMaxSize().background(Color.Black)) {
         if (!backdrop.isNullOrBlank()) CinemaArtwork(backdrop, title, Modifier.fillMaxSize(), shape = RectangleShape,
@@ -70,7 +72,7 @@ private val PreparingScrim = Brush.verticalGradient(
                     PlayerBusyChip(status)
                     PlayerPill("Cancel", null, onCancel, Modifier.focusRequester(cancelFocus)
                         .focusProperties { canFocus = interactive },
-                        size = if (compact) ButtonSize.Compact else ButtonSize.Regular)
+                        size = if (compact) ButtonSize.Compact else ButtonSize.Regular, looksFocused = cancelLooksFocused)
                 }
             }
         }

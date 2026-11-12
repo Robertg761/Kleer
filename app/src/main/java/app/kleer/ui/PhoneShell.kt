@@ -54,6 +54,7 @@ import app.kleer.playback.*
 import app.kleer.player.PlayerScreen
 import app.kleer.player.PlayerPreparingLayer
 import app.kleer.player.FINDING_SOURCE_STATUS
+import app.kleer.player.LOADING_STATUS
 import androidx.compose.ui.graphics.graphicsLayer
 import app.kleer.player.PlaybackSettingsRuntime
 import app.kleer.imports.*
@@ -143,6 +144,8 @@ import app.kleer.imports.*
     var handoff by remember { mutableStateOf<LoadingLook?>(null) }
     val handoffAlpha = remember { Animatable(0f) }
     var handoffJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    // The last loading look, by title and video: kept across a moment of missing details (see loadingLook).
+    val lookMemory = remember { arrayOfNulls<Any>(2) }
 
     // Shell-level black, drawn only: fade to black, swap, then reveal. Playback stays outside every animated layer.
     val scrim = remember { Animatable(0f) }
@@ -181,8 +184,16 @@ import app.kleer.imports.*
         val entry = state.library.firstOrNull { it.id == preparingId }
         // Only the title's own backdrop: a library entry knows just its poster, which would be swapped for the
         // backdrop the moment the title's details arrive (they load with the sources) and again at the hand-over.
-        return LoadingLook(details?.let { it.background ?: it.poster }, details?.logo, details?.name ?: entry?.name.orEmpty(),
+        val fresh = LoadingLook(details?.let { it.background ?: it.poster }, details?.logo, details?.name ?: entry?.name.orEmpty(),
             details?.videos?.firstOrNull { it.id == preparingVideo }?.let(::episodeLabel))
+        // Play reloads the title's details with its sources, so for a moment they are missing or partial: what was
+        // already shown stays (seen on the TV as the backdrop and logo blinking out for a few frames).
+        val key = "$preparingId/$preparingVideo"
+        val held = (lookMemory[1] as LoadingLook?)?.takeIf { lookMemory[0] == key }
+        val look = if (held == null) fresh else LoadingLook(fresh.backdrop ?: held.backdrop, fresh.logo ?: held.logo,
+            fresh.title.ifBlank { held.title }, fresh.episode ?: held.episode)
+        lookMemory[0] = key; lookMemory[1] = look
+        return look
     }
 
     fun returnImport() {
@@ -478,9 +489,11 @@ import app.kleer.imports.*
                             state.details?.let { beginQuick(it.type, it.id, video.id, startOver = true, bingeGroup = player.currentBingeGroup) }
                         } })
                     handoff?.let { look ->
-                        PlayerPreparingLayer(look.backdrop, look.logo, look.title, look.episode, FINDING_SOURCE_STATUS, {},
+                        // The player's own words and its focused Cancel, so the fade shows no second chip or button.
+                        PlayerPreparingLayer(look.backdrop, look.logo, look.title, look.episode, LOADING_STATUS, {},
                             remember { FocusRequester() }, interactive = false, pictureInPicture = pictureInPicture,
-                            modifier = Modifier.graphicsLayer { alpha = handoffAlpha.value }.inert(true))
+                            modifier = Modifier.graphicsLayer { alpha = handoffAlpha.value }.inert(true),
+                            cancelLooksFocused = television)
                     }
                 }
                 else PaneHost(pane) { destination ->

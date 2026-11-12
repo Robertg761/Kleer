@@ -85,6 +85,9 @@ private fun ButtonSize.icon(tv: Boolean): Dp = when (this) {
 /** Focus and press state for a control, hoisted so colors can be resolved before the modifier chain. */
 @Stable class ControlState {
     var focused by mutableStateOf(false)
+    /** Drawn as focused without holding focus: a stand-in copy of a screen laid over the real one while it fades. */
+    var looksFocused = false
+    internal val shownFocused: Boolean get() = focused || looksFocused
     val interaction = MutableInteractionSource()
 }
 
@@ -106,12 +109,12 @@ private fun ButtonSize.icon(tv: Boolean): Dp = when (this) {
     // fill under an instantly swapped label left the text unreadable for several frames on every D-pad move, which
     // read as flicker; the spring lift below carries the motion instead.
     val fill by animateColorAsState(container, if (tv) snap() else motion.tween(Motion.Short), label = "control fill")
-    val scale by animateFloatAsState(if (state.focused && tv) (if (pressed) focusScale - .03f else focusScale) else 1f,
+    val scale by animateFloatAsState(if (state.shownFocused && tv) (if (pressed) focusScale - .03f else focusScale) else 1f,
         motion.spring(if (state.focused) Motion.FocusIn else Motion.FocusOut), label = "control scale")
     return this
         .onFocusChanged { state.focused = it.isFocused }
         .graphicsLayer { scaleX = scale; scaleY = scale }
-        .then(if (state.focused && tv && glow) Modifier.shadow(12.dp, shape, clip = false, ambientColor = Color.Black, spotColor = Color.Black) else Modifier)
+        .then(if (state.shownFocused && tv && glow) Modifier.shadow(12.dp, shape, clip = false, ambientColor = Color.Black, spotColor = Color.Black) else Modifier)
         .then(if (state.focused && !tv && keyboard) Modifier.border(2.dp, CinemaColors.Accent, shape) else Modifier)
         .clip(shape)
         .drawBehind { drawRect(fill) }
@@ -153,11 +156,12 @@ private fun ButtonSize.icon(tv: Boolean): Dp = when (this) {
 @Composable fun CinemaButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier,
     variant: ButtonVariant = ButtonVariant.Secondary, size: ButtonSize = ButtonSize.Regular,
     icon: ImageVector? = null, trailingIcon: ImageVector? = null, enabled: Boolean = true,
-    selected: Boolean? = null, role: Role = Role.Button) {
+    selected: Boolean? = null, role: Role = Role.Button, looksFocused: Boolean = false) {
     val tv = LocalTelevision.current
     val state = rememberControlState()
+    state.looksFocused = looksFocused
     val pressed by state.interaction.collectIsPressedAsState()
-    val colors = buttonColors(variant, selected == true, state.focused && tv, pressed, enabled)
+    val colors = buttonColors(variant, selected == true, state.shownFocused && tv, pressed, enabled)
     val large = LocalDensity.current.fontScale >= 1.5f
     val shape = if (large) CinemaShapes.L else CinemaShapes.Pill
     Row(modifier.heightIn(min = size.height(tv))

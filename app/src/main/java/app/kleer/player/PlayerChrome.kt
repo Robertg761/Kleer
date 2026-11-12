@@ -77,10 +77,11 @@ import app.kleer.ui.*
 
 /** Text pill with a leading glyph, for the secondary actions. */
 @Composable internal fun PlayerPill(label: String, icon: ImageVector?, onClick: () -> Unit, modifier: Modifier = Modifier,
-    primary: Boolean = false, enabled: Boolean = true, quiet: Boolean = false, size: ButtonSize = ButtonSize.Regular) {
+    primary: Boolean = false, enabled: Boolean = true, quiet: Boolean = false, size: ButtonSize = ButtonSize.Regular,
+    looksFocused: Boolean = false) {
     CinemaButton(label, onClick, modifier,
         variant = when { primary -> ButtonVariant.Primary; quiet -> ButtonVariant.Ghost; else -> ButtonVariant.Glass },
-        size = size, icon = icon, enabled = enabled)
+        size = size, icon = icon, enabled = enabled, looksFocused = looksFocused)
 }
 
 /** Material "screen rotation" glyph, which material-icons-core does not ship. */
