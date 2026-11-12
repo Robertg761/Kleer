@@ -43,6 +43,14 @@ class LanguageNamesTest {
         assertEquals(listOf("German", "Portuguese (Brazil)", "English", "Track 4"), rows.map { it.title })
     }
 
+    @Test fun forcedAndFullTracksOfOneLanguageKeepTheirRoles() {
+        val rows = LanguageNames.rows(listOf(
+            PlaybackTrack("1", "French · Forced", language = "fr"),
+            PlaybackTrack("2", "French · French Full", language = "fr"),
+            PlaybackTrack("3", "English · English Full", language = "en")), en)
+        assertEquals(listOf("French · Forced", "French · Full", "English · Full"), rows.map { it.title })
+    }
+
     @Test fun numberedAddonSubtitlesKeepBothBrackets() {
         val rows = LanguageNames.rows(listOf(
             PlaybackTrack("external:1", "English · Addon (1)", language = "en"),

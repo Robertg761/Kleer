@@ -152,10 +152,14 @@ internal const val MEDIA3_CUES_MIME_TYPE = "application/x-media3-cues"
 internal fun subtitleFormat(track: TrackDescription): String? =
     if (track.sampleMimeType.equals(MEDIA3_CUES_MIME_TYPE, ignoreCase = true)) track.codecs else track.sampleMimeType
 
-/** A container label that only repeats what the row already says: "Forced", "French (Forced)", "English SDH". */
+/**
+ * A container label that adds nothing: a bare generic word ("Forced", "Full"), or only words the row already says
+ * ("French Forced" on a forced French track). "French Full" stays: it is what tells that track from the forced one.
+ */
 private fun isRedundantSubtitleLabel(label: String, parts: List<String>): Boolean {
     fun words(text: String) = text.lowercase(Locale.ROOT).split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }
-    val said = setOf("forced", "sdh", "subtitles", "subtitle", "full", "cc") + parts.flatMap(::words)
+    if (label.lowercase(Locale.ROOT) in setOf("forced", "sdh", "subtitles", "subtitle", "full", "cc")) return true
+    val said = parts.flatMap(::words).toSet()
     return words(label).all { it in said }
 }
 

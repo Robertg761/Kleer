@@ -125,6 +125,9 @@ class PlaybackClassificationTest {
         assertEquals("French · Forced", french("French (Forced)"))
         assertEquals("French · Forced", french("French Forced"))
         assertEquals("French · Forced · Signs & songs", french("Signs & songs"))
+        // "Full" on the other French track is what tells the two apart, so it is kept.
+        assertEquals("French · French Full", trackLabel(TrackDescription(TrackKind.TEXT, language = "fr", label = "French Full",
+            sampleMimeType = "application/x-subrip"), java.util.Locale.ENGLISH))
         val pgs = TrackDescription(TrackKind.TEXT, language = "fr", sampleMimeType = "application/pgs")
         assertEquals("French · PGS", trackLabel(pgs, java.util.Locale.ENGLISH))
         assertEquals("Unknown language", trackLabel(TrackDescription(TrackKind.TEXT), java.util.Locale.ENGLISH))
