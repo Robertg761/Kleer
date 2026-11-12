@@ -1,5 +1,6 @@
 package app.kleer.browse
 
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -148,13 +149,14 @@ internal fun LibraryEntry.caption(): String = when {
                     CinemaButton("Show all titles", { filter = "All" }, variant = ButtonVariant.Secondary)
                 }
             }
-            items(visible, key = { it.type + it.id }) { entry ->
+            itemsIndexed(visible, key = { _, it -> it.type + it.id }) { index, entry ->
                 val name = entry.name.trim().ifEmpty { "Untitled" }
                 val menuKey = entry.type + ":" + entry.id
                 Column(Modifier.width(spec.posterWidth + spec.bleed * 2).holdForActions { actionsFor = menuKey }) {
                     Box {
                         PosterCard(name, entry.poster, { primary(entry) },
-                            if (tv) restorationFocus("open:${entry.type}:${entry.id}", { focus }) { focus = it } else Modifier,
+                            if (tv) restorationFocus("open:${entry.type}:${entry.id}", { focus }) { focus = it }
+                                .then(gridRowEnd(index, visible.size, spec.columns)) else Modifier,
                             width = spec.posterWidth, progress = entry.progress(), watched = entry.watched && !entry.canResume,
                             showTitle = false)
                         // Touch: a transparent layer over the art adds long-press to open the actions without

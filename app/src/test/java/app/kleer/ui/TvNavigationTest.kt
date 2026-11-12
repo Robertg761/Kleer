@@ -141,4 +141,48 @@ class TvNavigationTest {
         tv.burst(KEYCODE_DPAD_RIGHT, 8, 50)
         assertEquals("Film 9", tv.focused())
     }
+
+    @Test fun rightFromTheLastLibraryPosterStaysOnIt() {
+        tv.start()
+        press(KEYCODE_DPAD_LEFT, "Home")
+        repeat(2) { tv.press(KEYCODE_DPAD_DOWN, 500) }
+        press(KEYCODE_DPAD_CENTER, "Library", 2_000)
+        press(KEYCODE_DPAD_RIGHT, "All")
+        press(KEYCODE_DPAD_RIGHT, "Movies")
+        // Films only: Interstellar and Dune, one short row with nothing to its right but the filters above.
+        press(KEYCODE_DPAD_CENTER, "Movies")
+        tv.press(KEYCODE_DPAD_DOWN)
+        val first = tv.focused()
+        assertEquals(true, first in setOf("Interstellar", "Dune"))
+        tv.press(KEYCODE_DPAD_RIGHT)
+        val last = tv.focused()
+        assertEquals(true, last in setOf("Interstellar", "Dune") && last != first)
+        // It went up to a filter chip.
+        press(KEYCODE_DPAD_RIGHT, last)
+    }
+
+    @Test fun homeKeepsItsCardAfterAnotherSectionAndBack() {
+        tv.start()
+        repeat(3) { tv.press(KEYCODE_DPAD_DOWN, 500) }
+        press(KEYCODE_DPAD_RIGHT, "Show 2", 400)
+        press(KEYCODE_BACK, "Home", 1_500)
+        repeat(2) { tv.press(KEYCODE_DPAD_DOWN, 500) }
+        press(KEYCODE_DPAD_CENTER, "Library", 2_000)
+        press(KEYCODE_DPAD_RIGHT, "All")
+        press(KEYCODE_BACK, "Library", 1_500)
+        // Back on the rail goes Home with the rail focused; Right goes back to the card that was left (it went to the
+        // first card of the nearest shelf).
+        press(KEYCODE_BACK, "Home", 3_000)
+        press(KEYCODE_DPAD_RIGHT, "Show 2")
+        // And by the rail's own Home item.
+        press(KEYCODE_DPAD_RIGHT, "Show 3", 400)
+        press(KEYCODE_DPAD_LEFT, "Show 2", 400)
+        press(KEYCODE_DPAD_LEFT, "Show 1", 400)
+        press(KEYCODE_DPAD_LEFT, "Home")
+        press(KEYCODE_DPAD_DOWN, "Search", 500)
+        press(KEYCODE_DPAD_CENTER, "Search", 2_000)
+        press(KEYCODE_DPAD_UP, "Home", 500)
+        tv.press(KEYCODE_DPAD_CENTER, 3_000)
+        assertEquals("Show 1", tv.focused())
+    }
 }

@@ -87,6 +87,8 @@ private fun onBillboard(key: String) = key == FeaturedFocusKey || key == Feature
  * title was showing.
  */
 private val LocalHomeCards = staticCompositionLocalOf<MutableMap<String, FocusRequester>?> { null }
+/** The control Home last had focus on, even while it is not to take focus back (see [HomeScreen]'s rail return). */
+private val LocalHomeLastFocus = staticCompositionLocalOf<(() -> String)?> { null }
 private val TvPosterWidth = 120.dp
 private val TvPosterSlot = TvPosterWidth * 1.5f + 28.dp
 
@@ -132,10 +134,12 @@ private val TvPosterSlot = TvPosterWidth * 1.5f + 28.dp
     // (its focused card is removed before the next screen has taken focus) says nothing about where the viewer was.
     val leaving by rememberUpdatedState(LocalPaneExiting.current)
     val resetting by rememberUpdatedState(resetFocus)
+    // An explicit return to the rail (Back to Home, or from a screen the rail opened) supersedes saved content focus,
+    // including rows that are still loading and will enter composition after the rail gains focus. The saved control
+    // is only parked, not forgotten: Right from the rail goes back to it (it used to go to the first card).
+    var parked by remember { mutableStateOf(false) }
     LaunchedEffect(resetFocus) {
-        // An explicit return to the rail supersedes saved content focus, including rows
-        // that are still loading and will enter composition after the rail gains focus.
-        if (resetFocus) { focus = ""; restoring = false }
+        if (resetFocus) { parked = true; restoring = false }
     }
     val television = LocalTelevision.current
     val featured = remember(state.catalogRows) { featuredTitles(state.catalogRows) }
@@ -143,12 +147,13 @@ private val TvPosterSlot = TvPosterWidth * 1.5f + 28.dp
     val railInset = LocalRailInset.current
     val gutter = cinemaMetrics().gutter
     // Read through lambdas so a focus move never recomposes the screen, only the item that gained it.
-    val focusKey = remember { { if (resetting) "" else focus } }
+    val focusKey = remember { { if (resetting || parked) "" else focus } }
+    val lastFocus = remember { { focus } }
     val onFocusKey = remember { { key: String ->
         when {
             leaving -> Unit
             restoring && key != focus -> stray[0] = key
-            else -> { focus = key; restoring = false; if (!onBillboard(key)) spotlit = key }
+            else -> { focus = key; parked = false; restoring = false; if (!onBillboard(key)) spotlit = key }
         }
     } }
     val spotlitKey = remember { { spotlit } }
@@ -165,7 +170,7 @@ private val TvPosterSlot = TvPosterWidth * 1.5f + 28.dp
             onHeroFocus = {}, onAddons = addons, spotlitKey = spotlitKey, onUserKey = endRestore)
     }
     val cards = remember { mutableMapOf<String, FocusRequester>() }
-    CompositionLocalProvider(LocalHomeCards provides cards) {
+    CompositionLocalProvider(LocalHomeCards provides cards, LocalHomeLastFocus provides lastFocus) {
         if (television) TvHome(env, featured) else PhoneHome(env, featured, onScrolled)
     }
 }
@@ -319,6 +324,7 @@ private fun LibraryEntry.toHero(catalog: MediaItem?): HeroTitle {
     // here as soon as it is placed) instead of passing through another one first.
     val memory = LocalContentFocusMemory.current
     val cards = LocalHomeCards.current
+    val last = LocalHomeLastFocus.current
     DisposableEffect(requester, memory, cards, key) { onDispose {
         if (memory?.last === requester) memory.last = null
         if (cards?.get(key) === requester) cards.remove(key)
@@ -333,7 +339,7 @@ private fun LibraryEntry.toHero(catalog: MediaItem?): HeroTitle {
         if (!placed) {
             placed = true
             cards?.put(key, requester)
-            if (memory != null && androidx.compose.runtime.snapshots.Snapshot.withoutReadObservation { read() } == key) memory.last = requester
+            if (memory != null && androidx.compose.runtime.snapshots.Snapshot.withoutReadObservation { (last ?: read)() } == key) memory.last = requester
         }
     }.onFocusChanged { if (it.isFocused) { memory?.last = requester; latest(key) } }
 }

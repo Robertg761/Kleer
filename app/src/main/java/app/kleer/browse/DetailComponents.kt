@@ -2,6 +2,7 @@
 
 package app.kleer.browse
 
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.animation.animateContentSize
@@ -230,3 +231,12 @@ internal fun metaFacts(media: MediaItem): MetaFacts = MetaFacts(
         }
     }
 }
+
+/**
+ * Right from the last poster of a grid row stays put. With nothing to its right, focus search took the nearest control
+ * anywhere to the right, such as a filter chip above the grid. ([index] counts from a row's start.)
+ */
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+internal fun gridRowEnd(index: Int, count: Int, columns: Int): Modifier =
+    if (index % columns.coerceAtLeast(1) == columns - 1 || index == count - 1)
+        Modifier.focusProperties { right = androidx.compose.ui.focus.FocusRequester.Cancel } else Modifier

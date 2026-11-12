@@ -458,7 +458,8 @@ private fun LazyGridScope.resultCells(items: List<MediaItem>, prefix: String, sp
     itemsIndexed(items, key = { _, media -> prefix + media.type + ":" + media.id }) { index, media ->
         val restore = if (tv) restorationFocus(prefix + media.type + ":" + media.id, focus, onFocus) else Modifier
         PosterCard(media.name, media.poster, { onOpen(media.type, media.id) },
-            Modifier.then(restore).then(if (index == 0 && firstResultFocus != null) Modifier.focusRequester(firstResultFocus) else Modifier),
+            Modifier.then(restore).then(if (index == 0 && firstResultFocus != null) Modifier.focusRequester(firstResultFocus) else Modifier)
+                .then(if (tv) gridRowEnd(index, items.size, spec.columns) else Modifier),
             width = spec.posterWidth,
             caption = listOfNotNull(mediaTypeSingular(media.type), media.releaseInfo).joinToString(" · "), showTitle = true)
     }
