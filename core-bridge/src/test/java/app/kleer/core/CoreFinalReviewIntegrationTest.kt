@@ -163,6 +163,8 @@ class CoreFinalReviewIntegrationTest {
             fixture.await { Json.parseToJsonElement(fixture.host.snapshot()).jsonObject.obj("player").obj("selected").isEmpty() }
             assertFalse(engine.prepared)
             assertEquals(PlaybackPhase.IDLE, controller.state.value.phase)
+            // The cancelled start resumes on the test scheduler, which only fixture.await runs.
+            fixture.await { cancelled.isCompleted }
             assertEquals(CoreErrorCategory.CANCELLED, cancelled.await())
             fixture.get("/release/player-failure")
             fixture.get("/release/player-recovery")
