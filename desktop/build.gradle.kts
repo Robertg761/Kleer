@@ -75,7 +75,7 @@ val extractTorrentNative by tasks.registering(Sync::class) {
 // Windows, which also fetches libmpv).
 val buildNative by tasks.registering(Exec::class) {
     // PowerShell 7 when installed (CI runners), else the Windows PowerShell every Windows has.
-    val shell = if (windows && System.getenv("PATH").orEmpty().split(';').any { java.io.File(it, "pwsh.exe").isFile }) "pwsh" else "powershell"
+    val shell = if (windows && System.getenv("PATH").orEmpty().split(';').any { File(it, "pwsh.exe").isFile }) "pwsh" else "powershell"
     if (windows) commandLine(shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "scripts/build-native.ps1")
     else commandLine("bash", "scripts/build-native.sh")
     outputs.dir(appResourcesNative)
