@@ -56,7 +56,8 @@ jobs:
         with: { distribution: temurin, java-version: '17' }
       - name: Host compilers
         run: sudo apt-get update -q && sudo apt-get install -y -q clang lld llvm
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
+        id: cache
         with:
           path: |
             .toolchains/rustup
@@ -83,6 +84,19 @@ jobs:
           mkdir -p dist/release
           cp app/build/outputs/apk/release/app-release.apk "dist/release/kleer-tv-${{ needs.version.outputs.name }}.apk"
           .toolchains/android-sdk/build-tools/35.0.0/apksigner verify --print-certs "dist/release/kleer-tv-${{ needs.version.outputs.name }}.apk" | head -3
+      # Saved even when the build fails, so a retry does not recompile the Rust core from scratch.
+      - uses: actions/cache/save@v4
+        if: always() && steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            .toolchains/rustup
+            .toolchains/cargo/registry
+            .toolchains/cargo/git
+            .toolchains/ffmpeg
+            .toolchains/gradle-home/caches
+            .toolchains/gradle-home/wrapper
+            vendor/stremio-core-kotlin/target
+          key: android-${{ hashFiles('vendor/stremio-core-kotlin/Cargo.lock', 'scripts/build-ffmpeg.sh', 'gradle/libs.versions.toml', '**/*.gradle.kts') }}
       - uses: actions/upload-artifact@v4
         with: { name: kleer-tv, path: dist/release/*.apk, if-no-files-found: error }
 
@@ -97,7 +111,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Rust 1.85.1
         run: rustup toolchain install 1.85.1 --profile minimal
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
+        id: cache
         with:
           path: |
             ~/.cargo/registry
@@ -116,6 +131,15 @@ jobs:
           cp desktop/scripts/install.sh desktop/packaging/kleer.png desktop/src/main/resources/kleer.svg "$stage/"
           tar -C dist -czf "dist/release/kleer-desktop-$v-linux-x86_64.tar.gz" "kleer-desktop-$v-linux-x86_64"
           cp desktop/build/compose/binaries/main/deb/*.deb "dist/release/kleer-desktop-$v-linux-x86_64.deb"
+      # Saved even when the build fails, so a retry does not recompile the Rust core from scratch.
+      - uses: actions/cache/save@v4
+        if: always() && steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            vendor/stremio-core-kotlin/target
+          key: desktop-linux-${{ hashFiles('vendor/stremio-core-kotlin/Cargo.lock') }}
       - uses: actions/upload-artifact@v4
         with: { name: kleer-desktop-linux, path: dist/release/*, if-no-files-found: error }
 
@@ -135,7 +159,8 @@ jobs:
       - uses: ilammy/setup-nasm@v1
       - name: Rust 1.85.1
         run: rustup toolchain install 1.85.1 --profile minimal --target x86_64-pc-windows-msvc
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
+        id: cache
         with:
           path: |
             ~/.cargo/registry
@@ -153,6 +178,16 @@ jobs:
           New-Item -ItemType Directory -Force dist/release | Out-Null
           Compress-Archive -Path desktop/build/compose/binaries/main/app/Kleer -DestinationPath "dist/release/kleer-desktop-$v-windows-x64.zip"
           Copy-Item (Get-ChildItem desktop/build/compose/binaries/main/msi/*.msi | Select-Object -First 1) "dist/release/kleer-desktop-$v-windows-x64.msi"
+      # Saved even when the build fails, so a retry does not recompile the Rust core from scratch.
+      - uses: actions/cache/save@v4
+        if: always() && steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            vendor/stremio-core-kotlin/target
+            desktop/build/native/mpv-dev.7z
+          key: desktop-windows-${{ hashFiles('vendor/stremio-core-kotlin/Cargo.lock', 'desktop/scripts/build-native.ps1') }}
       - uses: actions/upload-artifact@v4
         with: { name: kleer-desktop-windows, path: dist/release/*, if-no-files-found: error }
 

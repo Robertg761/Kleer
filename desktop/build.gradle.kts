@@ -74,7 +74,9 @@ val extractTorrentNative by tasks.registering(Sync::class) {
 // The Stremio core and the torrent JNI helper, built for this host (scripts/build-native.sh, or build-native.ps1 on
 // Windows, which also fetches libmpv).
 val buildNative by tasks.registering(Exec::class) {
-    if (windows) commandLine("powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "scripts/build-native.ps1")
+    // PowerShell 7 when installed (CI runners), else the Windows PowerShell every Windows has.
+    val shell = if (windows && System.getenv("PATH").orEmpty().split(';').any { java.io.File(it, "pwsh.exe").isFile }) "pwsh" else "powershell"
+    if (windows) commandLine(shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "scripts/build-native.ps1")
     else commandLine("bash", "scripts/build-native.sh")
     outputs.dir(appResourcesNative)
     outputs.upToDateWhen { false } // Cargo decides freshness.
