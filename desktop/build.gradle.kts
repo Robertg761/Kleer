@@ -1,0 +1,129 @@
+import org.jetbrains.compose.desktop.application.dsl.TargetFormat
+
+plugins {
+    kotlin("jvm") version "2.0.21"
+    kotlin("plugin.compose") version "2.0.21"
+    kotlin("plugin.serialization") version "2.0.21"
+    id("org.jetbrains.compose") version "1.7.3"
+}
+
+group = "app.kleer"
+// Release builds pass -Pkleer.version=X.Y.Z (from the v* tag); installers need three numeric parts.
+version = (findProperty("kleer.version") as String?) ?: "0.1.0"
+
+val repo = rootDir.parentFile
+val shared = repo.resolve("app/src/main/java")
+val bridge = repo.resolve("core-bridge/src/main/java")
+val playback = repo.resolve("playback/src/main/java")
+
+kotlin {
+    jvmToolchain(17)
+    sourceSets.main {
+        kotlin.srcDir("src/main/kotlin")
+        kotlin.srcDir("src/shims/kotlin")
+        kotlin.srcDir("src/overrides/kotlin")
+        kotlin.srcDir(bridge)
+        kotlin.srcDir(playback)
+        kotlin.srcDir(shared)
+    }
+}
+
+// Android-only sources the desktop build leaves out entirely (Media3/ExoPlayer, Android services, the Activity).
+// Shared files the desktop changes live under src/overrides/kotlin instead; everything else in app/, core-bridge/
+// and playback/ compiles as is.
+val androidOnly = listOf(
+    // playback: Media3/ExoPlayer and Android services
+    "app/kleer/playback/Bdav.kt", "app/kleer/playback/DeclaredFrameRate.kt", "app/kleer/playback/DolbyVisionFallback.kt",
+    "app/kleer/playback/ExternalSubtitles.kt", "app/kleer/playback/FrameRateEstimator.kt", "app/kleer/playback/Media3Engine.kt",
+    "app/kleer/playback/Media3PlaybackSignals.kt", "app/kleer/playback/NetworkMonitor.kt", "app/kleer/playback/NoRangeCache.kt",
+    "app/kleer/playback/PlaybackErrors.kt", "app/kleer/playback/PlaybackFaults.kt", "app/kleer/playback/PlaybackRenderers.kt",
+    "app/kleer/playback/PlaybackService.kt", "app/kleer/playback/PlaybackSessionPlayer.kt",
+    "app/kleer/playback/PrivateTorrentDataSource.kt",
+    "app/kleer/playback/torrent/TorrentDataSource.kt", "app/kleer/playback/RangeSupport.kt", "app/kleer/playback/SecureHttp.kt",
+    // app
+    "app/kleer/MainActivity.kt", "app/kleer/home/WatchNext.kt", "app/kleer/imports/ImportIntentInput.kt",
+    "app/kleer/addons/AddonIntentInput.kt", "app/kleer/player/SeekControl.kt",
+)
+// A file under src/overrides/kotlin replaces the shared file at the same relative path.
+val overrides = file("src/overrides/kotlin")
+val sharedRoots = listOf(shared, bridge, playback)
+sourceSets.main {
+    kotlin.exclude { element ->
+        val file = element.file
+        val root = sharedRoots.firstOrNull { file.startsWith(it) } ?: return@exclude false
+        val relative = file.relativeTo(root).invariantSeparatorsPath
+        relative in androidOnly || overrides.resolve(relative).isFile
+    }
+}
+
+// Native libraries are built for the OS Gradle runs on: Linux or Windows, x86_64.
+val windows = System.getProperty("os.name").startsWith("Windows")
+val nativeOs = if (windows) "windows" else "linux"
+val appResourcesNative = layout.buildDirectory.dir("appResources/$nativeOs-x64")
+
+// libtorrent's x86_64 JNI library, taken out of its jar next to Kleer's own (Main points libtorrent4j.jni.path at it).
+val torrentNative by configurations.creating
+val extractTorrentNative by tasks.registering(Sync::class) {
+    from(torrentNative.elements.map { jars -> jars.map { zipTree(it) } }) {
+        include("lib/x86_64/libtorrent4j.so", "lib/x86_64/libtorrent4j.dll"); eachFile { path = name }
+    }
+    includeEmptyDirs = false
+    into(layout.buildDirectory.dir("torrentNative"))
+}
+
+// The Stremio core and the torrent JNI helper, built for this host (scripts/build-native.sh, or build-native.ps1 on
+// Windows, which also fetches libmpv).
+val buildNative by tasks.registering(Exec::class) {
+    if (windows) commandLine("powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "scripts/build-native.ps1")
+    else commandLine("bash", "scripts/build-native.sh")
+    outputs.dir(appResourcesNative)
+    outputs.upToDateWhen { false } // Cargo decides freshness.
+    dependsOn(extractTorrentNative)
+    doLast { copy { from(extractTorrentNative); into(appResourcesNative) } }
+}
+tasks.matching { it.name in setOf("run", "prepareAppResources", "createDistributable", "runDistributable") }.configureEach { dependsOn(buildNative) }
+
+dependencies {
+    implementation(compose.desktop.currentOs)
+    implementation(compose.material3)
+    implementation(compose.materialIconsExtended)
+    implementation("org.jetbrains.androidx.lifecycle:lifecycle-viewmodel-compose:2.8.4")
+    implementation("org.jetbrains.androidx.lifecycle:lifecycle-runtime-compose:2.8.4")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.9.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.9.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
+    implementation("io.coil-kt.coil3:coil-compose:3.0.4")
+    implementation("io.coil-kt.coil3:coil-network-okhttp:3.0.4")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("com.google.zxing:core:3.5.3")
+    implementation("androidx.datastore:datastore-preferences-core:1.1.7")
+    implementation("org.libtorrent4j:libtorrent4j:2.1.0-39")
+    torrentNative("org.libtorrent4j:libtorrent4j-${if (windows) "windows" else "linux"}:2.1.0-39")
+    implementation("net.java.dev.jna:jna:5.15.0")
+    testImplementation(kotlin("test"))
+}
+
+compose.desktop {
+    application {
+        mainClass = "app.kleer.desktop.MainKt"
+        // awtAppClassName gives the window the X11 class "kleer" (window rules, .desktop StartupWMClass).
+        jvmArgs += listOf("-Dkleer.version=${project.version}", "--add-opens=java.desktop/sun.awt.X11=ALL-UNNAMED")
+        nativeDistributions {
+            appResourcesRootDir.set(layout.buildDirectory.dir("appResources"))
+            targetFormats(TargetFormat.Deb, TargetFormat.Msi)
+            packageName = "Kleer"
+            packageVersion = project.version.toString()
+            vendor = "Kleer"
+            description = "Kleer media player"
+            // Beyond the default jlink set: suggestRuntimeModules, plus DNS (java.naming) and EC TLS ciphers (jdk.crypto.ec).
+            modules("java.instrument", "jdk.httpserver", "jdk.unsupported", "java.naming", "jdk.crypto.ec")
+            linux { iconFile.set(project.file("packaging/kleer.png")); debMaintainer = "kleer@users.noreply.github.com" }
+            windows {
+                iconFile.set(project.file("packaging/kleer.ico"))
+                menu = true; shortcut = true; perUserInstall = true; dirChooser = true
+                // Fixed, so a newer installer upgrades the installed Kleer instead of adding a second one.
+                upgradeUuid = "6f2b0b8e-1f43-4d7a-9a53-2b8d5f0c7e11"
+            }
+        }
+    }
+}

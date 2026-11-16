@@ -1,0 +1,59 @@
+# Kleer for the desktop (Linux and Windows)
+
+A desktop build of Kleer from the same sources as the Android/Google TV app. It runs the television layout in a
+window (Compose Multiplatform), uses the same Stremio core, addons, library, progress and torrent engine, and plays
+through libmpv instead of Media3.
+
+```sh
+desktop/scripts/install.sh          # build and install to ~/.local/opt/kleer, `kleer` launcher and app-menu entry
+./gradlew -p desktop run            # development run (source scripts/android-env.sh first)
+```
+
+Requires the workspace toolchains (`scripts/android-build.sh bootstrap`) to build and libmpv (`mpv`) to play.
+Data lives in `~/.local/share/kleer` (core storage under `private/`, encrypted with a 0600 key file there) and the
+torrent cache in `~/.cache/kleer`.
+
+Windows builds come from GitHub Actions (`.github/workflows/release.yml`; `scripts/build-native.ps1` builds the
+native libraries with MSVC and bundles a pinned libmpv). Data lives in `%APPDATA%\Kleer` and the cache in
+`%LOCALAPPDATA%\Kleer\Cache`. The video is drawn into the window through Direct3D 11.
+
+## Using it
+
+Keyboard: arrows and Enter move like a remote; Escape, Alt+Left or the mouse Back button is Back; F11 toggles full
+screen. The mouse works everywhere. During playback mpv's own controls and keys apply (space, arrows, `j`/`#` for
+subtitle/audio tracks, mouse over the video for the on-screen controller); Escape leaves the player, `f` or a
+double-click toggles full screen and `n` plays the next episode.
+
+`kleer <link>` opens a `stremio://`/`https://` addon manifest link, a `magnet:` link or a `.torrent` file.
+
+Environment: `KLEER_UI_SCALE` (e.g. `0.8` or `1.25`), `KLEER_LAYOUT=phone`, `KLEER_MPV_WINDOW=separate` (mpv in its
+own window), `KLEER_MPV_CONFIG=1` (load your mpv.conf and scripts), `KLEER_REDUCE_MOTION=1`,
+`KLEER_MPV_LOG=<file>` (verbose mpv log; it can contain stream addresses).
+
+## How the build is put together
+
+`build.gradle.kts` compiles `app/`, `core-bridge/` and `playback/` main sources directly, minus the Android-only
+files it lists (Media3, Android services, the Activity, TV home channels, intent intake). Three source roots fill in:
+
+- `src/shims/kotlin`: small stand-ins for the Android/AndroidX APIs the shared code calls (Context, Uri, Intent,
+  BackHandler, SharedPreferences, …) with the same packages and signatures, so most shared files compile unchanged.
+- `src/overrides/kotlin`: a desktop copy of a shared file at the same relative path replaces it. Each starts with a
+  comment naming the original and the change. Keep these in step when the original changes (`PlayerScreens.kt` is a
+  desktop player screen; the others are small edits: Coil 3, KClass ViewModel factories, storage key, native loading).
+- `src/main/kotlin`: the desktop app (`Main.kt`), the mpv engine (`mpv/`) and the runtime pieces.
+
+Native libraries (`scripts/build-native.sh`, run by Gradle): the Stremio core and the torrent piece-copy helper are
+built for the host; libtorrent4j's Linux library is taken from its jar.
+
+## Playback notes
+
+- mpv draws into an AWT canvas (XWayland) through Vulkan (`gpu-context=x11vk`); NVIDIA's EGL cannot make a context
+  current on the embedded window. Kleer's own screens (loading, failure, up next) show while the canvas is hidden.
+- Torrents are read through Kleer's verified torrent session and served to mpv over a token-protected loopback HTTP
+  stream (`TorrentHttpStream`).
+- libtorrent4j statically links its C++ runtime and OpenSSL. It must load before GTK (AWT's first window), and libmpv
+  must be loaded RTLD_LOCAL, or libtorrent crashes in its locale or TLS setup.
+- mpv resets the process-wide Xlib error handler when it shuts down; AWT's handler is put back after every instance.
+
+Not ported yet: torrent-internal subtitle files, Usenet, the phone-only picture in picture and the TV home channel.
+Direct HTTP addon streams use the same engine path as torrents but were not exercised against a live debrid service.

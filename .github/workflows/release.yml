@@ -1,0 +1,179 @@
+# Release builds of Kleer: the Android TV/phone APK and the desktop app for Linux and Windows.
+#
+# Push a tag vX.Y.Z on main to build everything and publish a GitHub release with:
+#   kleer-tv-X.Y.Z.apk                 signed with the KLEER_SIGNING_KEYSTORE secret (installs over existing builds)
+#   kleer-desktop-X.Y.Z-windows-x64.msi / -windows-x64.zip
+#   kleer-desktop-X.Y.Z-linux-x86_64.tar.gz (with install.sh) / .deb   (needs the system's libmpv: mpv / libmpv2)
+# Run it by hand (Actions → Release builds → Run workflow) to build the same files as workflow artifacts only.
+#
+# Secret KLEER_SIGNING_KEYSTORE: base64 of the keystore the APK is signed with (the workspace debug keystore,
+# .toolchains/android-user/debug.keystore; alias androiddebugkey, password android).
+name: Release builds
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      name: ${{ steps.version.outputs.name }}
+      code: ${{ steps.version.outputs.code }}
+    steps:
+      - id: version
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            name="${GITHUB_REF_NAME#v}"
+            [[ "$name" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]] || { echo "Tag must be vMAJOR.MINOR.PATCH, got $GITHUB_REF_NAME" >&2; exit 1; }
+            code=$(( BASH_REMATCH[1] * 1000000 + BASH_REMATCH[2] * 1000 + BASH_REMATCH[3] ))
+          else
+            # Manual builds: 0.0.<run number>, below any release so a release always installs over them.
+            name="0.0.${GITHUB_RUN_NUMBER}"; code=1
+          fi
+          (( code >= 1 )) || code=1
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+
+  android:
+    needs: version
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      CARGO_BUILD_JOBS: 4
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - name: Host compilers
+        run: sudo apt-get update -q && sudo apt-get install -y -q clang lld llvm
+      - uses: actions/cache@v4
+        with:
+          path: |
+            .toolchains/rustup
+            .toolchains/cargo/registry
+            .toolchains/cargo/git
+            .toolchains/ffmpeg
+            .toolchains/gradle-home/caches
+            .toolchains/gradle-home/wrapper
+            vendor/stremio-core-kotlin/target
+          key: android-${{ hashFiles('vendor/stremio-core-kotlin/Cargo.lock', 'scripts/build-ffmpeg.sh', 'gradle/libs.versions.toml', '**/*.gradle.kts') }}
+          restore-keys: android-
+      - name: Toolchains
+        run: scripts/ci-toolchains.sh
+      - name: Signing key
+        env:
+          KEYSTORE: ${{ secrets.KLEER_SIGNING_KEYSTORE }}
+        run: |
+          if [[ -z "$KEYSTORE" ]]; then echo "::error::Secret KLEER_SIGNING_KEYSTORE is not set"; exit 1; fi
+          echo "$KEYSTORE" | base64 -d > .toolchains/android-user/debug.keystore
+      - name: Build release APK
+        run: scripts/android-build.sh gradle :app:assembleRelease "-Pkleer.version=${{ needs.version.outputs.name }}" "-Pkleer.versionCode=${{ needs.version.outputs.code }}"
+      - name: Collect
+        run: |
+          mkdir -p dist/release
+          cp app/build/outputs/apk/release/app-release.apk "dist/release/kleer-tv-${{ needs.version.outputs.name }}.apk"
+          .toolchains/android-sdk/build-tools/35.0.0/apksigner verify --print-certs "dist/release/kleer-tv-${{ needs.version.outputs.name }}.apk" | head -3
+      - uses: actions/upload-artifact@v4
+        with: { name: kleer-tv, path: dist/release/*.apk, if-no-files-found: error }
+
+  desktop-linux:
+    needs: version
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Rust 1.85.1
+        run: rustup toolchain install 1.85.1 --profile minimal
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            vendor/stremio-core-kotlin/target
+          key: desktop-linux-${{ hashFiles('vendor/stremio-core-kotlin/Cargo.lock') }}
+          restore-keys: desktop-linux-
+      - name: Build
+        run: ./gradlew -p desktop --no-daemon createDistributable packageDeb "-Pkleer.version=${{ needs.version.outputs.name }}"
+      - name: Collect
+        run: |
+          v="${{ needs.version.outputs.name }}"
+          stage="dist/kleer-desktop-$v-linux-x86_64"
+          mkdir -p "$stage" dist/release
+          cp -a desktop/build/compose/binaries/main/app/Kleer "$stage/"
+          cp desktop/scripts/install.sh desktop/packaging/kleer.png desktop/src/main/resources/kleer.svg "$stage/"
+          tar -C dist -czf "dist/release/kleer-desktop-$v-linux-x86_64.tar.gz" "kleer-desktop-$v-linux-x86_64"
+          cp desktop/build/compose/binaries/main/deb/*.deb "dist/release/kleer-desktop-$v-linux-x86_64.deb"
+      - uses: actions/upload-artifact@v4
+        with: { name: kleer-desktop-linux, path: dist/release/*, if-no-files-found: error }
+
+  desktop-windows:
+    needs: version
+    runs-on: windows-latest
+    timeout-minutes: 120
+    env:
+      # OpenSSL is built from source (openssl-sys "vendored"): it needs Strawberry Perl, not Git's MSYS perl.
+      OPENSSL_SRC_PERL: C:\Strawberry\perl\bin\perl.exe
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+      - uses: ilammy/setup-nasm@v1
+      - name: Rust 1.85.1
+        run: rustup toolchain install 1.85.1 --profile minimal --target x86_64-pc-windows-msvc
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            vendor/stremio-core-kotlin/target
+            desktop/build/native/mpv-dev.7z
+          key: desktop-windows-${{ hashFiles('vendor/stremio-core-kotlin/Cargo.lock', 'desktop/scripts/build-native.ps1') }}
+          restore-keys: desktop-windows-
+      - name: Build
+        run: ./gradlew.bat -p desktop --no-daemon createDistributable packageMsi "-Pkleer.version=${{ needs.version.outputs.name }}"
+      - name: Collect
+        shell: pwsh
+        run: |
+          $v = '${{ needs.version.outputs.name }}'
+          New-Item -ItemType Directory -Force dist/release | Out-Null
+          Compress-Archive -Path desktop/build/compose/binaries/main/app/Kleer -DestinationPath "dist/release/kleer-desktop-$v-windows-x64.zip"
+          Copy-Item (Get-ChildItem desktop/build/compose/binaries/main/msi/*.msi | Select-Object -First 1) "dist/release/kleer-desktop-$v-windows-x64.msi"
+      - uses: actions/upload-artifact@v4
+        with: { name: kleer-desktop-windows, path: dist/release/*, if-no-files-found: error }
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [version, android, desktop-linux, desktop-windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: dist, merge-multiple: true }
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist && sha256sum * > SHA256SUMS
+          cat > notes.md <<'EOF'
+          **TV / Android:** `kleer-tv-*.apk` (arm64, armv7, x86_64). Signed with the same key as local builds, so `adb install -r` keeps the app's data.
+
+          **Windows:** `*.msi` installs for the current user (Start menu entry); the `.zip` runs from any folder (`Kleer\Kleer.exe`).
+
+          **Linux:** needs libmpv from the system (Arch: `mpv`, Debian/Ubuntu: `libmpv2`). Unpack the `.tar.gz` and run `./install.sh`, or install the `.deb`.
+          EOF
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "Kleer ${GITHUB_REF_NAME#v}" --notes-file notes.md \
+            ./*.apk ./*.msi ./*.zip ./*.tar.gz ./*.deb SHA256SUMS

@@ -16,6 +16,18 @@ The earlier UX remediation artifact is [kleer-foundation-debug.apk](dist/ux-reme
 
 Current TV builds are [kleer-tv-release.apk](dist/tv-polish/kleer-tv-release.apk), [release SHA-256](dist/tv-polish/kleer-tv-release.apk.sha256), and the companion [debug APK](dist/tv-polish/kleer-tv-debug.apk). The final debug build passed all 64 selected physical-device checks; 369 JVM tests passed with 18 skips. The [TV polish fixes and verification](docs/validation/google-tv-polish-fixes.md) records navigation, layout, transitions, card outlines and safer TV Addons entry, including the independent reviews that found the last two issues. It also records final optimized measurements, motion inspection, passing live Addons acceptance and completed cleanup. The optimized release remains installed on Home. The [earlier review](docs/validation/google-tv-polish.md) preserves the baseline findings and measurements.
 
+## Desktop app and release builds
+
+`desktop/` builds Kleer for Linux and Windows from these same sources (Compose Multiplatform, playback through
+libmpv); see [desktop/README.md](desktop/README.md). On this workstation, `desktop/scripts/install.sh` builds and
+installs it.
+
+GitHub Actions ([release.yml](.github/workflows/release.yml)) builds the TV APK and the desktop app for Linux and
+Windows. Pushing a tag `vX.Y.Z` publishes a release with all of them; running the workflow by hand builds the same files
+as artifacts. The APK is signed with the workspace debug key held in the `KLEER_SIGNING_KEYSTORE` secret, so it
+installs over local builds. The Android job lays out the toolchains with `scripts/ci-toolchains.sh` instead of the
+aarch64-only bootstrap.
+
 ## Build and install
 
 The supported workspace build targets Android 9/API 28+ with ARM64, ARMv7 and x86_64 in one debug APK. The included bootstrap supports the project's Arch Linux ARM64 host without root, Docker or changes to global toolchains. See [building details and pins](docs/building.md).
