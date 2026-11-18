@@ -24,6 +24,17 @@ fun samePlaybackLanguage(left: String?, right: String?): Boolean = sameLanguage(
 /** Same base language and regional variant, whatever the spelling (pob/pt-BR, zh-Hant/zh-TW, en/eng); false when either is unknown. */
 fun samePlaybackVariant(left: String?, right: String?): Boolean = sameVariant(left, right)
 
+/**
+ * The languages the viewer listens in, best first: the audio language picked in the player, when one was, then the
+ * device's own. Kept here for the source list, which ranks releases by language and has no player at hand.
+ */
+object ViewerLanguages {
+    /** The remembered audio language ([PlaybackOptions.preferredAudioLanguage]); the controller keeps it current. */
+    @Volatile var chosenAudio: String? = null
+    fun current(): List<String> =
+        listOfNotNull(normalizePlaybackLanguage(chosenAudio), normalizePlaybackLanguage(Locale.getDefault().toLanguageTag())).distinct()
+}
+
 data class PlaybackOptions(
     val speed: Float = 1f,
     val videoFit: VideoFit = VideoFit.FIT,

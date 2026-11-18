@@ -243,6 +243,27 @@ class PlaybackClassificationTest {
         assertNull("nothing ordinary to play", mainAudioInstead(listOf(audio("en", "Commentary")), selected = 0))
         assertNull(mainAudioInstead(emptyList(), selected = -1))
     }
+    @Test fun aSubtitleShownOnlyBecauseTheFileMarksItIsDroppedWhenTheViewerCannotReadIt() {
+        fun text(language: String?, default: Boolean = false, forced: Boolean = false) =
+            TrackDescription(TrackKind.TEXT, language = language, sampleMimeType = "application/x-subrip", default = default, forced = forced)
+        val device = listOf("en-CA")
+        // A Japanese release of an American series: English sound, Japanese subtitles marked as the default.
+        assertEquals(-1, readableSubtitleInstead(listOf(text("jpn", default = true)), 0, "eng", device))
+        assertEquals(-1, readableSubtitleInstead(listOf(text("ja", default = true), text("en")), 0, "en", device))
+        // A default track the viewer does read takes its place when the file has one.
+        assertEquals(1, readableSubtitleInstead(listOf(text("ja", default = true), text("eng", default = true)), 0, "en", device))
+        // Left alone: a language the viewer reads, picked for subtitles or for audio, or none stated at all.
+        assertNull(readableSubtitleInstead(listOf(text("eng", default = true)), 0, "ja", device))
+        assertNull(readableSubtitleInstead(listOf(text("ja", default = true)), 0, "en", listOf("ja", "en-CA")))
+        assertNull(readableSubtitleInstead(listOf(text(null, default = true)), 0, "en", device))
+        assertNull(readableSubtitleInstead(listOf(text("und", default = true)), 0, "en", device))
+        // Signs and songs for the language being spoken stay, whatever it is.
+        assertNull(readableSubtitleInstead(listOf(text("ja", forced = true)), 0, "jpn", device))
+        assertEquals(-1, readableSubtitleInstead(listOf(text("ja", forced = true, default = true)), 0, "en", device))
+        // Nothing selected, or nothing known about the viewer: nothing to correct.
+        assertNull(readableSubtitleInstead(listOf(text("ja", default = true)), -1, "en", device))
+        assertNull(readableSubtitleInstead(listOf(text("ja", default = true)), 0, "en", emptyList()))
+    }
     @Test fun theDevicesLanguagesAreAskedForUntilTheViewerChoosesOne() {
         // A German release of an English show marks its dub as the default track; the device's language outranks that mark.
         assertEquals(listOf("en-ca", "fr-ca"), preferredAudioLanguages(null, listOf("en-CA", "fr_CA", "en-ca")))

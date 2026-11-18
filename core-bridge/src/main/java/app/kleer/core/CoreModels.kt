@@ -147,6 +147,14 @@ data class LibraryEntry(val id: String, val type: String, val name: String, val 
     val currentDurationMs: Long get() = if (begun) durationMs.coerceAtLeast(0) else 0
     override fun toString() = "LibraryEntry([private])"
 }
+/**
+ * The source a video was last started on, as the native core keeps it (encrypted, across restarts). [stream] is the
+ * core's own copy of what the addon listed then: it carries what is needed to play the release again, not every field
+ * of the original.
+ */
+class RememberedStream(val type: String, val metaId: String, val videoId: String, val stream: StreamDescriptor) {
+    override fun toString() = "RememberedStream([private])"
+}
 class CoreSnapshot(val addons: List<AddonInfo> = emptyList(), val catalogRows: List<CatalogRow> = emptyList(),
     val searchRows: List<CatalogRow> = emptyList(), val details: MediaItem? = null,
     val streams: List<StreamGroup> = emptyList(), val library: List<LibraryEntry> = emptyList(),
@@ -155,7 +163,8 @@ class CoreSnapshot(val addons: List<AddonInfo> = emptyList(), val catalogRows: L
     val selectedCatalog: CatalogSelection? = null, val subtitles: List<AddonSubtitle> = emptyList(),
     val subtitlesLoading: Boolean = false, val subtitlesVideoId: String? = null,
     val detailsLoading: Boolean = false, val streamsLoading: Boolean = false,
-    val searchLoading: Boolean = false, val catalogHasNextPage: Boolean = false) {
+    val searchLoading: Boolean = false, val catalogHasNextPage: Boolean = false,
+    val rememberedStreams: List<RememberedStream> = emptyList()) {
     override fun toString() = "CoreSnapshot(addons=${addons.size}, rows=${catalogRows.size}, errors=${errors.size})"
 }
 

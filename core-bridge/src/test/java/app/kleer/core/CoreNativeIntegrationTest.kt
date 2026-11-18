@@ -77,6 +77,11 @@ class CoreNativeIntegrationTest {
             await { facade!!.state.value.library.any { it.id == "kitsu:123" && it.positionMs == 90_000L } }
             val before = Json.parseToJsonElement(host.snapshot()).jsonObject
             assertTrue(before.obj("rememberedStreams").arr("items").isNotEmpty())
+            // The facade hands the record on: the same video, the same addon, and a link that plays.
+            val saved = facade!!.state.value.rememberedStreams.single { it.videoId == "kitsu:123:7" }
+            assertEquals(listOf("series", "kitsu:123"), listOf(saved.type, saved.metaId))
+            assertEquals(selection.stream.addonKey, saved.stream.addonKey)
+            assertEquals(selection.stream.payload["url"], saved.stream.payload["url"])
             val ordered = facade!!.state.value.addons.map { it.key }.reversed()
             facade!!.dispatch(CoreCommand.ReorderAddons(ordered))
             assertEquals(ordered, facade!!.state.value.addons.map { it.key })

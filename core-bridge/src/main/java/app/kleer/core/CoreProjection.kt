@@ -49,6 +49,7 @@ internal class CoreProjector {
     private val keptStreams = Kept<List<Any>, Pair<List<StreamGroup>, List<CoreError>>>()
     private val keptLibrary = Kept<JsonObject, List<LibraryEntry>>()
     private val keptSubtitles = Kept<JsonArray, Pair<List<AddonSubtitle>, List<CoreError>>>()
+    private val keptRemembered = Kept<JsonArray, List<RememberedStream>>()
 
     fun project(root: JsonObject): CoreSnapshot {
         val addonsJson = root.obj("ctx").obj("profile").arr("addons")
@@ -166,6 +167,16 @@ internal class CoreProjector {
                 } ?: emptyList()
             }
         } }
+        // The core's own record of the stream each video was last played from: pairs of a key and the item.
+        val rememberedJson = root.obj("rememberedStreams").arr("items")
+        val remembered = keptRemembered.of(rememberedJson) { rememberedJson.mapNotNull { pair ->
+            val item = (pair as? JsonArray)?.getOrNull(1) as? JsonObject ?: return@mapNotNull null
+            val type = item.str("type"); val metaId = item.str("metaId"); val videoId = item.str("videoId")
+            val transport = item.str("streamTransportUrl")
+            // An imported file is reopened from its own record, never from here.
+            if (type == null || metaId == null || videoId == null || transport == null || metaId.startsWith("kleer-import:")) null
+            else RememberedStream(type, metaId, videoId, StreamDescriptor(opaqueKey(transport), item.obj("stream")))
+        } }
         val allErrors = runtimeErrors + catalogErrors + searchErrors + detailErrors + streamErrors + playerErrors + subtitleErrors
         val selected = root.obj("discover").obj("selected").obj("request")
         val selectedPath = selected.obj("path")
@@ -188,7 +199,8 @@ internal class CoreProjector {
             subtitlesVideoId = root.obj("player").obj("selected").obj("streamRequest").obj("path").str("id"),
             detailsLoading = detailsLoading,
             streamsLoading = streams.any { it.loading }, searchLoading = searchRows.any { it.loading },
-            catalogHasNextPage = root.obj("discover").obj("selectable")["nextPage"] is JsonObject)
+            catalogHasNextPage = root.obj("discover").obj("selectable")["nextPage"] is JsonObject,
+            rememberedStreams = remembered)
     }
     private fun ready(resource: JsonObject): JsonElement? = resource.obj("content").takeIf { it.str("type") == "Ready" }?.get("content")
     private fun instant(value: String?): Long = if (value.isNullOrEmpty()) 0L else

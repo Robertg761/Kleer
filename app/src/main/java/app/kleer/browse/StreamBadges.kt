@@ -33,7 +33,11 @@ import app.kleer.ui.*
     /** Far too small to be the title: a sample, an advert or a site's calling card. */
     val tiny: Boolean = false,
     /** The file's size when the source states one: the largest size it mentions. */
-    val sizeBytes: Long? = null) {
+    val sizeBytes: Long? = null,
+    /** The languages the release says it carries (ISO 639-1); empty when it says nothing ([parseReleaseLanguages]). */
+    val languages: Set<String> = emptySet(),
+    /** It claims several languages without naming them all: "MULTi", "Dual Audio". */
+    val multiLanguage: Boolean = false) {
     val resolutionLabel: String? get() = resolution?.let { if (it >= 2160) "4K" else "${it}p" }
     /** 0 unknown, 1 SD, 2 720p, 3 1080p, 4 1440p, 5 4K. */
     val resolutionRank: Int get() = when {
@@ -121,17 +125,23 @@ internal fun parseStreamQuality(text: String): StreamQuality {
     // The largest size mentioned is the file's: a name can carry a smaller one of its own ("650MB").
     val bytes = anySizePattern.findAll(text).mapNotNull { sizeBytes(it.groupValues[1], it.groupValues[2]) }.maxOrNull()
     val tiny = bytes != null && bytes < TINY_BYTES
+    val spoken = parseReleaseLanguages(text)
     return StreamQuality(resolution = resolution, hdr = hdrPattern.containsMatchIn(text),
         dolbyVision = dolbyVision, hevc = hevcPattern.containsMatchIn(text),
         av1 = av1Pattern.containsMatchIn(text), size = size, seeders = seeders,
         instant = !needsDownload && instantPattern.containsMatchIn(text),
         dualLayerDolbyVision = dolbyVision && dualLayerPattern.containsMatchIn(text),
         needsDownload = needsDownload, lowQuality = lowQualityPattern.containsMatchIn(text),
-        audio = parseStreamAudio(text), interpolated = interpolatedPattern.containsMatchIn(text), tiny = tiny, sizeBytes = bytes)
+        audio = parseStreamAudio(text), interpolated = interpolatedPattern.containsMatchIn(text), tiny = tiny, sizeBytes = bytes,
+        languages = spoken.declared, multiLanguage = spoken.multi)
 }
 
-/** A playable stream with the provider it came from; [key] is stable across result updates. */
-internal class RankedSource(val group: StreamGroup, val index: Int, val stream: StreamDescriptor, val display: StreamDisplay) {
+/**
+ * A playable stream with the provider it came from; [key] is stable across result updates. [foreign]: the release was
+ * made for another market than the viewer's and the title's own ([foreignRelease]).
+ */
+internal class RankedSource(val group: StreamGroup, val index: Int, val stream: StreamDescriptor, val display: StreamDisplay,
+    val foreign: Boolean = false) {
     val key: String get() = "${group.key}:$index"
 }
 
@@ -150,10 +160,18 @@ internal fun sourceTier(display: StreamDisplay): Int {
     }
 }
 
-/** Picture quality within a tier: resolution leads, then HDR and codec, with a small nudge from seeders. */
-internal fun sourceScore(display: StreamDisplay): Int {
+/**
+ * Picture quality within a tier: resolution leads, then HDR and codec, with a small nudge from seeders. [foreign]
+ * releases come after every release in a language the viewer wants, whatever their resolution.
+ */
+internal fun sourceScore(display: StreamDisplay, foreign: Boolean = false): Int {
     val q = display.quality
     var score = q.resolutionRank * 10
+    // A release for another market is a dub, or carries that market's subtitles, sometimes in the picture itself.
+    // Play started a Japanese release of an American series because it was the sharpest file on offer: more than the
+    // whole range of resolutions, so the plainest release in the viewer's language comes first, and less than a
+    // cinema recording loses, so it still plays when it is all there is.
+    if (foreign) score -= 55
     // Cinema recordings carry the label of their container, not the picture: rank them under any real release.
     if (q.lowQuality) score -= 60
     // A file of a few megabytes is not the title at all; it must never be what Play starts.
@@ -172,35 +190,67 @@ internal fun sourceScore(display: StreamDisplay): Int {
     return score
 }
 
-private val sourceOrder = compareByDescending<RankedSource> { sourceTier(it.display) }.thenByDescending { sourceScore(it.display) }
+private val sourceOrder = compareByDescending<RankedSource> { sourceTier(it.display) }.thenByDescending { sourceScore(it.display, it.foreign) }
 
 /**
  * Every playable stream of every provider in one list: instant sources first, then the rest, then sources that must be
- * downloaded; highest resolution first inside each. Ties keep provider and arrival order.
+ * downloaded; inside each, releases in a language the viewer wants before those made for another market, and the
+ * highest resolution first. Ties keep provider and arrival order. [wanted]: the viewer's languages and the title's own
+ * ([wantedLanguages]); a language most of the sources declare is the title's too ([commonLanguages]).
  */
-internal fun rankedSources(groups: List<StreamGroup>): List<RankedSource> =
-    groups.flatMap { group ->
+internal fun rankedSources(groups: List<StreamGroup>, wanted: Set<String> = wantedLanguages()): List<RankedSource> {
+    val playable = groups.flatMap { group ->
         group.streams.mapIndexedNotNull { index, stream ->
             describeStream(stream).takeIf { it.playable }?.let { RankedSource(group, index, stream, it) }
         }
+    }
+    if (wanted.isEmpty() || playable.none { it.display.quality.languages.isNotEmpty() }) return playable.sortedWith(sourceOrder)
+    val accepted = wanted + commonLanguages(playable.map { it.display.quality })
+    return playable.map { source ->
+        if (foreignRelease(source.display.quality, accepted)) RankedSource(source.group, source.index, source.stream, source.display, true) else source
     }.sortedWith(sourceOrder)
+}
 
 /**
  * The source Play starts without showing the list: the first ranked source this device can decode, skipping
  * sources that must be downloaded first. [bingeGroup] keeps a series on the same release when that is still instant
- * and as good a tier as the best. Null when nothing can start now. [runtimeMs] is the title's length when the
- * catalog gives one: a file too small to hold that much video (a trailer or a sample filed under the title) is
- * passed over while anything plausible exists.
+ * and as good a tier as the best, unless it is a release for another market and one in the viewer's language is on
+ * offer. Null when nothing can start now. [runtimeMs] is the title's length when the catalog gives one: a file too
+ * small to hold that much video (a trailer or a sample filed under the title) is passed over while anything plausible
+ * exists. [wanted]: see [rankedSources].
  */
 internal fun bestSource(groups: List<StreamGroup>, bingeGroup: String? = null, runtimeMs: Long? = null,
-    compatible: (StreamDescriptor) -> Boolean = { true }): RankedSource? {
-    val ready = rankedSources(groups).filter { sourceTier(it.display) > 0 }
+    compatible: (StreamDescriptor) -> Boolean = { true }, wanted: Set<String> = wantedLanguages()): RankedSource? =
+    bestSource(rankedSources(groups, wanted), bingeGroup, runtimeMs, compatible)
+
+/** [bestSource] of a list already ranked. */
+internal fun bestSource(ranked: List<RankedSource>, bingeGroup: String?, runtimeMs: Long?,
+    compatible: (StreamDescriptor) -> Boolean): RankedSource? {
+    val ready = ranked.filter { sourceTier(it.display) > 0 }
     val top = ready.firstOrNull() ?: return null
     fun fits(source: RankedSource) = compatible(source.stream) && !tooSmallFor(source.display.quality.sizeBytes, runtimeMs)
-    if (bingeGroup != null) ready.firstOrNull { sourceTier(it.display) == sourceTier(top.display) &&
+    if (bingeGroup != null) ready.firstOrNull { sourceTier(it.display) == sourceTier(top.display) && (!it.foreign || top.foreign) &&
         app.kleer.playback.streamBingeGroup(it.stream) == bingeGroup && fits(it) }?.let { return it }
     return ready.firstOrNull(::fits) ?: ready.firstOrNull { compatible(it.stream) } ?: top
 }
+
+/**
+ * The release a video was last played from ([saved]), as [ranked] lists it now: what Play goes back to, so that
+ * continuing a video is continuing the same file with the same sound and picture. Null when it is no longer listed,
+ * can no longer start at once, or was made for another market while a release in the viewer's language is ready.
+ */
+internal fun rememberedSource(ranked: List<RankedSource>, saved: StreamDescriptor?, runtimeMs: Long?,
+    compatible: (StreamDescriptor) -> Boolean): RankedSource? {
+    saved ?: return null
+    val again = ranked.firstOrNull { sameRelease(saved, it.stream) } ?: return null
+    if (sourceTier(again.display) == 0 || !compatible(again.stream) || tooSmallFor(again.display.quality.sizeBytes, runtimeMs)) return null
+    if (again.foreign && ranked.any { !it.foreign && sourceTier(it.display) > 0 && compatible(it.stream) }) return null
+    return again
+}
+
+/** [foreignRelease] for a stream that may not be among [ranked], judged against what is. */
+internal fun foreignAmong(ranked: List<RankedSource>, stream: StreamDescriptor, wanted: Set<String>): Boolean =
+    wanted.isNotEmpty() && foreignRelease(describeStream(stream).quality, wanted + commonLanguages(ranked.map { it.display.quality }))
 
 /** Under about 200 kbit/s for the whole running time, a file cannot be the title even at the lowest quality on offer. */
 internal fun tooSmallFor(sizeBytes: Long?, runtimeMs: Long?): Boolean =
@@ -208,9 +258,11 @@ internal fun tooSmallFor(sizeBytes: Long?, runtimeMs: Long?): Boolean =
 
 private class BadgeSpec(val text: String, val tone: BadgeTone, val icon: ImageVector? = null)
 
-private fun badgeSpecs(display: StreamDisplay): List<BadgeSpec> = buildList {
+private fun badgeSpecs(display: StreamDisplay, foreign: Boolean): List<BadgeSpec> = buildList {
     val q = display.quality
     if (q.instant) add(BadgeSpec("Instant", BadgeTone.Accent, KleerIcons.Bolt))
+    // Why a sharp release sits low in the list: it was made for another market.
+    if (foreign) languageLabel(q.languages)?.let { add(BadgeSpec(it, BadgeTone.Outline)) }
     if (q.needsDownload) add(BadgeSpec("Needs download", BadgeTone.Outline))
     if (q.lowQuality) add(BadgeSpec("Cam", BadgeTone.Outline))
     q.resolutionLabel?.let { add(BadgeSpec(it, BadgeTone.Neutral)) }
@@ -246,8 +298,9 @@ private fun badgeSpecs(display: StreamDisplay): List<BadgeSpec> = buildList {
 }
 
 @OptIn(ExperimentalLayoutApi::class)
-@Composable internal fun SourceBadges(display: StreamDisplay, modifier: Modifier = Modifier, onLight: Boolean = false) {
-    val specs = badgeSpecs(display)
+@Composable internal fun SourceBadges(display: StreamDisplay, modifier: Modifier = Modifier, onLight: Boolean = false,
+    foreign: Boolean = false) {
+    val specs = badgeSpecs(display, foreign)
     if (specs.isEmpty()) return
     FlowRow(modifier, horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         specs.forEach { SourceBadge(it, onLight) }
@@ -291,7 +344,7 @@ internal fun sourceDescription(display: StreamDisplay, provider: String, context
             CinemaText(display.headline, style = CinemaStyle.TitleS, color = primary, maxLines = 2)
             // The file's own name: with one addon every row carries the same headline, and this is what tells them apart.
             display.release?.let { CinemaText(it, style = CinemaStyle.Caption, color = secondary, maxLines = 2) }
-            SourceBadges(display, onLight = focusedTv)
+            SourceBadges(display, onLight = focusedTv, foreign = source.foreign)
             compatibilityNote(source)?.let { CinemaText(it, style = CinemaStyle.Caption, color = secondary, maxLines = 2) }
             CinemaText(provider, style = CinemaStyle.Caption, color = secondary, maxLines = 1)
         }
@@ -309,7 +362,7 @@ internal fun sourceDescription(display: StreamDisplay, provider: String, context
         CinemaBadge("Best match", tone = BadgeTone.Accent)
         CinemaText(display.headline, style = CinemaStyle.TitleM, maxLines = 2)
         display.release?.let { CinemaText(it, style = CinemaStyle.BodyS, color = CinemaColors.TextTertiary, maxLines = 2) }
-        SourceBadges(display)
+        SourceBadges(display, foreign = source.foreign)
         compatibilityNote(source)?.let { CinemaText(it, style = CinemaStyle.BodyS, color = CinemaColors.TextTertiary, maxLines = 2) }
         CinemaText(provider, style = CinemaStyle.Caption, color = CinemaColors.TextTertiary, maxLines = 1)
         CinemaButton("Play best match", onClick,

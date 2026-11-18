@@ -341,6 +341,7 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         Command(command, token, activeSelection, (command as? CoreCommand.ReportPlayback) ?: lastProgress)
             .also { commands.trySend(it) }.done
     fun updatePreferences(preferences: PlaybackPreferences) {
+        ViewerLanguages.chosenAudio = preferences.options.preferredAudioLanguage
         val previous = mutableState.value.preferences
         if (previous == preferences) return
         val token = generation

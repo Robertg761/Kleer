@@ -100,7 +100,7 @@ class CoreFacade internal constructor(nativeDriver: CoreDriver,
             .sortedBy { addonOrder.indexOf(it.key).let { index -> if (index < 0) Int.MAX_VALUE else index } }
         mutableState.value = CoreSnapshot(addons, projected.catalogRows, projected.searchRows, projected.details,
             projected.streams, projected.library, projected.errors + listOfNotNull(commandError, managementPersistenceError, importPersistenceError), projected.loading, projected.searchQuery, projected.selectedMetaId, projected.selectedVideoId, projected.selectedCatalog, projected.subtitles, projected.subtitlesLoading, projected.subtitlesVideoId, projected.detailsLoading,
-            projected.streamsLoading, projected.searchLoading, projected.catalogHasNextPage)
+            projected.streamsLoading, projected.searchLoading, projected.catalogHasNextPage, projected.rememberedStreams)
         return true
     }
     private fun fail(operation: CoreOperation, category: CoreErrorCategory) {
@@ -109,7 +109,7 @@ class CoreFacade internal constructor(nativeDriver: CoreDriver,
         val old = mutableState.value
         mutableState.value = CoreSnapshot(old.addons, old.catalogRows, old.searchRows, old.details, old.streams, old.library,
             old.errors.filter { it.requestKey != "command" && it.requestKey != "addon-preferences" && it.requestKey != "import-registry" } + listOfNotNull(commandError, managementPersistenceError, importPersistenceError), old.loading, old.searchQuery, old.selectedMetaId, old.selectedVideoId, old.selectedCatalog, old.subtitles, old.subtitlesLoading, old.subtitlesVideoId, old.detailsLoading,
-            old.streamsLoading, old.searchLoading, old.catalogHasNextPage)
+            old.streamsLoading, old.searchLoading, old.catalogHasNextPage, old.rememberedStreams)
     }
     suspend fun dispatch(command: CoreCommand) { dispatchWithResult(command) }
     /** Captures synchronous rejection under the command mutex; native async errors remain in state. */

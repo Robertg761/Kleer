@@ -9,7 +9,7 @@ plugins {
 
 group = "app.kleer"
 // Release builds pass -Pkleer.version=X.Y.Z (from the v* tag); installers need three numeric parts.
-version = (findProperty("kleer.version") as String?) ?: "0.1.0"
+version = (findProperty("kleer.version") as String?) ?: "0.1.1"
 
 val repo = rootDir.parentFile
 val shared = repo.resolve("app/src/main/java")

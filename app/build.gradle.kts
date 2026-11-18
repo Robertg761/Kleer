@@ -14,7 +14,7 @@ android {
         targetSdk = 35
         // Release builds (GitHub Actions, v* tags) pass -Pkleer.version=X.Y.Z and -Pkleer.versionCode=N.
         versionCode = (findProperty("kleer.versionCode") as String?)?.toInt() ?: 1
-        versionName = (findProperty("kleer.version") as String?) ?: "0.1.0-dev"
+        versionName = (findProperty("kleer.version") as String?) ?: "0.1.1-dev"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += (System.getenv("KLEER_ABIS") ?: "arm64-v8a,armeabi-v7a,x86_64").split(",") }
     }

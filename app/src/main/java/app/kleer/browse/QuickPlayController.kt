@@ -26,7 +26,14 @@ class QuickPlayController internal constructor(private val source: StateFlow<Cor
      * an instant source except a sharper instant one, so they get a moment to offer it, not the whole wait: on a TV
      * with one addon that never answered, every Play and every next episode sat out the full ten seconds.
      */
-    private val instantGraceMs: Long = minOf(1_500, providerWaitMs / 4)) : ViewModel() {
+    private val instantGraceMs: Long = minOf(1_500, providerWaitMs / 4),
+    /**
+     * How long Play waits for the providers when it knows the source the video was last played from. That source is
+     * started as soon as a provider lists it again, and as it was saved when this wait runs out with nothing better:
+     * after a night idle a provider can take longer than the whole time Play has, and the viewer was sent to the
+     * source list to pick again what they were already watching.
+     */
+    private val savedWaitMs: Long = minOf(providerWaitMs, timeoutMs * 2 / 5)) : ViewModel() {
     constructor(core: CoreFacade) : this(core.state, core::dispatchWithResult,
         CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
         compatible = { stream -> compatibilityNote(streamTraits(stream), DeviceVideoSupport.current()) == null })
@@ -39,9 +46,13 @@ class QuickPlayController internal constructor(private val source: StateFlow<Cor
     /** After the provider wait, how much longer Play waits for a first startable source; the rest is left for the answer. */
     private val lateWaitMs = (timeoutMs - providerWaitMs - timeoutMs / 15).coerceAtLeast(0)
     /**
-     * Refreshes sources from every provider and starts the best one ([bestSource]): instant before anything that must be
-     * downloaded, then the highest resolution this device decodes. [bingeGroup]: the previous episode's release group,
-     * so the next episode keeps its quality and audio when that release is still as quick to start.
+     * Refreshes sources from every provider and starts the one the video was last played from when it is still on offer
+     * ([rememberedSource]), or else the best one ([bestSource]): instant before anything that must be downloaded,
+     * a release in the viewer's language before one made for another market, then the highest resolution this device
+     * decodes. When the providers cannot be asked, do not answer in time or no longer vouch for anything, the source
+     * played last is started as the core saved it: its link is resolved again by its addon, and only if that fails
+     * does the viewer see the source list. [bingeGroup]: the previous episode's release group, so the next episode
+     * keeps its quality and audio when that release is still as quick to start.
      */
     fun prepare(type: String, metaId: String, videoId: String, startOver: Boolean,
         bingeGroup: String? = null, beforeResolve: suspend () -> Boolean = { true }) {
@@ -51,6 +62,12 @@ class QuickPlayController internal constructor(private val source: StateFlow<Cor
         work = scope.launch {
             var selection: SelectedStream? = null
             var message: String? = null
+            // The source this video was last played from, as the core saved it then; and that copy itself when it can
+            // be started as it is: a link its addon resolves again. A saved torrent is only ever matched to a listing.
+            var saved: StreamDescriptor? = null
+            var asSaved: StreamDescriptor? = null
+            fun resumeMs(snapshot: CoreSnapshot) = if (startOver) 0 else snapshot.library.firstOrNull { it.type == type &&
+                it.id == metaId && (it.videoId ?: it.id) == videoId && it.canResume }?.positionMs ?: 0
             try {
                 withTimeout(timeoutMs) {
                     if (!beforeResolve()) {
@@ -58,6 +75,11 @@ class QuickPlayController internal constructor(private val source: StateFlow<Cor
                         return@withTimeout
                     }
                     val before = source.value
+                    // Only from an addon that is still installed and on: a reconnected provider is a new addon.
+                    saved = before.rememberedStreams.firstOrNull { it.type == type && it.metaId == metaId && it.videoId == videoId }
+                        ?.stream?.takeIf { stream -> before.addons.any { it.key == stream.addonKey && it.enabled } &&
+                            describeStream(stream).playable && compatible(stream) }
+                    asSaved = saved?.takeIf { describeStream(it).kind == "Direct video" }
                     val accepted = dispatch(CoreCommand.LoadStreams(type, metaId, videoId, forceReload = true))
                     if (accepted is CoreCommandResult.Failure) {
                         message = "Sources could not be refreshed. Choose a source or try again."
@@ -74,30 +96,54 @@ class QuickPlayController internal constructor(private val source: StateFlow<Cor
                         val numbered = type != "series" || (details.videos.firstOrNull { it.id == videoId }?.season ?: 0) > 0
                         if (numbered) app.kleer.ui.runtimeMs(details.runtime) else null
                     }
+                    // One ranking per state: the conditions below each ask about the same list.
+                    var rankedFor: CoreSnapshot? = null
+                    var rankedList: List<RankedSource> = emptyList()
+                    fun wanted(snapshot: CoreSnapshot) = wantedLanguages(snapshot.details?.takeIf { it.id == metaId }?.country)
+                    fun ranked(snapshot: CoreSnapshot): List<RankedSource> {
+                        if (rankedFor !== snapshot) {
+                            rankedList = rankedSources(groups(snapshot), wanted(snapshot))
+                            rankedFor = snapshot
+                        }
+                        return rankedList
+                    }
+                    fun best(snapshot: CoreSnapshot) = bestSource(ranked(snapshot), bingeGroup, runtime(snapshot), compatible)
+                    fun again(snapshot: CoreSnapshot) = rememberedSource(ranked(snapshot), saved, runtime(snapshot), compatible)
                     fun instant(snapshot: CoreSnapshot) = matches(snapshot) &&
-                        bestSource(groups(snapshot), bingeGroup, runtime(snapshot), compatible)?.let { sourceTier(it.display) == 2 &&
+                        best(snapshot)?.let { sourceTier(it.display) == 2 &&
                             !tooSmallFor(it.display.quality.sizeBytes, runtime(snapshot)) } == true
+                    // The source played last is listed again: nothing a slower provider brings would be started instead.
+                    fun back(snapshot: CoreSnapshot) = matches(snapshot) && again(snapshot) != null
                     fun onlySilentOut(snapshot: CoreSnapshot) = instant(snapshot) && groups(snapshot).none { it.loading && it.addonKey !in silent }
                     // Every provider gets a fair chance to answer so a slow provider's better source is not missed.
                     // One that never answers only delays Play until the wait ends; then the answers so far decide.
                     // When none of those can start yet, Play uses the time it has left to wait for the slow provider
-                    // instead of giving up on a source that is about to arrive.
-                    val fresh = withTimeoutOrNull(providerWaitMs) {
-                        val first = source.first { settled(it) || instant(it) }
-                        if (settled(first) || onlySilentOut(first)) first
-                        else withTimeoutOrNull(instantGraceMs) { source.first { settled(it) || onlySilentOut(it) } }
+                    // instead of giving up on a source that is about to arrive. With a source saved from last time,
+                    // that time is not spent: the saved source is what would be started in the end.
+                    val fresh = withTimeoutOrNull(if (asSaved != null) savedWaitMs else providerWaitMs) {
+                        val first = source.first { settled(it) || instant(it) || back(it) }
+                        if (settled(first) || back(first) || onlySilentOut(first)) first
+                        else withTimeoutOrNull(instantGraceMs) { source.first { settled(it) || onlySilentOut(it) || back(it) } }
                             ?: source.value.takeIf(::matches) ?: first
                     }
-                        ?: withTimeoutOrNull(lateWaitMs) { source.first { snapshot -> settled(snapshot) ||
-                            matches(snapshot) && bestSource(groups(snapshot), bingeGroup, runtime(snapshot), compatible) != null } }
-                        ?: source.value.takeIf(::matches) ?: source.first(::matches)
+                        ?: if (asSaved != null) source.value.takeIf(::matches)
+                        else withTimeoutOrNull(lateWaitMs) { source.first { snapshot -> settled(snapshot) ||
+                            matches(snapshot) && best(snapshot) != null } }
+                            ?: source.value.takeIf(::matches) ?: source.first(::matches)
+                    if (fresh == null) return@withTimeout // Nothing has answered: the saved source is started below.
                     silent = groups(fresh).filter { it.loading }.mapTo(HashSet()) { it.addonKey }
-                    val stream = bestSource(groups(fresh), bingeGroup, runtime(fresh), compatible)?.stream
-                    if (stream != null && fresh.details?.id == metaId) {
-                        val entry = fresh.library.firstOrNull { it.type == type && it.id == metaId &&
-                            (it.videoId ?: it.id) == videoId && it.canResume }
-                        selection = SelectedStream(type, videoId, stream, if (startOver) 0 else entry?.positionMs ?: 0, metaId)
-                    } else message = if (rankedSources(groups(fresh)).isNotEmpty())
+                    val top = best(fresh)
+                    val was = saved
+                    // Its provider has not answered yet. The saved copy is started rather than something else, unless
+                    // it was made for another market and a release in the viewer's language is ready.
+                    val unanswered = asSaved?.takeIf { copy -> groups(fresh).none { it.addonKey == copy.addonKey && !it.loading } &&
+                        !(top?.foreign == false && foreignAmong(ranked(fresh), copy, wanted(fresh))) }
+                    val stream = again(fresh)?.stream ?: unanswered ?: top?.stream
+                        // Nothing can start at once. What played last is still the best guess: its provider has only
+                        // stopped vouching for it, and it comes with a link made now.
+                        ?: was?.let { ranked(fresh).firstOrNull { listed -> sameRelease(was, listed.stream) }?.stream }
+                    if (stream != null && fresh.details?.id == metaId) selection = SelectedStream(type, videoId, stream, resumeMs(fresh), metaId)
+                    else message = if (ranked(fresh).isNotEmpty())
                         "Nothing is ready to play instantly. Pick a source to download it first."
                         else "No playable source was found. Refresh sources or add a source addon."
                 }
@@ -105,6 +151,13 @@ class QuickPlayController internal constructor(private val source: StateFlow<Cor
                 message = "Sources are taking longer than expected. You can choose a source or retry."
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { message = "Sources could not be refreshed. Choose a source or try again." }
+            // No answer, no time left, or nothing on offer that can start: what played last is started as it was
+            // saved. If that fails too, the player says so and offers the source list.
+            val copy = asSaved
+            if (selection == null && copy != null) {
+                selection = SelectedStream(type, videoId, copy, resumeMs(source.value), metaId)
+                message = null
+            }
             if (mine == generation) mutableState.value = QuickPlayState(result =
                 QuickPlayResult(type, metaId, videoId, startOver, selection, message))
         }

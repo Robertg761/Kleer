@@ -11,7 +11,7 @@ class QuickPlayControllerTest {
     // The grace defaults to the whole provider wait here, so the tests below that hand answers over one by one
     // never race it; the tests about the grace itself set it.
     private class Harness(timeoutMs: Long = 100, providerWaitMs: Long = timeoutMs * 2 / 3,
-        instantGraceMs: Long = providerWaitMs) : AutoCloseable {
+        instantGraceMs: Long = providerWaitMs, savedWaitMs: Long = providerWaitMs) : AutoCloseable {
         val job = SupervisorJob()
         val source = MutableStateFlow(CoreSnapshot())
         val commands = mutableListOf<CoreCommand>()
@@ -20,11 +20,19 @@ class QuickPlayControllerTest {
             commands += it
             if (reject) CoreCommandResult.Failure(CoreError(CoreOperation.STREAMS, "command", CoreErrorCategory.NETWORK)) else CoreCommandResult.Success
         }, CoroutineScope(job + Dispatchers.Unconfined), timeoutMs = timeoutMs, providerWaitMs = providerWaitMs,
-            instantGraceMs = instantGraceMs)
+            instantGraceMs = instantGraceMs, savedWaitMs = savedWaitMs)
+        var addons = listOf("a", "b").map { AddonInfo(it, "addon.$it", "Addon $it", listOf("series"), emptyList()) }
+        private var remembered = emptyList<RememberedStream>()
+        private fun library(id: String, position: Long) = listOf(LibraryEntry(id, "series", "Show", null, true, true, "$id:1:2", position, 120_000))
+        /** The core's record that this video was last played from [stream]; there before Play is pressed. */
+        fun played(stream: StreamDescriptor, position: Long = 90_000) {
+            remembered = listOf(RememberedStream("series", "show", "show:1:2", stream))
+            source.value = CoreSnapshot(addons = addons, library = library("show", position), rememberedStreams = remembered)
+        }
         fun ready(groups: List<StreamGroup>, position: Long = 90_000, id: String = "show") {
-            source.value = CoreSnapshot(selectedMetaId = id, selectedVideoId = "$id:1:2",
+            source.value = CoreSnapshot(addons = addons, selectedMetaId = id, selectedVideoId = "$id:1:2",
                 details = MediaItem(id, "series", "Show", payload = buildJsonObject {}), streams = groups,
-                library = listOf(LibraryEntry(id, "series", "Show", null, true, true, "$id:1:2", position, 120_000)))
+                library = library(id, position), rememberedStreams = remembered)
         }
         fun start(over: Boolean = false, binge: String? = null) = controller.prepare("series", "show", "show:1:2", over, binge)
         override fun close() { job.cancel() }
@@ -33,6 +41,123 @@ class QuickPlayControllerTest {
         put("name", name); if (url != null) put("url", url)
     })
     private fun group(key: String, streams: List<StreamDescriptor>, loading: Boolean = false) = StreamGroup(key, "show:1:2", "series", streams, loading)
+    /** One file of a debrid provider: every listing of it carries a new link. */
+    private var links = 0
+    private fun file(provider: String, name: String, file: String, flags: String? = null) = StreamDescriptor(provider, buildJsonObject {
+        put("name", name); put("description", listOfNotNull("📄 $file", flags).joinToString("\n")); put("url", "https://resolver.invalid/playback/${links++}")
+        putJsonObject("behaviorHints") { put("filename", file); put("bingeGroup", "comet|" + file.hashCode()) }
+    })
+
+    @Test fun continuingStartsTheSourcePlayedLastUnderItsNewLink() = Harness().use { h ->
+        h.played(file("a", "[RD⚡] Comet 1080p", "Show.S01E02.1080p.WEB-DL.mkv"))
+        h.start()
+        val sharper = file("a", "[RD⚡] Comet 2160p", "Show.S01E02.2160p.WEB-DL.mkv")
+        val again = file("a", "[RD⚡] Comet 1080p", "Show.S01E02.1080p.WEB-DL.mkv")
+        h.ready(listOf(group("a", listOf(sharper, again))))
+        val selection = h.controller.state.value.result!!.selection!!
+        assertSame("the same file, with the link its provider made now", again, selection.stream)
+        assertEquals(90_000, selection.resumeMs)
+    }
+    @Test fun theSourcePlayedLastIsNotKeptWaitingForOtherProviders() = runBlocking {
+        Harness(timeoutMs = 30_000, providerWaitMs = 20_000, instantGraceMs = 20_000).use { h ->
+            h.played(file("a", "[RD⚡] Comet 1080p", "Show.S01E02.1080p.WEB-DL.mkv"))
+            h.start()
+            val again = file("a", "[RD⚡] Comet 1080p", "Show.S01E02.1080p.WEB-DL.mkv")
+            h.ready(listOf(group("a", listOf(again)), group("b", emptyList(), loading = true)))
+            assertSame(again, h.controller.state.value.result?.selection?.stream)
+        }
+    }
+    @Test fun providersThatDoNotAnswerInTimeStartTheSavedSourceInsteadOfTheSourceList() = runBlocking {
+        Harness(timeoutMs = 30_000, providerWaitMs = 20_000, savedWaitMs = 50).use { h ->
+            val saved = file("a", "[RD⚡] Comet 1080p", "Show.S01E02.1080p.WEB-DL.mkv")
+            h.played(saved, position = 61_000)
+            h.start()
+            // Metadata is back; the provider has still not answered.
+            h.ready(listOf(group("a", emptyList(), loading = true)), position = 61_000)
+            assertNull(h.controller.state.value.result)
+            val result = withTimeout(5_000) { h.controller.state.first { it.result != null } }.result!!
+            assertSame(saved, result.selection?.stream)
+            assertEquals(61_000L, result.selection?.resumeMs)
+            assertNull(result.message)
+        }
+        // Not even the metadata came back.
+        Harness(timeoutMs = 30_000, providerWaitMs = 20_000, savedWaitMs = 50).use { h ->
+            val saved = file("a", "[RD⚡] Comet 1080p", "Show.S01E02.1080p.WEB-DL.mkv")
+            h.played(saved)
+            h.start()
+            val result = withTimeout(5_000) { h.controller.state.first { it.result != null } }.result!!
+            assertSame(saved, result.selection?.stream)
+            assertEquals(90_000L, result.selection?.resumeMs)
+        }
+    }
+    @Test fun whenNothingIsVouchedForAnyMoreWhatPlayedLastIsStartedAgain() = Harness().use { h ->
+        val saved = file("a", "[RD⚡] Comet 1080p", "Show.S01E02.1080p.WEB-DL.mkv")
+        h.played(saved)
+        h.start()
+        // The provider no longer marks anything as cached: this used to end in the source list.
+        val again = file("a", "[RD⬇️] Comet 1080p", "Show.S01E02.1080p.WEB-DL.mkv")
+        h.ready(listOf(group("a", listOf(file("a", "[RD⬇️] Comet 2160p", "Show.S01E02.2160p.WEB-DL.mkv"), again))))
+        assertSame(again, h.controller.state.value.result?.selection?.stream)
+        assertNull(h.controller.state.value.result?.message)
+        // And when the provider does not list it at all, the saved copy is tried before the viewer is asked.
+        assertTrue(h.controller.consume(h.controller.state.value.result!!))
+        h.played(saved)
+        h.start()
+        h.ready(listOf(group("a", listOf(file("a", "[RD⬇️] Comet 2160p", "Show.S01E02.2160p.WEB-DL.mkv")))))
+        assertSame(saved, h.controller.state.value.result?.selection?.stream)
+    }
+    @Test fun somethingReadyReplacesASavedSourceThatHasToBeDownloadedAgain() = Harness().use { h ->
+        h.played(file("a", "[RD⚡] Comet 2160p", "Show.S01E02.2160p.WEB-DL.mkv"))
+        h.start()
+        val ready = file("a", "[RD⚡] Comet 1080p", "Show.S01E02.1080p.WEB-DL.mkv")
+        h.ready(listOf(group("a", listOf(file("a", "[RD⬇️] Comet 2160p", "Show.S01E02.2160p.WEB-DL.mkv"), ready))))
+        assertSame(ready, h.controller.state.value.result?.selection?.stream)
+    }
+    @Test fun aRefreshThatIsRefusedStillContinuesOnTheSavedSource() = Harness().use { h ->
+        val saved = file("a", "[RD⚡] Comet 1080p", "Show.S01E02.1080p.WEB-DL.mkv")
+        h.played(saved)
+        h.reject = true; h.start()
+        assertSame(saved, h.controller.state.value.result?.selection?.stream)
+    }
+    @Test fun aSavedSourceWhoseProviderHasNotAnsweredIsStartedRatherThanAnotherRelease() = runBlocking {
+        Harness(timeoutMs = 30_000, providerWaitMs = 20_000, instantGraceMs = 50).use { h ->
+            val saved = file("a", "[RD⚡] Comet 1080p", "Show.S01E02.1080p.WEB-DL.mkv")
+            h.played(saved)
+            h.start()
+            h.ready(listOf(group("a", emptyList(), loading = true), group("b", listOf(file("b", "[RD⚡] Other 2160p", "Show.S01E02.2160p.WEB-DL.mkv")))))
+            val result = withTimeout(5_000) { h.controller.state.first { it.result != null } }.result!!
+            assertSame(saved, result.selection?.stream)
+        }
+    }
+    @Test fun aSavedReleaseForAnotherMarketGivesWayToOneInTheViewersLanguage() {
+        val chosen = app.kleer.playback.ViewerLanguages.chosenAudio
+        app.kleer.playback.ViewerLanguages.chosenAudio = "en"
+        try {
+            Harness().use { h ->
+                h.played(file("a", "[RD⚡] Comet 2160p", "Show.S01E02.2160p.BluRay.JPN.mkv", "🇯🇵"))
+                h.start()
+                val japanese = file("a", "[RD⚡] Comet 2160p", "Show.S01E02.2160p.BluRay.JPN.mkv", "🇯🇵")
+                val plain = file("a", "[RD⚡] Comet 1080p", "Show.S01E02.1080p.WEB-DL.mkv")
+                h.ready(listOf(group("a", listOf(japanese, plain))))
+                assertSame(plain, h.controller.state.value.result?.selection?.stream)
+            }
+            // It is still continued when it is all that can start.
+            Harness().use { h ->
+                h.played(file("a", "[RD⚡] Comet 2160p", "Show.S01E02.2160p.BluRay.JPN.mkv", "🇯🇵"))
+                h.start()
+                val japanese = file("a", "[RD⚡] Comet 2160p", "Show.S01E02.2160p.BluRay.JPN.mkv", "🇯🇵")
+                h.ready(listOf(group("a", listOf(japanese, file("a", "[RD⬇️] Comet 1080p", "Show.S01E02.1080p.WEB-DL.mkv")))))
+                assertSame(japanese, h.controller.state.value.result?.selection?.stream)
+            }
+        } finally { app.kleer.playback.ViewerLanguages.chosenAudio = chosen }
+    }
+    @Test fun aSourceSavedFromAnAddonThatIsGoneIsNotUsed() = Harness().use { h ->
+        h.addons = h.addons.filter { it.key == "b" }
+        h.played(file("a", "[RD⚡] Comet 1080p", "Show.S01E02.1080p.WEB-DL.mkv"))
+        h.reject = true; h.start()
+        assertNull(h.controller.state.value.result?.selection)
+        assertNotNull(h.controller.state.value.result?.message)
+    }
 
     @Test fun resumeResolvesFreshAndWaitsForEveryProviderBeforeChoosingTheBest() = Harness().use { h ->
         val old = stream("a", "Old")

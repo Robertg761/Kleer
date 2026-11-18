@@ -40,6 +40,27 @@ class CoreProjectorTest {
         assertEquals(summary(CoreProjection.project(root(playerType = "Ready"))), summary(second))
     }
 
+    @Test fun theStreamEachVideoWasLastPlayedFromIsProjectedWithItsAddon() {
+        val remembered = """{"uid":null,"items":[
+          [{"metaId":"tt1","videoId":"tt1"},{"stream":{"url":"https://media.test/a","name":"One","behaviorHints":{"filename":"film.mkv"}},
+            "type":"movie","metaId":"tt1","videoId":"tt1","metaTransportUrl":"https://meta.test/manifest.json","streamTransportUrl":"$base","state":null,"_mtime":"2026-11-17T20:00:00Z"}],
+          [{"metaId":"kleer-import:abc","videoId":"kleer-import:abc"},{"stream":{"infoHash":"0123456789012345678901234567890123456789"},
+            "type":"other","metaId":"kleer-import:abc","videoId":"kleer-import:abc","metaTransportUrl":"kleer-import://local/","streamTransportUrl":"kleer-import://local/","_mtime":"2026-11-17T20:00:00Z"}],
+          ["not a pair"]]}"""
+        val projector = CoreProjector()
+        val first = projector.project(kotlinx.serialization.json.JsonObject(root() + ("rememberedStreams" to Json.parseToJsonElement(remembered))))
+        val saved = first.rememberedStreams.single()
+        assertEquals(listOf("movie", "tt1", "tt1"), listOf(saved.type, saved.metaId, saved.videoId))
+        assertEquals("the addon the listing came from", first.addons.single().key, saved.stream.addonKey)
+        assertEquals(first.streams.single().addonKey, saved.stream.addonKey)
+        assertEquals("https://media.test/a", saved.stream.payload.str("url"))
+        assertEquals("film.mkv", saved.stream.payload.obj("behaviorHints").str("filename"))
+        // Kept while the record has not changed; absent when the core has none.
+        val second = projector.project(kotlinx.serialization.json.JsonObject(root(playerType = "Ready") + ("rememberedStreams" to Json.parseToJsonElement(remembered))))
+        assertSame(first.rememberedStreams, second.rememberedStreams)
+        assertTrue(CoreProjection.project(root()).rememberedStreams.isEmpty())
+    }
+
     @Test fun aChangedSectionIsProjectedAgainAndTheOthersAreNot() {
         val projector = CoreProjector()
         val first = projector.project(root())

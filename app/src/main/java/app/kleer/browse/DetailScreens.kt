@@ -451,7 +451,7 @@ private val TvDetailPeek = 64.dp
 @Composable fun StreamPickerScreen(state: BrowseUiState, model: BrowseViewModel, onBack: () -> Unit,
     onSelect: (SelectedStream) -> Unit, onSetupProvider: () -> Unit) {
     val television = LocalTelevision.current
-    val ranked = remember(state.streams) { rankedSources(state.streams) }
+    val ranked = remember(state.streams, state.details?.country) { rankedSources(state.streams, wantedLanguages(state.details?.country)) }
     // The best match owns first focus on every visit, so one press of OK plays; Back is the fallback. Not saved
     // across visits: row keys are provider positions, which a refresh reorders, so a saved key lands mid-list.
     // Except on the way back from the player: then the row that was playing has it, and the list is where it was.

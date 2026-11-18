@@ -497,6 +497,7 @@ class Media3Engine internal constructor(
                 updateWarnings()
                 if (active()) maybeAutoSelectExternal()
                 if (active()) avoidSecondaryAudio(created)
+                if (active()) avoidUnreadableSubtitle(created)
             }
             override fun onPlayerError(error: PlaybackException) {
                 if (!active()) return
@@ -768,6 +769,31 @@ class Media3Engine internal constructor(
         val better = mainAudioInstead(entries.map { it.description }, selected)?.let(entries::get) ?: return
         current.trackSelectionParameters = current.trackSelectionParameters.buildUpon().clearOverridesOfType(C.TRACK_TYPE_AUDIO)
             .setOverrideForType(TrackSelectionOverride(better.group.mediaTrackGroup, better.index)).build()
+    }
+
+    /**
+     * When the automatic choice landed on a subtitle only because the file marks it as default, and it is in a language
+     * the viewer does not read ([readableSubtitleInstead]), show a default one they do read, or none. A track the
+     * viewer picked is an override and is never touched; the correction lasts until the subtitle choice changes.
+     */
+    private fun avoidUnreadableSubtitle(current: ExoPlayer) {
+        val parameters = current.trackSelectionParameters
+        if (C.TRACK_TYPE_TEXT in parameters.disabledTrackTypes || parameters.overrides.values.any { it.type == C.TRACK_TYPE_TEXT }) return
+        class Entry(val group: Tracks.Group, val index: Int, val description: TrackDescription)
+        val entries = current.currentTracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }.flatMap { group ->
+            (0 until group.length).filter { group.isTrackSupported(it) }.map { Entry(group, it, describe(group.getTrackFormat(it), TrackKind.TEXT)) }
+        }
+        val selected = entries.indexOfFirst { it.group.isTrackSelected(it.index) }
+        if (selected < 0) return
+        val audio = current.currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }.firstNotNullOfOrNull { group ->
+            (0 until group.length).firstOrNull { group.isTrackSelected(it) }?.let { group.getTrackFormat(it).language }
+        }
+        val readable = listOfNotNull(options.preferredSubtitleLanguage, options.preferredAudioLanguage) + Util.getSystemLanguageCodes()
+        val better = readableSubtitleInstead(entries.map { it.description }, selected, audio, readable) ?: return
+        val builder = parameters.buildUpon()
+        if (better < 0) builder.setIgnoredTextSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+        else entries[better].let { builder.setOverrideForType(TrackSelectionOverride(it.group.mediaTrackGroup, it.index)) }
+        current.trackSelectionParameters = builder.build()
     }
 
     private fun emitTracks() {

@@ -215,6 +215,23 @@ internal fun mainAudioInstead(tracks: List<TrackDescription>, selected: Int): In
 }
 
 /**
+ * What to show instead of the subtitle the player chose by itself ([selected], an index into [tracks]) when the viewer
+ * cannot read it: null to leave the choice alone, the index of a track the file marks as default in a language they do
+ * read, or -1 for no subtitle. Media3 shows the track a file marks as default whenever nothing in the wanted language
+ * exists, and that mark is only the release's home market: a Japanese release of an American series plays its
+ * English sound under Japanese subtitles. [readable]: the languages the viewer picked for subtitles and audio and the
+ * device's own. A track without a language is left alone, and so is a forced one in the language being spoken.
+ */
+internal fun readableSubtitleInstead(tracks: List<TrackDescription>, selected: Int, audioLanguage: String?, readable: List<String>): Int? {
+    val current = tracks.getOrNull(selected) ?: return null
+    val language = normalizePlaybackLanguage(current.language) ?: return null
+    val known = readable.mapNotNull(::normalizePlaybackLanguage)
+    if (known.isEmpty() || known.any { sameLanguage(it, language) }) return null
+    if (current.forced && sameLanguage(language, audioLanguage)) return null
+    return tracks.indexOfFirst { track -> track.default && !track.forced && known.any { sameLanguage(it, track.language) } }
+}
+
+/**
  * The audio languages asked of the player, best first: the language the viewer chose, or else the device's own.
  * Without any, Media3 plays the track the file marks as its default before it looks at the device's language, and
  * that mark is only the release's home market: a German or Brazilian release of an English show marks its dub, and
