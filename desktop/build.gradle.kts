@@ -43,6 +43,8 @@ val androidOnly = listOf(
     // app
     "app/kleer/MainActivity.kt", "app/kleer/home/WatchNext.kt", "app/kleer/imports/ImportIntentInput.kt",
     "app/kleer/addons/AddonIntentInput.kt", "app/kleer/player/SeekControl.kt",
+    // in-app updates install APKs (the updater and ReleaseInfo have desktop stand-ins under src/overrides)
+    "app/kleer/update/UpdateFileProvider.kt", "app/kleer/ui/UpdateSheet.kt",
 )
 // A file under src/overrides/kotlin replaces the shared file at the same relative path.
 val overrides = file("src/overrides/kotlin")
