@@ -27,9 +27,20 @@ $target = 'x86_64-pc-windows-msvc'
 $stub = Join-Path $work 'android-log-stub.obj'
 Invoke-Checked 'cl.exe' @('/nologo', '/c', '/O2', (Join-Path $desktop 'native\android-log-stub.c'), "/Fo$stub")
 $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS = "-C link-arg=$stub -C target-feature=+crt-static"
-Invoke-Checked 'cargo' @('build', '--locked', '--manifest-path', (Join-Path $root 'vendor\stremio-core-kotlin\Cargo.toml'),
-    '-p', 'stremio-core-kotlin', '--release', '--target', $target)
-Copy-Item -Force (Join-Path $env:CARGO_TARGET_DIR "$target\release\stremio_core_kotlin.dll") $out
+# KLEER_CORE_CACHE (release workflow): the library already built from exactly these Rust sources, keyed by their hash.
+$cached = if ($env:KLEER_CORE_CACHE) { Join-Path $env:KLEER_CORE_CACHE 'stremio_core_kotlin.dll' } else { $null }
+if ($cached -and (Test-Path $cached)) {
+    Write-Output 'Stremio core from the build cache'
+    Copy-Item -Force $cached $out
+} else {
+    Invoke-Checked 'cargo' @('build', '--locked', '--manifest-path', (Join-Path $root 'vendor\stremio-core-kotlin\Cargo.toml'),
+        '-p', 'stremio-core-kotlin', '--release', '--target', $target)
+    Copy-Item -Force (Join-Path $env:CARGO_TARGET_DIR "$target\release\stremio_core_kotlin.dll") $out
+    if ($cached) {
+        New-Item -ItemType Directory -Force -Path $env:KLEER_CORE_CACHE | Out-Null
+        Copy-Item -Force (Join-Path $out 'stremio_core_kotlin.dll') $cached
+    }
+}
 
 $javaHome = $env:JAVA_HOME
 if (-not $javaHome) { throw 'JAVA_HOME must point at a JDK 17' }

@@ -24,8 +24,16 @@ cc -c -fPIC -O2 "$desktop/native/android-log-stub.c" -o "$work/android-log-stub.
 target_env="CARGO_TARGET_$(echo "$host" | tr 'a-z-' 'A-Z_')_RUSTFLAGS"
 export "$target_env=-C link-arg=$work/android-log-stub.o"
 export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-$(nproc)}"
-cargo build --locked --manifest-path "$root/vendor/stremio-core-kotlin/Cargo.toml" -p stremio-core-kotlin --release --target "$host"
-install -m 0755 "$CARGO_TARGET_DIR/$host/release/libstremio_core_kotlin.so" "$out/"
+# KLEER_CORE_CACHE (release workflow): the library already built from exactly these Rust sources, keyed by their hash.
+cached="${KLEER_CORE_CACHE:-}${KLEER_CORE_CACHE:+/libstremio_core_kotlin.so}"
+if [[ -n "$cached" && -f "$cached" ]]; then
+  echo "Stremio core from the build cache"
+  install -m 0755 "$cached" "$out/"
+else
+  cargo build --locked --manifest-path "$root/vendor/stremio-core-kotlin/Cargo.toml" -p stremio-core-kotlin --release --target "$host"
+  install -m 0755 "$CARGO_TARGET_DIR/$host/release/libstremio_core_kotlin.so" "$out/"
+  if [[ -n "$cached" ]]; then mkdir -p "$(dirname "$cached")"; install -m 0755 "$out/libstremio_core_kotlin.so" "$cached"; fi
+fi
 
 java_home="${JAVA_HOME:?JAVA_HOME must point at a JDK 17}"
 cc -shared -fPIC -O2 -I"$java_home/include" -I"$java_home/include/linux" \
