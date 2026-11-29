@@ -99,6 +99,7 @@ class MainActivity : ComponentActivity() {
                     else PhoneShell(ready, pending.addon, pending::consumeAddon, pending.imported, pending::consumeImport, openPlayerRequest,
                         pictureInPicture, if (packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) { { enterMiniPlayer() } } else null)
                 } else StartupScreen(failed, television) { attempt++ }
+                UpdatePrompt(app.kleer.update.AppUpdater.get(applicationContext))
             }
         }
     }
@@ -177,6 +178,7 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         main.removeCallbacks(parkWhenHidden)
         playback?.setForeground(true)
+        app.kleer.update.AppUpdater.get(applicationContext).foreground()
     }
     override fun onDestroy() {
         main.removeCallbacks(parkWhenHidden)

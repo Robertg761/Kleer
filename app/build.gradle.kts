@@ -3,6 +3,9 @@ plugins {
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
 }
+/** Kleer's version, X.Y.Z. scripts/version.py reads it from this line. */
+val kleerVersion = "0.1.2"
+
 android {
     namespace = "app.kleer"
     compileSdk = 35
@@ -12,9 +15,12 @@ android {
         applicationId = "app.kleer"
         minSdk = 28
         targetSdk = 35
-        // Release builds (GitHub Actions, v* tags) pass -Pkleer.version=X.Y.Z and -Pkleer.versionCode=N.
-        versionCode = (findProperty("kleer.versionCode") as String?)?.toInt() ?: 1
-        versionName = (findProperty("kleer.version") as String?) ?: "0.1.1-dev"
+        // The app's version. A push to main with a version that has no GitHub release yet publishes it
+        // (.github/workflows/release.yml), and installed apps offer it as an update: raise it to ship a release.
+        val version = (findProperty("kleer.version") as String?) ?: kleerVersion
+        versionName = version
+        versionCode = (findProperty("kleer.versionCode") as String?)?.toInt()
+            ?: version.split('.').map { it.toInt() }.let { (major, minor, patch) -> major * 1_000_000 + minor * 1_000 + patch }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += (System.getenv("KLEER_ABIS") ?: "arm64-v8a,armeabi-v7a,x86_64").split(",") }
     }
@@ -94,6 +100,7 @@ dependencies {
     implementation("com.google.zxing:core:3.5.3")
     implementation("androidx.datastore:datastore-preferences:1.1.7")
     testImplementation(libs.junit)
+    testImplementation("org.json:json:20240303")
     testImplementation("org.robolectric:robolectric:4.14.1")
     testImplementation(platform(libs.compose.bom))
     testImplementation("androidx.compose.ui:ui-test-junit4")

@@ -8,7 +8,7 @@ plugins {
 }
 
 group = "app.kleer"
-// Release builds pass -Pkleer.version=X.Y.Z (from the v* tag); installers need three numeric parts.
+// Release builds pass -Pkleer.version=X.Y.Z (the app's version, app/build.gradle.kts); installers need three numeric parts.
 version = (findProperty("kleer.version") as String?) ?: "0.1.1"
 
 val repo = rootDir.parentFile

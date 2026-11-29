@@ -28,6 +28,8 @@ import app.kleer.playback.SubtitleSize
 import app.kleer.playback.SubtitleStyle
 import app.kleer.playback.TimeDisplay
 import app.kleer.playback.VideoFit
+import app.kleer.update.AppUpdater
+import app.kleer.update.UpdatePhase
 
 private val SeekSteps = listOf(5_000L, 10_000L, 20_000L, 30_000L, 60_000L)
 private val Speeds = listOf(0.75f, 1f, 1.25f, 1.5f, 2f)
@@ -92,7 +94,7 @@ private fun VideoFit.label() = when (this) { VideoFit.FIT -> "Fit"; VideoFit.CRO
     var rowFocused by remember { mutableStateOf(false) }
     // Sections are keyed, never indexed by hand, so inserting a group cannot break focus restoration.
     val sections = remember(playback != null) {
-        buildList { add("header"); add("files"); if (playback != null) add("playback"); add("addons"); add("privacy"); add("about") }
+        buildList { add("header"); add("files"); if (playback != null) add("playback"); add("addons"); add("updates"); add("privacy"); add("about") }
     }
     // Back from a screen a row opened (Manage addons, Open torrent) lands on that row.
     LaunchedEffect(restoreRow) {
@@ -122,6 +124,7 @@ private fun VideoFit.label() = when (this) { VideoFit.FIT -> "Fit"; VideoFit.CRO
                     CinemaListRow("Manage addons", Modifier.focusRequester(addonsFocus).onFocusChanged { if (restoreRow != "imports") rowFocused = it.isFocused },
                         supporting = "Catalogs and sources, their order and setup", icon = KleerIcons.Extension, onClick = onAddons)
                 }
+                "updates" -> UpdatesGroup()
                 "privacy" -> SettingsCard("Privacy") {
                     // Information, not a control: not focusable, no chevron.
                     CinemaListRow("Private on this device",
@@ -132,6 +135,26 @@ private fun VideoFit.label() = when (this) { VideoFit.FIT -> "Fit"; VideoFit.CRO
                     color = CinemaColors.TextTertiary, textAlign = TextAlign.Center)
             }
         }
+    }
+}
+
+@Composable private fun UpdatesGroup() {
+    val context = LocalContext.current
+    val updater = remember(context) { AppUpdater.get(context) }
+    val state by updater.state.collectAsState()
+    val available = state.available
+    SettingsCard("App updates", footer = "Updates come from Kleer's releases on GitHub. Android asks before installing one.") {
+        if (available != null) CinemaListRow("Update to ${available.version}", supporting = when (state.phase) {
+            UpdatePhase.DOWNLOADING -> "Downloading… ${(state.progress * 100).toInt()}%"
+            UpdatePhase.VERIFYING -> "Checking the download…"
+            UpdatePhase.READY -> "Downloaded and ready to install"
+            else -> "See what's new and install"
+        }, icon = KleerIcons.Download, onClick = updater::openSheet)
+        CinemaListRow(if (state.checking) "Checking for updates…" else "Check for updates",
+            supporting = state.message.ifBlank { "Installed version ${state.installedVersion}" }, icon = KleerIcons.History,
+            onClick = { updater.check() })
+        if (state.supported) CinemaListRow("Check automatically", supporting = "Once a day when Kleer opens", icon = KleerIcons.Timer,
+            role = Role.Switch, trailing = { Switch(state.automatic, null) }, onClick = { updater.automatic(!state.automatic) })
     }
 }
 

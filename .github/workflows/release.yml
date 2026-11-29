@@ -1,25 +1,31 @@
 # Release builds of Kleer: the Android TV/phone APK and the desktop app for Linux and Windows.
 #
-# Push a tag vX.Y.Z on main to build everything and publish a GitHub release with:
+# Set up like Sonder: the version lives in app/build.gradle.kts (`val kleerVersion = "X.Y.Z"`). Every push to main
+# checks it, and when GitHub has no release vX.Y.Z yet, builds everything and publishes the release (which creates the
+# tag), so raising the version on main is all a release takes. Installed apps find it through Settings > App updates or
+# their daily check. A pushed tag vX.Y.Z still works, if it matches the version. The release has:
 #   kleer-android-X.Y.Z.apk            signed with the KLEER_SIGNING_KEYSTORE secret (installs over existing builds)
 #   kleer-desktop-X.Y.Z-windows-x64.msi / -windows-x64.zip
 #   kleer-desktop-X.Y.Z-linux-x86_64.tar.gz (with install.sh) / .deb   (needs the system's libmpv: mpv / libmpv2)
+# Its notes are RELEASE_NOTES.md (shown in the app's update card) followed by the download instructions.
 # Run it by hand (Actions → Release builds → Run workflow) to build the same files as workflow artifacts only.
 #
-# Secret KLEER_SIGNING_KEYSTORE: base64 of the keystore the APK is signed with (the workspace debug keystore,
-# .toolchains/android-user/debug.keystore; alias androiddebugkey, password android).
+# Secret KLEER_SIGNING_KEYSTORE: base64 of the keystore the APK is signed with. It never leaves the secret; the app only
+# installs an update signed with the same certificate as the installed app.
 name: Release builds
 
 on:
   push:
+    branches: [main]
     tags: ['v*']
   workflow_dispatch:
 
 permissions:
   contents: write
 
+# One release run at a time: a second push waits, then finds the release published and skips.
 concurrency:
-  group: release-${{ github.ref }}
+  group: release
   cancel-in-progress: false
 
 jobs:
@@ -28,24 +34,35 @@ jobs:
     outputs:
       name: ${{ steps.version.outputs.name }}
       code: ${{ steps.version.outputs.code }}
+      build: ${{ steps.version.outputs.build }}
+      publish: ${{ steps.version.outputs.publish }}
     steps:
+      - uses: actions/checkout@v4
       - id: version
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            name="${GITHUB_REF_NAME#v}"
-            [[ "$name" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]] || { echo "Tag must be vMAJOR.MINOR.PATCH, got $GITHUB_REF_NAME" >&2; exit 1; }
-            code=$(( BASH_REMATCH[1] * 1000000 + BASH_REMATCH[2] * 1000 + BASH_REMATCH[3] ))
-          else
+          name=$(python3 scripts/version.py)
+          [[ "$name" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]] || { echo "Bad version $name" >&2; exit 1; }
+          code=$(( BASH_REMATCH[1] * 1000000 + BASH_REMATCH[2] * 1000 + BASH_REMATCH[3] ))
+          if [[ "$GITHUB_REF" == refs/tags/* && "$GITHUB_REF_NAME" != "v$name" ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match the app's version $name (app/build.gradle.kts)"; exit 1
+          fi
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
             # Manual builds: 0.0.<run number>, below any release so a release always installs over them.
-            name="0.0.${GITHUB_RUN_NUMBER}"; code=1
+            name="0.0.${GITHUB_RUN_NUMBER}"; code=1; build=true; publish=false
+          elif gh release view "v$name" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release v$name is already published; nothing to build."; build=false; publish=false
+          else
+            build=true; publish=true
           fi
           (( code >= 1 )) || code=1
-          echo "name=$name" >> "$GITHUB_OUTPUT"
-          echo "code=$code" >> "$GITHUB_OUTPUT"
+          { echo "name=$name"; echo "code=$code"; echo "build=$build"; echo "publish=$publish"; } >> "$GITHUB_OUTPUT"
 
   android:
     needs: version
+    if: needs.version.outputs.build == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
@@ -102,6 +119,7 @@ jobs:
 
   desktop-linux:
     needs: version
+    if: needs.version.outputs.build == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -145,6 +163,7 @@ jobs:
 
   desktop-windows:
     needs: version
+    if: needs.version.outputs.build == 'true'
     runs-on: windows-latest
     timeout-minutes: 120
     env:
@@ -192,23 +211,27 @@ jobs:
         with: { name: kleer-desktop-windows, path: dist/release/*, if-no-files-found: error }
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: needs.version.outputs.publish == 'true'
     needs: [version, android, desktop-linux, desktop-windows]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: RELEASE_NOTES.md, sparse-checkout-cone-mode: false }
       - uses: actions/download-artifact@v4
         with: { path: dist, merge-multiple: true }
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.name }}
         run: |
+          { cat RELEASE_NOTES.md; printf '\n<!-- downloads -->\n\n---\n\n'; } > notes.md
           cd dist && sha256sum * > SHA256SUMS
-          cat > notes.md <<'EOF'
+          cat >> ../notes.md <<'EOF'
           **Android (TV and phone):** `kleer-android-*.apk` (arm64, armv7, x86_64), one APK for both. Signed with the same key as local builds, so `adb install -r` keeps the app's data.
 
           **Windows:** `*.msi` installs for the current user (Start menu entry); the `.zip` runs from any folder (`Kleer\Kleer.exe`).
 
           **Linux:** needs libmpv from the system (Arch: `mpv`, Debian/Ubuntu: `libmpv2`). Unpack the `.tar.gz` and run `./install.sh`, or install the `.deb`.
           EOF
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "Kleer ${GITHUB_REF_NAME#v}" --notes-file notes.md \
-            ./*.apk ./*.msi ./*.zip ./*.tar.gz ./*.deb SHA256SUMS
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Kleer $VERSION" \
+            --notes-file ../notes.md --latest ./*.apk ./*.msi ./*.zip ./*.tar.gz ./*.deb SHA256SUMS

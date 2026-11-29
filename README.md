@@ -23,8 +23,11 @@ libmpv); see [desktop/README.md](desktop/README.md). On this workstation, `deskt
 installs it.
 
 GitHub Actions ([release.yml](.github/workflows/release.yml)) builds the TV APK and the desktop app for Linux and
-Windows. Pushing a tag `vX.Y.Z` publishes a release with all of them; running the workflow by hand builds the same files
-as artifacts. The APK is signed with the workspace debug key held in the `KLEER_SIGNING_KEYSTORE` secret, so it
+Windows. Like Sonder, the version lives in `app/build.gradle.kts` (`val kleerVersion = "X.Y.Z"`): a push to main whose
+version has no release yet publishes release `vX.Y.Z` with all of them, its notes taken from
+[RELEASE_NOTES.md](RELEASE_NOTES.md). So shipping a release is raising the version and updating the notes on main. The
+app checks the latest release once a day (Settings → App updates) and downloads, verifies and installs a newer APK
+itself, with Android asking to confirm. Running the workflow by hand builds the same files as artifacts. The APK is signed with the workspace debug key held in the `KLEER_SIGNING_KEYSTORE` secret, so it
 installs over local builds. The Android job lays out the toolchains with `scripts/ci-toolchains.sh` instead of the
 aarch64-only bootstrap.
 
