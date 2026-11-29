@@ -231,4 +231,39 @@ class TvNavigationTest {
         press(KEYCODE_DPAD_CENTER, "Season 1", 1_500)
         press(KEYCODE_DPAD_DOWN, "Play The title's page, S1 · E1 · Chapter 1.1")
     }
+
+    @Test fun upFromTheEpisodesReachesTheSeasonInProgressFarAlongItsRow() {
+        // Eleven seasons, in progress in season 9: its chip starts beyond the right edge of the chips' row.
+        tv.start(TvShellDriver.standInCore(withEpisodes = true, seasons = 11, perSeason = 12, showAt = "top-series-0:9:4"))
+        repeat(3) { tv.press(KEYCODE_DPAD_DOWN, 500) }
+        assertEquals("Show 1", tv.focused())
+        press(KEYCODE_DPAD_CENTER, "Resume The title's page", 3_000)
+        press(KEYCODE_DPAD_DOWN, "Mark The title's page watched")
+        // Down enters the seasons on the one chosen (it went to "All seasons").
+        press(KEYCODE_DPAD_DOWN, "Season 9")
+        press(KEYCODE_DPAD_DOWN, "Play The title's page, S9 · E1 · Chapter 9.1")
+        // Far enough down that the chips' row leaves the page.
+        for (episode in 2..10) press(KEYCODE_DPAD_DOWN, "Play The title's page, S9 · E$episode · Chapter 9.$episode", 600)
+        for (episode in 9 downTo 1) press(KEYCODE_DPAD_UP, "Play The title's page, S9 · E$episode · Chapter 9.$episode", 600)
+        // Up from the first episode did nothing, however often it was pressed.
+        press(KEYCODE_DPAD_UP, "Season 9")
+        press(KEYCODE_DPAD_LEFT, "Season 8", 500)
+        press(KEYCODE_DPAD_CENTER, "Season 8", 1_500)
+        press(KEYCODE_DPAD_DOWN, "Play The title's page, S8 · E1 · Chapter 8.1")
+        press(KEYCODE_DPAD_UP, "Season 8")
+    }
+
+    @Test fun aSeasonPickedFarAlongIsStillThereAfterScrollingTheEpisodes() {
+        tv.start(TvShellDriver.standInCore(withEpisodes = true, seasons = 11, perSeason = 12))
+        repeat(3) { tv.press(KEYCODE_DPAD_DOWN, 500) }
+        tv.press(KEYCODE_DPAD_CENTER); tv.awaitFocus("Choose an episode of The title's page")
+        press(KEYCODE_DPAD_CENTER, "Play The title's page, S1 · E1 · Chapter 1.1", 1_500)
+        press(KEYCODE_DPAD_UP, "All seasons")
+        for (number in 1..10) press(KEYCODE_DPAD_RIGHT, "Season $number", 500)
+        press(KEYCODE_DPAD_CENTER, "Season 10", 1_500)
+        press(KEYCODE_DPAD_DOWN, "Play The title's page, S10 · E1 · Chapter 10.1")
+        for (episode in 2..11) press(KEYCODE_DPAD_DOWN, "Play The title's page, S10 · E$episode · Chapter 10.$episode", 600)
+        for (episode in 10 downTo 1) press(KEYCODE_DPAD_UP, "Play The title's page, S10 · E$episode · Chapter 10.$episode", 600)
+        press(KEYCODE_DPAD_UP, "Season 10")
+    }
 }

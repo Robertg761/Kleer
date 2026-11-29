@@ -104,19 +104,19 @@ internal class TvShellDriver(private val compose: AndroidComposeTestRule<Activit
             put("state", buildJsonObject { put("timeOffset", minute * 60_000L); put("duration", 50 * 60_000L); video?.let { put("video_id", it) } })
         }
 
-        /** Two seasons of eight episodes, with ids "<series>:<season>:<episode>". */
-        fun episodes(id: String) = buildJsonArray {
-            for (season in 1..2) for (episode in 1..8) add(buildJsonObject {
+        /** [seasons] seasons of [perSeason] episodes (two of eight by default), with ids "<series>:<season>:<episode>". */
+        fun episodes(id: String, seasons: Int = 2, perSeason: Int = 8) = buildJsonArray {
+            for (season in 1..seasons) for (episode in 1..perSeason) add(buildJsonObject {
                 put("id", "$id:$season:$episode"); put("title", "Chapter $season.$episode"); put("season", season); put("episode", episode)
-                put("released", "2024-0$season-${10 + episode}T00:00:00Z")
+                put("released", "%04d-01-%02dT00:00:00Z".format(2000 + season, 1 + (episode - 1) % 28))
             })
         }
 
         /**
          * A core whose model is this document: four shelves, five titles in progress, whichever title's page was asked
-         * for (series with [withEpisodes] get two seasons), three sources for any video, and search results for any query.
+         * for (series with [withEpisodes] get [seasons] seasons of [perSeason] episodes), three sources for any video, and search results for any query.
          */
-        fun standInCore(withEpisodes: Boolean = false): CoreFacade {
+        fun standInCore(withEpisodes: Boolean = false, seasons: Int = 2, perSeason: Int = 8, showAt: String? = null): CoreFacade {
             var model = buildJsonObject {
                 put("ctx", buildJsonObject { put("profile", buildJsonObject { put("addons", buildJsonArray { add(buildJsonObject {
                     put("transportUrl", BASE)
@@ -141,11 +141,13 @@ internal class TvShellDriver(private val compose: AndroidComposeTestRule<Activit
                     put("w3", watching("w3", "movie", "Interstellar", null, 20, "2026-11-11T05:00:00Z"))
                     put("w4", watching("w4", "movie", "Dune", null, 30, "2026-11-10T05:00:00Z"))
                     put("w5", watching("w5", "series", "Nocturne", "w5:1:1", 5, "2026-11-09T05:00:00Z"))
+                    // Show 1 in progress at [showAt] (a video id "top-series-0:<season>:<episode>").
+                    showAt?.let { put("top-series-0", watching("top-series-0", "series", "Show 1", it, 5, "2026-11-01T05:00:00Z")) }
                 }) })
             }
             fun page(path: JsonObject): JsonObject {
                 val id = path["id"]!!.jsonPrimitive.content; val type = path["type"]!!.jsonPrimitive.content
-                return if (withEpisodes && type == "series") JsonObject(title(id, type, "The title's page") + ("videos" to episodes(id)))
+                return if (withEpisodes && type == "series") JsonObject(title(id, type, "The title's page") + ("videos" to episodes(id, seasons, perSeason)))
                 else title(id, type, "The title's page")
             }
             fun streams(path: JsonObject) = buildJsonArray { add(buildJsonObject {

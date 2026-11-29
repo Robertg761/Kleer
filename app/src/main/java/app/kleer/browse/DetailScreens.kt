@@ -25,6 +25,10 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.focusGroup
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -115,6 +119,7 @@ private const val SeasonRiseWindowNs = 300_000_000L
 /** How much of the next section shows under the TV hero, so the page reads as scrollable. */
 private val TvDetailPeek = 64.dp
 
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable fun DetailScreen(state: BrowseUiState, model: BrowseViewModel, onBack: () -> Unit,
     onClearProgress: ((LibraryEntry) -> Unit)? = null, onQuickPlay: ((String, String, Boolean) -> Unit)? = null,
     onOpenTitle: (String, String) -> Unit = { _, _ -> }, onStreams: (String, String) -> Unit) {
@@ -143,6 +148,10 @@ private val TvDetailPeek = 64.dp
     // What a held OK on an episode just did, shown briefly.
     var episodeNote by remember(media?.id) { mutableStateOf<String?>(null) }
     val listState = rememberLazyListState()
+    // The season chips' row keeps its place here, not in the row: scrolled off the page and back, a row of its own
+    // started again at "All seasons", so the chosen season further along was not there for Up to reach.
+    val seasonRow = rememberLazyListState()
+    val chosenChip = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
     val focusToRestore = focus
     val similar = remember(media, state.catalogRows) { media?.let { similarTitles(it, state.catalogRows) }.orEmpty() }
@@ -159,6 +168,13 @@ private val TvDetailPeek = 64.dp
         if (settledEmpty) { delay(DetailsFailureGraceMs); graceElapsed = true }
     }
     val failed = showDetailsFailure(media != null, state.detailsLoading, explicitError, graceElapsed)
+
+    // Where the chosen season's chip sits in its row ("All seasons" first), and whether it is laid out to take focus.
+    fun chosenChipIndex(): Int = season?.let { number -> media?.let { orderedSeasons(it.videos).indexOf(number) + 1 } } ?: 0
+    fun chosenChipShown(): Boolean = seasonRow.layoutInfo.visibleItemsInfo.any { it.index == chosenChipIndex() }
+    /** Brings the chosen chip into its row, with a chip or two before it left in sight. */
+    suspend fun revealChosenChip() { if (!chosenChipShown()) seasonRow.scrollToItem((chosenChipIndex() - 2).coerceAtLeast(0)) }
+    LaunchedEffect(media?.id, season) { if (television && media != null) revealChosenChip() }
 
     var previousSeason by remember { mutableStateOf(season) }
     val similarNow by rememberUpdatedState(similar)
@@ -264,15 +280,20 @@ private val TvDetailPeek = 64.dp
                             if (television) "  ·  hold OK to mark watched" else "  ·  long-press to mark watched" })
                     DetailRow.Seasons -> {
                         val seasons = media?.let { orderedSeasons(it.videos) }.orEmpty()
-                        LazyRow(Modifier.animateItem(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        // Down from the actions above enters on the chosen season, like Up from the episodes below.
+                        LazyRow(Modifier.animateItem().then(if (television) Modifier.focusProperties {
+                            enter = { if (chosenChipShown()) chosenChip else FocusRequester.Default }
+                        }.focusGroup() else Modifier), state = seasonRow, horizontalArrangement = Arrangement.spacedBy(8.dp),
                             contentPadding = PaddingValues(horizontal = if (television) 8.dp else 0.dp, vertical = if (television) 6.dp else 0.dp)) {
                             item(key = "season:all") {
                                 CinemaChip("All seasons", season == null, { pickSeason(null) },
-                                    if (television) restorationFocus("season:all", { focus }) { focus = it } else Modifier)
+                                    if (television) restorationFocus("season:all", { focus }) { focus = it }
+                                        .then(if (season == null) Modifier.focusRequester(chosenChip) else Modifier) else Modifier)
                             }
                             items(seasons, key = { "season:$it" }) { number ->
                                 CinemaChip(seasonLabel(number), season == number, { pickSeason(number) },
-                                    if (television) restorationFocus("season:$number", { focus }) { focus = it } else Modifier)
+                                    if (television) restorationFocus("season:$number", { focus }) { focus = it }
+                                        .then(if (season == number) Modifier.focusRequester(chosenChip) else Modifier) else Modifier)
                             }
                         }
                     }
@@ -290,11 +311,21 @@ private val TvDetailPeek = 64.dp
                         }.joinToString(" · ")
                         val progress = resume?.takeIf { it.durationMs > 0 }?.let { it.positionMs.toFloat() / it.durationMs }
                         // Up from the first episode goes to the season chip that is selected, not to whichever chip is
-                        // nearest by position.
+                        // nearest by position. The chip may be out of its row's sight, or its row off the page: both are
+                        // brought back first, then focus is asked of the chip itself (the remembered key alone was set
+                        // and then never acted on, which left Up doing nothing at all).
                         val upToSeason = if (television && media.videos.any { it.season != null } &&
                             visibleEpisodes(item, season).firstOrNull()?.id == video.id) Modifier.onPreviewKeyEvent { event ->
                             if (event.key == androidx.compose.ui.input.key.Key.DirectionUp) {
-                                if (event.type == KeyEventType.KeyDown) focus = season?.let { "season:$it" } ?: "season:all"
+                                if (event.type == KeyEventType.KeyDown) scope.launch {
+                                    val seasonsRow = rows.indexOf(DetailRow.Seasons)
+                                    if (seasonsRow >= 0 && listState.layoutInfo.visibleItemsInfo.none { it.index == seasonsRow })
+                                        listState.scrollToItem(seasonsRow)
+                                    revealChosenChip()
+                                    focus = season?.let { "season:$it" } ?: "season:all"
+                                    withFrameNanos { }
+                                    runCatching { chosenChip.requestFocus() }
+                                }
                                 true
                             } else false
                         } else Modifier
