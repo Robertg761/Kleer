@@ -58,10 +58,17 @@ jobs:
           elif [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
             # Manual builds: 0.0.<run number>, below any release so a release always installs over them.
             name="0.0.${GITHUB_RUN_NUMBER}"; code=1; build=true; publish=false
-          elif gh release view "v$name" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "Release v$name is already published; nothing to build."; build=false; publish=false
           else
-            build=true; publish=true
+            draft=$(gh release view "v$name" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null || echo none)
+            if [[ "$draft" == false ]]; then
+              echo "Release v$name is already published; nothing to build."; build=false; publish=false
+            else
+              build=true; publish=true
+              # Each build job uploads its files straight to this draft (no workflow artifacts, so no artifact storage
+              # quota); the release job publishes it. A draft left by a failed run is reused.
+              [[ "$draft" == true ]] || gh release create "v$name" --repo "$GITHUB_REPOSITORY" --draft \
+                --target "$GITHUB_SHA" --title "Kleer $name" --notes "Building…"
+            fi
           fi
           (( code >= 1 )) || code=1
           { echo "name=$name"; echo "code=$code"; echo "build=$build"; echo "publish=$publish"; } >> "$GITHUB_OUTPUT"
@@ -146,7 +153,13 @@ jobs:
             .toolchains/gradle-home/wrapper
             vendor/stremio-core-kotlin/target
           key: android-${{ hashFiles('vendor/stremio-core-kotlin/Cargo.lock', 'scripts/build-ffmpeg.sh', 'gradle/libs.versions.toml', '**/*.gradle.kts') }}
+      - name: Upload to the draft release
+        if: needs.version.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "v${{ needs.version.outputs.name }}" dist/release/*.apk --clobber --repo "$GITHUB_REPOSITORY"
       - uses: actions/upload-artifact@v4
+        if: needs.version.outputs.publish != 'true'
         with: { name: kleer-android, path: dist/release/*.apk, if-no-files-found: error }
 
   desktop-linux:
@@ -200,7 +213,13 @@ jobs:
             ~/.cargo/git
             vendor/stremio-core-kotlin/target
           key: desktop-linux-${{ hashFiles('vendor/stremio-core-kotlin/Cargo.lock') }}
+      - name: Upload to the draft release
+        if: needs.version.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "v${{ needs.version.outputs.name }}" dist/release/* --clobber --repo "$GITHUB_REPOSITORY"
       - uses: actions/upload-artifact@v4
+        if: needs.version.outputs.publish != 'true'
         with: { name: kleer-desktop-linux, path: dist/release/*, if-no-files-found: error }
 
   desktop-windows:
@@ -258,7 +277,14 @@ jobs:
             vendor/stremio-core-kotlin/target
             desktop/build/native/mpv-dev.7z
           key: desktop-windows-${{ hashFiles('vendor/stremio-core-kotlin/Cargo.lock', 'desktop/scripts/build-native.ps1') }}
+      - name: Upload to the draft release
+        if: needs.version.outputs.publish == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "v${{ needs.version.outputs.name }}" dist/release/* --clobber --repo "$GITHUB_REPOSITORY"
       - uses: actions/upload-artifact@v4
+        if: needs.version.outputs.publish != 'true'
         with: { name: kleer-desktop-windows, path: dist/release/*, if-no-files-found: error }
 
   release:
@@ -268,21 +294,25 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { sparse-checkout: RELEASE_NOTES.md, sparse-checkout-cone-mode: false }
-      - uses: actions/download-artifact@v4
-        with: { path: dist, merge-multiple: true }
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.version.outputs.name }}
         run: |
           { cat RELEASE_NOTES.md; printf '\n<!-- downloads -->\n\n---\n\n'; } > notes.md
-          cd dist && sha256sum * > SHA256SUMS
-          cat >> ../notes.md <<'EOF'
+          cat >> notes.md <<'EOF'
           **Android (TV and phone):** `kleer-android-*.apk` (arm64, armv7, x86_64), one APK for both. Signed with the same key as local builds, so `adb install -r` keeps the app's data.
 
           **Windows:** `*.msi` installs for the current user (Start menu entry); the `.zip` runs from any folder (`Kleer\Kleer.exe`).
 
           **Linux:** needs libmpv from the system (Arch: `mpv`, Debian/Ubuntu: `libmpv2`). Unpack the `.tar.gz` and run `./install.sh`, or install the `.deb`.
           EOF
-          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Kleer $VERSION" \
-            --notes-file ../notes.md --latest ./*.apk ./*.msi ./*.zip ./*.tar.gz ./*.deb SHA256SUMS
+          # SHA256SUMS from the digests GitHub computed for the uploaded files.
+          id=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=30" --jq ".[] | select(.tag_name == \"v$VERSION\") | .id" | head -1)
+          gh api "repos/$GITHUB_REPOSITORY/releases/$id/assets?per_page=100" \
+            --jq '.[] | select(.name != "SHA256SUMS") | "\(.digest | sub("^sha256:"; ""))  \(.name)"' > SHA256SUMS
+          cat SHA256SUMS
+          [[ $(grep -c . SHA256SUMS) -ge 6 ]] || { echo "::error::The draft release is missing files"; exit 1; }
+          gh release upload "v$VERSION" SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY"
+          gh release edit "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Kleer $VERSION" \
+            --notes-file notes.md --draft=false --latest
