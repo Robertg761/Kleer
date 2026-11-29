@@ -98,9 +98,10 @@ class TvShellNavigationTest {
         assertSafeAddonEntryThenEnterManifest()
     }
 
-    @Test fun rightFromSearchRailEntersQueryRatherThanDisabledSearchAction() = shell {
+    @Test fun okOnSearchRailEntersQueryRatherThanDisabledSearchAction() = shell {
+        // Since 0.1.3 OK on Search goes straight into the (empty) field, so the rail folds away.
         activate("Search")
-        action("Search").performKeyInput { pressKey(Key.DirectionRight) }
+        compose.waitUntil(5_000) { runCatching { compose.onNodeWithTag("search-field").assertIsFocused() }.isSuccess }
         compose.onNodeWithTag("search-field").assertIsFocused()
     }
 

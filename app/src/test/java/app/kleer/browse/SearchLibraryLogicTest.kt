@@ -90,4 +90,27 @@ class SearchLibraryLogicTest {
         assertEquals("Sort", extraPickerLabel("sortBy"))
         assertEquals("Genre", extraPickerLabel("genre"))
     }
+
+    @Test fun switchingMoviesToSeriesKeepsTheGenre() {
+        val genreMovies = AddonExtra("genre", options = listOf("Action", "Comedy", "Drama"))
+        val genreSeries = AddonExtra("genre", options = listOf("action", "Comedy", "Reality-TV"))
+        val movie = AddonCatalog("top", "movie", "Popular", extra = listOf(genreMovies, AddonExtra("skip")))
+        val series = AddonCatalog("top", "series", "Popular", extra = listOf(genreSeries))
+        // Comedy is kept, written the way the series catalog lists it; a genre it lacks is dropped.
+        assertEquals(mapOf("genre" to listOf("Comedy")), carriedSelections(mapOf("genre" to listOf("Comedy")), series))
+        assertEquals(mapOf("genre" to listOf("action")), carriedSelections(mapOf("genre" to listOf("Action")), series))
+        assertEquals(emptyMap<String, List<String>>(), carriedSelections(mapOf("genre" to listOf("Drama")), series))
+        // An extra the target does not declare at all goes too, and so does a paging value.
+        assertEquals(emptyMap<String, List<String>>(), carriedSelections(mapOf("year" to listOf("2020"), "skip" to listOf("100")), series))
+
+        val cinemeta = AddonInfo("a", "a", "A", listOf("movie", "series"), listOf(movie, series))
+        val current = CatalogRef("a", movie)
+        assertEquals(series, catalogForType(listOf(cinemeta), current, "series", mapOf("genre" to listOf("Comedy")))!!.catalog)
+        // The closest series catalog has no Drama, another one does: that one keeps the pick.
+        val dramaSeries = AddonCatalog("drama", "series", "Other", extra = listOf(AddonExtra("genre", options = listOf("Drama"))))
+        val other = AddonInfo("b", "b", "B", listOf("series"), listOf(dramaSeries))
+        assertEquals(dramaSeries, catalogForType(listOf(cinemeta, other), current, "series", mapOf("genre" to listOf("Drama")))!!.catalog)
+        // Nothing keeps it: the closest catalog still opens.
+        assertEquals(series, catalogForType(listOf(cinemeta), current, "series", mapOf("genre" to listOf("Drama")))!!.catalog)
+    }
 }

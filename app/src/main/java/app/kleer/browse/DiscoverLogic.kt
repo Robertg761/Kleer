@@ -79,3 +79,32 @@ internal fun extraPickerLabel(name: String): String {
     return if (lower.contains("sort") || lower == "order" || lower == "orderby") "Sort"
     else name.replaceFirstChar { it.uppercase() }
 }
+
+/**
+ * The picks (genre, sort, …) from the current catalog page that [target] can take as they are: the extra must be
+ * declared there and, when it lists options, offer the same value (matched without case, written the target's way).
+ * Switching Movies to Series keeps "Comedy" instead of starting the page over.
+ */
+internal fun carriedSelections(selections: Map<String, List<String>>, target: AddonCatalog): Map<String, List<String>> =
+    selections.mapNotNull { (name, values) ->
+        val extra = target.extra.firstOrNull { it.name == name && it.name != "skip" && it.name != "search" } ?: return@mapNotNull null
+        val kept = if (extra.options.isEmpty()) values
+            else values.mapNotNull { value -> extra.options.firstOrNull { it.equals(value, ignoreCase = true) } }
+        val limited = kept.distinct().take(extra.optionsLimit.coerceAtLeast(1))
+        if (limited.isEmpty()) null else name to limited
+    }.toMap()
+
+/** [catalogForType], but among equally good matches a catalog that keeps the current picks wins. */
+internal fun catalogForType(addons: List<AddonInfo>, current: CatalogRef, type: String, selections: Map<String, List<String>>): CatalogRef? {
+    if (current.catalog.type == type) return current
+    val best = catalogForType(addons, current, type) ?: return null
+    val wanted = selections.filterValues { it.isNotEmpty() }
+    if (wanted.isEmpty() || carriedSelections(wanted, best.catalog).size == wanted.size) return best
+    // The closest catalog would drop a pick (its genre list lacks it); take another of this type that keeps it all.
+    return addons.asSequence().filter { it.enabled }.flatMap { addon ->
+        addon.catalogs.asSequence().filter { it.type == type && it.requiredExtras.isEmpty() && it.extra.none { e -> e.required } }
+            .map { CatalogRef(addon.key, it) }
+    }.filter { carriedSelections(wanted, it.catalog).size == wanted.size }
+        .sortedByDescending { (if (it.addonKey == current.addonKey) 2 else 0) + (if (it.catalog.id == current.catalog.id) 4 else 0) }
+        .firstOrNull() ?: best
+}

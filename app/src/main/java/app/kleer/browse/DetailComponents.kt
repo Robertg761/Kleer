@@ -78,7 +78,16 @@ internal fun Modifier.lookupText(label: String) = semantics { text = AnnotatedSt
  * up and cut its art. Here a child already in view stays put, one below the fold pivots as before, and one above
  * lands low on the screen, so going back up to the actions shows the whole hero again.
  */
-internal class DetailScrollSpec(private val hidden: Float = 0f) : BringIntoViewSpec {
+internal class DetailScrollSpec(private val hidden: Float = 0f, reduced: Boolean = false) : BringIntoViewSpec {
+    /**
+     * Compose's default spring settles a whole-row move in about 150 ms, which on the TV read as a jump from the season
+     * chips to an episode and from one episode to the next. A softer spring (about 300 ms) glides there; being a spring,
+     * a second press mid-glide carries its speed on instead of restarting it.
+     */
+    override val scrollAnimationSpec: androidx.compose.animation.core.AnimationSpec<Float> =
+        if (reduced) androidx.compose.animation.core.snap()
+        else androidx.compose.animation.core.spring(dampingRatio = 1f, stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow)
+
     /** [hidden] is how much of the list's height lies below the screen's edge (see [DetailLookahead]). */
     override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
         val visible = (containerSize - hidden).coerceAtLeast(size)

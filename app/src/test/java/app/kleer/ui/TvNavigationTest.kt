@@ -3,6 +3,8 @@ package app.kleer.ui
 import android.view.KeyEvent.*
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -125,8 +127,8 @@ class TvNavigationTest {
         tv.start()
         press(KEYCODE_DPAD_LEFT, "Home")
         press(KEYCODE_DPAD_DOWN, "Search", 500)
-        press(KEYCODE_DPAD_CENTER, "Search", 2_000)
-        press(KEYCODE_DPAD_RIGHT, "Search movies and series")
+        // OK on Search goes straight into the field, so the rail folds away.
+        press(KEYCODE_DPAD_CENTER, "Search movies and series", 2_000)
         press(KEYCODE_DPAD_DOWN, "Browse catalog filters")
         press(KEYCODE_DPAD_DOWN, "Film 1")
         press(KEYCODE_DPAD_UP, "Browse catalog filters")
@@ -180,9 +182,53 @@ class TvNavigationTest {
         press(KEYCODE_DPAD_LEFT, "Show 1", 400)
         press(KEYCODE_DPAD_LEFT, "Home")
         press(KEYCODE_DPAD_DOWN, "Search", 500)
-        press(KEYCODE_DPAD_CENTER, "Search", 2_000)
+        press(KEYCODE_DPAD_CENTER, "Search movies and series", 2_000)
+        press(KEYCODE_DPAD_LEFT, "Search", 500)
         press(KEYCODE_DPAD_UP, "Home", 500)
         tv.press(KEYCODE_DPAD_CENTER, 3_000)
         assertEquals("Show 1", tv.focused())
+    }
+
+    @Test fun searchOnTheRailAlwaysOpensTheSearchPage() {
+        tv.start()
+        press(KEYCODE_DPAD_LEFT, "Home")
+        press(KEYCODE_DPAD_DOWN, "Search", 500)
+        press(KEYCODE_DPAD_CENTER, "Search movies and series", 2_000)
+        // Open a catalog page from the filters (the way a genre opens one).
+        press(KEYCODE_DPAD_DOWN, "Browse catalog filters")
+        tv.press(KEYCODE_DPAD_CENTER, 800)
+        tv.press(KEYCODE_DPAD_DOWN, 800)
+        val chip = tv.focused()
+        tv.press(KEYCODE_DPAD_CENTER, 2_000)
+        assertEquals("$chip opened a catalog page", 0, compose.onAllNodesWithText("Search movies and series").fetchSemanticsNodes().size)
+        // Search on the rail: the search page, field at the top and focused, not the catalog page left open.
+        repeat(8) { if (tv.focused() != "Search") tv.press(KEYCODE_DPAD_LEFT, 600) }
+        assertEquals("Search", tv.focused())
+        press(KEYCODE_DPAD_CENTER, "Search movies and series", 2_000)
+        compose.onNodeWithText("Search movies and series").assertExists()
+        val top = compose.onNodeWithText("Search movies and series").fetchSemanticsNode().boundsInRoot.top
+        assertEquals("field near the top: $top", true, top < 120f * compose.density.density)
+    }
+
+    @Test fun pickingASeasonLeavesThePageWhereItIs() {
+        tv.start(TvShellDriver.standInCore(withEpisodes = true))
+        repeat(3) { tv.press(KEYCODE_DPAD_DOWN, 500) }
+        tv.press(KEYCODE_DPAD_CENTER); tv.awaitFocus("Choose an episode of The title's page")
+        press(KEYCODE_DPAD_CENTER, "Play The title's page, S1 · E1 · Chapter 1.1", 1_500)
+        press(KEYCODE_DPAD_UP, "All seasons")
+        press(KEYCODE_DPAD_RIGHT, "Season 1")
+        press(KEYCODE_DPAD_RIGHT, "Season 2")
+        val before = compose.onNodeWithText("Season 2").fetchSemanticsNode().boundsInRoot.top
+        press(KEYCODE_DPAD_CENTER, "Season 2", 1_500)
+        val after = compose.onNodeWithText("Season 2").fetchSemanticsNode().boundsInRoot.top
+        // It used to jump its row to the top of the screen.
+        assertEquals(before, after, 1f)
+        compose.onNodeWithText("E1 · Chapter 2.1", substring = true).assertExists()
+        assertEquals(0, compose.onAllNodesWithText("Chapter 1.1", substring = true).fetchSemanticsNodes().size)
+        press(KEYCODE_DPAD_DOWN, "Play The title's page, S2 · E1 · Chapter 2.1")
+        press(KEYCODE_DPAD_UP, "Season 2")
+        press(KEYCODE_DPAD_LEFT, "Season 1")
+        press(KEYCODE_DPAD_CENTER, "Season 1", 1_500)
+        press(KEYCODE_DPAD_DOWN, "Play The title's page, S1 · E1 · Chapter 1.1")
     }
 }

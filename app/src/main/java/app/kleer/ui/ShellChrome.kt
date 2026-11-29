@@ -139,6 +139,9 @@ internal val TvRailExpanded = 252.dp
 /** Left inset a full-bleed screen must keep clear of the collapsed rail. Zero outside the TV shell. */
 internal val LocalRailInset = compositionLocalOf { 0.dp }
 
+/** The rail item of the section on screen, for a control whose Left must reach the rail. Null outside the TV shell. */
+internal val LocalSectionRail = staticCompositionLocalOf<FocusRequester?> { null }
+
 @Immutable internal class RailItem(val name: String, val icon: ImageVector)
 
 internal val RailItems = listOf(

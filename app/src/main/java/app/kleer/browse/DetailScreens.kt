@@ -88,6 +88,29 @@ private fun rowKeyFor(focusKey: String): String = when {
 
 private val MarkWatchedUndoMs = 6_000L
 
+/** Episodes composed this soon after a season pick belong to the new list on screen and rise in. */
+private const val SeasonRiseWindowNs = 300_000_000L
+
+/**
+ * A new season's episodes fade up from slightly below, one after another (a short stagger, capped), so the switch
+ * reads as one list replacing another. Off under reduced motion, and for anything not just put there by a pick.
+ */
+@Composable private fun Modifier.riseIn(play: Boolean, order: Int): Modifier {
+    val motion = LocalMotion.current
+    val progress = remember { androidx.compose.animation.core.Animatable(if (play && !motion.reduced) 0f else 1f) }
+    LaunchedEffect(Unit) {
+        if (progress.value < 1f) {
+            delay(Motion.StaggerStep.toLong() * order.coerceIn(0, Motion.StaggerMax))
+            progress.animateTo(1f, motion.tween(Motion.Long, easing = Motion.Decelerate))
+        }
+    }
+    return graphicsLayer {
+        val p = progress.value
+        alpha = p
+        translationY = (1f - p) * 28.dp.toPx()
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 /** How much of the next section shows under the TV hero, so the page reads as scrollable. */
 private val TvDetailPeek = 64.dp
@@ -108,6 +131,13 @@ private val TvDetailPeek = 64.dp
     var initializedFocus by rememberSaveable(state.metaId) { mutableStateOf(false) }
     // A series in progress opens on the season being watched instead of the whole run.
     var season by rememberSaveable(media?.id) { mutableStateOf(resumeSeason(media, entry)) }
+    // When the season last changed: episodes composed just after it rise into place, later ones (scrolled to) do not.
+    var seasonSwitchedAt by remember(media?.id) { mutableLongStateOf(0L) }
+    fun pickSeason(number: Int?) {
+        if (number == season) return
+        seasonSwitchedAt = System.nanoTime()
+        season = number
+    }
     var expanded by rememberSaveable(media?.id) { mutableStateOf(false) }
     var watchedUndo by remember(media?.id) { mutableStateOf(false) }
     // What a held OK on an episode just did, shown briefly.
@@ -158,8 +188,11 @@ private val TvDetailPeek = 64.dp
             // Switching season on a phone keeps the reading position; only TV needs the chip scrolled back into view.
             val seasonOnly = initializedFocus && season != previousSeason
             previousSeason = season
-            // A lazy item must be composed before its focus requester can restore the launch action.
-            if (television || !seasonOnly) listState.scrollToItem(itemIndex)
+            // A lazy item must be composed before its focus requester can restore the launch action. A season picked on
+            // the TV leaves the page where it is (the chip in focus is on screen); jumping its row to the top was the jolt.
+            val rowShown = listState.layoutInfo.visibleItemsInfo.any { it.key == rowKeyFor(target) }
+            if (seasonOnly && television) { if (!rowShown) listState.animateScrollToItem(itemIndex) }
+            else if (!seasonOnly) listState.scrollToItem(itemIndex)
             focus = target
             initializedFocus = true
         }
@@ -187,11 +220,13 @@ private val TvDetailPeek = 64.dp
         val shown = rememberHeld(media)
         val startPad = if (landscape) artPane + 8.dp else hPad
         val lookaheadPx = with(androidx.compose.ui.platform.LocalDensity.current) { DetailLookahead.toPx() }
-        CompositionLocalProvider(LocalBringIntoViewSpec provides if (television) remember(lookaheadPx) { DetailScrollSpec(lookaheadPx) } else LocalBringIntoViewSpec.current) {
+        CompositionLocalProvider(LocalBringIntoViewSpec provides if (television) LocalMotion.current.reduced.let { reduced -> remember(lookaheadPx, reduced) { DetailScrollSpec(lookaheadPx, reduced) } } else LocalBringIntoViewSpec.current) {
         LazyColumn(if (television) Modifier.fillMaxSize().lookahead(DetailLookahead) else Modifier.fillMaxSize(), state = listState,
             contentPadding = PaddingValues(start = startPad, end = hPad, top = if (television) 27.dp else 12.dp, bottom = if (television) 40.dp + DetailLookahead else 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            items(rows, key = { it.key }) { row ->
+            // Episodes are keyed per season pick, so a new season replaces the list as a whole (and rises in) instead of
+            // the episodes both seasons share sliding the length of the page while the others cross-fade over them.
+            items(rows, key = { if (it is DetailRow.Episode) "${it.key}@${season ?: "all"}" else it.key }) { row ->
                 when (row) {
                     // TV: the hero is the whole first screen, minus a peek of the next section, with the copy at
                     // the bottom left over full-bleed art. Phones keep a hero sized to their content.
@@ -232,11 +267,11 @@ private val TvDetailPeek = 64.dp
                         LazyRow(Modifier.animateItem(), horizontalArrangement = Arrangement.spacedBy(8.dp),
                             contentPadding = PaddingValues(horizontal = if (television) 8.dp else 0.dp, vertical = if (television) 6.dp else 0.dp)) {
                             item(key = "season:all") {
-                                CinemaChip("All seasons", season == null, { season = null },
+                                CinemaChip("All seasons", season == null, { pickSeason(null) },
                                     if (television) restorationFocus("season:all", { focus }) { focus = it } else Modifier)
                             }
                             items(seasons, key = { "season:$it" }) { number ->
-                                CinemaChip(seasonLabel(number), season == number, { season = number },
+                                CinemaChip(seasonLabel(number), season == number, { pickSeason(number) },
                                     if (television) restorationFocus("season:$number", { focus }) { focus = it } else Modifier)
                             }
                         }
@@ -269,7 +304,10 @@ private val TvDetailPeek = 64.dp
                             resumeMinutes = resume?.let { (it.positionMs / 60000).toInt() },
                             // One press plays the best source; the player's source button and Choose source pick another.
                             onClick = { if (onQuickPlay != null) onQuickPlay(item.type, video.id, false) else onStreams(item.type, video.id) },
-                            modifier = Modifier.animateItem().then(upToSeason).then(restorationFocus("episode:${video.id}", { focus }) { focus = it })
+                            modifier = Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null)
+                                .riseIn(remember { seasonSwitchedAt != 0L && System.nanoTime() - seasonSwitchedAt < SeasonRiseWindowNs },
+                                    visibleEpisodes(item, season).indexOfFirst { it.id == video.id })
+                                .then(upToSeason).then(restorationFocus("episode:${video.id}", { focus }) { focus = it })
                                 .actionDescription("Play ${item.name}, $label" + if (video.watched) ", watched" else ""),
                             runtime = formatRuntime(item.runtime), watched = video.watched,
                             // Holding OK (or a long press) ticks or unticks the episode: the way to mark one seen

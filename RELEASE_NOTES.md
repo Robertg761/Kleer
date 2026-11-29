@@ -1,14 +1,11 @@
-Kleer 0.1.2 updates itself from GitHub and fits phones better.
+Kleer 0.1.3 smooths a series page and fixes two things in Search.
 
-## Updates in the app
-- Settings has a new App updates section: check for a new version, see what changed, download it and install it, all with the remote.
-- Kleer checks once a day when it opens and offers a new version when there is one. You can turn the daily check off in Settings.
-- Every update is checked before Android installs it: it has to match the release's checksum and be signed like the Kleer you have.
+## Series pages
+- Picking another season no longer jumps the page: the chips stay where they are and the new season's episodes fade up into place.
+- Moving between the season chips and the episodes, and from one episode to the next, now glides instead of snapping.
 
-## Phones
-- Setting up Real-Debrid on a phone starts with pasting your API token. The QR code is now "Set up from another device", since a phone can't scan its own screen.
-- On a phone held sideways, the banner on Home is shorter so the first row shows.
-- Long words in titles on placeholder cards no longer break in the middle.
-- The download is now one APK for TV and phone: `kleer-android-0.1.2.apk`.
+## Search
+- Search on the rail always opens the search page: an empty field at the top with focus already in it, even if a genre or catalog page was left open. Left from the field goes back to the rail.
+- On a genre page, switching between Movies and Series keeps the genre (when the other catalog has it) instead of clearing it.
 
-Install over your existing Kleer to keep your addons, library and progress. This is the last update you install by hand; from here on Kleer offers them itself.
+Kleer offers this update itself; you can also check in Settings, App updates.

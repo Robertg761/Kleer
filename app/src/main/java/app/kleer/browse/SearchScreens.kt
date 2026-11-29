@@ -5,6 +5,7 @@ import androidx.compose.foundation.LocalIndication
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Warning
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
@@ -79,7 +80,7 @@ internal fun genreSource(addons: List<AddonInfo>): GenreSource? = addons.asSeque
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable fun SearchScreen(state: BrowseUiState, model: BrowseViewModel, onOpen: (String, String) -> Unit,
-    onAddons: () -> Unit, entryFocusRequest: Boolean = false, onEntryFocusHandled: () -> Unit = {}) {
+    onAddons: () -> Unit, entryFocusRequest: Boolean = false, onEntryFocusHandled: () -> Unit = {}, freshVisit: Int = 0) {
     val tv = LocalTelevision.current
     val metrics = cinemaMetrics()
     var query by rememberSaveable { mutableStateOf(state.query) }
@@ -97,6 +98,7 @@ internal fun genreSource(addons: List<AddonInfo>): GenreSource? = addons.asSeque
     // TV: Down from the field goes to the control right under it (the first type chip, or Browse catalog filters).
     // By geometry it went to whichever poster was nearest the middle of the wide field, skipping those controls.
     val underField = remember { FocusRequester() }
+    val sectionRail = LocalSectionRail.current
     // TV: after the keyboard's Search key, focus should land on the first result instead of staying in the field.
     var pendingResultFocus by remember { mutableStateOf<String?>(null) }
     fun search() {
@@ -105,10 +107,27 @@ internal fun genreSource(addons: List<AddonInfo>): GenreSource? = addons.asSeque
         if (tv && query.isNotBlank()) pendingResultFocus = query.trim()
     }
     val discovering = state.discovering
+    // Search chosen on the rail or tab bar again: the page starts over at the top, filters closed.
+    var handledVisit by rememberSaveable { mutableIntStateOf(freshVisit) }
+    if (freshVisit != handledVisit) {
+        handledVisit = freshVisit
+        query = ""; showCatalogs = false; resultType = "All"; picker = null; focus = ""
+        // Applied at the next layout, so the first frame of the page is already at the top.
+        gridState.requestScrollToItem(0)
+    }
+    var fieldHasFocus by remember { mutableStateOf(false) }
     LaunchedEffect(entryFocusRequest) {
         if (entryFocusRequest) {
-            withFrameNanos { }
-            runCatching { if (discovering) firstResultFocus.requestFocus() else queryFocus.requestFocus() }
+            if (discovering) { withFrameNanos { }; runCatching { firstResultFocus.requestFocus() } }
+            else {
+                // Arriving from the rail's OK the page is still fading in: keep offering focus for a moment until it takes.
+                var attempts = 0
+                while (!fieldHasFocus && attempts++ < 20) {
+                    withFrameNanos { }
+                    runCatching { queryFocus.requestFocus() }
+                    if (!fieldHasFocus) delay(50)
+                }
+            }
             onEntryFocusHandled()
         }
     }
@@ -197,8 +216,12 @@ internal fun genreSource(addons: List<AddonInfo>): GenreSource? = addons.asSeque
             // Search keeps only the field and its type chips pinned; everything else scrolls with the results.
             if (!discovering) Column(Modifier.fillMaxWidth().padding(horizontal = metrics.gutter, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                QueryField("Search movies and series", query, { query = it }, ::search, Modifier.focusRequester(queryFocus)
-                    .then(if (tv) Modifier.focusProperties { down = underField } else Modifier),
+                QueryField("Search movies and series", query, { query = it }, ::search, Modifier.onFocusChanged { fieldHasFocus = it.hasFocus }.focusRequester(queryFocus)
+                    .then(if (tv) Modifier.focusProperties {
+                        down = underField
+                        // Left goes to the rail; by geometry it went to the filters button under the field's icon.
+                        sectionRail?.let { left = it }
+                    } else Modifier),
                     leadingIcon = Icons.Default.Search, placeholder = "Search movies and series", showLabel = false,
                     onClear = if (query.isNotEmpty()) ({
                         query = ""; model.search(""); keyboard?.hide()
@@ -424,8 +447,11 @@ internal fun genreSource(addons: List<AddonInfo>): GenreSource? = addons.asSeque
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (current != null && types.size > 1) types.forEach { type ->
                 CinemaChip(mediaTypePlural(type), type == current.catalog.type, {
-                    catalogForType(state.addons, current, type)?.let { target ->
-                        if (type != current.catalog.type) model.openCatalog(target.addonKey, target.catalog.type, target.catalog.id, emptyMap())
+                    // Movies/Series keeps the genre (and sort) picked on this page wherever the other catalog offers it.
+                    val picks = active?.let { sel -> sel.extraSelections + sel.extras.filterValues { it.isNotBlank() }.mapValues { listOf(it.value) } }.orEmpty()
+                    catalogForType(state.addons, current, type, picks)?.let { target ->
+                        if (type != current.catalog.type) model.openCatalog(target.addonKey, target.catalog.type, target.catalog.id,
+                            emptyMap(), carriedSelections(picks, target.catalog))
                     }
                 })
             }

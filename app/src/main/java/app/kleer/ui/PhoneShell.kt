@@ -133,6 +133,8 @@ import app.kleer.imports.*
     var phoneNavPx by remember { mutableIntStateOf(0) }
     var homeRailRequested by remember { mutableStateOf(false) }
     var searchEntryRequested by remember { mutableStateOf(false) }
+    // Counts presses of Search on the rail or tab bar: each one opens a fresh search page (empty field at the top).
+    var searchVisit by remember { mutableIntStateOf(0) }
     // The Settings row that opened a full screen (Manage addons, Open torrent), focused again when Back returns there.
     var settingsReturn by rememberSaveable { mutableStateOf<String?>(null) }
     // The rail item that opened a full screen (Addons), focused again when Back returns there.
@@ -428,7 +430,17 @@ import app.kleer.imports.*
     fun navigate(name: String) {
         quick.cancel()
         if (name == "Addons") openAddons(fromRail = true)
-        else { section = name; if (name == "Home") model.openHome() }
+        else {
+            section = name
+            if (name == "Home") model.openHome()
+            if (name == "Search") {
+                // Search always lands on the search page itself: a catalog or genre page left open, or an old query,
+                // gives way to an empty field at the top, and on a TV focus moves into it so the rail folds away.
+                if (state.discovering || state.query.isNotEmpty()) model.search("")
+                searchVisit++
+                if (television) searchEntryRequested = true
+            }
+        }
     }
     val topInset = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
     val sectionContent: @Composable (String, BrowseUiState) -> Unit = { s, state ->
@@ -436,7 +448,7 @@ import app.kleer.imports.*
             "Home" -> HomeScreen(state, model, ::open, onResume = ::resume,
                 resetFocus = homeRailRequested || railReturn != null, onScrolled = { homeScrolled = it }) { openAddons() }
             "Search" -> SearchScreen(state, model, ::open, onAddons = { openAddons() },
-                entryFocusRequest = searchEntryRequested, onEntryFocusHandled = { searchEntryRequested = false })
+                entryFocusRequest = searchEntryRequested, onEntryFocusHandled = { searchEntryRequested = false }, freshVisit = searchVisit)
             "Library" -> LibraryScreen(state, model, ::open, onResume = ::resume, onClearProgress = ::clearProgress,
                 onBrowseHome = { navigate("Home"); if (television) homeRailRequested = true })
             else -> SettingsScreen(onAddons = { openAddons(); settingsReturn = if (television) "addons" else null },
@@ -584,7 +596,8 @@ import app.kleer.imports.*
                                             // Home draws its art to the screen edge and keeps clear of the rail itself; other sections are padded.
                                             Box(Modifier.fillMaxSize().then(if (s == "Home") Modifier
                                                 else Modifier.padding(start = TvRailCollapsed, end = 28.dp, top = 8.dp, bottom = 8.dp))) {
-                                                CompositionLocalProvider(LocalRailInset provides if (s == "Home") TvRailCollapsed else 0.dp) {
+                                                CompositionLocalProvider(LocalRailInset provides if (s == "Home") TvRailCollapsed else 0.dp,
+                                                    LocalSectionRail provides railFocus.getValue(s)) {
                                                     holder.SaveableStateProvider(s) { sectionContent(s, shown) }
                                                 }
                                             }
