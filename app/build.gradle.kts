@@ -128,7 +128,7 @@ dependencies {
 }
 
 // The television player overlay and the television shell are rendered and driven with remote keys on the JVM
-// (PlayerTvOverlayTest, TvHomeFocusTest, TvNavigationTest; Robolectric).
+// (PlayerTvOverlayTest, TvHomeFocusTest, TvNavigationTest, TvPersonSearchTest; Robolectric).
 // Robolectric downloads its Android runtime jars itself: -Drobolectric.dependency.repo.url=<mirror> points it at a
 // mirror, and -Dkleer.shots=<folder> makes the test save a PNG of each state it checks.
 tasks.withType<Test>().configureEach {
@@ -138,5 +138,5 @@ tasks.withType<Test>().configureEach {
     systemProperty("robolectric.pixelCopyRenderMode", "hardware")
     // Robolectric's native graphics have no Linux arm64 build; the rendered checks run on x86_64 and macOS hosts.
     if (System.getProperty("os.name").startsWith("Linux") && System.getProperty("os.arch") in setOf("aarch64", "arm64"))
-        exclude("**/PlayerTvOverlayTest*", "**/TvHomeFocusTest*", "**/TvNavigationTest*")
+        exclude("**/PlayerTvOverlayTest*", "**/TvHomeFocusTest*", "**/TvNavigationTest*", "**/TvPersonSearchTest*")
 }

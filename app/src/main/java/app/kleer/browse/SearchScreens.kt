@@ -34,6 +34,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -158,7 +159,14 @@ internal fun genreSource(addons: List<AddonInfo>): GenreSource? = addons.asSeque
         discovering || resultType == "All" || it.type == if (resultType == "Movies") "movie" else "series"
     }
     val merged = rows.flatMap { it.items }.distinctBy { it.type + ":" + it.id }
-    val items = remember(merged, state.query, discovering) { if (discovering) merged else rankSearchResults(merged, state.query) }
+    val everything = if (rows.size == allRows.size) merged else allRows.flatMap { it.items }.distinctBy { it.type + ":" + it.id }
+    // A search for a person reads as their movies, their series, then titles about them; a title search stays one grid.
+    val sections = remember(merged, everything, state.query, discovering) {
+        if (discovering) listOf(SearchSection("results", null, merged)) else searchSections(everything, merged, state.query)
+    }
+    val items = sections.flatMap { it.items }
+    // Placed result cards by key, for Up to name the card above instead of searching by geometry.
+    val cellFocus = remember { HashMap<String, FocusRequester>() }
     val loading = if (discovering) state.catalogLoading else state.searchLoading
     val count = items.size
     val providers = state.addons.any { it.enabled && it.catalogs.any { catalog ->
@@ -405,7 +413,54 @@ internal fun genreSource(addons: List<AddonInfo>): GenreSource? = addons.asSeque
                 }
 
                 if (hasQuery || discovering) {
-                    resultCells(items, "", spec, tv, { focus }, { focus = it }, onOpen, firstResultFocus)
+                    val filled = sections.filter { it.items.isNotEmpty() }
+                    filled.forEachIndexed { index, section ->
+                        if (section.title != null) full("section:${section.key}") {
+                            SectionHeader(section.title, Modifier.padding(top = if (index == 0) 4.dp else 12.dp))
+                        }
+                        // TV: Up and Down keep the column, across into the section above or below, and Up from the
+                        // first row reaches the type chips. By geometry they drifted to the far end of a row that had
+                        // scrolled away, since the grid brings back the card nearest in its own order first.
+                        val above = filled.getOrNull(index - 1)
+                        val below = filled.getOrNull(index + 1)
+                        resultCells(section.items, "", spec, tv, { focus }, { focus = it }, onOpen,
+                            if (index == 0) firstResultFocus else null, cells = cellFocus, onMove = onMove@{ at, up ->
+                                val size = section.items.size
+                                val column = at % spec.columns
+                                val here = gridState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == cellKey(section.items[at]) }?.index
+                                    ?: return@onMove false
+                                val lastRowStart = (size - 1) / spec.columns * spec.columns
+                                val (target, gridIndex) = when {
+                                    up && at >= spec.columns -> section.items[at - spec.columns] to here - spec.columns
+                                    up && above != null -> {
+                                        val j = minOf((above.items.size - 1) / spec.columns * spec.columns + column, above.items.size - 1)
+                                        above.items[j] to here - at - (if (section.title != null) 1 else 0) - (above.items.size - j)
+                                    }
+                                    up && !discovering -> {
+                                        scope.launch { gridState.scrollToItem(0) }
+                                        return@onMove runCatching { underField.requestFocus() }.isSuccess
+                                    }
+                                    up -> return@onMove false
+                                    at < lastRowStart -> minOf(at + spec.columns, size - 1).let { section.items[it] to here + (it - at) }
+                                    below != null -> {
+                                        val j = minOf(column, below.items.size - 1)
+                                        below.items[j] to here + (size - at) + (if (below.title != null) 1 else 0) + j
+                                    }
+                                    else -> return@onMove false
+                                }
+                                val key = cellKey(target)
+                                if (gridState.layoutInfo.visibleItemsInfo.any { it.key == key })
+                                    cellFocus[key]?.let { return@onMove runCatching { it.requestFocus() }.isSuccess }
+                                scope.launch {
+                                    // Down: the target row at the bottom edge; Up: at the top.
+                                    if (up) gridState.scrollToItem(gridIndex.coerceAtLeast(0))
+                                    else gridState.scrollToItem(gridIndex, -(gridState.layoutInfo.viewportSize.height / 2))
+                                    withFrameNanos { }
+                                    cellFocus[key]?.let { runCatching { it.requestFocus() } }
+                                }
+                                true
+                            })
+                    }
                 }
 
                 if (discovering && state.catalogHasNextPage) full("load-more") {
@@ -479,12 +534,28 @@ internal fun genreSource(addons: List<AddonInfo>): GenreSource? = addons.asSeque
     }
 }
 
+private fun cellKey(media: MediaItem) = media.type + ":" + media.id
+
+/**
+ * Poster cells for [items]. On TV, with [cells] and [onMove], each placed card files its requester in [cells] under
+ * its key, and Up or Down is handed to [onMove] with the card's index and whether it is Up (false: left to geometry).
+ */
 private fun LazyGridScope.resultCells(items: List<MediaItem>, prefix: String, spec: PosterGridSpec, tv: Boolean, focus: () -> String,
-    onFocus: (String) -> Unit, onOpen: (String, String) -> Unit, firstResultFocus: FocusRequester?) {
-    itemsIndexed(items, key = { _, media -> prefix + media.type + ":" + media.id }) { index, media ->
-        val restore = if (tv) restorationFocus(prefix + media.type + ":" + media.id, focus, onFocus) else Modifier
+    onFocus: (String) -> Unit, onOpen: (String, String) -> Unit, firstResultFocus: FocusRequester?,
+    cells: MutableMap<String, FocusRequester>? = null, onMove: ((Int, Boolean) -> Boolean)? = null) {
+    itemsIndexed(items, key = { _, media -> prefix + cellKey(media) }) { index, media ->
+        val restore = if (tv) restorationFocus(prefix + cellKey(media), focus, onFocus) else Modifier
+        val steer = if (tv && cells != null && onMove != null) {
+            val requester = remember { FocusRequester() }
+            val key = cellKey(media)
+            DisposableEffect(key, cells) { onDispose { if (cells[key] === requester) cells.remove(key) } }
+            Modifier.focusRequester(requester).onPlaced { cells[key] = requester }.onPreviewKeyEvent { event ->
+                event.type == KeyEventType.KeyDown && (event.key == Key.DirectionUp || event.key == Key.DirectionDown) &&
+                    onMove(index, event.key == Key.DirectionUp)
+            }
+        } else Modifier
         PosterCard(media.name, media.poster, { onOpen(media.type, media.id) },
-            Modifier.then(restore).then(if (index == 0 && firstResultFocus != null) Modifier.focusRequester(firstResultFocus) else Modifier)
+            Modifier.then(restore).then(steer).then(if (index == 0 && firstResultFocus != null) Modifier.focusRequester(firstResultFocus) else Modifier)
                 .then(if (tv) gridRowEnd(index, items.size, spec.columns) else Modifier),
             width = spec.posterWidth,
             caption = listOfNotNull(mediaTypeSingular(media.type), media.releaseInfo).joinToString(" · "), showTitle = true)

@@ -112,6 +112,22 @@ internal class TvShellDriver(private val compose: AndroidComposeTestRule<Activit
             })
         }
 
+        /** The person the stand-in search knows: a search for her finds her films and series by credit, not by title. */
+        const val PERSON = "Ava Stone"
+        val personMovies = listOf("Night Train", "Harbor Lights", "Paper Moon", "Cold Water", "The Long Road", "Glass Houses", "Summer Rain", "Iron Bay")
+        val personSeries = listOf("Northern Line", "The Firm", "Saltmarsh")
+
+        private fun found(type: String, names: List<String>) = buildJsonObject {
+            put("request", buildJsonObject { put("base", BASE); put("path", buildJsonObject { put("type", type); put("id", "top") }) })
+            put("content", buildJsonObject { put("type", "Ready"); put("content", buildJsonArray {
+                names.forEachIndexed { index, name -> add(title("found-$type-$index", type, name)) } }) })
+        }
+
+        /** Search rows as an addon answers them: titles carrying the query, or for [PERSON] her credits and one documentary. */
+        fun searchAnswer(query: String): List<JsonObject> =
+            if (query.trim().equals(PERSON, ignoreCase = true)) listOf(found("movie", personMovies + "$PERSON: A Life"), found("series", personSeries))
+            else listOf(found("movie", List(18) { "$query ${it + 1}" }))
+
         /**
          * A core whose model is this document: four shelves, five titles in progress, whichever title's page was asked
          * for (series with [withEpisodes] get [seasons] seasons of [perSeason] episodes), three sources for any video, and search results for any query.
@@ -179,7 +195,7 @@ internal class TvShellDriver(private val compose: AndroidComposeTestRule<Activit
                         val query = (args?.get("extra") as? JsonArray)?.firstNotNullOfOrNull { (it as? JsonArray)?.getOrNull(1)?.jsonPrimitive?.content }.orEmpty()
                         val search = buildJsonObject {
                             put("selected", buildJsonObject { put("extra", buildJsonArray { add(buildJsonArray { add("search"); add(query) }) }) })
-                            put("catalogs", buildJsonArray { add(shelf("movie", "top", "Found", 10)) })
+                            put("catalogs", JsonArray(searchAnswer(query).map { JsonArray(listOf(it)) }))
                         }
                         synchronized(this) { model = JsonObject(model + ("search" to search)) }
                     }

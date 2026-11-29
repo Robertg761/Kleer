@@ -30,6 +30,85 @@ private fun normalizeForMatch(text: String): String {
 internal fun rankSearchResults(items: List<MediaItem>, query: String): List<MediaItem> =
     if (query.isBlank()) items else items.sortedBy { searchMatchRank(it.name, query) }
 
+/**
+ * One block of search results under an optional heading. A plain title search is a single untitled section; a
+ * search for a person splits into their movies, their series, then titles that only carry the name ("About ...").
+ */
+internal data class SearchSection(val key: String, val title: String?, val items: List<MediaItem>)
+
+/**
+ * Search results laid out for [query]. Addons such as Cinemeta match a search against cast and crew as well as
+ * titles, but answer with titles alone, so a person is recognised by the answer itself: when most results carry
+ * nothing of the query in their title, the query named someone in them. [all] decides that (so the result-type
+ * filter cannot change the reading); [shown] is what the filter keeps.
+ */
+internal fun searchSections(all: List<MediaItem>, shown: List<MediaItem>, query: String): List<SearchSection> {
+    val person = personInResults(all, query) ?: return listOf(SearchSection("results", null, rankSearchResults(shown, query)))
+    val (about, credited) = shown.partition { titleMentions(it.name, query) }
+    val byType = credited.groupBy { it.type }
+    val types = listOf("movie", "series").filter { it in byType } + byType.keys.filter { it != "movie" && it != "series" }
+    return types.map { type -> SearchSection("person:$type", "${mediaTypePlural(type)} with $person", byType.getValue(type)) } + listOfNotNull(about.takeIf { it.isNotEmpty() }?.let { SearchSection("person:about", "About $person", rankSearchResults(it, query)) })
+}
+
+/**
+ * The person [query] names, spelled as the results spell it where a title carries the name ("tom hank" finds
+ * "Tom Hanks: A League of His Own"), or null when the results read as a title search.
+ */
+internal fun personInResults(items: List<MediaItem>, query: String): String? {
+    val words = matchWords(query)
+    if (words.isEmpty() || items.size < 4) return null
+    val (about, others) = items.partition { titleMentions(it.name, query) }
+    if (others.size < 3 || others.size * 2 < items.size) return null
+    return about.firstNotNullOfOrNull { spelledInTitle(it.name, words) }
+        ?: words.joinToString(" ") { word -> word.replaceFirstChar { it.uppercase() } }
+}
+
+/** Whether [title] carries [query]: every meaningful word, allowing a typo or two and a dropped space ("spiderman"). */
+internal fun titleMentions(title: String, query: String): Boolean {
+    val q = matchWords(query)
+    if (q.isEmpty()) return true
+    val t = matchWords(title)
+    if (q.joinToString("") in t.joinToString("")) return true
+    val key = q.filter { it !in MinorWords }.ifEmpty { q }
+    return key.all { word -> t.any { wordMatches(word, it) } }
+}
+
+private val MinorWords = setOf("the", "a", "an", "of", "and", "in", "on", "to", "with")
+
+private fun matchWords(text: String): List<String> =
+    java.text.Normalizer.normalize(text.lowercase(), java.text.Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "")
+        .replace(Regex("[^a-z0-9]+"), " ").trim().split(' ').filter { it.isNotEmpty() }
+
+private fun wordMatches(query: String, title: String): Boolean {
+    if (query == title || (query.length >= 3 && title.startsWith(query))) return true
+    if (query.length < 4) return false
+    val allowed = if (query.length < 8) 1 else 2
+    return editDistance(query, title) <= allowed || (title.length > query.length && editDistance(query, title.take(query.length)) <= allowed)
+}
+
+private fun editDistance(a: String, b: String): Int {
+    if (kotlin.math.abs(a.length - b.length) > 2) return 3
+    var previous = IntArray(b.length + 1) { it }
+    for (i in 1..a.length) {
+        val current = IntArray(b.length + 1)
+        current[0] = i
+        for (j in 1..b.length) current[j] = minOf(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + if (a[i - 1] == b[j - 1]) 0 else 1)
+        previous = current
+    }
+    return previous[b.length]
+}
+
+/** The run of words in [title] that spells [words] one after another, in the title's own case, if there is one. */
+private fun spelledInTitle(title: String, words: List<String>): String? {
+    val tokens = Regex("[\\p{L}\\p{N}'’.-]+").findAll(title).map { it.value }.toList()
+    val folded = tokens.map { matchWords(it).joinToString("") }
+    for (start in 0..tokens.size - words.size) {
+        if (words.indices.all { i -> folded[start + i].isNotEmpty() && wordMatches(words[i], folded[start + i]) })
+            return tokens.subList(start, start + words.size).joinToString(" ").trimEnd('.', '-', '\'', '’')
+    }
+    return null
+}
+
 /** One distinct piece of artwork per genre, taken from titles already loaded for Home. */
 internal fun genreArtwork(rows: List<CatalogRow>, genres: List<String>): Map<String, String> {
     val items = rows.asSequence().flatMap { it.items.asSequence() }.distinctBy { it.type + ":" + it.id }.toList()

@@ -12,7 +12,9 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SearchLibraryLogicTest {
@@ -63,6 +65,51 @@ class SearchLibraryLogicTest {
         assertEquals(listOf("3", "1", "5", "2", "4"), ranked)
         assertEquals(items.map { it.id }, rankSearchResults(items, " ").map { it.id })
         assertEquals(0, searchMatchRank("The Matrix", "matrix"))
+    }
+
+    /** Cinemeta's answer for "tom hanks" (2026-11-29, trimmed): documentaries carry the name, his films do not. */
+    private val tomHanks = listOf(media("d1", "Tom Hanks: The Nomad"), media("d2", "Tom Hanks: A League of His Own"),
+        media("m1", "Killing Lincoln"), media("m2", "Forrest Gump"), media("m3", "The Green Mile"), media("m4", "Saving Private Ryan"),
+        media("m5", "Cast Away"), media("s1", "World War II with Tom Hanks", "series"), media("s2", "Band of Brothers", "series"),
+        media("s3", "From the Earth to the Moon", "series"))
+
+    @Test fun aSearchForAPersonListsTheirMoviesThenSeriesThenTitlesAboutThem() {
+        val sections = searchSections(tomHanks, tomHanks, "tom hanks")
+        assertEquals(listOf("Movies with Tom Hanks", "Series with Tom Hanks", "About Tom Hanks"), sections.map { it.title })
+        assertEquals(listOf("m1", "m2", "m3", "m4", "m5"), sections[0].items.map { it.id })
+        assertEquals(listOf("s2", "s3"), sections[1].items.map { it.id })
+        assertEquals(setOf("d1", "d2", "s1"), sections[2].items.map { it.id }.toSet())
+        // The type filter keeps the reading and the headings; it only drops what it hides.
+        val moviesOnly = searchSections(tomHanks, tomHanks.filter { it.type == "movie" }, "tom hanks")
+        assertEquals(listOf("Movies with Tom Hanks", "About Tom Hanks"), moviesOnly.map { it.title })
+    }
+
+    @Test fun aMisspelledNameTakesItsSpellingFromTheResults() {
+        assertEquals("Tom Hanks", personInResults(tomHanks, "tom hank"))
+        assertEquals("Tom Hanks", personInResults(tomHanks, "TOM  HANKS"))
+        // No title carries the name: the query itself, capitalised.
+        assertEquals("Pedro Pascal", personInResults(listOf(media("1", "The Last of Us", "series"), media("2", "Narcos", "series"),
+            media("3", "Gladiator II"), media("4", "The Wild Robot")), "pedro pascal"))
+    }
+
+    @Test fun titleSearchesStayOneRankedGridEvenWithTyposAndStrayMatches() {
+        val breakingBad = listOf(media("1", "Breaking Bad: El Camino"), media("2", "El Camino"), media("3", "Breaking Bad", "series"),
+            media("4", "Bad Reputation: Turf Wars"), media("5", "Breaking Bad Movie"), media("6", "Breaking the Deal with My Hockey Bad Boy"))
+        listOf("breaking bad", "breakng bad").forEach { query ->
+            val sections = searchSections(breakingBad, breakingBad, query)
+            assertEquals(query, 1, sections.size)
+            assertNull(sections.single().title)
+        }
+        assertNull(personInResults(listOf(media("1", "Interstellar"), media("2", "Interstelar"), media("3", "The Science of Interstellar"),
+            media("4", "Starcrash")), "intersteller"))
+        assertNull(personInResults(listOf(media("1", "Spider-Man"), media("2", "The Amazing Spider-Man"), media("3", "Spider-Noir"),
+            media("4", "Spidey and His Amazing Friends")), "spiderman"))
+        assertNull(personInResults(listOf(media("1", "The Lord of the Rings: The Two Towers"), media("2", "The Lord of the Rings"),
+            media("3", "Socially Distanced Cinema"), media("4", "The Lord of the Rings: The Rings of Power", "series")), "lord of rings"))
+        // Too little to judge: a person needs several titles that do not carry the name.
+        assertNull(personInResults(listOf(media("1", "Drive"), media("2", "Argo")), "bryan cranston"))
+        assertTrue(titleMentions("Harry Potter and the Sorcerer's Stone", "harry poter"))
+        assertFalse(titleMentions("Forrest Gump", "tom hanks"))
     }
 
     @Test fun genreArtworkPrefersBackdropsAndNeverRepeats() {
