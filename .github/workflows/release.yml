@@ -136,10 +136,19 @@ jobs:
       - name: Build release APK
         run: scripts/android-build.sh gradle :app:assembleRelease "-Pkleer.version=${{ needs.version.outputs.name }}" "-Pkleer.versionCode=${{ needs.version.outputs.code }}"
       - name: Collect
+        env:
+          # SHA-256 of the certificate (CN=Android Debug, made 2026-10-11) that every release so far is signed with.
+          KLEER_RELEASE_CERT_SHA256: f9219fe6ac028d8214a1b77b49733bbb673574733c0dd0cf96188ebc70e87527
         run: |
           mkdir -p dist/release
           cp app/build/outputs/apk/release/app-release.apk "dist/release/kleer-android-${{ needs.version.outputs.name }}.apk"
-          .toolchains/android-sdk/build-tools/35.0.0/apksigner verify --print-certs "dist/release/kleer-android-${{ needs.version.outputs.name }}.apk" | head -3
+          # Installed apps only take an update signed with the key they were installed with, so a release must never
+          # go out with any other key (a missing or replaced secret, or a fresh debug key, would strand every device).
+          certs=$(.toolchains/android-sdk/build-tools/35.0.0/apksigner verify --print-certs "dist/release/kleer-android-${{ needs.version.outputs.name }}.apk")
+          echo "$certs" | head -3
+          if ! echo "$certs" | grep -qx "Signer #1 certificate SHA-256 digest: $KLEER_RELEASE_CERT_SHA256"; then
+            echo "::error::The APK is not signed with Kleer's release key ($KLEER_RELEASE_CERT_SHA256). Check the KLEER_SIGNING_KEYSTORE secret."; exit 1
+          fi
       # Saved even when the build fails, so a retry does not recompile the Rust core from scratch.
       - uses: actions/cache/save@v4
         if: always() && steps.cache.outputs.cache-hit != 'true'

@@ -220,9 +220,32 @@ class AppUpdater private constructor(private val context: Context) {
             val installed = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
             check(archive.packageName == context.packageName && archive.longVersionCode > installed.longVersionCode &&
                 archive.versionName == info.version) { "This download is not a newer Kleer release." }
-            val expected = installed.signingInfo?.apkContentsSigners?.map { it.toCharsString() }?.toSet()
-            val actual = archive.signingInfo?.apkContentsSigners?.map { it.toCharsString() }?.toSet()
-            check(!expected.isNullOrEmpty() && expected == actual) { "This update has a different signing certificate." }
+            val expected = signers(installed) ?: error("Kleer couldn't read its own signing key.")
+            // Some Android builds leave an archive's signingInfo empty; GET_SIGNATURES reads the same certificate.
+            @Suppress("DEPRECATION")
+            val actual = signers(archive) ?: pm.getPackageArchiveInfo(file.path, PackageManager.GET_SIGNATURES)?.let(::signers)
+            // Unreadable here is not proof of a mismatch: Android's installer checks the key itself and refuses a
+            // different one, so the person still gets a clear answer from it.
+            if (actual != null) signerMismatch(expected, actual)?.let { error(it) }
         }
+
+        /** SHA-256 fingerprints (hex) of the certificates [info] was signed with, or null when Android didn't say. */
+        @Suppress("DEPRECATION")
+        private fun signers(info: android.content.pm.PackageInfo): Set<String>? =
+            (info.signingInfo?.apkContentsSigners ?: info.signatures)?.takeIf { it.isNotEmpty() }
+                ?.map { fingerprint(it.toByteArray()) }?.toSet()
+
+        fun fingerprint(certificate: ByteArray): String =
+            MessageDigest.getInstance("SHA-256").digest(certificate).joinToString("") { "%02x".format(it) }
+
+        /**
+         * Why an update signed with [update] can't replace an app signed with [installed], or null when the keys
+         * match. The short fingerprints tell which build is on the device (every GitHub release is signed f9219fe6).
+         */
+        fun signerMismatch(installed: Set<String>, update: Set<String>): String? =
+            if (installed == update) null
+            else "This update is signed with a different key than the installed Kleer (update " +
+                update.joinToString("/") { it.take(8) } + ", installed " + installed.joinToString("/") { it.take(8) } +
+                "). Install the release APK by hand once to switch to the release key."
     }
 }
