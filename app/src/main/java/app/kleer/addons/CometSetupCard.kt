@@ -103,13 +103,22 @@ internal fun CometSetupCard(core: CoreFacade, television: Boolean, cometInstalle
         .border(1.dp, cardMint.copy(alpha = .35f), RoundedCornerShape(20.dp)).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
         AddonText("Comet with Real-Debrid", television, heading = true)
-        AddonText(if (cometInstalled) "Comet is installed. Reconnect if you changed your Real-Debrid token or account."
-            else "Find sources through your Real-Debrid account. Scan a code with your phone and paste your API token there.",
-            television, muted = true)
-        AddonAction(if (cometInstalled) "Reconnect with phone" else "Connect with phone", television,
-            enabled = !busy, primary = !cometInstalled) { openPhone() }
-        if (!typing) AddonAction("Type token on this screen", television, enabled = !busy) { typing = true }
-        else {
+        AddonText(when {
+            cometInstalled -> "Comet is installed. Reconnect if you changed your Real-Debrid token or account."
+            television -> "Find sources through your Real-Debrid account. Scan a code with your phone and paste your API token there."
+            // On a phone the token is usually copied on the same phone: a QR code for this screen can't be scanned by it.
+            else -> "Find sources through your Real-Debrid account. Copy your API token from real-debrid.com/apitoken and paste it here."
+        }, television, muted = true)
+        if (television) {
+            AddonAction(if (cometInstalled) "Reconnect with phone" else "Connect with phone", television,
+                enabled = !busy, primary = !cometInstalled) { openPhone() }
+            if (!typing) AddonAction("Type token on this screen", television, enabled = !busy) { typing = true }
+        } else if (!typing) {
+            AddonAction(if (cometInstalled) "Reconnect with token" else "Paste API token", television,
+                enabled = !busy, primary = !cometInstalled) { typing = true }
+            AddonAction("Set up from another device", television, enabled = !busy) { openPhone() }
+        }
+        if (typing) {
             AddonManifestInput(token, { token = it; message = null }, television, enabled = !busy,
                 label = "Real-Debrid API token", tag = "comet-token-input")
             AddonAction(if (busy) "Connecting…" else "Connect", television, enabled = !busy && token.isNotBlank(), primary = true) {
@@ -137,10 +146,12 @@ private fun CometPhoneDialog(link: PhoneLink, status: String?, television: Boole
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                AddonText("Connect Real-Debrid from your phone", television, heading = true)
+                AddonText(if (television) "Connect Real-Debrid from your phone" else "Connect Real-Debrid from another device", television, heading = true)
                 when (link) {
                     is PhoneLink.Ready -> {
-                        AddonText("Scan with a phone on the same Wi-Fi. Then open real-debrid.com/apitoken, copy your token and paste it on that page.", television, muted = true)
+                        AddonText(if (television) "Scan with a phone on the same Wi-Fi. Then open real-debrid.com/apitoken, copy your token and paste it on that page."
+                            else "Scan with another phone, or type the address below on a computer, on the same Wi-Fi. Then open real-debrid.com/apitoken, copy your token and paste it on that page.",
+                            television, muted = true)
                         Image(link.qr.asImageBitmap(), contentDescription = "Setup QR code",
                             modifier = Modifier.widthIn(max = 260.dp).fillMaxWidth().aspectRatio(1f))
                         // Shown in full so it can be typed if the camera can't read the code. It works once, only on this network.
@@ -148,7 +159,8 @@ private fun CometPhoneDialog(link: PhoneLink, status: String?, television: Boole
                         AddonText(status ?: "Waiting for your phone…", television,
                             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                     }
-                    PhoneLink.NoNetwork -> AddonText("This TV isn't on a home network Kleer can share. Use Type token on this screen instead.", television)
+                    PhoneLink.NoNetwork -> AddonText(if (television) "This TV isn't on a home network Kleer can share. Use Type token on this screen instead."
+                        else "This phone isn't on a Wi-Fi network Kleer can share. Use Paste API token instead.", television)
                 }
             }
             AddonAction("Close", television, primary = true, modifier = Modifier.fillMaxWidth().focusRequester(closeFocus), action = onDismiss)

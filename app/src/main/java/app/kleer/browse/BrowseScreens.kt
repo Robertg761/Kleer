@@ -516,7 +516,11 @@ private fun Modifier.topFade(height: Dp): Modifier = drawWithContent {
             .distinctUntilChanged().collect { latestScrolled(it) }
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val heroHeight = (maxHeight * .6f).coerceIn(minOf(360.dp, maxHeight), 560.dp) + statusTop
+        // A landscape phone is short: the regular floor (360dp) would fill the whole screen and hide every row.
+        // There the billboard takes three quarters of the height, so the first row peeks in under it.
+        val short = maxHeight < 480.dp && maxWidth > maxHeight
+        val heroHeight = if (short) (maxHeight * .75f).coerceAtLeast(minOf(260.dp, maxHeight)) + statusTop
+            else (maxHeight * .6f).coerceIn(minOf(360.dp, maxHeight), 560.dp) + statusTop
         LazyColumn(Modifier.fillMaxSize(), state = listState, verticalArrangement = Arrangement.spacedBy(24.dp),
             contentPadding = PaddingValues(bottom = 16.dp)) {
             if (featured.isNotEmpty()) item(key = "hero") { PhoneHero(env, featured, heroHeight, statusTop, reduced || exploring, resumed, listState) }

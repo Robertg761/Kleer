@@ -24,6 +24,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.decode.DataSource
@@ -93,8 +95,21 @@ private fun fallbackBrush(name: String): Brush {
     Box(modifier.clip(shape).then(if (state == ArtState.Loading) Modifier.shimmer(shape) else Modifier), contentAlignment = Alignment.Center) {
         if (state == ArtState.Failed) {
             Box(Modifier.matchParentSize().background(fallbackBrush(name)))
-            if (showName) CinemaText(name.trim().ifEmpty { "Untitled" }, Modifier.padding(12.dp), style = CinemaStyle.TitleS,
-                color = CinemaColors.TextPrimary.copy(alpha = .86f), textAlign = TextAlign.Center, maxLines = 4)
+            if (showName) BoxWithConstraints(Modifier.matchParentSize(), contentAlignment = Alignment.Center) {
+                val label = name.trim().ifEmpty { "Untitled" }
+                // A word wider than the card would be split mid-word ("Interstella / r"): step down a size instead.
+                val room = with(LocalDensity.current) { (maxWidth - 24.dp).toPx() }
+                val type = LocalCinemaType.current
+                val measurer = rememberTextMeasurer()
+                val style = remember(label, room, type) {
+                    val longest = label.split(Regex("\\s+")).maxByOrNull { it.length }.orEmpty()
+                    listOf(CinemaStyle.TitleS, CinemaStyle.BodyM, CinemaStyle.LabelS).firstOrNull {
+                        measurer.measure(longest, type.of(it), maxLines = 1, softWrap = false).size.width <= room
+                    } ?: CinemaStyle.LabelS
+                }
+                CinemaText(label, Modifier.padding(12.dp), style = style,
+                    color = CinemaColors.TextPrimary.copy(alpha = .86f), textAlign = TextAlign.Center, maxLines = 4)
+            }
         }
         if (!url.isNullOrBlank()) AsyncImage(ImageRequest.Builder(LocalContext.current).data(url)
             .diskCachePolicy(CachePolicy.DISABLED).build(), null,

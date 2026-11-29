@@ -1,7 +1,7 @@
 # Release builds of Kleer: the Android TV/phone APK and the desktop app for Linux and Windows.
 #
 # Push a tag vX.Y.Z on main to build everything and publish a GitHub release with:
-#   kleer-tv-X.Y.Z.apk                 signed with the KLEER_SIGNING_KEYSTORE secret (installs over existing builds)
+#   kleer-android-X.Y.Z.apk            signed with the KLEER_SIGNING_KEYSTORE secret (installs over existing builds)
 #   kleer-desktop-X.Y.Z-windows-x64.msi / -windows-x64.zip
 #   kleer-desktop-X.Y.Z-linux-x86_64.tar.gz (with install.sh) / .deb   (needs the system's libmpv: mpv / libmpv2)
 # Run it by hand (Actions → Release builds → Run workflow) to build the same files as workflow artifacts only.
@@ -82,8 +82,8 @@ jobs:
       - name: Collect
         run: |
           mkdir -p dist/release
-          cp app/build/outputs/apk/release/app-release.apk "dist/release/kleer-tv-${{ needs.version.outputs.name }}.apk"
-          .toolchains/android-sdk/build-tools/35.0.0/apksigner verify --print-certs "dist/release/kleer-tv-${{ needs.version.outputs.name }}.apk" | head -3
+          cp app/build/outputs/apk/release/app-release.apk "dist/release/kleer-android-${{ needs.version.outputs.name }}.apk"
+          .toolchains/android-sdk/build-tools/35.0.0/apksigner verify --print-certs "dist/release/kleer-android-${{ needs.version.outputs.name }}.apk" | head -3
       # Saved even when the build fails, so a retry does not recompile the Rust core from scratch.
       - uses: actions/cache/save@v4
         if: always() && steps.cache.outputs.cache-hit != 'true'
@@ -98,7 +98,7 @@ jobs:
             vendor/stremio-core-kotlin/target
           key: android-${{ hashFiles('vendor/stremio-core-kotlin/Cargo.lock', 'scripts/build-ffmpeg.sh', 'gradle/libs.versions.toml', '**/*.gradle.kts') }}
       - uses: actions/upload-artifact@v4
-        with: { name: kleer-tv, path: dist/release/*.apk, if-no-files-found: error }
+        with: { name: kleer-android, path: dist/release/*.apk, if-no-files-found: error }
 
   desktop-linux:
     needs: version
@@ -204,7 +204,7 @@ jobs:
         run: |
           cd dist && sha256sum * > SHA256SUMS
           cat > notes.md <<'EOF'
-          **TV / Android:** `kleer-tv-*.apk` (arm64, armv7, x86_64). Signed with the same key as local builds, so `adb install -r` keeps the app's data.
+          **Android (TV and phone):** `kleer-android-*.apk` (arm64, armv7, x86_64), one APK for both. Signed with the same key as local builds, so `adb install -r` keeps the app's data.
 
           **Windows:** `*.msi` installs for the current user (Start menu entry); the `.zip` runs from any folder (`Kleer\Kleer.exe`).
 
