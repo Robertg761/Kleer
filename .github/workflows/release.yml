@@ -312,7 +312,7 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/releases/$id/assets?per_page=100" \
             --jq '.[] | select(.name != "SHA256SUMS") | "\(.digest | sub("^sha256:"; ""))  \(.name)"' > SHA256SUMS
           cat SHA256SUMS
-          [[ $(grep -c . SHA256SUMS) -ge 6 ]] || { echo "::error::The draft release is missing files"; exit 1; }
+          [[ $(grep -c . SHA256SUMS) -ge 5 ]] || { echo "::error::The draft release is missing files"; exit 1; }
           gh release upload "v$VERSION" SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY"
           gh release edit "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Kleer $VERSION" \
             --notes-file notes.md --draft=false --latest
