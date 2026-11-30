@@ -1,11 +1,15 @@
-Kleer 0.1.4 makes Search find an actor's movies and series, and fixes getting back to the seasons on a series page.
+Kleer 0.1.5 puts play and pause in the middle of the screen on phones, and adds an episode picker to the player.
 
-## Search
-- Search for an actor's name and you get their work first: Movies with them, then Series with them, then titles about them (documentaries and the like). Small typos still work.
-- On TV, Up and Down in a long list of results stay in the same column instead of jumping to the end of the row above.
+## Play and pause in the middle (phones and tablets)
+- Play/pause now sits in the middle of the picture, with rewind and forward on either side of it, instead of in the bottom corner.
+- Tap the middle of the screen to pause, and tap again to play. It works even while the controls are hidden, and it acts at once.
+- Tapping anywhere else still shows or hides the controls, and double-tapping the left or right side still skips back or ahead.
+- After you tap play, the controls clear the picture in about a second.
 
-## Series pages
-- Up from the first episode always reaches the season chips again, however far down the episodes you went, and even when the season is far along the row (a show in progress on a later season did nothing at all).
-- Down from the buttons at the top lands on the season you are in, not on "All seasons".
+## Episode picker in the player
+- A new Episodes button in the player opens the series' episodes while the one you are watching keeps playing. Pick any episode, from any season, and it starts without leaving the player.
+- It opens on the season you are in with the playing episode marked. Each episode shows its picture, title, air date, a line or two about it, and a tick once you have watched it.
+- On a phone it is in the bottom row next to Next episode. On TV it is a new button in the player's strip: Up from the timeline, then Left twice.
+- When an episode ends, Episodes is offered there too, next to Next episode.
 
 Kleer offers this update itself; you can also check in Settings, App updates.
