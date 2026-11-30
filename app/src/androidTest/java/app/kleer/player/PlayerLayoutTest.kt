@@ -68,7 +68,7 @@ class PlayerLayoutTest {
         compose.onNodeWithText("Hide controls").performClick()
         compose.runOnIdle { controller.pause(); engine.emit(EngineEvent.Paused) }
         compose.onNodeWithText("Hide controls").assertIsDisplayed()
-        compose.onNodeWithText("Play").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Play").assertIsDisplayed() // in the middle of the picture, not in the scrolling strip
     }) { view -> assertFalse(view.keepScreenOn) }
 
     @Test fun expiredSleepTimerReleasesScreenAwakeOwnership() = withPlayer(interact = { controller, _ ->
@@ -95,7 +95,7 @@ class PlayerLayoutTest {
 
     @Test fun compactLandscapeKeepsEssentialsOnScreenAndMostOfThePictureClear() = withPlayer(interact = { _, engine ->
         // 640x288 is a phone in landscape: everything essential is visible without scrolling the panel.
-        for (label in listOf("Pause", "−10s", "+10s", "Audio & subtitles", "Playback settings", "Hide controls")) {
+        for (label in listOf("Pause", "Rewind 10 seconds", "Forward 10 seconds", "Audio & subtitles", "Playback settings", "Hide controls")) {
             compose.onNodeWithText(label).assertIsDisplayed()
         }
         compose.onNodeWithContentDescription("Seek position").assertIsDisplayed()
@@ -113,17 +113,17 @@ class PlayerLayoutTest {
         compose.onNodeWithText("Hide controls").assertIsDisplayed()
     }) { view -> assertFalse(view.keepScreenOn) }
 
-    @Test fun compactLandscapeMovesSecondaryItemsIntoPlaybackSettings() {
+    @Test fun compactLandscapeKeepsNextEpisodeInItsRowAndTheSleepTimerInPlaybackSettings() {
         var next = 0
         withPlayer(nextEpisodeLabel = "S1:E2", onNextEpisode = { next++ }, interact = { controller, _ ->
             compose.runOnIdle { controller.sleepTimer.schedule(30 * 60_000L) }
-            // The fixture's 2-minute video never reaches the credits, so mid-episode Next lives in settings.
-            compose.onNodeWithText("Next episode").assertDoesNotExist()
+            // The transport is in the middle of the picture, which leaves the bottom row room for Next episode.
+            compose.onNodeWithText("Next episode").assertIsDisplayed().performClick()
+            compose.runOnIdle { assertEquals(1, next) }
             compose.onNodeWithText("min remaining", substring = true).assertDoesNotExist()
             compose.onNode(hasText("Playback settings") and hasClickAction()).performClick()
             compose.onNodeWithText("Sleep timer · 30 min").performScrollTo().assertIsDisplayed()
-            compose.onNodeWithText("Next episode · S1:E2").performScrollTo().performClick()
-            compose.runOnIdle { assertEquals(1, next) }
+            compose.onNodeWithText("Next episode · S1:E2").assertDoesNotExist()
         }) { }
     }
 
@@ -132,8 +132,7 @@ class PlayerLayoutTest {
         val row = compactSeekRow()
         assertTrue("Seek bar is ${row.bar.width / row.density}dp wide", row.bar.width >= 160 * row.density)
         assertOnTheBarsLine(row, row.time)
-        assertTrue("The time leads the row", row.time.right <= row.minus.left)
-        assertLeftToRight(row)
+        assertTrue("The time leads the row", row.time.right <= row.bar.left)
     }) { }
 
     @Test fun compactSeekRowMovesTheTimeToItsOwnLineBeforeTheBarGetsTooNarrow() = withPlayer(width = 560.dp, fontScale = 2f,
@@ -144,22 +143,20 @@ class PlayerLayoutTest {
             row.bar.width - row.time.width - 8 * row.density < 160 * row.density)
         assertTrue("The time ${row.time} sits above the bar ${row.bar}", row.time.bottom <= row.bar.top)
         assertTrue("Seek bar is ${row.bar.width / row.density}dp wide", row.bar.width >= 160 * row.density)
-        assertLeftToRight(row)
     }) { }
 
     @Test fun compactSeekRowKeepsTheTimelineLeftToRightInRightToLeftLayouts() = withPlayer(layoutDirection = LayoutDirection.Rtl,
         interact = { _, _ ->
-        // −10s stays beside the bar's start (its left edge, where the fill begins); the time moves to the leading side.
+        // The bar keeps running left to right; the time moves to the leading side, which is the right.
         val row = compactSeekRow()
-        assertLeftToRight(row)
         assertOnTheBarsLine(row, row.time)
-        assertTrue("The time ${row.time} leads (right side) after +10s ${row.plus}", row.time.left >= row.plus.right)
+        assertTrue("The time ${row.time} leads (right side) after the bar ${row.bar}", row.time.left >= row.bar.right)
     }) { }
 
     @Test fun tallWindowsKeepTheRegularLayout() = withPlayer(height = 600.dp, nextEpisodeLabel = "S1:E2", interact = { _, _ ->
         compose.onNodeWithText("Now playing").assertIsDisplayed()
         compose.onNodeWithText("Next episode").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("−10s").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Rewind 10 seconds").assertIsDisplayed()
     }) { view -> assertTrue(view.keepScreenOn) }
 
     @Test fun televisionOverlayIsOneShortStripAtTheBottom() = withPlayer(television = true, width = 960.dp, height = 540.dp,
@@ -177,25 +174,15 @@ class PlayerLayoutTest {
         assertTrue("The strip starts at ${top / density}dp of 540dp", top >= 540 * .72f * density)
     }) { view -> assertTrue(view.keepScreenOn) }
 
-    private class CompactSeekRowBounds(val density: Float, val time: Rect, val minus: Rect, val bar: Rect, val plus: Rect)
+    private class CompactSeekRowBounds(val density: Float, val time: Rect, val bar: Rect)
 
     private fun compactSeekRow() = CompactSeekRowBounds(compose.activity.resources.displayMetrics.density,
         compose.onNode(hasText(" / ", substring = true)).fetchSemanticsNode().boundsInRoot,
-        compose.onNodeWithText("−10s").fetchSemanticsNode().boundsInRoot,
-        compose.onNodeWithContentDescription("Seek position").fetchSemanticsNode().boundsInRoot,
-        compose.onNodeWithText("+10s").fetchSemanticsNode().boundsInRoot)
+        compose.onNodeWithContentDescription("Seek position").fetchSemanticsNode().boundsInRoot)
 
     /** [part] shares the bar's line: its vertical centre is within the bar's height. */
     private fun assertOnTheBarsLine(row: CompactSeekRowBounds, part: Rect) =
         assertTrue("$part is not on the bar's line ${row.bar}", part.center.y in row.bar.top..row.bar.bottom)
-
-    /** −10s, the bar and +10s read left to right on one line, like the seek bar's own fill and drag mapping. */
-    private fun assertLeftToRight(row: CompactSeekRowBounds) {
-        assertTrue("−10s ${row.minus} is left of the bar ${row.bar}", row.minus.right <= row.bar.left)
-        assertTrue("+10s ${row.plus} is right of the bar ${row.bar}", row.plus.left >= row.bar.right)
-        assertOnTheBarsLine(row, row.minus)
-        assertOnTheBarsLine(row, row.plus)
-    }
 
     private fun withPlayer(pictureInPicture: Boolean = false, television: Boolean = false, height: Dp = 288.dp,
         width: Dp = 640.dp, fontScale: Float = 1f, layoutDirection: LayoutDirection = LayoutDirection.Ltr,

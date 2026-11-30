@@ -29,6 +29,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
@@ -175,7 +176,7 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
     pictureInPicture: Boolean = false, onPictureInPicture: (() -> Unit)? = null,
     episodeLabel: String? = null, backdrop: String? = null, logo: String? = null, autoLandscape: Boolean = true,
     onRefreshSources: (() -> Unit)? = null, onStopPlayback: (() -> Unit)? = null,
-    episodes: List<app.kleer.browse.PlayerEpisode> = emptyList(), seasonLabel: String? = null,
+    seasons: List<app.kleer.browse.PlayerSeason> = emptyList(),
     previousEpisodeLabel: String? = null, onPlayEpisode: (String) -> Unit = {}, onPreviousEpisode: () -> Unit = {}) {
     // The position ticks twice a second. Only what draws it reads [ticking]; everything else reads [state], which
     // holds still between real changes, so a tick (or every repeat of a held seek key) no longer recomposes the player.
@@ -200,6 +201,10 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
     var quietReveal by remember { mutableStateOf(false) }
     // Play was just pressed on the remote: the overlay has done its job and gets out of the way sooner.
     var resumedByRemote by remember { mutableStateOf(false) }
+    // Play was just asked for by a tap on the middle of the picture: the controls step aside quickly, as after the remote.
+    var resumedByTouch by remember { mutableStateOf(false) }
+    // Counts the plays and pauses asked for by touch; each one sends a ring out from the play button.
+    var touchToggles by remember { mutableIntStateOf(0) }
     fun showControls() { quietReveal = false; controlsVisible = true }
     var controlsLocked by remember { mutableStateOf(false) }
     val sleepRemaining by controller.sleepTimer.remainingMs.collectAsState()
@@ -270,6 +275,7 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
         if (selector == PlayerSelector.SYNC) showControls()
         restoreFocus = if (restore) when (selector) {
             PlayerSelector.TRACKS, PlayerSelector.SUBTITLE_LANGUAGE, PlayerSelector.SYNC -> PlayerSelector.TRACKS
+            PlayerSelector.EPISODES -> PlayerSelector.EPISODES
             else -> PlayerSelector.SETTINGS
         } else null
         restoreSubtitleLanguage = null
@@ -278,8 +284,7 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
     }
     fun close() {
         when (val closing = selector) {
-            PlayerSelector.SPEED, PlayerSelector.PICTURE, PlayerSelector.SEEK, PlayerSelector.TIME, PlayerSelector.SLEEP,
-            PlayerSelector.EPISODES -> {
+            PlayerSelector.SPEED, PlayerSelector.PICTURE, PlayerSelector.SEEK, PlayerSelector.TIME, PlayerSelector.SLEEP -> {
                 selector = PlayerSelector.SETTINGS
                 restoreFocus = closing
             }
@@ -380,12 +385,18 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
     val hideDelayMs = remember(accessibility) { hideDelay(5_000) }
     // The timeline alone after a seek, or the overlay after Play: nothing left to read or press.
     val briefHideDelayMs = remember(accessibility) { hideDelay(2_000) }
+    // Play tapped on the picture: long enough to see the button change, then the picture is clear again.
+    val touchResumeHideDelayMs = remember(accessibility) { hideDelay(1_100) }
     // Inactivity hides the TV overlay too; each remote press restarts its clock.
     LaunchedEffect(controlsVisible, state.phase, selector, lastInteraction, input.focused, previewing, inputMode, touchExploration,
-        quietReveal, resumedByRemote) {
+        quietReveal, resumedByRemote, resumedByTouch) {
         if (controlsVisible && (television || inputMode == InputMode.Touch && !input.focused) &&
             !touchExploration && selector == null && !previewing && state.phase == PlaybackPhase.PLAYING) {
-            delay(if (television && (quietReveal || resumedByRemote)) briefHideDelayMs else hideDelayMs)
+            delay(when {
+                television && (quietReveal || resumedByRemote) -> briefHideDelayMs
+                !television && resumedByTouch -> touchResumeHideDelayMs
+                else -> hideDelayMs
+            })
             controlsVisible = false
         }
     }
@@ -531,6 +542,17 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
         if (current.phase !in setOf(PlaybackPhase.PLAYING, PlaybackPhase.PAUSED, PlaybackPhase.BUFFERING)) return
         if (current.playWhenReady) controller.pause() else { controller.resume(); resumedByRemote = true }
     }
+    /**
+     * Play/pause by touch: the button in the middle of the picture, or a tap on the middle itself while the controls are
+     * hidden. Either way the controls are (or come) up, so the button shows what happened; after Play they leave soon.
+     */
+    fun touchPlayPause() {
+        val current = controller.state.value
+        showControls()
+        if (current.phase !in setOf(PlaybackPhase.PLAYING, PlaybackPhase.PAUSED, PlaybackPhase.BUFFERING)) return
+        if (current.playWhenReady) controller.pause() else { controller.resume(); resumedByTouch = true }
+        touchToggles++
+    }
     fun toggleCaptions() {
         if (controller.state.value.preferences.options.subtitlesEnabled) controller.selectSubtitle(null)
         else controller.selectSubtitleAutomatically()
@@ -581,6 +603,8 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Initial)
                         if (event.changes.any { it.pressed }) { lastInteraction = SystemClock.uptimeMillis(); controller.unattendedAutoplays = 0 }
+                        // A new touch ends the quick leave that follows a tapped Play (the tap itself sets it on release).
+                        if (event.changes.any { it.pressed && !it.previousPressed }) resumedByTouch = false
                     }
                 }
             }) {
@@ -591,6 +615,17 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
             SideEffect { compactControls = compact }
             // The subtitle timing strip is not a panel: it leaves the picture clear.
             val panelOpen = selector != null && !syncOpen
+            // Touch screens have the transport in the middle of the picture: rewind, play/pause, forward. Its discs are
+            // spaced widely, and the space between the seek discs is one target: a tap there is play/pause whether or
+            // not the controls are showing, so "tap the middle" never needs a second, more careful tap.
+            val centerTransport = !television && !pictureInPicture && !syncOpen && !controlsLocked && active && !preparing &&
+                state.failure == null
+            // A menu has the screen to itself: the transport steps back, as the television's strip does.
+            val centerShown = centerTransport && controlsVisible && !panelOpen
+            val roomy = !compact && minOf(maxWidth, maxHeight) >= 600.dp
+            val centerMain = if (roomy) 84.dp else if (compact) 64.dp else 72.dp
+            val centerSide = if (roomy) 60.dp else if (compact) 48.dp else 52.dp
+            val centerGap = if (maxWidth < 480.dp) 40.dp else if (roomy) 76.dp else 64.dp
             AndroidView(factory = { PlayerView(it).apply {
                     useController = false
                     setShutterBackgroundColor(android.graphics.Color.BLACK)
@@ -645,7 +680,10 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
             val busyText = if (state.failure != null || !started) null
                 else state.busyStatus(swarmEmpty, includeSwarm = !touchExploration)?.let { if (it == "Starting playback…") "Resolving source…" else it }
             val heldBusy = rememberHeld(busyText)
-            if (!pictureInPicture) AnimatedVisibility(busyText != null && !controlsLocked, Modifier.align(Alignment.Center),
+            // With the transport in the middle, the chip sits just above it instead of on it.
+            val chipLift by androidx.compose.animation.core.animateDpAsState(
+                if (centerShown) -(centerMain / 2 + 46.dp) else 0.dp, motion.tween(Motion.Medium), label = "busy chip")
+            if (!pictureInPicture) AnimatedVisibility(busyText != null && !controlsLocked, Modifier.align(Alignment.Center).offset(y = chipLift),
                 enter = fadeIn(motion.tween(Motion.Medium, easing = Motion.Decelerate)) +
                     scaleIn(motion.tween(Motion.Medium, easing = Motion.Decelerate), initialScale = .94f),
                 exit = fadeOut(motion.tween(Motion.Short, easing = Motion.Linear))) {
@@ -655,6 +693,8 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
             seekFeedback?.takeIf { !pictureInPicture }?.let { (forward, _) ->
                 CinemaText("${if (forward) "+" else "−"}${state.preferences.seekStepMs / 1000} s",
                     Modifier.align(if (forward) Alignment.CenterEnd else Alignment.CenterStart).padding(horizontal = 48.dp)
+                        // A narrow screen has the seek discs under these words: they go just above the transport's line.
+                        .offset(y = if (centerTransport && maxWidth < 600.dp) -(centerMain / 2 + 40.dp) else 0.dp)
                         .clip(CinemaShapes.Pill).background(Color.Black.copy(alpha = .55f)).padding(horizontal = 16.dp, vertical = 8.dp)
                         .clearAndSetSemantics {}, style = CinemaStyle.LabelL, tabular = true)
             }
@@ -799,6 +839,11 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                     detectTapGestures(onTap = { if (active && selector == null) controlsVisible = false },
                         onDoubleTap = { doubleTapSeek(it.x, size.width) })
                 })
+                // The middle of the picture is play/pause, controls showing or not. It acts on the tap itself: there is
+                // no double-tap here to wait for, so the pause is immediate. It stops short of the seek discs.
+                if (centerTransport) Box(Modifier.align(Alignment.Center)
+                    .size(width = centerMain + (centerGap - 8.dp) * 2, height = centerMain * 3)
+                    .pointerInput(Unit) { detectTapGestures(onTap = { touchPlayPause() }) })
 
                 val enter = fadeIn(motion.tween(Motion.Medium, easing = Motion.Decelerate))
                 val exit = fadeOut(motion.tween(Motion.Short, easing = Motion.Linear))
@@ -818,6 +863,16 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                             state.phase !in setOf(PlaybackPhase.PLAYING, PlaybackPhase.BUFFERING)),
                         rotateLabel = if (landscapeWanted) "Rotate to portrait" else "Rotate to landscape",
                         onRotate = if (rotatable) { { landscapeWanted = !landscapeWanted } } else null)
+                }
+
+                AnimatedVisibility(centerShown, Modifier.align(Alignment.Center),
+                    enter = enter + scaleIn(motion.tween(Motion.Medium, easing = Motion.Decelerate), initialScale = .88f),
+                    exit = exit + scaleOut(motion.tween(Motion.Short, easing = Motion.Accelerate), targetScale = .94f)) {
+                    PlayerCenterTransport(state.playWhenReady, state.preferences.seekStepMs / 1000, state.canSeekRelative(),
+                        touchToggles, onToggle = ::touchPlayPause, onRewind = { input.seekStep(false) },
+                        onForward = { input.seekStep(true) },
+                        modifier = Modifier.focusProperties { canFocus = !panelOpen }.inert(isExiting()),
+                        playModifier = Modifier.focusRequester(sourceFocus), main = centerMain, side = centerSide, gap = centerGap)
                 }
 
                 // Failure, stopped and ended states: a bounded card centered between the top bar and the bottom edge.
@@ -886,6 +941,11 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                                         PlayerPill("Replay from beginning", KleerIcons.Replay, { controller.replay() }, size = size)
                                     } else PlayerPill("Replay from beginning", KleerIcons.Replay, { controller.replay() },
                                         Modifier.focusRequester(sourceFocus), primary = true, size = size)
+                                    // Another episode altogether: the picker, with the countdown to the next one called off.
+                                    if (seasons.isNotEmpty() && !state.shortSource) PlayerPill("Episodes", KleerIcons.Episodes, {
+                                        nextCancelledFor = controller.state.value.sourceGeneration
+                                        open(PlayerSelector.EPISODES)
+                                    }, Modifier.focusRequester(launcherFocus.getValue(PlayerSelector.EPISODES)), size = size)
                                     if (!state.shortSource) PlayerPill("Choose another source", KleerIcons.VideoLibrary, onChooseSource, quiet = true, size = size)
                                 }
                             }
@@ -905,9 +965,8 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                     enter = enter + slideInVertically(motion.tween(Motion.Medium, easing = Motion.Decelerate)) { it / 5 },
                     exit = exit + slideOutVertically(motion.tween(Motion.Short, easing = Motion.Accelerate)) { it / 8 }) {
                     val narrow = maxWidth < 760.dp
-                    val dim = Modifier.graphicsLayer { alpha = if (preparing) .4f else 1f }
-                    val pillSize = if (compact) ButtonSize.Compact else ButtonSize.Regular
-                    val stepSeconds = state.preferences.seekStepMs / 1000
+                    // A phone held upright fits Audio & subtitles and Playback settings on one line at the smaller size.
+                    val pillSize = if (compact || maxWidth < 480.dp) ButtonSize.Compact else ButtonSize.Regular
                     val behindLive = state.live && (state.liveOffsetMs ?: 0) > BEHIND_LIVE_MS
                     val liveLabel = if (!state.live) null
                         else if (behindLive) "LIVE · ${formatPlaybackTime(state.liveOffsetMs)} behind" else "LIVE"
@@ -948,6 +1007,9 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                                     if (behindLive) PlayerPill("Go live", null, { controller.seekToLiveEdge() }, size = ButtonSize.Compact)
                                     if (started && state.phase == PlaybackPhase.BUFFERING)
                                         PlayerPill("Cancel", Icons.Default.Close, onChooseSource, quiet = true, size = ButtonSize.Compact)
+                                    if (seasons.isNotEmpty()) PlayerIconButton(KleerIcons.Episodes, "Episodes", { open(PlayerSelector.EPISODES) },
+                                        Modifier.focusRequester(launcherFocus.getValue(PlayerSelector.EPISODES)).then(named("Episodes")),
+                                        size = 40.dp, iconSize = 20.dp)
                                     if (nextEpisodeLabel != null && state.phase != PlaybackPhase.ENDED)
                                         PlayerIconButton(KleerIcons.SkipNext, "Next episode", onNextEpisode,
                                             named("Next episode · $nextEpisodeLabel"), size = 40.dp, iconSize = 20.dp)
@@ -1011,7 +1073,7 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                             }
                         }
                         if (compact) {
-                            // Time and step buttons share the seek bar's line (seekFocus stays attached either way).
+                            // The time shares the seek bar's line (seekFocus stays attached either way).
                             val display = state.preferences.timeDisplay
                             val liveTemplate = liveLabel?.let(::zeroDigits)
                             val templates = remember(display, duration, liveTemplate, configuration) {
@@ -1024,34 +1086,35 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                             }
                             CompactSeekRow(liveLabel ?: compactTime(), templates, state.sourceGeneration,
                                 previewing, 8.dp, 160.dp) {
-                                if (active) PlayerIconButton(KleerIcons.SeekBack, "Rewind $stepSeconds seconds", { input.seekStep(false) },
-                                    size = 40.dp, iconSize = 32.dp, enabled = state.canSeekRelative() && !preparing, overlay = "$stepSeconds")
-                                SeekControl(input, ticking.value, Modifier.layoutId(SEEK_BAR).focusRequester(seekFocus).then(dim), barHeight = 48.dp)
-                                if (active) PlayerIconButton(KleerIcons.SeekAhead, "Forward $stepSeconds seconds", { input.seekStep(true) },
-                                    size = 40.dp, iconSize = 32.dp, enabled = state.canSeekRelative() && !preparing, overlay = "$stepSeconds")
+                                SeekControl(input, ticking.value, Modifier.layoutId(SEEK_BAR).focusRequester(seekFocus), barHeight = 48.dp)
                             }
                         } else {
-                            SeekControl(input, ticking.value, Modifier.focusRequester(seekFocus).then(dim))
-                            if (liveLabel != null) SeekTimes(liveLabel, "", false, dim)
-                            else SeekTimes(elapsedLabel(), trailingLabel(), previewing, dim)
+                            SeekControl(input, ticking.value, Modifier.focusRequester(seekFocus))
+                            if (liveLabel != null) SeekTimes(liveLabel, "", false)
+                            else SeekTimes(elapsedLabel(), trailingLabel(), previewing)
                             Spacer(Modifier.height(10.dp))
                         }
+                        // The transport is in the middle of the picture. This row holds the rest: the series' own actions
+                        // on the leading side, the video's on the trailing side.
+                        val nextShown = nextEpisodeLabel != null && state.phase != PlaybackPhase.ENDED
+                        val seriesActions = seasons.isNotEmpty() || nextShown
+                        val centred = narrow && !compact
                         FlowRow(Modifier.fillMaxWidth(),
-                            horizontalArrangement = if (narrow && !compact) Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally)
-                                else Arrangement.SpaceBetween,
-                            verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 12.dp)) {
-                            if (active && compact) PlayerIconButton(if (state.playWhenReady) KleerIcons.Pause else Icons.Default.PlayArrow,
-                                if (state.playWhenReady) "Pause" else "Play",
-                                { if (controller.state.value.playWhenReady) controller.pause() else controller.resume() },
-                                Modifier.focusRequester(sourceFocus).align(Alignment.CenterVertically), size = 48.dp, iconSize = 24.dp,
-                                primary = !preparing, enabled = !preparing)
-                            else if (active) PlayerTransport(state.playWhenReady, stepSeconds, state.canSeekRelative(),
-                                onToggle = { if (controller.state.value.playWhenReady) controller.pause() else controller.resume() },
-                                onRewind = { input.seekStep(false) }, onForward = { input.seekStep(true) },
-                                playModifier = Modifier.focusRequester(sourceFocus), modifier = Modifier.align(Alignment.CenterVertically),
-                                loading = preparing)
+                            horizontalArrangement = when {
+                                centred -> Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)
+                                seriesActions -> Arrangement.SpaceBetween
+                                else -> Arrangement.End
+                            },
+                            verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 10.dp)) {
+                            if (seriesActions) FlowRow(Modifier.align(Alignment.CenterVertically),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp, if (centred) Alignment.CenterHorizontally else Alignment.Start),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (seasons.isNotEmpty()) PlayerPill("Episodes", KleerIcons.Episodes, { open(PlayerSelector.EPISODES) },
+                                    Modifier.focusRequester(launcherFocus.getValue(PlayerSelector.EPISODES)), size = pillSize)
+                                if (nextShown) PlayerPill("Next episode", KleerIcons.SkipNext, onNextEpisode, size = pillSize)
+                            }
                             FlowRow(Modifier.align(Alignment.CenterVertically),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp, if (narrow && !compact) Alignment.CenterHorizontally else Alignment.End),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp, if (centred) Alignment.CenterHorizontally else Alignment.End),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 if (behindLive) PlayerPill("Go live", null, { controller.seekToLiveEdge() }, size = pillSize)
                                 // The preparing layer owns the only Cancel until the first picture arrives.
@@ -1061,9 +1124,6 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                                     Modifier.focusRequester(launcherFocus.getValue(PlayerSelector.TRACKS)), size = pillSize)
                                 PlayerPill("Playback settings", KleerIcons.Tune, { open(PlayerSelector.SETTINGS) },
                                     Modifier.focusRequester(launcherFocus.getValue(PlayerSelector.SETTINGS)), size = pillSize)
-                                // Compact: mid-episode it is in Playback settings; during the credits it stays here.
-                                if (nextEpisodeLabel != null && state.phase != PlaybackPhase.ENDED && (!compact || creditsNext))
-                                    PlayerPill("Next episode", KleerIcons.SkipNext, onNextEpisode, size = pillSize)
                             }
                         }
                     }
@@ -1086,8 +1146,12 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                         .pointerInput(Unit) { detectTapGestures { close() } })
                 }
                 val wide = side && held == PlayerSelector.TRACKS && maxWidth >= 900.dp
-                val panelWidth = if (television) (if (wide) 660.dp else 360.dp)
-                    else if (wide) minOf(maxWidth - 96.dp, 780.dp) else minOf(420.dp, maxWidth - 48.dp)
+                // The episode list has stills and a few words about each episode, so it gets a little more room.
+                val episodesOpen = held == PlayerSelector.EPISODES
+                val panelWidth = if (television) (if (wide) 660.dp else if (episodesOpen) 452.dp else 360.dp)
+                    else if (wide) minOf(maxWidth - 96.dp, 780.dp)
+                    else if (episodesOpen) minOf(456.dp, maxWidth * .58f).coerceAtLeast(minOf(360.dp, maxWidth - 48.dp))
+                    else minOf(420.dp, maxWidth - 48.dp)
                 AnimatedVisibility(panelOpen,
                     Modifier.align(if (side) Alignment.CenterEnd else Alignment.BottomCenter),
                     enter = fadeIn(motion.tween(Motion.Medium, easing = Motion.Decelerate)) + (if (side)
@@ -1108,7 +1172,16 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                                         slideOutHorizontally(motion.tween(Motion.Short, easing = Motion.Accelerate)) { if (forward) -it / 4 else it / 4 }) using
                                     SizeTransform(clip = true)
                             }, label = "player panel page") { kind ->
-                            if (kind != null) Box(Modifier.inert(isExiting())) {
+                            if (kind == PlayerSelector.EPISODES) EpisodePicker(seasons, headline.first, state.playWhenReady,
+                                progress = {
+                                    val now = ticking.value
+                                    now.knownDuration()?.let { (now.positionMs.toFloat() / it).coerceIn(0f, 1f) }
+                                },
+                                onPlay = { id -> closeAll(false); onPlayEpisode(id) }, onClose = ::close,
+                                // Upright, the sheet keeps its height from season to season, whatever their lengths.
+                                modifier = Modifier.inert(isExiting()).then(if (side) Modifier.fillMaxSize()
+                                    else Modifier.fillMaxWidth().height(maxHeight * .66f)), roomy = !side)
+                            else if (kind != null) Box(Modifier.inert(isExiting())) {
                                 PlayerPanelBody(kind, controller, state, side, wide, speedAvailable, active, sleepRemaining,
                                     launcherFocus, restoreFocus, { restoreFocus = null }, television, onPictureInPicture,
                                     onChooseSource, onOpen = ::open, onClose = ::close, onCloseAll = ::closeAll, onAccept = ::accept,
@@ -1117,9 +1190,7 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                                     subtitleLanguageFocus = subtitleLanguageFocus, clearSubtitleRestore = { restoreSubtitleLanguage = null },
                                     onOpenSubtitleLanguage = ::openSubtitleLanguage,
                                     onOpenSync = { selector = PlayerSelector.SYNC; controlsVisible = false },
-                                    compactControls = compact, nextEpisodeLabel = nextEpisodeLabel, onNextEpisode = onNextEpisode,
-                                    onStopPlayback = onStopPlayback, episodes = episodes, seasonLabel = seasonLabel,
-                                    previousEpisodeLabel = previousEpisodeLabel, onPlayEpisode = onPlayEpisode,
+                                    compactControls = compact, onStopPlayback = onStopPlayback, previousEpisodeLabel = previousEpisodeLabel,
                                     onPreviousEpisode = onPreviousEpisode)
                             }
                         }
@@ -1185,9 +1256,8 @@ private fun PlayerPanelBody(kind: PlayerSelector, controller: PlaybackController
     onAccept: ((PlaybackPreferences) -> PlaybackPreferences) -> Unit, onLock: () -> Unit,
     subtitleLanguage: String?, restoreSubtitleLanguage: String?, subtitleLanguageFocus: FocusRequester,
     clearSubtitleRestore: () -> Unit, onOpenSubtitleLanguage: (String) -> Unit, onOpenSync: () -> Unit,
-    compactControls: Boolean, nextEpisodeLabel: String?, onNextEpisode: () -> Unit, onStopPlayback: (() -> Unit)?,
-    episodes: List<app.kleer.browse.PlayerEpisode>, seasonLabel: String?, previousEpisodeLabel: String?,
-    onPlayEpisode: (String) -> Unit, onPreviousEpisode: () -> Unit) {
+    compactControls: Boolean, onStopPlayback: (() -> Unit)?,
+    previousEpisodeLabel: String?, onPreviousEpisode: () -> Unit) {
     val currentChoiceFocus = remember(kind) { FocusRequester() }
     val pendingRestore by rememberUpdatedState(restoreFocus)
     val pendingLanguage by rememberUpdatedState(restoreSubtitleLanguage)
@@ -1220,7 +1290,7 @@ private fun PlayerPanelBody(kind: PlayerSelector, controller: PlaybackController
         PlayerSelector.PICTURE -> "Picture size"
         PlayerSelector.SEEK -> "Seeking"
         PlayerSelector.TIME -> "Time display"
-        PlayerSelector.EPISODES -> seasonLabel ?: "Episodes"
+        PlayerSelector.EPISODES -> "Episodes"
     }
     PlayerPanelPage(title, when (kind) {
         PlayerSelector.SETTINGS, PlayerSelector.TRACKS -> "Close"
@@ -1230,16 +1300,10 @@ private fun PlayerPanelBody(kind: PlayerSelector, controller: PlaybackController
         when (kind) {
             PlayerSelector.SETTINGS -> {
                 // Moved out of the compact phone-landscape overlay.
-                if (compactControls) {
-                    if (state.failure == null) state.swarmSummary()?.let {
-                        CinemaText("Torrent · $it", Modifier.padding(horizontal = 8.dp, vertical = 4.dp), style = CinemaStyle.BodyM,
-                            color = CinemaColors.TextSecondary)
-                    }
-                    if (nextEpisodeLabel != null && state.phase != PlaybackPhase.ENDED)
-                        PanelRow("Next episode · $nextEpisodeLabel", { onCloseAll(false); onNextEpisode() }, icon = KleerIcons.SkipNext)
+                if (compactControls && state.failure == null) state.swarmSummary()?.let {
+                    CinemaText("Torrent · $it", Modifier.padding(horizontal = 8.dp, vertical = 4.dp), style = CinemaStyle.BodyM,
+                        color = CinemaColors.TextSecondary)
                 }
-                if (episodes.isNotEmpty()) PanelRow("Episodes", { onOpen(PlayerSelector.EPISODES) },
-                    Modifier.focusRequester(launcherFocus.getValue(PlayerSelector.EPISODES)), icon = KleerIcons.VideoLibrary)
                 if (previousEpisodeLabel != null)
                     // One line on a television, so the whole menu fits the screen without scrolling.
                     PanelRow(if (television) "Previous episode" else "Previous episode · $previousEpisodeLabel",
@@ -1283,11 +1347,7 @@ private fun PlayerPanelBody(kind: PlayerSelector, controller: PlaybackController
                 }
             }
             PlayerSelector.SYNC -> Unit // Rendered as a non-modal strip over the video.
-            PlayerSelector.EPISODES -> episodes.forEach { episode -> key(episode.id) {
-                PanelRow(episode.label, { if (!episode.current) { onCloseAll(false); onPlayEpisode(episode.id) } else onCloseAll(true) },
-                    focusCurrent(episode.current), selected = episode.current, enabled = !episode.upcoming,
-                    supporting = when { episode.current -> "Playing now"; episode.upcoming -> "Not aired yet"; episode.watched -> "Watched"; else -> null })
-            } }
+            PlayerSelector.EPISODES -> Unit // The episode picker is its own page (EpisodePicker).
             PlayerSelector.SLEEP -> {
                 CinemaText("Pause playback after a while. Stopping or changing videos clears this timer.",
                     Modifier.padding(horizontal = 8.dp, vertical = 4.dp), style = CinemaStyle.BodyM, color = CinemaColors.TextSecondary)

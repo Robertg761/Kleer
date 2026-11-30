@@ -35,27 +35,60 @@ internal fun previousEpisode(media: MediaItem?, currentId: String?): VideoInfo? 
     return if (index > 0) ordered[index - 1] else null
 }
 
-/** One row of the in-player episode list. */
-data class PlayerEpisode(val id: String, val label: String, val current: Boolean, val watched: Boolean, val upcoming: Boolean)
+/**
+ * One row of the in-player episode list. [label] is the one-line form ("E3 · Title"); the picker's rows draw [number],
+ * [title], the [thumbnail] still, [overview] and [airDate] ("Mar 2, 2019", or "Premieres Mar 2, 2030") separately.
+ */
+data class PlayerEpisode(val id: String, val label: String, val current: Boolean, val watched: Boolean, val upcoming: Boolean,
+    val number: Int? = null, val title: String = "", val thumbnail: String? = null, val overview: String? = null,
+    val airDate: String? = null)
+
+/** One season in the player's episode picker. [number] is null for videos that carry no season at all. */
+data class PlayerSeason(val number: Int?, val label: String, val episodes: List<PlayerEpisode>) {
+    /** The season of the episode that is playing: the one the picker opens on. */
+    val current: Boolean get() = episodes.any { it.current }
+}
 
 /**
- * The season of the playing episode in episode order, for switching episodes without leaving the player.
- * Empty when the title is not a series, the playing video is unknown, or it is the season's only video.
+ * Every season of the playing series in the title page's order (regular seasons, then Specials), each in episode order,
+ * for switching episodes without leaving the player. Empty when the title is not a series, the playing video is not one
+ * of its episodes, or there is nothing else to switch to.
  */
-internal fun seasonEpisodes(media: MediaItem?, currentId: String?, now: Instant = Instant.now()): List<PlayerEpisode> {
+internal fun playerSeasons(media: MediaItem?, currentId: String?, now: Instant = Instant.now(),
+    locale: java.util.Locale = java.util.Locale.getDefault()): List<PlayerSeason> {
     if (media?.type != "series" || currentId == null) return emptyList()
-    val current = media.videos.firstOrNull { it.id == currentId } ?: return emptyList()
-    val season = media.videos.filter { it.season == current.season }.distinctBy { it.id }
-        .sortedWith(compareBy<VideoInfo>({ it.episode ?: Int.MAX_VALUE }, { it.released.orEmpty() }))
-    if (season.size < 2) return emptyList()
-    return season.map { video ->
-        val label = listOfNotNull(video.episode?.let { "E$it" }, video.title.takeIf(String::isNotBlank)).joinToString(" · ")
-        val release = video.released?.let { raw ->
-            runCatching { Instant.parse(raw) }.getOrNull()
-                ?: runCatching { LocalDate.parse(raw).atStartOfDay().toInstant(ZoneOffset.UTC) }.getOrNull()
-        }
-        PlayerEpisode(video.id, label.ifEmpty { "Episode" }, video.id == currentId, video.watched, release?.isAfter(now) == true)
+    val videos = media.videos.distinctBy { it.id }
+    if (videos.size < 2 || videos.none { it.id == currentId }) return emptyList()
+    val numbered = orderedSeasons(videos)
+    return (numbered + listOf(null)).mapNotNull { season ->
+        val episodes = videos.filter { it.season == season }
+            .sortedWith(compareBy<VideoInfo>({ it.episode ?: Int.MAX_VALUE }, { it.released.orEmpty() }))
+        if (episodes.isEmpty()) return@mapNotNull null
+        PlayerSeason(season, season?.let(::seasonLabel) ?: if (numbered.isEmpty()) "Episodes" else "Other", episodes.map { video ->
+            val label = listOfNotNull(video.episode?.let { "E$it" }, video.title.takeIf(String::isNotBlank)).joinToString(" · ")
+            val release = video.released?.let { raw ->
+                runCatching { Instant.parse(raw) }.getOrNull()
+                    ?: runCatching { LocalDate.parse(raw).atStartOfDay().toInstant(ZoneOffset.UTC) }.getOrNull()
+            }
+            PlayerEpisode(video.id, label.ifEmpty { "Episode" }, video.id == currentId, video.watched, release?.isAfter(now) == true,
+                number = video.episode, title = video.title.trim(), thumbnail = video.thumbnail ?: media.background ?: media.poster,
+                overview = video.overview?.trim()?.takeIf { it.isNotEmpty() }, airDate = formatAirDate(video.released, now, locale))
+        })
     }
+}
+
+/**
+ * The season of the playing episode in episode order. Empty when the title is not a series, the playing video is
+ * unknown, or it is the season's only video.
+ */
+internal fun seasonEpisodes(media: MediaItem?, currentId: String?, now: Instant = Instant.now()): List<PlayerEpisode> =
+    playerSeasons(media, currentId, now).firstOrNull { it.current }?.episodes?.takeIf { it.size >= 2 }.orEmpty()
+
+/** What a picker row is called: "3. Title", "Episode 3" when the episode has no title of its own, or the bare title. */
+internal fun PlayerEpisode.heading(): String = when {
+    number != null && title.isNotEmpty() && !title.equals("Episode $number", ignoreCase = true) -> "$number. $title"
+    number != null -> "Episode $number"
+    else -> title.ifEmpty { "Episode" }
 }
 
 /** Season numbers for the chip row: regular seasons ascending, then Season 0 ("Specials") last. */

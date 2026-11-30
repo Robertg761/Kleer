@@ -1,11 +1,20 @@
 package app.kleer.player
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -23,9 +32,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -40,6 +51,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.kleer.ui.*
+import kotlinx.coroutines.launch
 
 /** Safe-area-aware horizontal gutter: TV overscan is roughly 48 dp, phones 20 dp. */
 @Composable internal fun playerGutter(): Dp = if (LocalTelevision.current) 48.dp else 20.dp
@@ -182,21 +194,73 @@ private val RotateIcon: ImageVector by lazy {
     if (now.isNotEmpty()) CinemaText(now, modifier, style = CinemaStyle.LabelM, tabular = true, maxLines = 1, color = color)
 }
 
-/** Rewind, play/pause and forward. The seek step is printed inside the arrows. */
-@Composable internal fun PlayerTransport(playing: Boolean, seekSeconds: Long, canSeek: Boolean, onToggle: () -> Unit,
-    onRewind: () -> Unit, onForward: () -> Unit, playModifier: Modifier = Modifier, modifier: Modifier = Modifier,
-    loading: Boolean = false) {
-    val tv = LocalTelevision.current
-    val main = if (tv) 76.dp else 64.dp
-    val side = if (tv) 58.dp else 52.dp
-    Row(modifier, horizontalArrangement = Arrangement.spacedBy(if (tv) 20.dp else 14.dp), verticalAlignment = Alignment.CenterVertically) {
+/**
+ * The touch transport, in the middle of the picture where a thumb expects it: rewind, play/pause and forward on dark
+ * glass discs that read over any frame. The play glyph turns into the pause glyph (and back) in place, a soft ring
+ * leaves the button each time [pulse] changes (a play or pause asked for by touch), and the seek arrows give a small
+ * turn in their direction when pressed. The seek step is printed inside the arrows.
+ */
+@Composable internal fun PlayerCenterTransport(playing: Boolean, seekSeconds: Long, canSeek: Boolean, pulse: Int,
+    onToggle: () -> Unit, onRewind: () -> Unit, onForward: () -> Unit, modifier: Modifier = Modifier,
+    playModifier: Modifier = Modifier, main: Dp = 72.dp, side: Dp = 52.dp, gap: Dp = 36.dp) {
+    val motion = LocalMotion.current
+    val ring = remember { Animatable(1f) }
+    LaunchedEffect(pulse) {
+        if (pulse > 0 && !motion.reduced) {
+            ring.snapTo(0f)
+            ring.animateTo(1f, tween(Motion.XLong, easing = Motion.Decelerate))
+        }
+    }
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically) {
+        CenterSeekDisc(false, seekSeconds, canSeek, onRewind, side)
+        CenterDisc(if (playing) "Pause" else "Play", onToggle, main, playModifier.drawBehind {
+            val progress = ring.value
+            if (progress < 1f) drawCircle(Color.White.copy(alpha = .30f * (1f - progress)), size.minDimension / 2f * (1f + .5f * progress))
+        }) { tint ->
+            AnimatedContent(playing, transitionSpec = {
+                (fadeIn(motion.tween(Motion.Short, easing = Motion.Decelerate)) +
+                    scaleIn(motion.tween(Motion.Medium, easing = Motion.Decelerate), initialScale = .5f)) togetherWith
+                    (fadeOut(motion.tween(Motion.Micro, easing = Motion.Linear)) +
+                        scaleOut(motion.tween(Motion.Short, easing = Motion.Accelerate), targetScale = .5f)) using SizeTransform(clip = false)
+            }, contentAlignment = Alignment.Center, label = "play pause") { isPlaying ->
+                Icon(if (isPlaying) KleerIcons.Pause else Icons.Default.PlayArrow, null, Modifier.size(main * .5f), tint = tint)
+            }
+        }
+        CenterSeekDisc(true, seekSeconds, canSeek, onForward, side)
+    }
+}
+
+/** One disc of the touch transport: dark glass with a hairline edge, and a slight give under the finger. */
+@Composable private fun CenterDisc(label: String, onClick: () -> Unit, size: Dp, modifier: Modifier = Modifier,
+    enabled: Boolean = true, content: @Composable BoxScope.(tint: Color) -> Unit) {
+    val motion = LocalMotion.current
+    val state = rememberControlState()
+    val pressed by state.interaction.collectIsPressedAsState()
+    val give by animateFloatAsState(if (pressed && enabled) .9f else 1f, motion.spring(Motion.Press), label = "disc press")
+    Box(modifier.size(size).graphicsLayer { scaleX = give; scaleY = give }
+        .cinemaControl(state, CinemaShapes.Circle, Color.Black.copy(alpha = if (pressed) .62f else .46f),
+            Color.White.copy(alpha = if (enabled) .16f else .08f), enabled, Role.Button, null, onClick, focusScale = 1.08f)
+        .semantics { text = AnnotatedString(label) },
+        contentAlignment = Alignment.Center) { content(if (enabled) Color.White else CinemaColors.TextDisabled) }
+}
+
+@Composable private fun CenterSeekDisc(forward: Boolean, seconds: Long, enabled: Boolean, onSeek: () -> Unit, size: Dp) {
+    val motion = LocalMotion.current
+    val scope = rememberCoroutineScope()
+    val turn = remember { Animatable(0f) }
+    CenterDisc(if (forward) "Forward $seconds seconds" else "Rewind $seconds seconds", {
+        onSeek()
+        if (!motion.reduced) scope.launch {
+            turn.snapTo(if (forward) 32f else -32f)
+            turn.animateTo(0f, spring(dampingRatio = .5f, stiffness = 420f))
+        }
+    }, size, enabled = enabled) { tint ->
         // The seek rings are centred in their 24-unit box, so the step sits on the ring's centre with no offset.
-        PlayerIconButton(KleerIcons.SeekBack, "Rewind $seekSeconds seconds", onRewind, size = side, iconSize = side * .8f,
-            enabled = canSeek && !loading, overlay = "$seekSeconds")
-        PlayerIconButton(if (playing) KleerIcons.Pause else Icons.Default.PlayArrow, if (playing) "Pause" else "Play",
-            onToggle, playModifier, size = main, iconSize = main * .5f, primary = !loading, enabled = !loading)
-        PlayerIconButton(KleerIcons.SeekAhead, "Forward $seekSeconds seconds", onForward, size = side, iconSize = side * .8f,
-            enabled = canSeek && !loading, overlay = "$seekSeconds")
+        Icon(if (forward) KleerIcons.SeekAhead else KleerIcons.SeekBack, null,
+            Modifier.size(size * .76f).graphicsLayer { rotationZ = turn.value }, tint = tint)
+        // The digits are decoration; the button already announces "Rewind 10 seconds".
+        CinemaText("$seconds", Modifier.clearAndSetSemantics { }, style = CinemaStyle.LabelS, color = tint,
+            weight = FontWeight.Bold, tabular = true)
     }
 }
 

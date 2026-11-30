@@ -48,4 +48,31 @@ class EpisodeNavigationTest {
         assertTrue(seasonEpisodes(media, "s2e1", now).isEmpty())
         assertTrue(seasonEpisodes(media, "unknown", now).isEmpty())
     }
+
+    @Test fun playerSeasonsListEverySeasonInTitlePageOrderWithTheirEpisodes() {
+        val now = Instant.parse("2026-01-01T00:00:00Z")
+        val media = media(v("sp", 0, 1), v("s2e2", 2, 2, "2027-03-02T00:00:00Z"), v("s1e2", 1, 2), v("s2e1", 2, 1, "2025-03-02"),
+            v("s1e1", 1, 1).copy(watched = true, thumbnail = "still", overview = " A start. "))
+        val seasons = playerSeasons(media, "s2e1", now, java.util.Locale.US)
+        assertEquals(listOf("Season 1", "Season 2", "Specials"), seasons.map { it.label })
+        assertEquals(listOf(false, true, false), seasons.map { it.current })
+        assertEquals(listOf("s1e1", "s1e2"), seasons[0].episodes.map { it.id })
+        val first = seasons[0].episodes[0]
+        assertTrue(first.watched); assertEquals("still", first.thumbnail); assertEquals("A start.", first.overview)
+        assertEquals("1. A story", first.heading())
+        val (playing, upcoming) = seasons[1].episodes
+        assertTrue(playing.current); assertEquals("Mar 2, 2025", playing.airDate)
+        assertTrue(upcoming.upcoming); assertEquals("Premieres Mar 2, 2027", upcoming.airDate)
+    }
+
+    @Test fun playerSeasonsAreOnlyOfferedWhenThereIsAnotherEpisodeToSwitchTo() {
+        assertTrue(playerSeasons(media(v("only", 1, 1)), "only").isEmpty())
+        assertTrue(playerSeasons(media(v("a", 1, 1), v("b", 1, 2)), "unknown").isEmpty())
+        assertTrue(playerSeasons(MediaItem("film", "movie", "Film", payload = buildJsonObject {}), "film").isEmpty())
+        // A series without season numbers is one unnamed list; an episode with no title of its own is "Episode 2".
+        val plain = playerSeasons(media(VideoInfo("a", "Pilot", null, 1, null), VideoInfo("b", "", null, 2, null)), "a")
+        assertEquals(listOf("Episodes"), plain.map { it.label })
+        assertEquals(listOf("1. Pilot", "Episode 2"), plain.single().episodes.map { it.heading() })
+        assertEquals("A special", PlayerEpisode("x", "A special", false, false, false, title = "A special").heading())
+    }
 }

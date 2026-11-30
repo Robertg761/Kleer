@@ -473,6 +473,11 @@ import app.kleer.imports.*
                 .then(if (television) Modifier.onFocusChanged { shellHasFocus = it.hasFocus }.focusGroup() else Modifier)) {
                 // Video owns its composition independently of navigation fades. A route change must
                 // never retain another PlayerScreen or recreate its surface for an animation.
+                // Every season of the series that is playing, for the player's episode picker. Kept between recompositions:
+                // a long-running series is a thousand rows, each with a formatted air date.
+                val pickerSeasons = remember(state.details, state.videoId, imports.hasPlayback) {
+                    if (imports.hasPlayback) emptyList() else playerSeasons(state.details, state.videoId)
+                }
                 if (pane == "player") Box(Modifier.fillMaxSize().then(if (television) Modifier else topInset)) {
                     PlayerScreen(player, onChooseSource = ::leavePlayerThroughBlack,
                         onRefreshSources = if (imports.hasPlayback || state.details == null || state.videoId == null) null else {
@@ -490,9 +495,7 @@ import app.kleer.imports.*
                         onNextEpisode = { nextEpisode(state.details, state.videoId)?.let { video ->
                             state.details?.let { beginQuick(it.type, it.id, video.id, startOver = true, bingeGroup = player.currentBingeGroup) }
                         } }, pictureInPicture = pictureInPicture, onPictureInPicture = onPictureInPicture,
-                        episodes = if (imports.hasPlayback) emptyList() else seasonEpisodes(state.details, state.videoId),
-                        seasonLabel = if (imports.hasPlayback) null
-                            else state.details?.videos?.firstOrNull { it.id == state.videoId }?.season?.let(::seasonLabel),
+                        seasons = pickerSeasons,
                         previousEpisodeLabel = if (imports.hasPlayback) null else previousEpisode(state.details, state.videoId)?.let(::episodeLabel),
                         onPlayEpisode = { videoId -> state.details?.let {
                             beginQuick(it.type, it.id, videoId, startOver = true, bingeGroup = player.currentBingeGroup)

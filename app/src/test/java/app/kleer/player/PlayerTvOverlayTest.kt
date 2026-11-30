@@ -53,7 +53,11 @@ class PlayerTvOverlayTest {
         shot("02-action-focused")
         press(KeyEvent.KEYCODE_DPAD_LEFT)
         compose.onNodeWithText("Next episode").assertIsFocused()
-        press(KeyEvent.KEYCODE_DPAD_RIGHT); press(KeyEvent.KEYCODE_DPAD_RIGHT)
+        press(KeyEvent.KEYCODE_DPAD_LEFT)
+        compose.onNodeWithText("Episodes").assertIsFocused()
+        press(KeyEvent.KEYCODE_DPAD_LEFT) // nothing further left: focus stays
+        compose.onNodeWithText("Episodes").assertIsFocused()
+        press(KeyEvent.KEYCODE_DPAD_RIGHT); press(KeyEvent.KEYCODE_DPAD_RIGHT); press(KeyEvent.KEYCODE_DPAD_RIGHT)
         compose.onNodeWithText("Playback settings").assertIsFocused()
         press(KeyEvent.KEYCODE_DPAD_RIGHT) // nothing further right: focus stays
         compose.onNodeWithText("Playback settings").assertIsFocused()
@@ -156,8 +160,10 @@ class PlayerTvOverlayTest {
         compose.onNodeWithText("Close").assertDoesNotExist()
         val row = compose.onNodeWithText("Speed · 1×").fetchSemanticsNode().boundsInRoot
         assertTrue("The menu starts at ${row.left / DENSITY}dp of 960dp", row.left >= 960 * .6f * DENSITY)
-        // The longest menu a series has (ten rows) fits the screen: nothing is cut off at either end.
-        listOf("Episodes", "Stop playback").forEach { label ->
+        // The longest menu a series has fits the screen: nothing is cut off at either end. (Episodes have their own
+        // button in the strip, not a row in here.)
+        compose.onAllNodesWithText("Episodes").assertCountEquals(1)
+        listOf("Previous episode", "Stop playback").forEach { label ->
             val node = compose.onNodeWithText(label).assertIsDisplayed().fetchSemanticsNode()
             assertEquals("$label is fully on screen", node.size.height.toFloat(), node.boundsInRoot.height, .5f)
         }
@@ -256,13 +262,90 @@ class PlayerTvOverlayTest {
         seek().assertIsFocused()
         press(KeyEvent.KEYCODE_DPAD_UP)
         compose.onNodeWithText("Audio & subtitles").assertIsFocused()
-        press(KeyEvent.KEYCODE_DPAD_LEFT); press(KeyEvent.KEYCODE_DPAD_LEFT)
+        press(KeyEvent.KEYCODE_DPAD_LEFT); press(KeyEvent.KEYCODE_DPAD_LEFT); press(KeyEvent.KEYCODE_DPAD_LEFT)
         compose.onNodeWithText("Start over").assertIsFocused()
         shot("09-start-over")
         press(KeyEvent.KEYCODE_DPAD_CENTER)
         assertEquals(listOf(0L), f.engine.seeks)
         compose.onNodeWithText("Start over").assertDoesNotExist()
         seek().assertIsFocused()
+    }
+
+    private fun openEpisodes() {
+        press(KeyEvent.KEYCODE_DPAD_UP); press(KeyEvent.KEYCODE_DPAD_LEFT); press(KeyEvent.KEYCODE_DPAD_LEFT)
+        compose.onNodeWithText("Episodes").assertIsFocused()
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        compose.waitUntil(5_000) { runCatching { compose.onNodeWithText("3. Backseat Driver").assertIsFocused() }.isSuccess }
+    }
+
+    @Test fun theEpisodesButtonOpensEverySeasonWithThePlayingEpisodeFocused() = withPlayer { f ->
+        openEpisodes()
+        compose.onNodeWithText("Season 1").assertIsDisplayed().assertIsSelected()
+        compose.onNodeWithText("Now playing").assertIsDisplayed()
+        compose.onNodeWithText("2. Camera Shy").assertIsDisplayed()
+        // A sheet on the right; the picture beside it is left as it is and keeps playing.
+        val row = compose.onNodeWithText("3. Backseat Driver").fetchSemanticsNode().boundsInRoot
+        assertTrue("The list starts at ${row.left / DENSITY}dp of 960dp", row.left >= 960 * .5f * DENSITY)
+        assertEquals(0, f.engine.pauses)
+        assertEquals(PlaybackPhase.PLAYING, f.controller.state.value.phase)
+        shot("10-episodes")
+        // Back closes it and focus is on the button that opened it.
+        press(KeyEvent.KEYCODE_BACK)
+        compose.onNodeWithText("Season 1").assertDoesNotExist()
+        compose.waitUntil(5_000) { runCatching { compose.onNode(hasText("Episodes") and hasClickAction()).assertIsFocused() }.isSuccess }
+        assertEquals(PlaybackPhase.PLAYING, f.controller.state.value.phase)
+    }
+
+    @Test fun theRemoteWalksTheEpisodesAndPicksOneFromAnotherSeason() {
+        val asked = mutableListOf<String>()
+        withPlayer(onPlayEpisode = { asked += it }) { f ->
+            openEpisodes()
+            press(KeyEvent.KEYCODE_DPAD_DOWN)
+            compose.onNodeWithText("4. Call Me Red").assertIsFocused()
+            press(KeyEvent.KEYCODE_DPAD_UP); press(KeyEvent.KEYCODE_DPAD_UP); press(KeyEvent.KEYCODE_DPAD_UP)
+            compose.onNodeWithText("1. Pilot").assertIsFocused()
+            // Up from a season's first episode is its chip, and the chips run left to right.
+            press(KeyEvent.KEYCODE_DPAD_UP)
+            compose.onNodeWithText("Season 1").assertIsFocused()
+            press(KeyEvent.KEYCODE_DPAD_RIGHT)
+            compose.onNodeWithText("Season 2").assertIsFocused()
+            press(KeyEvent.KEYCODE_DPAD_CENTER)
+            compose.mainClock.advanceTimeBy(600)
+            compose.onNodeWithText("Season 2").assertIsSelected().assertIsFocused()
+            compose.onNodeWithText("1. A Beautiful Day").assertIsDisplayed()
+            compose.onNodeWithText("3. Backseat Driver").assertDoesNotExist()
+            shot("11-another-season")
+            press(KeyEvent.KEYCODE_DPAD_DOWN)
+            compose.onNodeWithText("1. A Beautiful Day").assertIsFocused()
+            press(KeyEvent.KEYCODE_DPAD_DOWN)
+            compose.onNodeWithText("2. Blood Relations").assertIsFocused()
+            // Up from the list returns to the season that is showing, not to the nearest chip.
+            press(KeyEvent.KEYCODE_DPAD_UP); press(KeyEvent.KEYCODE_DPAD_UP)
+            compose.onNodeWithText("Season 2").assertIsFocused()
+            press(KeyEvent.KEYCODE_DPAD_DOWN); press(KeyEvent.KEYCODE_DPAD_DOWN)
+            compose.onNodeWithText("2. Blood Relations").assertIsFocused()
+            assertTrue("Walking the list never seeks or pauses", f.engine.seeks.isEmpty() && f.engine.pauses == 0)
+            press(KeyEvent.KEYCODE_DPAD_CENTER)
+            assertEquals(listOf("s2e2"), asked)
+        }
+    }
+
+    @Test fun episodesThatHaveNotAiredAreSteppedOver() = withPlayer { _ ->
+        openEpisodes()
+        press(KeyEvent.KEYCODE_DPAD_UP); press(KeyEvent.KEYCODE_DPAD_UP); press(KeyEvent.KEYCODE_DPAD_UP)
+        press(KeyEvent.KEYCODE_DPAD_RIGHT); press(KeyEvent.KEYCODE_DPAD_CENTER)
+        compose.mainClock.advanceTimeBy(600)
+        repeat(6) { press(KeyEvent.KEYCODE_DPAD_DOWN) }
+        // Season 2's last two episodes are still to come: focus stops on the last one that can be played.
+        compose.onNodeWithText("4. Open Water").assertIsFocused()
+    }
+
+    @Test fun aFilmHasNoEpisodesButton() = withPlayer(nextEpisodeLabel = null, seasons = emptyList()) { _ ->
+        compose.onNodeWithText("Episodes").assertDoesNotExist()
+        press(KeyEvent.KEYCODE_DPAD_UP)
+        compose.onNodeWithText("Audio & subtitles").assertIsFocused()
+        press(KeyEvent.KEYCODE_DPAD_LEFT) // nothing to its left
+        compose.onNodeWithText("Audio & subtitles").assertIsFocused()
     }
 
     private fun seek() = compose.onNodeWithContentDescription("Seek position")
@@ -295,7 +378,8 @@ class PlayerTvOverlayTest {
     private class Fixture(val controller: PlaybackController, val engine: Engine)
 
     private fun withPlayer(nextEpisodeLabel: String? = "S1 · E4 · Call Me Red", resumeMs: Long = 0, onLeave: () -> Unit = {},
-        onNext: () -> Unit = {}, test: (Fixture) -> Unit) {
+        onNext: () -> Unit = {}, seasons: List<app.kleer.browse.PlayerSeason> = fixtureSeasons(),
+        onPlayEpisode: (String) -> Unit = {}, test: (Fixture) -> Unit) {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         val engine = Engine()
         lateinit var controller: PlaybackController
@@ -312,8 +396,7 @@ class PlayerTvOverlayTest {
                     PlayerScreen(controller, onLeave, television = true, title = "Dexter: Resurrection",
                         episodeLabel = "S1 · E3 · Backseat Driver", nextEpisodeLabel = nextEpisodeLabel, onNextEpisode = onNext,
                         autoLandscape = false,
-                        episodes = (1..10).map { app.kleer.browse.PlayerEpisode("e$it", "E$it", it == 3, it < 3, false) },
-                        seasonLabel = "Season 1", previousEpisodeLabel = "S1 · E2 · Camera Shy")
+                        seasons = seasons, previousEpisodeLabel = "S1 · E2 · Camera Shy", onPlayEpisode = onPlayEpisode)
                 }
             }
             // A television is never in touch mode. Robolectric's window starts in it, and there a control that loses

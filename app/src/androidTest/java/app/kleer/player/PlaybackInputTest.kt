@@ -88,7 +88,7 @@ class PlaybackInputTest {
 
     @Test fun focusWindowAndLifecycleLossCancelTheOwnedPress() = withPlayer(keyboard = true) { f ->
         var press = beginPress()
-        compose.onNodeWithText("Pause").performScrollTo().assertIsDisplayed().performSemanticsAction(SemanticsActions.RequestFocus)
+        compose.onNodeWithText("Pause").assertIsDisplayed().performSemanticsAction(SemanticsActions.RequestFocus)
         endPress(press)
         assertNoSeek(f)
 
@@ -598,7 +598,7 @@ class PlaybackInputTest {
         reveal(compose.onNodeWithText("Lock controls")).performClick()
         compose.onNodeWithText("Pause").assertDoesNotExist()
         compose.onNodeWithText("Unlock controls").assertIsDisplayed().performClick()
-        compose.onNodeWithText("Pause").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Pause").assertIsDisplayed()
         compose.runOnIdle { f.controller.stop(); assertNull(f.controller.sleepTimer.remainingMs.value) }
     }
 
