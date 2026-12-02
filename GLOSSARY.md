@@ -7,7 +7,7 @@ The identity a person signs in with so that their devices share what they've wat
 _Avoid_: Stremio account, profile, user
 
 **Guest**
-Using Kleer on a device without signing in to a Kleer account. Everything stays on that device.
+Using Kleer on a device without signing in to a Kleer account. Everything stays on that device. Kleer works fully as a Guest; an account only adds sync.
 _Avoid_: offline mode, local account
 
 **Sign-in code**
