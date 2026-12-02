@@ -177,7 +177,9 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
     episodeLabel: String? = null, backdrop: String? = null, logo: String? = null, autoLandscape: Boolean = true,
     onRefreshSources: (() -> Unit)? = null, onStopPlayback: (() -> Unit)? = null,
     seasons: List<app.kleer.browse.PlayerSeason> = emptyList(),
-    previousEpisodeLabel: String? = null, onPlayEpisode: (String) -> Unit = {}, onPreviousEpisode: () -> Unit = {}) {
+    previousEpisodeLabel: String? = null, onPlayEpisode: (String) -> Unit = {}, onPreviousEpisode: () -> Unit = {},
+    skipLookup: SkipLookup? = null,
+    findSkips: suspend (SkipLookup, Long?) -> SkipSegments = SkipSegmentRepository::lookup) {
     // The position ticks twice a second. Only what draws it reads [ticking]; everything else reads [state], which
     // holds still between real changes, so a tick (or every repeat of a held seek key) no longer recomposes the player.
     val ticking = controller.state.collectAsState()
@@ -464,6 +466,31 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
         controller.unattendedAutoplays++
         latestNext()
     }
+    // Skip intro / Skip recap: where this episode's opening and recap are, from the community databases. One state for
+    // the screen's life (not keyed), so the derived values below always read the current answer.
+    val skips = remember { mutableStateOf(SkipSegments.NONE) }
+    val skipsWanted = state.preferences.skipIntros && skipLookup != null && !state.live
+    val latestFindSkips by rememberUpdatedState(findSkips)
+    LaunchedEffect(skipLookup, state.sourceGeneration, skipsWanted) {
+        skips.value = SkipSegments.NONE
+        val key = skipLookup?.takeIf { skipsWanted } ?: return@LaunchedEffect
+        // The length tells the databases which release this is; it is known moments after the source opens.
+        var waited = 0
+        while (controller.state.value.knownDuration() == null && waited < 5_000) { delay(250); waited += 250 }
+        skips.value = latestFindSkips(key, controller.state.value.knownDuration())
+    }
+    // The part being played now, if it can be skipped. Derived, so the ticking position only reaches the screen when
+    // the answer changes (into a segment, out of it).
+    val skipNow by remember { derivedStateOf {
+        val now = ticking.value
+        if (now.live || now.phase !in setOf(PlaybackPhase.PLAYING, PlaybackPhase.PAUSED, PlaybackPhase.BUFFERING)) null
+        else skips.value.at(input.gesture.previewMs ?: now.positionMs)
+    } }
+    // Back puts the floating button away for that segment; it is still offered in the controls.
+    var skipDismissed by remember { mutableStateOf<SkipSegment?>(null) }
+    val skipFocus = remember { FocusRequester() }
+    // Whether the strip's Skip button held focus last we heard; read once the button has gone (not state: no recomposition).
+    val skipHeldFocus = remember { booleanArrayOf(false) }
     // During the credits, offer the next episode without waiting for the very last frame.
     var creditsDismissedFor by remember { mutableLongStateOf(-1L) }
     val hasNextEpisode by rememberUpdatedState(nextEpisodeLabel != null)
@@ -471,12 +498,37 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
     val creditsNext by remember { derivedStateOf {
         val now = ticking.value
         val length = now.knownDuration()
+        val at = input.gesture.previewMs ?: now.positionMs
+        // Where the databases say the credits begin, when they do; otherwise the last half minute or so.
+        val creditsStart = skips.value.creditsStartMs
         hasNextEpisode && !now.live && !now.shortSource && length != null && creditsDismissedFor != now.sourceGeneration &&
             now.phase in setOf(PlaybackPhase.PLAYING, PlaybackPhase.PAUSED, PlaybackPhase.BUFFERING) &&
-            length - (input.gesture.previewMs ?: now.positionMs) <= maxOf(30_000L, length / 40) && length > 5 * 60_000L
+            (length - at <= maxOf(30_000L, length / 40) || creditsStart != null && at >= creditsStart) && length > 5 * 60_000L
     } }
     val creditsFocus = remember { FocusRequester() }
     BackHandler(creditsNext && !controlsVisible && !pictureInPicture && selector == null) { creditsDismissedFor = state.sourceGeneration }
+    /** Jump past [segment]; playback carries on from where it ends. */
+    fun skip(segment: SkipSegment) {
+        if (!controller.state.value.canSeekRelative()) return
+        skipDismissed = segment
+        controller.seekTo(segment.endMs)
+    }
+    // The floating Skip button: over the picture while the part plays, until it is used or put away with Back. On a
+    // television it is OK's job while it shows (as on other streaming apps); with the controls up it moves into them.
+    val skipFloating = started && skipNow != null && skipNow != skipDismissed && !controlsLocked && !pictureInPicture && selector == null &&
+        (!television || !controlsVisible)
+    BackHandler(television && skipFloating && !creditsNext) { skipDismissed = skipNow }
+    // The strip's Skip button. When the part is over it leaves, but if it has focus the timeline takes focus first:
+    // removed while focused, the button would hand focus to whatever sits next to it.
+    var stripSkip by remember { mutableStateOf<SkipSegment?>(null) }
+    LaunchedEffect(skipNow) {
+        val now = skipNow
+        if (now != null) { stripSkip = now; return@LaunchedEffect }
+        if (skipHeldFocus[0]) runCatching { seekFocus.requestFocus() }
+        stripSkip = null
+        // Out of the part: going back into it (a rewind) offers the button again.
+        skipDismissed = null
+    }
     // Remote focus follows the situation: Next episode or Replay at the end, Try again after a failure.
     LaunchedEffect(state.phase, state.failure, controlsVisible, selector) {
         if (controlsVisible && selector == null && !pictureInPicture && (television || inputMode == InputMode.Keyboard) &&
@@ -794,6 +846,11 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                             true
                         }
                         else if (hiddenControlsKey(event)) true
+                        // While Skip intro shows over the picture, OK presses it.
+                        else if (television && skipFloating && event.key in setOf(Key.DirectionCenter, Key.Enter, Key.NumPadEnter)) {
+                            if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) skipNow?.let(::skip)
+                            true
+                        }
                         else if (event.type == KeyEventType.KeyDown && event.key in setOf(Key.DirectionCenter, Key.Enter, Key.NumPadEnter)) {
                             // Most TV remotes have no play/pause key: OK is that key, and the overlay comes up with
                             // the timeline focused, where OK is play/pause too, so a second OK undoes the first.
@@ -998,6 +1055,13 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                                 // Every action is one move from the timeline: Up lands on Audio & subtitles, in the middle.
                                 Row(Modifier.focusProperties { down = seekFocus }, horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     verticalAlignment = Alignment.CenterVertically) {
+                                    stripSkip?.let { segment ->
+                                        PlayerPill(segment.label, KleerIcons.FastForward, {
+                                            skip(segment)
+                                            runCatching { seekFocus.requestFocus() }
+                                        }, Modifier.focusRequester(skipFocus).onFocusChanged { skipHeldFocus[0] = it.isFocused },
+                                            primary = true, size = ButtonSize.Compact, enabled = state.canSeekRelative())
+                                    }
                                     if (resumeOffer) PlayerPill("Start over", null, {
                                         resumeDismissedFor = controller.state.value.sourceGeneration
                                         controller.seekTo(0)
@@ -1035,6 +1099,8 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                                         // Up: the rest of the overlay first if only the timeline is showing, then the actions.
                                         Key.DirectionUp -> {
                                             if (down && quietReveal) quietReveal = false
+                                            // Skip intro, while it is offered, is what Up is most likely for.
+                                            else if (down && stripSkip != null && runCatching { skipFocus.requestFocus() }.isSuccess) Unit
                                             else if (down) runCatching { launcherFocus.getValue(PlayerSelector.TRACKS).requestFocus() }
                                             true
                                         }
@@ -1130,6 +1196,26 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                 }
             }
 
+            // Skip intro over the picture. A television never focuses it (OK reaches it through the hidden-controls layer,
+            // so focus never has to come back from a button that vanishes); a touch screen taps it, and with the controls
+            // up it rises above them.
+            val skipLift by androidx.compose.animation.core.animateDpAsState(
+                if (!television && bottomShown && !controlsLocked) with(androidx.compose.ui.platform.LocalDensity.current) {
+                    controlsHeightPx.toDp() } else 0.dp, motion.tween(Motion.Medium), label = "skip lift")
+            val heldSkip = rememberHeld(skipNow?.takeIf { skipFloating && !creditsNext })
+            AnimatedVisibility(skipFloating && !creditsNext && heldSkip != null,
+                Modifier.align(Alignment.BottomEnd).padding(if (television) 48.dp else 20.dp).offset(y = -skipLift),
+                enter = fadeIn(motion.tween(Motion.Medium, easing = Motion.Decelerate)) +
+                    slideInHorizontally(motion.tween(Motion.Medium, easing = Motion.Decelerate)) { it / 3 },
+                exit = fadeOut(motion.tween(Motion.Short, easing = Motion.Linear))) {
+                heldSkip?.let { segment ->
+                    PlayerPill(segment.label, KleerIcons.FastForward, { skip(segment) },
+                        Modifier.focusProperties { canFocus = !television }.inert(isExiting()), looksFocused = television,
+                        // Touch: the accent, so it reads over a bright picture; the TV draws it as the focused control.
+                        primary = !television, size = if (television) ButtonSize.Regular else ButtonSize.Compact)
+                }
+            }
+
             // Drawn before the panel but above the hidden-controls layer, so it can be tapped or focused.
             if (creditsNext && !controlsVisible && !controlsLocked && !pictureInPicture && selector == null) {
                 PlayerPill("Next episode", KleerIcons.SkipNext, onNextEpisode, Modifier.align(Alignment.BottomEnd).padding(24.dp)
@@ -1191,7 +1277,7 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                                     onOpenSubtitleLanguage = ::openSubtitleLanguage,
                                     onOpenSync = { selector = PlayerSelector.SYNC; controlsVisible = false },
                                     compactControls = compact, onStopPlayback = onStopPlayback, previousEpisodeLabel = previousEpisodeLabel,
-                                    onPreviousEpisode = onPreviousEpisode)
+                                    onPreviousEpisode = onPreviousEpisode, skipAvailable = skipLookup != null)
                             }
                         }
                     }
@@ -1257,7 +1343,7 @@ private fun PlayerPanelBody(kind: PlayerSelector, controller: PlaybackController
     subtitleLanguage: String?, restoreSubtitleLanguage: String?, subtitleLanguageFocus: FocusRequester,
     clearSubtitleRestore: () -> Unit, onOpenSubtitleLanguage: (String) -> Unit, onOpenSync: () -> Unit,
     compactControls: Boolean, onStopPlayback: (() -> Unit)?,
-    previousEpisodeLabel: String?, onPreviousEpisode: () -> Unit) {
+    previousEpisodeLabel: String?, onPreviousEpisode: () -> Unit, skipAvailable: Boolean) {
     val currentChoiceFocus = remember(kind) { FocusRequester() }
     val pendingRestore by rememberUpdatedState(restoreFocus)
     val pendingLanguage by rememberUpdatedState(restoreSubtitleLanguage)
@@ -1318,6 +1404,18 @@ private fun PlayerPanelBody(kind: PlayerSelector, controller: PlaybackController
                     Modifier.focusRequester(launcherFocus.getValue(PlayerSelector.SEEK)), icon = KleerIcons.FastForward)
                 PanelRow("Time · ${state.preferences.timeDisplay.label()}", { onOpen(PlayerSelector.TIME) },
                     Modifier.focusRequester(launcherFocus.getValue(PlayerSelector.TIME)), icon = KleerIcons.Timer)
+                if (skipAvailable) {
+                    val skipping = state.preferences.skipIntros
+                    PanelRow("Skip intro button", {
+                        val current = controller.state.value.preferences
+                        controller.updatePreferences(current.copy(skipIntros = !current.skipIntros))
+                    }, Modifier.semantics { toggleableState = if (skipping) ToggleableState.On else ToggleableState.Off },
+                        icon = KleerIcons.FastForward, role = Role.Switch,
+                        trailing = { Switch(checked = skipping, onCheckedChange = null, colors = SwitchDefaults.colors(
+                            checkedThumbColor = CinemaColors.OnAccent, checkedTrackColor = CinemaColors.Accent,
+                            checkedBorderColor = CinemaColors.Accent, uncheckedThumbColor = CinemaColors.TextSecondary,
+                            uncheckedTrackColor = CinemaColors.Surface2, uncheckedBorderColor = CinemaColors.OutlineStrong)) })
+                }
                 PanelRow("Sleep timer · ${sleepRemaining?.let { "${(it + 59_999) / 60_000} min" } ?: "Off"}", { onOpen(PlayerSelector.SLEEP) },
                     Modifier.focusRequester(launcherFocus.getValue(PlayerSelector.SLEEP)), icon = KleerIcons.Bedtime, enabled = active)
                 if (!television && active) PanelRow("Lock controls", onLock, icon = Icons.Default.Lock)

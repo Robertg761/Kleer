@@ -133,7 +133,7 @@ dependencies {
 // Robolectric downloads its Android runtime jars itself: -Drobolectric.dependency.repo.url=<mirror> points it at a
 // mirror, and -Dkleer.shots=<folder> makes the test save a PNG of each state it checks.
 tasks.withType<Test>().configureEach {
-    listOf("robolectric.dependency.repo.url", "kleer.shots").forEach { key ->
+    listOf("robolectric.dependency.repo.url", "kleer.shots", "kleer.liveSkips").forEach { key ->
         System.getProperty(key)?.let { systemProperty(key, it) }
     }
     systemProperty("robolectric.pixelCopyRenderMode", "hardware")

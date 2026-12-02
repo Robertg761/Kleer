@@ -36,6 +36,7 @@ class DataStorePlaybackPreferenceStore(private val dataStore: DataStore<Preferen
             stored[seekStepKey] = preferences.seekStepMs
             stored[progressiveSeekingKey] = preferences.progressiveSeeking
             stored[timeDisplayKey] = preferences.timeDisplay.name
+            stored[skipIntrosKey] = preferences.skipIntros
             normalizePlaybackLanguage(preferences.options.preferredAudioLanguage)?.let { stored[audioLanguageKey] = it }
                 ?: stored.remove(audioLanguageKey)
             normalizePlaybackLanguage(preferences.options.preferredSubtitleLanguage)?.let { stored[subtitleLanguageKey] = it }
@@ -72,6 +73,7 @@ class DataStorePlaybackPreferenceStore(private val dataStore: DataStore<Preferen
             options = options,
             progressiveSeeking = values[progressiveSeekingKey] as? Boolean ?: defaults.progressiveSeeking,
             timeDisplay = timeDisplay,
+            skipIntros = values[skipIntrosKey] as? Boolean ?: defaults.skipIntros,
             preferredAddonKey = (values[preferredAddonKey] as? String)?.takeIf { addonIdentity.matches(it) },
         )
         return try {
@@ -87,6 +89,7 @@ class DataStorePlaybackPreferenceStore(private val dataStore: DataStore<Preferen
         val seekStepKey = longPreferencesKey("playback_seek_step_ms")
         val progressiveSeekingKey = booleanPreferencesKey("playback_progressive_seeking")
         val timeDisplayKey = stringPreferencesKey("playback_time_display")
+        val skipIntrosKey = booleanPreferencesKey("playback_skip_intros")
         val audioLanguageKey = stringPreferencesKey("playback_audio_language")
         val subtitleLanguageKey = stringPreferencesKey("playback_subtitle_language")
         val subtitlesEnabledKey = booleanPreferencesKey("playback_subtitles_enabled")

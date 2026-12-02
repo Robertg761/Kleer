@@ -496,6 +496,11 @@ import app.kleer.imports.*
                             state.details?.let { beginQuick(it.type, it.id, video.id, startOver = true, bingeGroup = player.currentBingeGroup) }
                         } }, pictureInPicture = pictureInPicture, onPictureInPicture = onPictureInPicture,
                         seasons = pickerSeasons,
+                        skipLookup = if (imports.hasPlayback) null else state.details?.let { details ->
+                            details.videos.firstOrNull { it.id == state.videoId }?.let { video ->
+                                app.kleer.player.SkipLookup.of(details.type, details.id, video.season, video.episode)
+                            }
+                        },
                         previousEpisodeLabel = if (imports.hasPlayback) null else previousEpisode(state.details, state.videoId)?.let(::episodeLabel),
                         onPlayEpisode = { videoId -> state.details?.let {
                             beginQuick(it.type, it.id, videoId, startOver = true, bingeGroup = player.currentBingeGroup)

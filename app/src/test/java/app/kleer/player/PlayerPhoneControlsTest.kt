@@ -228,6 +228,24 @@ abstract class PlayerPhoneControlsBase(private val shots: String) {
         }
     }
 
+    @Test fun skipIntroIsATapAboveTheControlsOrOverThePicture() = withPlayer(skips = SkipSegments(listOf(
+        SkipSegment(SkipKind.INTRO, START_MS - 30_000L, START_MS + 60_000L)))) { f ->
+        // With the controls up it sits above them, clear of the timeline and the pills.
+        val button = compose.onNodeWithText("Skip intro").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val settings = compose.onNodeWithText("Playback settings").fetchSemanticsNode().boundsInRoot
+        assertTrue("Skip intro (${button.bottom}) is above the bottom controls (${settings.top})", button.bottom <= settings.top)
+        shot("20-skip-intro")
+        compose.mainClock.advanceTimeBy(6_000) // the controls leave by themselves; the button stays
+        compose.onNodeWithText("Playback settings").assertDoesNotExist()
+        compose.onNodeWithText("Skip intro").assertIsDisplayed()
+        shot("21-skip-intro-hidden-controls")
+        compose.onNodeWithText("Skip intro").performClick()
+        assertEquals(listOf(START_MS + 60_000L), f.engine.seeks)
+        assertEquals(0, f.engine.pauses)
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.onNodeWithText("Skip intro").assertDoesNotExist()
+    }
+
     private fun shot(name: String) {
         val dir = System.getProperty("kleer.shots") ?: return
         compose.waitForIdle()
@@ -246,7 +264,7 @@ abstract class PlayerPhoneControlsBase(private val shots: String) {
     internal class Fixture(val controller: PlaybackController, val engine: Engine)
 
     private fun withPlayer(seasons: List<PlayerSeason> = fixtureSeasons(), nextEpisodeLabel: String? = "S1 · E4 · Call Me Red",
-        onNext: () -> Unit = {}, onPlayEpisode: (String) -> Unit = {}, test: (Fixture) -> Unit) {
+        onNext: () -> Unit = {}, onPlayEpisode: (String) -> Unit = {}, skips: SkipSegments? = null, test: (Fixture) -> Unit) {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         val engine = Engine()
         lateinit var controller: PlaybackController
@@ -261,7 +279,8 @@ abstract class PlayerPhoneControlsBase(private val shots: String) {
                     PlayerScreen(controller, {}, television = false, title = "Dexter: Resurrection",
                         episodeLabel = "S1 · E3 · Backseat Driver", nextEpisodeLabel = nextEpisodeLabel, onNextEpisode = onNext,
                         autoLandscape = false, onPictureInPicture = {}, seasons = seasons,
-                        previousEpisodeLabel = "S1 · E2 · Camera Shy", onPlayEpisode = onPlayEpisode)
+                        previousEpisodeLabel = "S1 · E2 · Camera Shy", onPlayEpisode = onPlayEpisode,
+                        skipLookup = skips?.let { SkipLookup("tt1234567", 1, 3) }, findSkips = { _, _ -> skips!! })
                 }
             }
             compose.waitForIdle()

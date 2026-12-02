@@ -57,6 +57,8 @@ data class PlaybackPreferences(
     val progressiveSeeking: Boolean = true,
     val timeDisplay: TimeDisplay = TimeDisplay.ELAPSED_TOTAL,
     val preferredAddonKey: String? = null,
+    /** Offer "Skip intro" and "Skip recap" in series, from community timestamp databases. Off: nothing is looked up. */
+    val skipIntros: Boolean = true,
 ) {
     init {
         require(seekStepMs in supportedSeekStepsMs) { "Unsupported playback seek step" }

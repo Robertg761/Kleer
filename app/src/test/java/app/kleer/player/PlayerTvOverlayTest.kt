@@ -349,6 +349,87 @@ class PlayerTvOverlayTest {
     }
 
     private fun seek() = compose.onNodeWithContentDescription("Seek position")
+    private var skipLookups = 0
+
+    /** The intro runs from 17:00 to 18:30; playback is at 17:42. */
+    private val intro = SkipSegments(listOf(SkipSegment(SkipKind.INTRO, 17 * 60_000L, 18 * 60_000L + 30_000L)))
+
+    @Test fun skipIntroShowsOverThePictureAndOkPressesIt() = withPlayer(skips = intro) { f ->
+        press(KeyEvent.KEYCODE_DPAD_DOWN) // put the overlay away
+        compose.onNodeWithText("Skip intro").assertIsDisplayed()
+        seek().assertDoesNotExist()
+        shot("20-skip-intro")
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        assertEquals(listOf(18 * 60_000L + 30_000L), f.engine.seeks)
+        assertEquals("OK skipped; it did not pause", 0, f.engine.pauses)
+        assertTrue(f.controller.state.value.playWhenReady)
+        compose.mainClock.advanceTimeBy(1_500)
+        compose.onNodeWithText("Skip intro").assertDoesNotExist()
+        // Past the intro, OK is play/pause again.
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        assertEquals(1, f.engine.pauses)
+    }
+
+    @Test fun withTheControlsUpSkipIntroIsOneUpFromTheTimeline() = withPlayer(skips = intro) { f ->
+        seek().assertIsFocused()
+        compose.onNodeWithText("Skip intro").assertIsDisplayed()
+        shot("21-skip-intro-in-strip")
+        press(KeyEvent.KEYCODE_DPAD_UP)
+        compose.onNodeWithText("Skip intro").assertIsFocused()
+        press(KeyEvent.KEYCODE_DPAD_RIGHT) // the other actions are still beside it
+        compose.onNodeWithText("Next episode").assertExists()
+        press(KeyEvent.KEYCODE_DPAD_LEFT)
+        compose.onNodeWithText("Skip intro").assertIsFocused()
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        assertEquals(listOf(18 * 60_000L + 30_000L), f.engine.seeks)
+        compose.mainClock.advanceTimeBy(1_500)
+        compose.onNodeWithText("Skip intro").assertDoesNotExist()
+        seek().assertIsFocused()
+    }
+
+    @Test fun focusReturnsToTheTimelineWhenTheIntroEndsUnderIt() = withPlayer(skips = intro) { f ->
+        press(KeyEvent.KEYCODE_DPAD_UP)
+        compose.onNodeWithText("Skip intro").assertIsFocused()
+        compose.runOnIdle { f.engine.positionMs = 18 * 60_000L + 29_500L; f.engine.emit(EngineEvent.PositionDiscontinuity) }
+        compose.mainClock.advanceTimeBy(1_200)
+        compose.onNodeWithText("Skip intro").assertDoesNotExist()
+        seek().assertIsFocused()
+    }
+
+    @Test fun backPutsSkipIntroAwayAndOkPausesAgain() = withPlayer(skips = intro) { f ->
+        press(KeyEvent.KEYCODE_DPAD_DOWN)
+        compose.onNodeWithText("Skip intro").assertIsDisplayed()
+        press(KeyEvent.KEYCODE_BACK)
+        compose.mainClock.advanceTimeBy(600)
+        compose.onNodeWithText("Skip intro").assertDoesNotExist()
+        assertEquals(PlaybackPhase.PLAYING, f.controller.state.value.phase)
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        assertEquals(1, f.engine.pauses)
+        assertTrue(f.engine.seeks.isEmpty())
+    }
+
+    @Test fun skipIntroTurnedOffLooksNothingUp() = withPlayer(skips = intro) { f ->
+        compose.runOnIdle { f.controller.updatePreferences(f.controller.state.value.preferences.copy(skipIntros = false)) }
+        compose.mainClock.advanceTimeBy(600)
+        compose.onNodeWithText("Skip intro").assertDoesNotExist()
+        press(KeyEvent.KEYCODE_DPAD_DOWN)
+        compose.onNodeWithText("Skip intro").assertDoesNotExist()
+        // The switch is in Playback settings, and turns it back on.
+        press(KeyEvent.KEYCODE_DPAD_UP)
+        press(KeyEvent.KEYCODE_DPAD_UP)
+        press(KeyEvent.KEYCODE_DPAD_RIGHT)
+        compose.onNodeWithText("Playback settings").assertIsFocused()
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        compose.mainClock.advanceTimeBy(600)
+        compose.onNodeWithText("Skip intro button").performScrollTo().assertIsDisplayed().performClick()
+        assertTrue(f.controller.state.value.preferences.skipIntros)
+    }
+
+    @Test fun creditsTimingFromTheDatabasesOffersTheNextEpisodeEarly() = withPlayer(
+        skips = SkipSegments(emptyList(), creditsStartMs = 17 * 60_000L)) { _ ->
+        press(KeyEvent.KEYCODE_DPAD_DOWN)
+        compose.onNodeWithText("Next episode").assertIsDisplayed()
+    }
 
     private fun shot(name: String) {
         val dir = System.getProperty("kleer.shots") ?: return
@@ -379,7 +460,7 @@ class PlayerTvOverlayTest {
 
     private fun withPlayer(nextEpisodeLabel: String? = "S1 · E4 · Call Me Red", resumeMs: Long = 0, onLeave: () -> Unit = {},
         onNext: () -> Unit = {}, seasons: List<app.kleer.browse.PlayerSeason> = fixtureSeasons(),
-        onPlayEpisode: (String) -> Unit = {}, test: (Fixture) -> Unit) {
+        onPlayEpisode: (String) -> Unit = {}, skips: SkipSegments? = null, test: (Fixture) -> Unit) {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         val engine = Engine()
         lateinit var controller: PlaybackController
@@ -396,7 +477,8 @@ class PlayerTvOverlayTest {
                     PlayerScreen(controller, onLeave, television = true, title = "Dexter: Resurrection",
                         episodeLabel = "S1 · E3 · Backseat Driver", nextEpisodeLabel = nextEpisodeLabel, onNextEpisode = onNext,
                         autoLandscape = false,
-                        seasons = seasons, previousEpisodeLabel = "S1 · E2 · Camera Shy", onPlayEpisode = onPlayEpisode)
+                        seasons = seasons, previousEpisodeLabel = "S1 · E2 · Camera Shy", onPlayEpisode = onPlayEpisode,
+                        skipLookup = skips?.let { SkipLookup("tt1234567", 1, 3) }, findSkips = { _, _ -> skipLookups++; skips!! })
                 }
             }
             // A television is never in touch mode. Robolectric's window starts in it, and there a control that loses

@@ -172,6 +172,9 @@ private fun VideoFit.label() = when (this) { VideoFit.FIT -> "Fit"; VideoFit.CRO
         ChoiceRow("Subtitle style", prefs.options.subtitleStyle, SubtitleStyle.entries.map { it.label() to it }, KleerIcons.Tune) { value ->
             update { it.copy(options = it.options.copy(subtitleStyle = value)) }
         }
+        CinemaListRow("Skip intro button", supporting = if (prefs.skipIntros) "In series, when the intro or recap is known"
+            else "Off · nothing is looked up", icon = KleerIcons.FastForward, role = Role.Switch,
+            trailing = { Switch(prefs.skipIntros, null) }, onClick = { update { it.copy(skipIntros = !it.skipIntros) } })
         ChoiceRow("Skip step", prefs.seekStepMs, (SeekSteps + prefs.seekStepMs).distinct().sorted().map { "${it / 1000} seconds" to it },
             KleerIcons.Forward) { value -> update { it.copy(seekStepMs = value) } }
         ChoiceRow("Time display", prefs.timeDisplay, TimeDisplay.entries.map { it.label() to it }, KleerIcons.Timer) { value ->
