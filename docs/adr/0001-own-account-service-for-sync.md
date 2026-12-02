@@ -9,3 +9,5 @@ Kleer is meant to become a public alternative to Stremio. Building it on Stremio
 Considered: Stremio account (rejected for the reason above); Trakt as the only sync (covers watch history and progress but not addons or the Library); same-Wi-Fi device-to-device sync (no server, but fails as soon as the phone leaves the house).
 
 The service runs on Supabase (hosted Postgres with sign-in and row-level security), chosen 2026-12-02 for its free tier and built-in auth. Because the data is plain Postgres, moving off Supabase later stays possible.
+
+The phone-side TV sign-in web page is hosted on Vercel (chosen 2026-12-02), deployed from this repository.
