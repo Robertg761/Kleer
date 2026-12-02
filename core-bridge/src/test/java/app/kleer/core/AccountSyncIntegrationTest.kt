@@ -1,0 +1,173 @@
+package app.kleer.core
+
+import app.kleer.core.account.AccountClient
+import app.kleer.core.account.AccountConfig
+import app.kleer.core.account.AccountSync
+import com.stremio.core.Storage
+import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+
+/**
+ * Two devices (a TV and a phone, one after the other: the core has a single owner per process) signing in to the
+ * same Kleer account on the real core and the real account service (supabase/tests/local-server.ts, in memory).
+ */
+class AccountSyncIntegrationTest {
+    private val series = "tt0000303"
+    private val episode1 = "$series:1:1"
+
+    private class Device(val values: ConcurrentHashMap<String, String> = ConcurrentHashMap()) {
+        val storage = object : Storage {
+            override fun get(key: String): Storage.Result<String?> = Storage.Result.Ok(values[key])
+            override fun set(key: String, value: String?): Storage.Result<Unit> {
+                if (value == null) values.remove(key) else values[key] = value
+                return Storage.Result.Ok(Unit)
+            }
+        }
+    }
+
+    private class Env(val fixtures: String, val config: AccountConfig, private val service: Process) {
+        fun stopService() { service.destroy(); service.waitFor() }
+    }
+
+    private fun scenario(block: suspend Env.() -> Unit) = runBlocking {
+        assumeTrue(System.getProperty("kleer.nativeHostTest", "false") == "true")
+        val root = generateSequence(File(requireNotNull(System.getProperty("user.dir")))) { it.parentFile }.first { File(it, "fixtures/server.py").exists() }
+        val fixtures = ProcessBuilder("python3", "-m", "fixtures.server", "--port", "0").directory(root).redirectErrorStream(true).start()
+        val service = ProcessBuilder("node", "--experimental-strip-types", "--no-warnings", "supabase/tests/local-server.ts", "--port", "18765")
+            .directory(root).redirectErrorStream(true).start()
+        try {
+            val base = fixtures.inputStream.bufferedReader().readLine().substringAfter("Fixture server: ")
+            assertTrue(service.inputStream.bufferedReader().readLine().startsWith("Kleer service"))
+            Env(base, AccountConfig("http://127.0.0.1:18765", "test", "http://127.0.0.1:18765"), service).block()
+        } finally {
+            fixtures.destroy(); fixtures.waitFor()
+            service.destroy(); service.waitFor()
+        }
+    }
+
+    /** Runs [block] with the device's core open, then closes it (flushing its storage) as an app would. */
+    private suspend fun Env.on(device: Device, block: suspend (CoreFacade, AccountSync) -> Unit) {
+        if (device.values.isEmpty()) {
+            val profile = NativeCoreHost.start(device.storage).use { Json.parseToJsonElement(it.snapshot()).jsonObject.obj("ctx").obj("profile") }
+            device.values["profile"] = JsonObject(profile + ("addons" to JsonArray(emptyList()))).toString()
+        }
+        val host = NativeCoreHost.start(device.storage)
+        val facade = CoreFacade(object : CoreDriver {
+            override fun snapshot() = host.snapshot()
+            override fun dispatch(field: String, action: JsonObject) = host.dispatch(field, action.toString())
+            override fun close() = host.close()
+        }, storage = device.storage)
+        try {
+            block(facade, AccountSync(facade, AccountClient(config), "test device"))
+        } finally {
+            facade.close()
+        }
+    }
+
+    private suspend fun until(what: String, check: () -> Boolean) {
+        try { withTimeout(15_000) { while (!check()) delay(50) } } catch (e: Exception) { throw AssertionError("timed out waiting: $what", e) }
+    }
+
+    private suspend fun Env.watchSomeOfEpisodeOne(facade: CoreFacade, toMs: Long) {
+        facade.dispatch(CoreCommand.InstallAddon("$fixtures/catalog-addon/manifest.json"))
+        facade.dispatch(CoreCommand.InstallAddon("$fixtures/comet/config-one/manifest.json"))
+        facade.dispatch(CoreCommand.LoadStreams("series", series, episode1))
+        until("streams") { facade.state.value.details?.videos?.size == 3 && facade.state.value.streams.any { !it.loading && it.streams.isNotEmpty() } }
+        val stream = facade.state.value.streams.first { it.streams.isNotEmpty() }.streams.first()
+        assertEquals(CoreCommandResult.Success, facade.dispatchWithResult(CoreCommand.StartPlayback(SelectedStream("series", episode1, stream, 0, series), series)))
+        facade.dispatch(CoreCommand.SetVideoParameters(null, null, null))
+        facade.dispatch(CoreCommand.ReportPlayback(2_000, 600_000, seek = true))
+        facade.dispatch(CoreCommand.ReportPlayback(toMs, 600_000, paused = true))
+        facade.dispatch(CoreCommand.StopPlayback)
+        until("progress saved") { facade.state.value.library.firstOrNull { it.id == series }?.positionMs == toMs }
+    }
+
+    private fun CoreFacade.place() = state.value.library.firstOrNull { it.id == series }
+
+    @Test fun progressAndAddonsFollowTheAccountFromTheTvToThePhoneAndBack() = scenario {
+        val tv = Device()
+        val phone = Device()
+
+        // The TV was used as a Guest first; signing in keeps what it had.
+        on(tv) { core, account ->
+            watchSomeOfEpisodeOne(core, 120_000)
+            account.signInWithAccessToken("jwt:robert@example.com")
+            assertEquals("robert@example.com", core.accountEmail.value)
+            assertEquals(120_000L, core.place()?.positionMs)
+            assertEquals(2, core.state.value.addons.size)
+        }
+
+        // The phone signs in fresh and gets the TV's place and addons.
+        on(phone) { core, account ->
+            account.signInWithAccessToken("jwt:robert@example.com")
+            until("phone pulled the TV's place") { core.place()?.positionMs == 120_000L }
+            assertEquals(core.state.value.addons.map { it.name }.sorted().size, 2)
+            // Watching further on the phone; the core sends it on pause. The core compares change times to the
+            // second, as Stremio does, so the phone's change has to land in a later second than the TV's.
+            delay(1_100)
+            watchSomeOfEpisodeOne(core, 300_000)
+            val client = AccountClient(config)
+            until("the phone's place reached the account") {
+                client.unsentLibraryIds(core.authKey()!!, kotlinx.coroutines.runBlocking { core.libraryMtimes() }).isEmpty()
+            }
+        }
+
+        // Back on the TV, opening the app picks up the phone's place.
+        on(tv) { core, account ->
+            account.syncNow()
+            until("TV pulled the phone's place") { core.place()?.positionMs == 300_000L }
+        }
+    }
+
+    @Test fun anAddonRemovedOnOneDeviceLeavesTheOtherAndSignOutClearsTheDevice() = scenario {
+        val tv = Device()
+        val phone = Device()
+        on(tv) { core, account ->
+            watchSomeOfEpisodeOne(core, 60_000)
+            account.signInWithAccessToken("jwt:a@example.com")
+        }
+        on(phone) { core, account ->
+            account.signInWithAccessToken("jwt:a@example.com")
+            until("addons arrived") { core.state.value.addons.size == 2 }
+            val comet = core.state.value.addons.first { it.key != core.state.value.addons.minBy { a -> a.name }.key }
+            core.dispatch(CoreCommand.RemoveAddon(comet.key))
+            account.syncNow()
+            assertEquals(1, core.state.value.addons.size)
+        }
+        on(tv) { core, account ->
+            account.syncNow()
+            until("TV dropped the removed addon") { core.state.value.addons.size == 1 }
+            assertEquals(AccountSync.SignOutResult.SignedOut, account.signOut(force = false))
+            until("TV is a fresh Guest") { core.accountEmail.value == null && core.place() == null }
+        }
+    }
+
+    @Test fun signingOutWithUnsentProgressWarnsFirst() = scenario {
+        val tv = Device()
+        on(tv) { core, account ->
+            account.signInWithAccessToken("jwt:b@example.com")
+        }
+        // The service can't be reached (offline); progress made now can't be sent.
+        stopService()
+        on(tv) { core, account ->
+            watchSomeOfEpisodeOne(core, 90_000)
+            val result = account.signOut(force = false)
+            assertTrue("$result", result is AccountSync.SignOutResult.Unsent)
+            assertEquals("b@example.com", core.accountEmail.value)
+            assertEquals(AccountSync.SignOutResult.SignedOut, account.signOut(force = true))
+            assertNull(core.accountEmail.value)
+        }
+    }
+}

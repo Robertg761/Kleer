@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in your TV</title>
+<link rel="stylesheet" href="style.css">
+<script src="config.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.47.10/dist/umd/supabase.min.js"></script>
+</head>
+<body>
+<main class="card">
+  <h1>Sign in your TV</h1>
+  <p>TV code <span class="tvcode" id="tvcode">…</span></p>
+
+  <form id="email-step">
+    <label for="email">Your email</label>
+    <input id="email" type="email" autocomplete="email" required placeholder="you@example.com">
+    <button type="submit">Email me a code</button>
+  </form>
+
+  <form id="code-step" hidden>
+    <label for="code">The 6-digit code we emailed you</label>
+    <input id="code" class="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required>
+    <button type="submit">Sign in the TV</button>
+  </form>
+
+  <div id="done" hidden><p>Done. Your TV is signing in now and will be ready in a few seconds.</p></div>
+  <p class="error" id="error" role="alert"></p>
+</main>
+<script src="tv.js"></script>
+</body>
+</html>

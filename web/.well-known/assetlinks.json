@@ -1,0 +1,4 @@
+[{
+  "relation": ["delegate_permission/common.handle_all_urls"],
+  "target": { "namespace": "android_app", "package_name": "app.kleer", "sha256_cert_fingerprints": ["F9:21:9F:E6:AC:02:8D:82:14:A1:B7:7B:49:73:3B:BB:67:35:74:73:3C:0D:D0:CF:96:18:8E:BC:70:E8:75:27"] }
+}]

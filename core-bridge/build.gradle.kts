@@ -47,5 +47,7 @@ tasks.withType<Test>().configureEach {
     if (nativeHostLib.isPresent) {
         systemProperty("java.library.path", nativeHostLib.get())
         systemProperty("kleer.nativeHostTest", "true")
+        // The core reads its account service URL at run time; AccountSyncIntegrationTest serves one here.
+        environment("KLEER_API_URL", "http://127.0.0.1:18765/functions/v1/kleer/")
     }
 }

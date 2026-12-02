@@ -79,10 +79,17 @@ pub static CINEMETA_CATALOGS_URL: Lazy<Url> = Lazy::new(|| {
 pub static CINEMETA_URL: Lazy<Url> = Lazy::new(|| {
     Url::parse("https://v3-cinemeta.strem.io/manifest.json").expect("CINEMETA_URL parse failed")
 });
-pub static USER_LIKES_API_URL: Lazy<Url> =
-    Lazy::new(|| Url::parse("https://likes.stremio.com").expect("API_URL parse failed"));
-pub static API_URL: Lazy<Url> =
-    Lazy::new(|| Url::parse("https://api.strem.io").expect("API_URL parse failed"));
+/// Kleer: accounts and sync go to Kleer's own service, never to Stremio (docs/adr/0002).
+/// `KLEER_API_URL` in the environment (at run time, then at build time) overrides it, for local test servers.
+pub const KLEER_DEFAULT_API_URL: &str = "https://pgxgnbynuyicdzpbfmlt.supabase.co/functions/v1/kleer/";
+pub static USER_LIKES_API_URL: Lazy<Url> = Lazy::new(|| {
+    API_URL.join("likes/").expect("USER_LIKES_API_URL parse failed")
+});
+pub static API_URL: Lazy<Url> = Lazy::new(|| {
+    let configured = std::env::var("KLEER_API_URL").ok();
+    let url = configured.as_deref().or(option_env!("KLEER_API_URL")).unwrap_or(KLEER_DEFAULT_API_URL);
+    Url::parse(url).expect("API_URL parse failed")
+});
 pub static LINK_API_URL: Lazy<Url> =
     Lazy::new(|| Url::parse("https://link.stremio.com").expect("LINK_API_URL parse failed"));
 pub static STREAMING_SERVER_URL: Lazy<Url> =

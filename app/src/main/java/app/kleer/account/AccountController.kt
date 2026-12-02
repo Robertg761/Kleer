@@ -1,0 +1,183 @@
+package app.kleer.account
+
+import app.kleer.core.account.AccountException
+import app.kleer.core.account.AccountSync
+import app.kleer.core.account.TvSignInStart
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+/** What the Account screen is showing. Codes, passwords and keys are never kept here. */
+sealed interface AccountStep {
+    /** Signed out, choosing how to sign in. */
+    data object Start : AccountStep
+    data object Email : AccountStep
+    data class Code(val email: String) : AccountStep
+    /** A TV showing its QR code while it waits for a phone. */
+    data class TvCode(val code: String, val url: String) : AccountStep
+    data object SignedIn : AccountStep
+    /** A phone opened a TV's QR link: sign that TV in? */
+    data class ApproveTv(val code: String) : AccountStep
+    data object Stremio : AccountStep
+    /** Signing out would leave changes behind; [titles] may be 0 when Kleer can't tell (offline). */
+    data class UnsentWarning(val titles: Int, val addons: Boolean) : AccountStep
+}
+
+data class AccountUiState(val email: String? = null, val step: AccountStep = AccountStep.Start, val busy: Boolean = false,
+    val message: String? = null)
+
+class AccountController(private val scope: CoroutineScope, private val sync: AccountSync,
+    private val television: Boolean, private val pollIntervalMs: Long = 3_000) {
+    private val mutable = MutableStateFlow(AccountUiState(sync.email.value,
+        if (sync.email.value != null) AccountStep.SignedIn else AccountStep.Start))
+    val state: StateFlow<AccountUiState> = mutable.asStateFlow()
+    private var tvJob: Job? = null
+    /** A TV code to approve once this phone has signed in. */
+    private var pendingTvCode: String? = null
+
+    init {
+        scope.launch {
+            sync.email.collect { email ->
+                mutable.update { s ->
+                    val step = when {
+                        email != null && s.step !is AccountStep.Stremio && s.step !is AccountStep.UnsentWarning &&
+                            s.step !is AccountStep.ApproveTv -> AccountStep.SignedIn
+                        email == null && s.step == AccountStep.SignedIn -> AccountStep.Start
+                        else -> s.step
+                    }
+                    s.copy(email = email, step = step)
+                }
+            }
+        }
+    }
+
+    private fun run(block: suspend () -> Unit) {
+        if (mutable.value.busy) return
+        mutable.update { it.copy(busy = true, message = null) }
+        scope.launch {
+            val message = try { block(); null } catch (cancelled: CancellationException) { throw cancelled }
+                catch (e: AccountException) { e.message } catch (_: Exception) { "Something went wrong. Try again." }
+            mutable.update { it.copy(busy = false, message = message ?: it.message) }
+        }
+    }
+
+    private fun go(step: AccountStep, message: String? = null) = mutable.update { it.copy(step = step, message = message) }
+
+    // ---- signed out ----
+
+    fun useEmail() { stopTv(); go(AccountStep.Email) }
+
+    fun sendCode(email: String) {
+        val trimmed = email.trim()
+        if (!trimmed.contains('@') || trimmed.length < 5) { mutable.update { it.copy(message = "Enter the email you want to use.") }; return }
+        run { sync.requestCode(trimmed); go(AccountStep.Code(trimmed)) }
+    }
+
+    fun verify(code: String) {
+        val email = (mutable.value.step as? AccountStep.Code)?.email ?: return
+        run {
+            sync.signInWithCode(email, code)
+            go(if (pendingTvCode != null) AccountStep.ApproveTv(pendingTvCode!!) else AccountStep.SignedIn)
+        }
+    }
+
+    fun back() {
+        stopTv()
+        go(when (mutable.value.step) {
+            is AccountStep.Code -> AccountStep.Email
+            AccountStep.Stremio, is AccountStep.UnsentWarning, is AccountStep.ApproveTv ->
+                if (mutable.value.email != null) AccountStep.SignedIn else AccountStep.Start
+            else -> if (mutable.value.email != null) AccountStep.SignedIn else AccountStep.Start
+        })
+        pendingTvCode = null
+    }
+
+    /** TV: show a QR code and wait for a phone to approve it. A new code is fetched when one expires. */
+    fun showTvCode() {
+        stopTv()
+        mutable.update { it.copy(message = null, busy = true) }
+        tvJob = scope.launch {
+            while (true) {
+                val start: TvSignInStart = try { sync.startTvSignIn() } catch (cancelled: CancellationException) { throw cancelled }
+                    catch (e: Exception) {
+                        mutable.update { it.copy(busy = false, step = AccountStep.Start, message = (e as? AccountException)?.message
+                            ?: "Kleer's account service didn't answer. Try again in a minute.") }
+                        return@launch
+                    }
+                mutable.update { it.copy(busy = false, step = AccountStep.TvCode(start.code, start.url)) }
+                val deadline = System.currentTimeMillis() + start.expiresInSeconds * 1000L - pollIntervalMs
+                while (System.currentTimeMillis() < deadline) {
+                    delay(pollIntervalMs)
+                    val done = try { sync.pollTvSignIn(start) } catch (cancelled: CancellationException) { throw cancelled }
+                        catch (_: AccountException.Offline) { false } catch (_: AccountException.Expired) { break }
+                    if (done) { go(AccountStep.SignedIn); return@launch }
+                }
+            }
+        }
+    }
+
+    private fun stopTv() { tvJob?.cancel(); tvJob = null }
+
+    // ---- a phone approving a TV ----
+
+    /** From the TV's QR link. Signed out phones sign in first, then approve. */
+    fun openTvLink(code: String) {
+        val clean = code.uppercase().filter { it.isLetterOrDigit() }.take(12)
+        if (clean.isEmpty()) return
+        stopTv()
+        if (mutable.value.email == null) { pendingTvCode = clean; go(AccountStep.Email) }
+        else go(AccountStep.ApproveTv(clean))
+    }
+
+    fun approveTv(code: String) = run {
+        sync.approveTv(code)
+        pendingTvCode = null
+        go(AccountStep.SignedIn, "Your TV is signing in now.")
+    }
+
+    // ---- signed in ----
+
+    fun syncNow() = run { sync.syncNow(); go(AccountStep.SignedIn, "Up to date.") }
+
+    fun signOut(force: Boolean = false) = run {
+        when (val result = sync.signOut(force)) {
+            AccountSync.SignOutResult.SignedOut -> go(AccountStep.Start)
+            is AccountSync.SignOutResult.Unsent -> go(AccountStep.UnsentWarning(result.titles, result.addons))
+        }
+    }
+
+    /** "Wait until it's synced": try to send, then sign out if nothing is left. */
+    fun syncThenSignOut() = run {
+        sync.syncNow()
+        when (val result = sync.signOut(force = false)) {
+            AccountSync.SignOutResult.SignedOut -> go(AccountStep.Start)
+            is AccountSync.SignOutResult.Unsent -> mutable.update {
+                it.copy(step = AccountStep.UnsentWarning(result.titles, result.addons),
+                    message = "Still not synced. Check the internet connection, or sign out anyway.")
+            }
+        }
+    }
+
+    fun openStremioImport() = go(AccountStep.Stremio)
+
+    fun importFromStremio(email: String, password: String) = run {
+        val (titles, addons) = sync.importFromStremio(email, password)
+        go(AccountStep.SignedIn, importSummary(titles, addons))
+    }
+
+    val isTelevision get() = television
+
+    companion object {
+        fun importSummary(titles: Int, addons: Int): String {
+            val t = if (titles == 1) "1 title" else "$titles titles"
+            val a = if (addons == 1) "1 addon" else "$addons addons"
+            return "Brought over $t and $a from Stremio."
+        }
+    }
+}

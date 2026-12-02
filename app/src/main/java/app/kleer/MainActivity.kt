@@ -63,6 +63,9 @@ class MainActivity : ComponentActivity() {
                     val opened = AddonRuntime.core(applicationContext, retryFailed = attempt > 0).await()
                     PlaybackSettingsRuntime.coordinator(applicationContext, opened).initialize().await()
                     playback = PlaybackRuntime.controller(applicationContext, opened)
+                    app.kleer.account.AccountRuntime.sync(opened)
+                    app.kleer.account.AccountRuntime.watchNetwork(applicationContext)
+                    app.kleer.account.AccountRuntime.syncSoon(0)
                     core = opened
                 }
                 catch (cancelled: CancellationException) { throw cancelled }
@@ -179,6 +182,7 @@ class MainActivity : ComponentActivity() {
         main.removeCallbacks(parkWhenHidden)
         playback?.setForeground(true)
         app.kleer.update.AppUpdater.get(applicationContext).foreground()
+        app.kleer.account.AccountRuntime.syncSoon()
     }
     override fun onDestroy() {
         main.removeCallbacks(parkWhenHidden)

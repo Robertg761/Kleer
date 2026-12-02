@@ -1,15 +1,20 @@
-// Kleer-only endpoints: POST /functions/v1/kleer/<path> (addons/sync, library/unsent, tv/*, stremio/import).
-import { apiResponse, CORS, errorResponse, SyncService } from "../_shared/service.ts";
-import { supabaseDeps } from "../_shared/supabase-store.ts";
+// Kleer's account service, one function:
+//   POST /functions/v1/kleer/api/<method>  Stremio API protocol for stremio-core (ADR 0002)
+//   POST /functions/v1/kleer/<path>        Kleer-only endpoints (addons/sync, library/unsent, tv/*, stremio/import)
+import { ApiError, apiResponse, CORS, errorResponse, SyncService } from "./service.ts";
+import { supabaseDeps } from "./supabase-store.ts";
 
-const service = new SyncService(supabaseDeps());
+const service = new SyncService(await supabaseDeps());
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: CORS });
-  const path = new URL(req.url).pathname.replace(/^.*\/kleer\//, "");
-  if (req.method !== "POST") return errorResponse(new Error("not found"));
+  const path = new URL(req.url).pathname.replace(/^.*?\/kleer\//, "");
+  // Ratings (likes) requests from the core end up under likes/; there is nothing to rate.
+  if (req.method !== "POST" || path.startsWith("likes/")) return errorResponse(new ApiError(404, "Not found", 404));
   try {
-    return apiResponse(await service.kleer(path, await req.json().catch(() => ({}))));
+    const body = await req.json().catch(() => ({}));
+    const method = path.match(/^api\/([A-Za-z]+)$/)?.[1];
+    return apiResponse(method ? await service.stremio(method, body) : await service.kleer(path, body));
   } catch (e) {
     return errorResponse(e);
   }

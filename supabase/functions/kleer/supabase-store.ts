@@ -116,12 +116,15 @@ export class SupabaseStore implements Store {
   }
 }
 
-export function supabaseDeps(): Deps {
+export async function supabaseDeps(): Promise<Deps> {
   const url = Deno.env.get("SUPABASE_URL")!;
   const db = createClient(url, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
+  // The addon key lives in Supabase Vault (see the migration), never in code or function settings.
+  const { data: key, error } = await db.rpc("kleer_addon_key");
+  if (error || typeof key !== "string") throw new Error("addon key unavailable");
   return {
     store: new SupabaseStore(db),
-    sealer: new Sealer(Deno.env.get("ADDON_ENCRYPTION_KEY")!),
+    sealer: new Sealer(key),
     verifySupabaseToken: async (token) => {
       const { data, error } = await db.auth.getUser(token);
       return error || !data.user ? null : data.user.id;

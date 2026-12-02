@@ -137,6 +137,22 @@ import app.kleer.imports.*
     var searchVisit by remember { mutableIntStateOf(0) }
     // The Settings row that opened a full screen (Manage addons, Open torrent), focused again when Back returns there.
     var settingsReturn by rememberSaveable { mutableStateOf<String?>(null) }
+    val accountScope = rememberCoroutineScope()
+    val account = remember(core) {
+        app.kleer.account.AccountController(accountScope, app.kleer.account.AccountRuntime.sync(core), television)
+    }
+    val accountEmail by core.accountEmail.collectAsState()
+    // A TV's sign-in QR code scanned with this phone opens Account at "Sign in this TV?".
+    LaunchedEffect(account) {
+        app.kleer.account.AccountRuntime.pendingTvCode.collect { code ->
+            if (code != null) {
+                app.kleer.account.AccountRuntime.pendingTvCode.value = null
+                account.openTvLink(code)
+                if (pane == "player" || pane == "preparing") return@collect
+                section = "Settings"; pane = "account"
+            }
+        }
+    }
     // The rail item that opened a full screen (Addons), focused again when Back returns there.
     var railReturn by rememberSaveable { mutableStateOf<String?>(null) }
     var homeScrolled by remember { mutableStateOf(false) }
@@ -317,6 +333,11 @@ import app.kleer.imports.*
                 }
             }
             "imports" -> { imports.cancel(); pane = "root" }
+            "account" -> {
+                val step = account.state.value.step
+                if (step == app.kleer.account.AccountStep.Start || step == app.kleer.account.AccountStep.SignedIn) pane = "root"
+                else account.back()
+            }
             "addons" -> leaveAddons()
             "streams" -> { player.stop(); pane = "details" }
             "details" -> {
@@ -453,6 +474,7 @@ import app.kleer.imports.*
                 onBrowseHome = { navigate("Home"); if (television) homeRailRequested = true })
             else -> SettingsScreen(onAddons = { openAddons(); settingsReturn = if (television) "addons" else null },
                 onImports = { imports.refresh(); settingsReturn = if (television) "imports" else null; pane = "imports" },
+                onAccount = { settingsReturn = if (television) "account" else null; pane = "account" }, accountEmail = accountEmail,
                 restoreRow = settingsReturn, onFocusRestored = { settingsReturn = null }, playback = player)
         }
     }
@@ -486,6 +508,7 @@ import app.kleer.imports.*
                         onStopPlayback = {
                             if (imports.hasPlayback) { returnImport(); pane = "imports" }
                             else { player.stop(); pane = if (state.details != null) "details" else "root" }
+                            app.kleer.account.AccountRuntime.syncSoon(1_500)
                         },
                         television = television, title = if (imports.hasPlayback) "" else state.details?.name.orEmpty(),
                         episodeLabel = if (imports.hasPlayback) null else state.details?.videos?.firstOrNull { it.id == state.videoId }?.let(::episodeLabel),
@@ -530,6 +553,7 @@ import app.kleer.imports.*
                                     cancelLooksFocused = television)
                             }
                             "imports" -> ImportsScreen(imports, ::back)
+                            "account" -> app.kleer.account.AccountScreen(account) { pane = "root" }
                             "addons" -> AddonScreen(core, addonController, television, incomingLink, onLinkConsumed, ::leaveAddons)
                             "details" -> {
                                 val shown = frozenWhileExiting(state)

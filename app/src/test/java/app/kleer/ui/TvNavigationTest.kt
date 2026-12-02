@@ -116,11 +116,24 @@ class TvNavigationTest {
         press(KEYCODE_DPAD_LEFT, "Home")
         repeat(4) { tv.press(KEYCODE_DPAD_DOWN, 500) }
         press(KEYCODE_DPAD_CENTER, "Settings", 2_000)
-        press(KEYCODE_DPAD_RIGHT, "Open torrent, Play a magnet link or a .torrent file")
+        press(KEYCODE_DPAD_RIGHT, SIGN_IN_ROW)
+        press(KEYCODE_DPAD_DOWN, "Open torrent, Play a magnet link or a .torrent file")
         tv.press(KEYCODE_DPAD_CENTER, 2_500)
         tv.press(KEYCODE_BACK, 2_500)
         assertEquals("Open torrent, Play a magnet link or a .torrent file", tv.focused())
         press(KEYCODE_BACK, "Settings", 1_500)
+    }
+
+    @Test fun accountOpensOnItsMainActionAndBackReturnsToItsRow() {
+        tv.start()
+        press(KEYCODE_DPAD_LEFT, "Home")
+        repeat(4) { tv.press(KEYCODE_DPAD_DOWN, 500) }
+        press(KEYCODE_DPAD_CENTER, "Settings", 2_000)
+        press(KEYCODE_DPAD_RIGHT, SIGN_IN_ROW)
+        // A TV signs in with a phone: the QR code is the first thing offered, not Back.
+        press(KEYCODE_DPAD_CENTER, "Sign in with your phone", 2_500)
+        press(KEYCODE_DPAD_DOWN, "Use email on this TV")
+        press(KEYCODE_BACK, SIGN_IN_ROW, 2_500)
     }
 
     @Test fun downFromTheSearchFieldGoesToTheControlUnderIt() {
@@ -267,3 +280,5 @@ class TvNavigationTest {
         press(KEYCODE_DPAD_UP, "Season 10")
     }
 }
+
+private const val SIGN_IN_ROW = "Sign in to sync, Keep your place, Library and addons the same on your TV and phone"

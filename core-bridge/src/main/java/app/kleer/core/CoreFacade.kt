@@ -9,6 +9,8 @@ import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.*
+import app.kleer.core.account.AccountAddon
+import app.kleer.core.account.AddonChange
 
 internal interface CoreDriver : Closeable {
     fun snapshot(): String
@@ -52,6 +54,11 @@ class CoreFacade internal constructor(nativeDriver: CoreDriver,
     private val disabled = mutableListOf<JsonObject>()
     private var addonOrder = mutableListOf<String>()
     private val addonLabels = mutableMapOf<String, String>()
+    /** Per-addon change times for account sync: key -> (mtime, not yet sent). Guest addons nobody touched have none. */
+    private val addonChanges = mutableMapOf<String, Pair<Long, Boolean>>()
+    private val mutableAccountEmail = MutableStateFlow<String?>(null)
+    /** The signed-in Kleer account's email, or null for a Guest. */
+    val accountEmail: StateFlow<String?> = mutableAccountEmail.asStateFlow()
     init {
         val storedPreferences = storage?.get("kleer_addons")
         if (storedPreferences is Storage.Result.Err) throw CoreStorageException()
@@ -61,6 +68,12 @@ class CoreFacade internal constructor(nativeDriver: CoreDriver,
         preferences?.obj("labels")?.forEach { (key, value) ->
             if (key.matches(Regex("[0-9a-f]{64}"))) (value as? JsonPrimitive)?.contentOrNull
                 ?.let(::safeLocalLabel)?.takeIf { it.isNotEmpty() }?.let { addonLabels[key] = it }
+        }
+        (storage?.get("kleer_addon_sync") as? Storage.Result.Ok)?.value?.let { stored ->
+            runCatching { Json.parseToJsonElement(stored).jsonObject }.getOrNull()?.forEach { (key, value) ->
+                val entry = value as? JsonObject ?: return@forEach
+                if (key.matches(Regex("[0-9a-f]{64}"))) addonChanges[key] = entry.long("m") to entry.bool("d")
+            }
         }
         refresh()
         // Complete a interrupted disable before any user catalog/stream command.
@@ -90,6 +103,7 @@ class CoreFacade internal constructor(nativeDriver: CoreDriver,
         val source = driver.snapshot()
         if (source == lastSource && lastError == commandError && projectedManagementRevision == managementRevision) return false
         raw = Json.parseToJsonElement(source).jsonObject
+        mutableAccountEmail.value = raw.obj("ctx").obj("profile").obj("auth").obj("user").str("email")
         lastSource = source; lastError = commandError; projectedManagementRevision = managementRevision
         val active = raw.obj("ctx").obj("profile").arr("addons")
         val activeKeys = active.mapNotNull { it as? JsonObject }.map { opaqueKey(it.str("transportUrl").orEmpty()) }.toSet()
@@ -125,7 +139,7 @@ class CoreFacade internal constructor(nativeDriver: CoreDriver,
                         val addon = descriptor(command.addonKey)
                         send("Ctx", "Ctx", "UninstallAddon", addon)
                         disabled.removeAll { key(it) == command.addonKey }; addonOrder.remove(command.addonKey)
-                        addonLabels.remove(command.addonKey); saveManagement()
+                        addonLabels.remove(command.addonKey); touchAddons(listOf(command.addonKey)); saveManagement()
                     }
                     is CoreCommand.SetAddonLabel -> {
                         descriptor(command.addonKey)
@@ -136,6 +150,7 @@ class CoreFacade internal constructor(nativeDriver: CoreDriver,
                     }
                     is CoreCommand.SetAddonEnabled -> {
                         val addon = descriptor(command.addonKey)
+                        touchAddons(listOf(command.addonKey))
                         if (command.enabled) {
                             send("Ctx", "Ctx", "InstallAddon", addon)
                             disabled.removeAll { key(it) == command.addonKey }; saveManagement(); refresh(); applyOrder()
@@ -149,7 +164,7 @@ class CoreFacade internal constructor(nativeDriver: CoreDriver,
                     }
                     is CoreCommand.ReorderAddons -> {
                         require(command.addonKeys.size == state.value.addons.size && command.addonKeys.toSet() == state.value.addons.map { it.key }.toSet())
-                        changeManagementBeforeNative { addonOrder = command.addonKeys.toMutableList() }
+                        changeManagementBeforeNative { addonOrder = command.addonKeys.toMutableList(); touchAddons(command.addonKeys) }
                         applyOrder()
                     }
                     is CoreCommand.LoadCatalog -> {
@@ -449,12 +464,107 @@ class CoreFacade internal constructor(nativeDriver: CoreDriver,
         if (before.durationMs > 0 && before.positionMs > before.durationMs / 10 * 9) adoptPlayingVideo()
         else send("Player", "Player", "Seek", obj("time" to before.positionMs.coerceAtLeast(0), "duration" to before.durationMs.coerceAtLeast(0), "device" to "Kleer"))
     }
+    // ---- Kleer account sync (docs/superpowers/specs/2026-12-02-tv-phone-sync.md); driven by account.AccountSync ----
+
+    private fun touchAddons(keys: List<String>) {
+        val now = System.currentTimeMillis()
+        keys.forEach { addonChanges[it] = now to true }
+    }
+    internal fun authKey(): String? = raw.obj("ctx").obj("profile").obj("auth").str("key")
+    private fun libraryItems(): List<JsonObject> = raw.obj("library").obj("items").values.mapNotNull { it as? JsonObject }
+    private fun syncable(item: JsonObject, now: Long): Boolean {
+        val mtime = item.str("_mtime")?.let { runCatching { java.time.Instant.parse(it).toEpochMilli() }.getOrNull() } ?: return false
+        return item.str("type") != "other" && (!item.bool("removed") || mtime > now - 365L * 24 * 3600 * 1000)
+    }
+    /** Library items as the core would sync them, with their own change times. */
+    internal suspend fun syncableLibrary(): List<JsonObject> = withContext(Dispatchers.IO) {
+        commands.withLock { refresh(); val now = System.currentTimeMillis(); libraryItems().filter { syncable(it, now) } }
+    }
+    internal suspend fun libraryMtimes(): Map<String, Long> = syncableLibrary().mapNotNull { item ->
+        val id = item.str("_id") ?: return@mapNotNull null
+        id to (item.str("_mtime")?.let { runCatching { java.time.Instant.parse(it).toEpochMilli() }.getOrNull() } ?: return@mapNotNull null)
+    }.toMap()
+    /**
+     * This device's addons as account changes. [all] sends every addon (first sign-in: addons nobody touched go with
+     * time 0, so the account's own choices win over defaults); otherwise only changes not yet sent, removals included.
+     */
+    internal suspend fun pendingAddonChanges(all: Boolean): List<AddonChange> = withContext(Dispatchers.IO) {
+        commands.withLock {
+            refresh()
+            val active = raw.obj("ctx").obj("profile").arr("addons").mapNotNull { it as? JsonObject }
+            val activeKeys = active.map(::key).toSet()
+            val local = (active + disabled.filter { key(it) !in activeKeys }).associateBy(::key)
+            val order = state.value.addons.map { it.key }
+            val present = local.map { (k, d) ->
+                val (mtime, dirty) = addonChanges[k] ?: (0L to false)
+                Triple(AddonChange(k, d, k in activeKeys, false, order.indexOf(k).coerceAtLeast(0).toDouble(), mtime), dirty, k)
+            }
+            val removed = addonChanges.filter { (k, v) -> v.second && k !in local }
+                .map { (k, v) -> Triple(AddonChange(k, null, false, true, 0.0, v.first), true, k) }
+            (present + removed).filter { all || it.second }.map { it.first }
+        }
+    }
+    internal fun hasUnsentAddonChanges() = addonChanges.values.any { it.second }
+    /** Makes this device's addons match the account's merged list. Changes made since [sent] stay pending. */
+    internal suspend fun applyAccountAddons(addons: List<AccountAddon>, sent: List<AddonChange>) = withContext(Dispatchers.IO) {
+        commands.withLock {
+            refresh()
+            val sentTimes = sent.associate { it.key to it.mtime }
+            val target = addons.sortedBy { it.position }
+            val targetKeys = target.map { it.key }.toSet()
+            val active = raw.obj("ctx").obj("profile").arr("addons").mapNotNull { it as? JsonObject }
+            val activeKeys = active.map(::key).toSet()
+            for (addon in target) {
+                if (key(addon.descriptor) != addon.key) continue
+                val local = JsonObject(addon.descriptor + ("flags" to JsonObject(addon.descriptor.obj("flags") + ("protected" to JsonPrimitive(false)))))
+                if (addon.enabled) {
+                    if (addon.key !in activeKeys) runCatching { send("Ctx", "Ctx", "InstallAddon", local) }
+                    disabled.removeAll { key(it) == addon.key }
+                } else {
+                    active.firstOrNull { key(it) == addon.key }?.let { runCatching { send("Ctx", "Ctx", "UninstallAddon", it) } }
+                    if (disabled.none { key(it) == addon.key }) disabled.add(local)
+                }
+            }
+            active.filter { key(it) !in targetKeys }.forEach { runCatching { send("Ctx", "Ctx", "UninstallAddon", it) } }
+            disabled.removeAll { key(it) !in targetKeys }
+            addonOrder = target.map { it.key }.toMutableList()
+            addonLabels.keys.retainAll(targetKeys)
+            for (addon in target) {
+                val local = addonChanges[addon.key]
+                if (local == null || !local.second || local.first <= (sentTimes[addon.key] ?: Long.MIN_VALUE)) addonChanges[addon.key] = addon.mtime to false
+            }
+            addonChanges.keys.filter { it !in targetKeys }.forEach { k ->
+                val local = addonChanges.getValue(k)
+                if (!local.second || local.first <= (sentTimes[k] ?: Long.MIN_VALUE)) addonChanges.remove(k)
+            }
+            saveManagement(); refresh(); applyOrder(); refresh()
+        }
+    }
+    /** Signs the core in with a Kleer session key and waits until it has pulled the account. */
+    internal suspend fun authenticate(authKey: String): Boolean = withContext(Dispatchers.IO) {
+        commands.withLock { send("Ctx", "Ctx", "Authenticate", obj("type" to "LoginWithToken", "token" to authKey)) }
+        withTimeoutOrNull(30_000) {
+            while (commands.withLock { refresh(); authKey() } != authKey) delay(100)
+            true
+        } ?: false
+    }
+    /** Back to a fresh Guest: the account's progress, Library and addons leave this device. */
+    internal suspend fun signOutToGuest() = withContext(Dispatchers.IO) {
+        commands.withLock {
+            send("Ctx", "Ctx", "Logout")
+            disabled.clear(); addonOrder.clear(); addonLabels.clear(); addonChanges.clear()
+            saveManagement(); refresh()
+        }
+    }
+    internal suspend fun syncLibraryWithAccount() = withContext(Dispatchers.IO) {
+        commands.withLock { if (authKey() != null) send("Ctx", "Ctx", "SyncLibraryWithAPI"); refresh() }
+    }
     private fun key(descriptor: JsonObject) = opaqueKey(descriptor.str("transportUrl").orEmpty())
     private fun installDescriptor(descriptor: JsonObject) {
         require(!descriptor.obj("manifest").obj("behaviorHints").bool("configurationRequired"))
         val local = JsonObject(descriptor + ("flags" to JsonObject(descriptor.obj("flags") + ("protected" to JsonPrimitive(false)))))
         send("Ctx", "Ctx", "InstallAddon", local)
-        disabled.removeAll { key(it) == key(local) }; saveManagement()
+        disabled.removeAll { key(it) == key(local) }; touchAddons(listOf(key(local))); saveManagement()
     }
     /** A failed prerequisite write must not leave an unapplied user action for a later retry/restart. */
     private fun changeManagementBeforeNative(change: () -> Unit) {
@@ -476,7 +586,9 @@ class CoreFacade internal constructor(nativeDriver: CoreDriver,
         managementRevision++
         val value = obj("disabled" to JsonArray(disabled.toList()), "order" to JsonArray(addonOrder.map(::JsonPrimitive)),
             "labels" to JsonObject(addonLabels.mapValues { JsonPrimitive(it.value) }))
-        if (storage?.set("kleer_addons", value.toString()) is Storage.Result.Err) {
+        val changes = JsonObject(addonChanges.mapValues { (_, v) -> obj("m" to v.first, "d" to v.second) })
+        if (storage?.set("kleer_addons", value.toString()) is Storage.Result.Err ||
+            storage?.set("kleer_addon_sync", changes.toString()) is Storage.Result.Err) {
             managementPersistenceError = CoreError(CoreOperation.STORAGE, "addon-preferences", CoreErrorCategory.STORAGE)
             throw CoreStorageException()
         }

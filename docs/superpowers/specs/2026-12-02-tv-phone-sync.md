@@ -20,18 +20,18 @@ Decided with Robert on 2026-12-02. Terms are defined in `GLOSSARY.md`; the why i
 ### Service (Supabase project "kleer")
 
 - **Auth**: Supabase Auth, email one-time code (6 digits), sign-ups allowed, no password.
-- **Edge function `api`** (no Supabase JWT check; it does its own auth) implementing the Stremio API subset the core calls, as `POST /functions/v1/api/<method>` with the Stremio request/response JSON shapes:
+- **Edge function `kleer`** (no Supabase JWT check; it does its own auth). `POST /functions/v1/kleer/api/<method>` implements the Stremio API subset the core calls, with the Stremio request/response JSON shapes:
   - `loginWithToken { token }`: the token is a Supabase access token, a one-time TV sign-in token, or an existing Kleer session key. Returns `{ authKey, user }`. A session key is a random 32-byte value, stored only as a SHA-256 hash in `sessions` with user, device label and timestamps.
   - `logout { authKey }` revokes that session.
   - `getUser`, `saveUser`: return/accept a minimal user (id, email); settings are ignored (settings stay per device).
   - `datastoreMeta`, `datastoreGet`, `datastorePut` for collection `libraryItem`: rows in `library_items (user_id, id, mtime, item jsonb)`. Put keeps the stored row when the stored mtime is newer (latest change wins on the server too).
   - `addonCollectionGet` returns the account's merged addon list. `addonCollectionSet` is accepted and ignored; addon changes go through `kleer/addons` below so they can merge per addon.
   - Anything else (`events`, `seekLog`, `getSkipGaps`, `getModal`, `getNotification`, ratings) returns an empty success.
-- **Edge function `kleer`** for what the Stremio protocol can't express:
+- The same function serves `POST /functions/v1/kleer/<path>` for what the Stremio protocol can't express:
   - `addons/sync { authKey, changes: [{ key, descriptor?, enabled, removed, position, mtime }] }` merges per addon (key = SHA-256 of the transport URL, as `opaqueKey` today) and returns the merged list.
   - `tv/start` returns `{ code, pollSecret, url }`; `tv/approve { code, authKey | supabaseToken }`; `tv/poll { code, pollSecret }` returns a one-time `token` once approved.
   - `stremio/import { authKey, stremioAuthKey }`: reads the Stremio library (`datastoreGet all`) and addon collection from api.strem.io and merges them in. The Stremio key is used for that one request and never stored.
-- **Tables**: `sessions`, `library_items`, `addons (user_id, key, descriptor_encrypted, enabled, removed, position, mtime)`, `tv_sign_ins`. Row-level security on, with no direct client access; only the edge functions (service role) touch them. Addon descriptors (whose URLs carry debrid keys) are encrypted at rest with AES-GCM using a key held as an edge-function secret.
+- **Tables**: `sessions`, `library_items`, `addons (user_id, key, descriptor_encrypted, enabled, removed, position, mtime)`, `tv_sign_ins`. Row-level security on, with no direct client access; only the edge functions (service role) touch them. Addon descriptors (whose URLs carry debrid keys) are encrypted at rest with AES-GCM; the key was generated inside the database and lives in Supabase Vault, readable only by the service role.
 
 ### Core patches (`vendor/stremio-core`, recorded in KLEER_PATCHES.md)
 
@@ -47,6 +47,8 @@ Decided with Robert on 2026-12-02. Terms are defined in `GLOSSARY.md`; the why i
 - UI: Settings > Account on phone and TV (signed-out, code entry, TV QR screen, signed-in with email, "Sync now", Sign out, Import from Stremio). The TV approval screen on the phone opens from the QR's App Link (`assetlinks.json` served by the web page).
 
 ### Web page (Vercel project "kleer-web", from `web/` in this repo)
+
+Local test copy of the service: `node --experimental-strip-types supabase/tests/local-server.ts --port 18765` (in-memory; fake tokens `jwt:<email>`). Service tests: `node --test --experimental-strip-types supabase/tests/`.
 
 One static page: `/tv?code=…` does the email code with Supabase Auth and calls `tv/approve`. Also serves `/.well-known/assetlinks.json` for the App Link.
 

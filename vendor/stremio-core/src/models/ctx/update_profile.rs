@@ -11,7 +11,7 @@ use crate::types::addon::Descriptor;
 use crate::types::api::{
     fetch_api, APIError, APIRequest, APIResult, CollectionResponse, SuccessResponse,
 };
-use crate::types::profile::{Auth, AuthKey, Password, Profile, Settings, User};
+use crate::types::profile::{Auth, AuthKey, Password, Profile, User};
 use crate::types::streams::StreamsBucket;
 
 pub fn update_profile<E: Env + 'static>(
@@ -25,7 +25,11 @@ pub fn update_profile<E: Env + 'static>(
             Effects::one(push_profile_to_storage::<E>(profile)).unchanged()
         }
         Msg::Internal(Internal::Logout(_)) => {
-            let next_profile = Profile::default();
+            // Kleer: settings belong to the device and survive signing out.
+            let next_profile = Profile {
+                settings: profile.settings.to_owned(),
+                ..Profile::default()
+            };
             if *profile != next_profile {
                 *profile = next_profile;
                 Effects::msg(Msg::Internal(Internal::ProfileChanged))
@@ -328,7 +332,8 @@ pub fn update_profile<E: Env + 'static>(
                     auth: Some(auth.to_owned()),
                     addons: addons_result.to_owned().unwrap_or(OFFICIAL_ADDONS.clone()),
                     addons_locked: addons_result.is_err(),
-                    settings: Settings::default(),
+                    // Kleer: settings belong to the device and survive signing in.
+                    settings: profile.settings.to_owned(),
                 };
                 if *profile != next_profile {
                     *profile = next_profile;

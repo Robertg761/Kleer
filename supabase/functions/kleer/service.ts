@@ -1,4 +1,4 @@
-// Kleer account service logic, shared by the "stremio" and "kleer" edge functions.
+// Kleer account service logic, used by the "kleer" edge function and the local test server.
 // See docs/adr/0002-kleer-service-speaks-stremio-api.md and the sync spec.
 
 import { randomToken, Sealer, sha256hex, shortCode } from "./crypto.ts";
@@ -139,7 +139,11 @@ export class SyncService {
         return { success: true };
       case "addonCollectionGet": {
         const userId = await this.userForSession(body.authKey);
-        const addons = (await this.addonState(userId)).filter((a) => a.enabled).map((a) => a.descriptor);
+        // Kleer manages which addons may be removed itself; the core must never treat one as locked in.
+        const addons = (await this.addonState(userId)).filter((a) => a.enabled).map((a) => ({
+          ...a.descriptor,
+          flags: { ...(isObject(a.descriptor.flags) ? a.descriptor.flags : {}), protected: false },
+        }));
         return { addons, lastModified: new Date(this.deps.now()).toISOString() };
       }
       case "addonCollectionSet":

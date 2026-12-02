@@ -26,3 +26,8 @@ The workspace's active reproducible dependency lock is `../stremio-core-kotlin/C
 - Player Selected has an optional, default-absent `localMeta`. It is accepted only for one app-local `other` video whose exact metadata/stream requests use `kleer-import://local/`, and whose ID binds SHA-256 to the selected torrent BTIH and explicit file index. Invalid bindings do not mutate Player. Ordinary addon selections retain their existing metadata path.
 - A valid local load creates a real ready ResourceLoadable with a fresh process-local generation without scheduling metadata HTTP. It runs the normal library item/stream state/load logic, preserving temporary removed history membership. Local loads never call AddToLibrary. Metadata completion messages cannot overwrite inline metadata. Returning to addon metadata uses ordinary fresh request generations.
 - Type `other` sync and Continue Watching policy is unchanged. Core history/progress and the existing native library storage/retry acknowledgements remain authoritative; the Kotlin facade separately owns encrypted bounded reopen provenance.
+
+## Kleer account sync (2026-12-02)
+
+- `API_URL` points at Kleer's own account service (`KLEER_DEFAULT_API_URL`, overridable by `KLEER_API_URL` in the environment at run time or build time); `USER_LIKES_API_URL` is derived from it. No request, and no session key, goes to Stremio's servers (docs/adr/0002).
+- Signing in (`CtxAuthResult`) and signing out (`Internal::Logout`) keep the device's own `profile.settings` instead of resetting them to defaults: settings are per device.

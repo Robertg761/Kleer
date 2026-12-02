@@ -1,0 +1,177 @@
+package app.kleer.core.account
+
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+import kotlinx.serialization.json.*
+
+/** Where Kleer's account service lives (docs/adr/0001, 0002). The publishable key is public by design. */
+data class AccountConfig(val supabaseUrl: String, val publishableKey: String, val webUrl: String) {
+    val stremioApi get() = "$supabaseUrl/functions/v1/kleer/api/"
+    val kleerApi get() = "$supabaseUrl/functions/v1/kleer/"
+    companion object {
+        val Default = AccountConfig(KleerService.SUPABASE_URL, KleerService.PUBLISHABLE_KEY, KleerService.WEB_URL)
+    }
+}
+
+fun interface HttpTransport {
+    /** Returns status and body. Throws IOException when the network is unreachable. */
+    fun post(url: String, headers: Map<String, String>, body: String): Pair<Int, String>
+}
+
+object UrlConnectionTransport : HttpTransport {
+    override fun post(url: String, headers: Map<String, String>, body: String): Pair<Int, String> {
+        val connection = URL(url).openConnection() as HttpURLConnection
+        try {
+            connection.requestMethod = "POST"
+            connection.connectTimeout = 15_000
+            connection.readTimeout = 30_000
+            connection.doOutput = true
+            connection.setRequestProperty("content-type", "application/json")
+            headers.forEach(connection::setRequestProperty)
+            connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            val status = connection.responseCode
+            val stream = if (status >= 400) connection.errorStream else connection.inputStream
+            return status to (stream?.use { it.readBytes().toString(Charsets.UTF_8) } ?: "")
+        } finally {
+            connection.disconnect()
+        }
+    }
+}
+
+/** What went wrong, in terms the Account screens can show. Never carries keys, codes or URLs. */
+sealed class AccountException(message: String) : Exception(message) {
+    class Offline : AccountException("Kleer can't reach the internet right now.")
+    class WrongCode : AccountException("That code didn't work. Check it, or ask for a new one.")
+    class Expired : AccountException("This sign-in has expired. Start again.")
+    class StremioRefused : AccountException("Stremio didn't accept that email and password.")
+    class Service : AccountException("Kleer's account service didn't answer. Try again in a minute.")
+}
+
+data class TvSignInStart(val code: String, val pollSecret: String, val url: String, val expiresInSeconds: Int)
+data class AccountAddon(val key: String, val descriptor: JsonObject, val enabled: Boolean, val position: Double, val mtime: Long)
+data class AddonChange(val key: String, val descriptor: JsonObject?, val enabled: Boolean, val removed: Boolean,
+    val position: Double, val mtime: Long)
+data class SignedIn(val authKey: String, val email: String)
+
+class AccountClient(private val config: AccountConfig = AccountConfig.Default,
+    private val http: HttpTransport = UrlConnectionTransport) {
+
+    private fun call(url: String, body: JsonObject, headers: Map<String, String> = emptyMap()): Pair<Int, JsonElement?> {
+        val (status, text) = try { http.post(url, headers, body.toString()) } catch (_: IOException) { throw AccountException.Offline() }
+        return status to runCatching { Json.parseToJsonElement(text) }.getOrNull()
+    }
+
+    /** Kleer/Stremio envelope: {result} or {error: {code}}. */
+    private fun envelope(url: String, body: JsonObject): JsonElement {
+        val (_, json) = call(url, body)
+        val obj = json as? JsonObject ?: throw AccountException.Service()
+        obj["result"]?.let { return it }
+        val code = (obj["error"] as? JsonObject)?.get("code")?.jsonPrimitive?.intOrNull
+        throw when (code) {
+            1, 3 -> AccountException.Expired()
+            4 -> AccountException.StremioRefused()
+            else -> AccountException.Service()
+        }
+    }
+
+    private val authHeaders get() = mapOf("apikey" to config.publishableKey)
+
+    // ---- email code (Supabase Auth) ----
+
+    fun requestCode(email: String) {
+        val (status, _) = call("${config.supabaseUrl}/auth/v1/otp", buildJsonObject {
+            put("email", email.trim()); put("create_user", true)
+        }, authHeaders)
+        if (status == 429) throw AccountException.Service()
+        if (status !in 200..299) throw AccountException.WrongCode()
+    }
+
+    /** Returns a short-lived Supabase access token, used once to open a Kleer session. */
+    fun verifyCode(email: String, code: String): String {
+        val (status, json) = call("${config.supabaseUrl}/auth/v1/verify", buildJsonObject {
+            put("type", "email"); put("email", email.trim()); put("token", code.filter(Char::isDigit))
+        }, authHeaders)
+        if (status !in 200..299) throw AccountException.WrongCode()
+        return (json as? JsonObject)?.get("access_token")?.jsonPrimitive?.contentOrNull ?: throw AccountException.Service()
+    }
+
+    // ---- Stremio-protocol calls the app makes itself ----
+
+    fun loginWithToken(token: String, device: String): SignedIn {
+        val result = envelope(config.stremioApi + "loginWithToken", buildJsonObject {
+            put("type", "Auth"); put("token", token); put("device", device)
+        }).jsonObject
+        return SignedIn(result.str("authKey") ?: throw AccountException.Service(),
+            result["user"]?.jsonObject?.str("email").orEmpty())
+    }
+
+    fun datastorePut(authKey: String, items: List<JsonObject>) {
+        items.chunked(200).forEach { chunk ->
+            envelope(config.stremioApi + "datastorePut", buildJsonObject {
+                put("authKey", authKey); put("collection", "libraryItem"); put("changes", JsonArray(chunk))
+            })
+        }
+    }
+
+    // ---- Kleer endpoints ----
+
+    fun syncAddons(authKey: String, changes: List<AddonChange>): List<AccountAddon> {
+        val result = envelope(config.kleerApi + "addons/sync", buildJsonObject {
+            put("authKey", authKey)
+            put("changes", JsonArray(changes.map { c -> buildJsonObject {
+                put("key", c.key); c.descriptor?.let { put("descriptor", it) }
+                put("enabled", c.enabled); put("removed", c.removed); put("position", c.position); put("mtime", c.mtime)
+            } }))
+        }).jsonObject
+        return result["addons"]?.jsonArray.orEmpty().mapNotNull { it as? JsonObject }.mapNotNull { a ->
+            AccountAddon(a.str("key") ?: return@mapNotNull null, a["descriptor"] as? JsonObject ?: return@mapNotNull null,
+                a["enabled"]?.jsonPrimitive?.booleanOrNull ?: true, a["position"]?.jsonPrimitive?.doubleOrNull ?: 0.0,
+                a["mtime"]?.jsonPrimitive?.longOrNull ?: 0L)
+        }
+    }
+
+    fun unsentLibraryIds(authKey: String, mtimes: Map<String, Long>): List<String> =
+        envelope(config.kleerApi + "library/unsent", buildJsonObject {
+            put("authKey", authKey); put("mtimes", JsonObject(mtimes.mapValues { JsonPrimitive(it.value) }))
+        }).jsonObject["unsent"]?.jsonArray.orEmpty().mapNotNull { it.jsonPrimitive.contentOrNull }
+
+    fun startTvSignIn(): TvSignInStart {
+        val r = envelope(config.kleerApi + "tv/start", JsonObject(emptyMap())).jsonObject
+        return TvSignInStart(r.str("code") ?: throw AccountException.Service(), r.str("pollSecret") ?: throw AccountException.Service(),
+            r.str("url") ?: throw AccountException.Service(), r["expiresInSeconds"]?.jsonPrimitive?.intOrNull ?: 600)
+    }
+
+    /** The one-time sign-in token once a phone approved, or null while still waiting. */
+    fun pollTvSignIn(start: TvSignInStart): String? {
+        val r = envelope(config.kleerApi + "tv/poll", buildJsonObject {
+            put("code", start.code); put("pollSecret", start.pollSecret)
+        }).jsonObject
+        return if (r["approved"]?.jsonPrimitive?.booleanOrNull == true) r.str("token") else null
+    }
+
+    fun approveTvSignIn(authKey: String, code: String) {
+        envelope(config.kleerApi + "tv/approve", buildJsonObject { put("authKey", authKey); put("code", code) })
+    }
+
+    /** Signs in to Stremio once to read the library; only the resulting key is passed on, never stored. */
+    fun stremioKey(email: String, password: String): String {
+        val (_, json) = call(STREMIO_LOGIN, buildJsonObject {
+            put("type", "Auth"); put("email", email.trim()); put("password", password); put("facebook", false)
+        })
+        return ((json as? JsonObject)?.get("result") as? JsonObject)?.str("authKey") ?: throw AccountException.StremioRefused()
+    }
+
+    fun importFromStremio(authKey: String, stremioKey: String): Pair<Int, Int> {
+        val r = envelope(config.kleerApi + "stremio/import", buildJsonObject {
+            put("authKey", authKey); put("stremioAuthKey", stremioKey)
+        }).jsonObject
+        return (r["libraryItems"]?.jsonPrimitive?.intOrNull ?: 0) to (r["addons"]?.jsonPrimitive?.intOrNull ?: 0)
+    }
+
+    companion object {
+        const val STREMIO_LOGIN = "https://api.strem.io/api/login"
+    }
+}
+
+private fun JsonObject.str(name: String) = (this[name] as? JsonPrimitive)?.contentOrNull

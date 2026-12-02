@@ -1,0 +1,8 @@
+{
+  "cleanUrls": true,
+  "rewrites": [{ "source": "/tv", "destination": "/tv.html" }],
+  "headers": [
+    { "source": "/.well-known/assetlinks.json", "headers": [{ "key": "content-type", "value": "application/json" }] },
+    { "source": "/(.*)", "headers": [{ "key": "referrer-policy", "value": "no-referrer" }, { "key": "x-frame-options", "value": "DENY" }] }
+  ]
+}

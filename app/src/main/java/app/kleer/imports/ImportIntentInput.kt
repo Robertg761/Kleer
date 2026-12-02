@@ -37,6 +37,11 @@ class PendingInputs : ViewModel() {
     var resume by mutableStateOf<Pair<String, String>?>(null); private set
     fun consumeResume() { resume = null }
     fun accept(intent: Intent?) {
+        app.kleer.account.AccountRuntime.readTvLink(intent)?.let {
+            app.kleer.account.AccountRuntime.pendingTvCode.value = it
+            intent?.data = null
+            return
+        }
         app.kleer.home.WatchNext.read(intent)?.let {
             resume = it
             intent?.removeExtra(app.kleer.home.WatchNext.EXTRA_ID)

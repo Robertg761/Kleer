@@ -57,11 +57,24 @@ alter table public.one_time_tokens enable row level security;
 create function public.library_put(p_user uuid, p_items jsonb) returns void
 language sql security definer set search_path = public as $$
   insert into library_items (user_id, id, mtime, item)
-  select p_user, x->>'_id', (x->>'_mtime')::timestamptz, x
+  select distinct on (x->>'_id') p_user, x->>'_id', (x->>'_mtime')::timestamptz, x
   from jsonb_array_elements(p_items) as x
   where x ? '_id' and x ? '_mtime'
+  order by x->>'_id', (x->>'_mtime')::timestamptz desc
   on conflict (user_id, id) do update
     set mtime = excluded.mtime, item = excluded.item
     where library_items.mtime <= excluded.mtime;
 $$;
 revoke all on function public.library_put(uuid, jsonb) from public, anon, authenticated;
+
+-- Key for encrypting addon settings (debrid keys) at rest. Generated inside the database; only the
+-- edge functions (service role) can read it.
+select vault.create_secret(encode(extensions.gen_random_bytes(32), 'base64'), 'kleer_addon_key', 'AES-GCM key for addons.descriptor_enc');
+
+create function public.kleer_addon_key() returns text
+language sql security definer set search_path = public, vault as $$
+  select decrypted_secret from vault.decrypted_secrets where name = 'kleer_addon_key';
+$$;
+revoke all on function public.kleer_addon_key() from public, anon, authenticated;
+grant execute on function public.kleer_addon_key() to service_role;
+grant execute on function public.library_put(uuid, jsonb) to service_role;

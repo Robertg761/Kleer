@@ -87,20 +87,21 @@ private fun VideoFit.label() = when (this) { VideoFit.FIT -> "Fit"; VideoFit.CRO
 
 @Composable internal fun SettingsScreen(onAddons: () -> Unit, onImports: () -> Unit,
     restoreRow: String? = null, onFocusRestored: () -> Unit = {},
-    playback: PlaybackController? = null) {
+    playback: PlaybackController? = null, onAccount: () -> Unit = {}, accountEmail: String? = null) {
     val listState = rememberLazyListState()
     val addonsFocus = remember { FocusRequester() }
     val importsFocus = remember { FocusRequester() }
+    val accountFocus = remember { FocusRequester() }
     var rowFocused by remember { mutableStateOf(false) }
     // Sections are keyed, never indexed by hand, so inserting a group cannot break focus restoration.
     val sections = remember(playback != null) {
-        buildList { add("header"); add("files"); if (playback != null) add("playback"); add("addons"); add("updates"); add("privacy"); add("about") }
+        buildList { add("header"); add("account"); add("files"); if (playback != null) add("playback"); add("addons"); add("updates"); add("privacy"); add("about") }
     }
     // Back from a screen a row opened (Manage addons, Open torrent) lands on that row.
     LaunchedEffect(restoreRow) {
         val row = restoreRow ?: return@LaunchedEffect
-        val requester = if (row == "imports") importsFocus else addonsFocus
-        listState.scrollToItem(sections.indexOf(if (row == "imports") "files" else "addons").coerceAtLeast(0))
+        val requester = when (row) { "imports" -> importsFocus; "account" -> accountFocus; else -> addonsFocus }
+        listState.scrollToItem(sections.indexOf(when (row) { "imports" -> "files"; "account" -> "account"; else -> "addons" }).coerceAtLeast(0))
         withFrameNanos { }
         runCatching { requester.requestFocus() }
         // The returning pane fades in while the other one leaves; re-assert once the transition has settled.
@@ -115,20 +116,27 @@ private fun VideoFit.label() = when (this) { VideoFit.FIT -> "Fit"; VideoFit.CRO
         items(sections, key = { it }) { section ->
             when (section) {
                 "header" -> CinemaText("Settings", style = CinemaStyle.Headline, semanticHeading = true)
+                "account" -> SettingsCard("Account") {
+                    CinemaListRow(if (accountEmail == null) "Sign in to sync" else "Signed in as $accountEmail",
+                        Modifier.focusRequester(accountFocus).onFocusChanged { if (restoreRow == "account") rowFocused = it.isFocused },
+                        supporting = if (accountEmail == null) "Keep your place, Library and addons the same on your TV and phone"
+                            else "Syncing your place, Library and addons", icon = KleerIcons.Account, onClick = onAccount)
+                }
                 "files" -> SettingsCard("Your files") {
                     CinemaListRow("Open torrent", Modifier.focusRequester(importsFocus).onFocusChanged { if (restoreRow == "imports") rowFocused = it.isFocused },
                         supporting = "Play a magnet link or a .torrent file", icon = KleerIcons.Folder, onClick = onImports)
                 }
                 "playback" -> if (playback != null) PlaybackGroup(playback)
                 "addons" -> SettingsCard("Addons") {
-                    CinemaListRow("Manage addons", Modifier.focusRequester(addonsFocus).onFocusChanged { if (restoreRow != "imports") rowFocused = it.isFocused },
+                    CinemaListRow("Manage addons", Modifier.focusRequester(addonsFocus).onFocusChanged { if (restoreRow == "addons") rowFocused = it.isFocused },
                         supporting = "Catalogs and sources, their order and setup", icon = KleerIcons.Extension, onClick = onAddons)
                 }
                 "updates" -> UpdatesGroup()
                 "privacy" -> SettingsCard("Privacy") {
                     // Information, not a control: not focusable, no chevron.
-                    CinemaListRow("Private on this device",
-                        supporting = "Your addons, saved titles and playback progress stay on this device. There is no account to sign in to.",
+                    CinemaListRow(if (accountEmail == null) "Private on this device" else "Synced with your account",
+                        supporting = if (accountEmail == null) "Your addons, saved titles and playback progress stay on this device until you sign in."
+                            else "Your addons, saved titles and playback progress are kept in your Kleer account. Addon settings are stored encrypted.",
                         icon = KleerIcons.Shield)
                 }
                 else -> CinemaText("Kleer · ${appVersion()}", Modifier.fillMaxWidth(), style = CinemaStyle.Caption,

@@ -1,9 +1,6 @@
 # Only the parts of the Supabase config Kleer relies on. Both functions do their own auth.
 project_id = "kleer"
 
-[functions.stremio]
-verify_jwt = false
-
 [functions.kleer]
 verify_jwt = false
 

@@ -1,9 +1,9 @@
 // Run: node --test --experimental-strip-types supabase/tests/
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { b64url, Sealer, sha256hex } from "../functions/_shared/crypto.ts";
-import { addonKey, ApiError, SyncService } from "../functions/_shared/service.ts";
-import { MemoryStore } from "../functions/_shared/store.ts";
+import { b64url, Sealer, sha256hex } from "../functions/kleer/crypto.ts";
+import { addonKey, ApiError, SyncService } from "../functions/kleer/service.ts";
+import { MemoryStore } from "../functions/kleer/store.ts";
 
 const KEY = b64url(new Uint8Array(32).fill(7));
 
