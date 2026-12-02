@@ -14,6 +14,10 @@ _Avoid_: offline mode, local account
 The short one-time code emailed to a person to sign in to their **Kleer account**. There are no passwords.
 _Avoid_: password, PIN, OTP
 
+**TV sign-in**
+Signing a TV in to a **Kleer account** by scanning the QR code it shows with a phone and approving it there, instead of typing with the remote.
+_Avoid_: pairing, linking, device code
+
 **Sync**
 Keeping a Kleer account's devices showing the same state, by sending changes to the Kleer account service and fetching them on the other devices.
 _Avoid_: cast, handoff, link
