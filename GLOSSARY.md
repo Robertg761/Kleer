@@ -14,6 +14,25 @@ _Avoid_: offline mode, local account
 Keeping a Kleer account's devices showing the same state, by sending changes to the Kleer account service and fetching them on the other devices.
 _Avoid_: cast, handoff, link
 
+## What sync carries
+
+**Watch progress**
+How far into a movie or episode a person stopped, used to resume it and to fill Continue watching.
+_Avoid_: resume point, time offset, position
+
+**Watched mark**
+The fact that a person has finished, or marked as finished, a movie or episode.
+_Avoid_: seen, completed
+
+**Library**
+The titles a person has saved to come back to.
+_Avoid_: My list, watchlist, saved
+
+**Installed addons**
+The addons a person has added, in their chosen order, with each addon's settings (for example a debrid service key).
+_Avoid_: plugins, sources
+
 ## Relationships
 
 - A **Kleer account** can be signed in on many devices; a device is signed in to at most one **Kleer account**, or is a **Guest**.
+- **Sync** carries a **Kleer account**'s **Watch progress**, **Watched marks**, **Library** and **Installed addons**.
