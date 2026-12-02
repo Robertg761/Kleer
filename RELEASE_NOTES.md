@@ -1,15 +1,11 @@
-Kleer 0.1.5 puts play and pause in the middle of the screen on phones, and adds an episode picker to the player.
+Kleer 0.1.6 adds a Skip intro button to series, like the one on Netflix.
 
-## Play and pause in the middle (phones and tablets)
-- Play/pause now sits in the middle of the picture, with rewind and forward on either side of it, instead of in the bottom corner.
-- Tap the middle of the screen to pause, and tap again to play. It works even while the controls are hidden, and it acts at once.
-- Tapping anywhere else still shows or hides the controls, and double-tapping the left or right side still skips back or ahead.
-- After you tap play, the controls clear the picture in about a second.
-
-## Episode picker in the player
-- A new Episodes button in the player opens the series' episodes while the one you are watching keeps playing. Pick any episode, from any season, and it starts without leaving the player.
-- It opens on the season you are in with the playing episode marked. Each episode shows its picture, title, air date, a line or two about it, and a tick once you have watched it.
-- On a phone it is in the bottom row next to Next episode. On TV it is a new button in the player's strip: Up from the timeline, then Left twice.
-- When an episode ends, Episodes is offered there too, next to Next episode.
+## Skip intro and Skip recap
+- When an episode reaches its opening titles, a Skip intro button appears in the bottom corner. Use it and the episode carries on right after the intro. A "previously on" recap gets a Skip recap button the same way.
+- On TV, press OK while the button is showing to skip. Press Back to put the button away and keep watching; OK then pauses as usual. With the controls up, the button sits first in the player's strip, one press Up from the timeline.
+- On a phone or tablet, tap the button. It stays above the controls when they are showing, and over the picture when they are not.
+- The timings come from three free, community-made databases (TheIntroDB, IntroDB and SkipDB). Most popular series are covered; less-watched shows may have no button yet. Kleer compares the databases and prefers the timing measured on a release the same length as the one you are playing.
+- When those databases know where the end credits start, Next episode is offered from there instead of only in the last half minute.
+- Turn it off in Settings, Playback, Skip intro button, or from Playback settings in the player. When it is off, nothing is looked up.
 
 Kleer offers this update itself; you can also check in Settings, App updates.
