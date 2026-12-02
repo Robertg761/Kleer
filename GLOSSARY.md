@@ -10,6 +10,10 @@ _Avoid_: Stremio account, profile, user
 Using Kleer on a device without signing in to a Kleer account. Everything stays on that device.
 _Avoid_: offline mode, local account
 
+**Sign-in code**
+The short one-time code emailed to a person to sign in to their **Kleer account**. There are no passwords.
+_Avoid_: password, PIN, OTP
+
 **Sync**
 Keeping a Kleer account's devices showing the same state, by sending changes to the Kleer account service and fetching them on the other devices.
 _Avoid_: cast, handoff, link
