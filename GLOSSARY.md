@@ -40,6 +40,12 @@ _Avoid_: My list, watchlist, saved
 The addons a person has added, in their chosen order, with each addon's settings (for example a debrid service key).
 _Avoid_: plugins, sources
 
+## Switching to Kleer
+
+**Stremio import**
+A one-time copy of a person's Stremio library, watch history and addons into their Kleer account, for people switching from Stremio. It never keeps the two in step afterwards.
+_Avoid_: Stremio sync, migration
+
 ## Relationships
 
 - A **Kleer account** can be signed in on many devices; a device is signed in to at most one **Kleer account**, or is a **Guest**.
