@@ -54,6 +54,7 @@ private fun StartupLoading(television: Boolean) {
     val reveal by animateFloatAsState(if (shown) 1f else 0f, motion.tween(Motion.XLong, easing = Motion.Decelerate), label = "wordmark reveal")
     Column(Modifier.graphicsLayer { alpha = reveal; val s = .94f + .06f * reveal; scaleX = s; scaleY = s },
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(28.dp)) {
+        KleerMark(if (television) 72.dp else 56.dp)
         Text("KLEER", Modifier.semantics { heading() }, color = CinemaColors.Accent,
             style = WordmarkStyle.copy(fontSize = if (television) 60.sp else 44.sp, lineHeight = if (television) 68.sp else 52.sp,
                 letterSpacing = if (television) 12.sp else 9.sp))

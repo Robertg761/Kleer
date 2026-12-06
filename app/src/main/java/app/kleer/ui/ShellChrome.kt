@@ -53,6 +53,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -204,9 +205,7 @@ internal val RailItems = listOf(
 
 @Composable private fun RailBrand(progress: State<Float>) {
     Row(Modifier.padding(start = 32.dp).clearAndSetSemantics { }, verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(36.dp).clip(CinemaShapes.M).background(CinemaColors.Accent), contentAlignment = Alignment.Center) {
-            Text("K", color = CinemaColors.OnAccent, fontSize = 21.sp, fontWeight = FontWeight.Black)
-        }
+        Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) { KleerMark(27.dp) }
         Text("KLEER", Modifier.padding(start = 14.dp).requiredWidth(120.dp).graphicsLayer { alpha = progress.value },
             style = WordmarkStyle, color = CinemaColors.Accent, maxLines = 1)
     }
@@ -258,7 +257,11 @@ internal val PhoneTopBarContent = 52.dp
         .windowInsetsPadding(WindowInsets.statusBars)
         .height(PhoneTopBarContent).padding(horizontal = 20.dp),
         horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-        Text("KLEER", style = WordmarkStyle, color = CinemaColors.Accent, maxLines = 1)
+        Row(Modifier.clearAndSetSemantics { contentDescription = "Kleer" }, verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            KleerMark(20.dp)
+            Text("KLEER", style = WordmarkStyle, color = CinemaColors.Accent, maxLines = 1)
+        }
         CinemaButton("Addons", onAddons, variant = if (scrolled) ButtonVariant.Ghost else ButtonVariant.Glass,
             size = ButtonSize.Compact, icon = KleerIcons.Extension)
     }
