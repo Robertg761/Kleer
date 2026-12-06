@@ -1,0 +1,4 @@
+<resources>
+    <!-- The startup screen's colour (CinemaColors.Ink), so a cold start shows one dark background, not two. -->
+    <color name="kleer_startup">#FF04070A</color>
+</resources>

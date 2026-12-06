@@ -5,14 +5,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -23,6 +22,10 @@ import androidx.compose.ui.window.SecureFlagPolicy
 import app.kleer.core.CoreCommand
 import app.kleer.core.CoreCommandResult
 import app.kleer.core.CoreFacade
+import app.kleer.ui.CinemaColors
+import app.kleer.ui.CinemaShapes
+import app.kleer.ui.CinemaStyle
+import app.kleer.ui.CinemaText
 import app.kleer.ui.FeedbackTone
 import app.kleer.ui.InlineBanner
 import app.kleer.ui.QrCode
@@ -31,9 +34,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-
-private val cardSurface = Color(0xFF17212C)
-private val cardMint = Color(0xFF77E2BB)
 
 internal fun cometSetupFlow(core: CoreFacade) = CometSetupFlow(
     verifier = RealDebridVerifier.Network,
@@ -101,8 +101,8 @@ internal fun CometSetupCard(core: CoreFacade, television: Boolean, cometInstalle
 
     LaunchedEffect(finished) { if (finished) { delay(4_000); closePhone() } }
 
-    Column(Modifier.fillMaxWidth().background(cardSurface, RoundedCornerShape(20.dp))
-        .border(1.dp, cardMint.copy(alpha = .35f), RoundedCornerShape(20.dp)).padding(20.dp),
+    Column(Modifier.fillMaxWidth().background(CinemaColors.Surface2, CinemaShapes.L)
+        .border(1.dp, CinemaColors.Accent.copy(alpha = .35f), CinemaShapes.L).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
         AddonText("Comet with Real-Debrid", television, heading = true)
         AddonText(when {
@@ -147,7 +147,8 @@ internal fun HandoffReply.feedbackTone() = if (done) FeedbackTone.Success else F
 private fun CometPhoneDialog(link: PhoneLink, status: String?, result: HandoffReply?, television: Boolean, onDismiss: () -> Unit) {
     val closeFocus = remember { FocusRequester() }
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn)) {
-        Column(Modifier.fillMaxWidth().background(cardSurface, RoundedCornerShape(24.dp)).padding(24.dp),
+        Column(Modifier.fillMaxWidth().clip(CinemaShapes.Xl).background(CinemaColors.Surface3)
+            .border(1.dp, CinemaColors.Outline, CinemaShapes.Xl).padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -159,7 +160,7 @@ private fun CometPhoneDialog(link: PhoneLink, status: String?, result: HandoffRe
                             television, muted = true)
                         QrCode(link.qr, "Setup QR code", Modifier.widthIn(max = 260.dp).fillMaxWidth())
                         // Shown in full so it can be typed if the camera can't read the code. It works once, only on this network.
-                        PlainText(link.url, television)
+                        CinemaText(link.url, style = CinemaStyle.BodyM)
                         if (result != null) InlineBanner(safeAddonText(result.message), tone = result.feedbackTone())
                         else AddonText(status ?: "Waiting for your phone…", television,
                             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
@@ -172,10 +173,4 @@ private fun CometPhoneDialog(link: PhoneLink, status: String?, result: HandoffRe
         }
         LaunchedEffect(Unit) { closeFocus.requestFocus() }
     }
-}
-
-@Composable
-private fun PlainText(text: String, television: Boolean) {
-    if (television) androidx.tv.material3.Text(text, color = Color(0xFFF1F6FA))
-    else androidx.compose.material3.Text(text, color = Color(0xFFF1F6FA))
 }
