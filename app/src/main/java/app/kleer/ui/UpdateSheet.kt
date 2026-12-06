@@ -1,11 +1,27 @@
 package app.kleer.ui
 
+import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import app.kleer.update.AppUpdater
@@ -37,14 +53,13 @@ import kotlinx.coroutines.launch
 @Composable internal fun UpdateSheetContent(info: ReleaseInfo, state: UpdateState, launching: Boolean, error: String,
     onDownload: () -> Unit, onCancel: () -> Unit, onInstall: () -> Unit, onDismiss: () -> Unit) {
     val focus = remember { FocusRequester() }
-    CinemaSheet("Kleer ${info.version} is available", onDismiss, focus) { dismiss ->
+    // Only the release notes scroll: long notes never push Download or Install off the sheet.
+    CinemaSheet("Kleer ${info.version} is available", onDismiss, focus, scrolls = false) { dismiss ->
         // The first action changes with the phase; keep TV focus on it as it does.
         LaunchedEffect(state.phase) { withFrameNanos { }; runCatching { focus.requestFocus() } }
-        Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            CinemaText("Version ${info.version} · ${"%.0f".format(info.size / 1_000_000.0)} MB · you have ${state.installedVersion}",
-                style = CinemaStyle.BodyS, color = CinemaColors.TextTertiary)
-            if (info.notes.isNotBlank()) ReleaseNotesText(info.notes)
-        }
+        CinemaText("Version ${info.version} · ${"%.0f".format(info.size / 1_000_000.0)} MB · you have ${state.installedVersion}",
+            Modifier.padding(horizontal = 16.dp).padding(bottom = 8.dp), style = CinemaStyle.BodyS, color = CinemaColors.TextTertiary)
+        if (info.notes.isNotBlank()) ScrollingNotes(Modifier.weight(1f, fill = false)) { ReleaseNotesText(info.notes) }
         when (state.phase) {
             UpdatePhase.DOWNLOADING, UpdatePhase.VERIFYING -> {
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -67,6 +82,35 @@ import kotlinx.coroutines.launch
         }
         SheetRow("Later", dismiss)
     }
+}
+
+/**
+ * The release notes' own scrolling region. On TV, where text can't be swiped, the region takes focus when it has more
+ * to show than fits: Up and Down scroll it, and at either end move on to the actions as usual.
+ */
+@Composable private fun ScrollingNotes(modifier: Modifier, content: @Composable () -> Unit) {
+    val scroll = rememberScrollState()
+    val tv = LocalTelevision.current
+    val scope = rememberCoroutineScope()
+    val step = with(LocalDensity.current) { 120.dp.toPx() }
+    var focused by remember { mutableStateOf(false) }
+    val scrollable = scroll.maxValue > 0
+    Box(modifier.fillMaxWidth().testTag("release-notes")
+        .then(if (tv && scrollable) Modifier
+            .border(2.dp, if (focused) CinemaColors.Accent else Color.Transparent, CinemaShapes.M)
+            .onFocusChanged { focused = it.isFocused }
+            .onPreviewKeyEvent { event ->
+                val down = event.key == Key.DirectionDown
+                val up = event.key == Key.DirectionUp
+                when {
+                    !down && !up -> false
+                    down && !scroll.canScrollForward || up && !scroll.canScrollBackward -> false
+                    else -> { if (event.type == KeyEventType.KeyDown) scope.launch { scroll.animateScrollBy(if (down) step else -step) }; true }
+                }
+            }
+            .focusable()
+            .semantics { contentDescription = "Release notes" } else Modifier)
+        .verticalScroll(scroll).padding(horizontal = 16.dp, vertical = 8.dp)) { content() }
 }
 
 /** Release notes with their headings, bullets and bold text, in the app's type. */

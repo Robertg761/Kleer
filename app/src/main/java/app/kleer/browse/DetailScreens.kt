@@ -471,7 +471,7 @@ private val TvDetailPeek = 64.dp
             if (resuming) CinemaButton("Remove from Continue Watching", clearProgress,
                 center.then(restorationFocus("clear-progress", focus, onFocused))
                     .actionDescription("Remove ${media.name} from Continue Watching"),
-                variant = ButtonVariant.Ghost, icon = Icons.Default.Delete)
+                variant = ButtonVariant.Danger, icon = Icons.Default.Delete)
         }
         return
     }
@@ -511,7 +511,7 @@ private val TvDetailPeek = 64.dp
         SheetRow("Start over", { dismiss(); startOver() }, description = "Start ${media.name} over", icon = KleerIcons.Replay)
         SheetRow("Choose source", { dismiss(); chooseSource() }, description = "Choose source for ${media.name}", icon = KleerIcons.Tune)
         SheetRow("Remove from Continue Watching", { dismiss(); clearProgress() },
-            description = "Remove ${media.name} from Continue Watching", icon = Icons.Default.Delete)
+            description = "Remove ${media.name} from Continue Watching", icon = Icons.Default.Delete, danger = true)
     }
 }
 

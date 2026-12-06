@@ -211,7 +211,8 @@ internal fun LibraryEntry.caption(): String = when {
     }
 }
 
-private class LibraryAction(val title: String, val description: String, val icon: ImageVector, val run: () -> Unit)
+private class LibraryAction(val title: String, val description: String, val icon: ImageVector, val run: () -> Unit,
+    val danger: Boolean = false)
 
 /** Every per-title action, one row each: a bottom sheet on phones, a centred card on TV. */
 @Composable private fun LibraryActions(entry: LibraryEntry, onDismiss: () -> Unit, onPrimary: () -> Unit, onDetails: () -> Unit,
@@ -226,14 +227,14 @@ private class LibraryAction(val title: String, val description: String, val icon
             if (entry.watched) "Mark $name unwatched" else "Mark $name watched",
             if (entry.watched) Icons.Default.Refresh else Icons.Default.CheckCircle, onToggleWatched))
         if (entry.canResume) add(LibraryAction("Remove from Continue Watching", "Remove $name from Continue Watching",
-            Icons.Default.Close, onClearProgress))
-        add(LibraryAction("Remove from library", "Remove $name from library", Icons.Default.Delete, onRemove))
+            Icons.Default.Close, onClearProgress, danger = true))
+        add(LibraryAction("Remove from library", "Remove $name from library", Icons.Default.Delete, onRemove, danger = true))
     }
     val first = remember { FocusRequester() }
     CinemaSheet(name, onDismiss, first) { dismiss ->
         actions.forEachIndexed { index, action ->
             SheetRow(action.title, { action.run(); dismiss() }, if (index == 0) Modifier.focusRequester(first) else Modifier,
-                description = action.description, icon = action.icon)
+                description = action.description, icon = action.icon, danger = action.danger)
         }
     }
 }

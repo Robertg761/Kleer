@@ -27,6 +27,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -47,6 +48,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
@@ -362,26 +364,38 @@ private fun FeedbackTone.colors(): Triple<Color, Color, ImageVector> = when (thi
     icon: ImageVector? = null, leading: (@Composable () -> Unit)? = null, trailing: (@Composable () -> Unit)? = null,
     selected: Boolean? = null, enabled: Boolean = true, role: Role = Role.Button, chevron: Boolean = selected == null,
     /** A shorter row for menus drawn over video, where every row covers picture. */
-    dense: Boolean = false, onClick: (() -> Unit)? = null) {
+    dense: Boolean = false,
+    /** Removes or signs out: drawn in the error tone, like [ButtonVariant.Danger]. */
+    danger: Boolean = false,
+    /** Working in place: a spinner instead of the chevron, and presses do nothing until it is done. Stays focusable. */
+    busy: Boolean = false, onClick: (() -> Unit)? = null) {
     val tv = LocalTelevision.current
     val state = rememberControlState()
     val focusedTv = state.focused && tv
-    val content = when { !enabled -> CinemaColors.TextDisabled; focusedTv -> CinemaColors.OnLight; else -> CinemaColors.TextPrimary }
+    val content = when { !enabled -> CinemaColors.TextDisabled; focusedTv -> CinemaColors.OnLight; danger -> CinemaColors.Error
+        else -> CinemaColors.TextPrimary }
     val secondary = when { !enabled -> CinemaColors.TextDisabled; focusedTv -> CinemaColors.OnLight.copy(alpha = .72f); else -> CinemaColors.TextSecondary }
     val interactive = if (onClick != null) Modifier.cinemaControl(state, CinemaShapes.M,
         if (focusedTv) CinemaColors.FocusFill else if (selected == true) CinemaColors.AccentContainer.copy(alpha = .55f) else Color.Transparent,
-        null, enabled, role, selected, onClick, focusScale = 1.02f, glow = false) else Modifier
+        null, enabled, role, selected, { if (!busy) onClick() }, focusScale = 1.02f, glow = false)
+        .then(if (busy) Modifier.semantics { stateDescription = "Working" } else Modifier) else Modifier
     Row(modifier.fillMaxWidth().heightIn(min = if (dense) 42.dp else if (tv) 60.dp else 56.dp).then(interactive)
         .padding(horizontal = if (dense) 12.dp else 16.dp, vertical = if (dense) 6.dp else 10.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (dense) 12.dp else 14.dp)) {
         if (leading != null) leading()
-        else if (icon != null) Box(Modifier.size(if (dense) 30.dp else 36.dp).clip(CinemaShapes.S).background(if (focusedTv) CinemaColors.OnLight.copy(alpha = .08f) else CinemaColors.Surface3),
-            contentAlignment = Alignment.Center) { Icon(icon, null, Modifier.size(if (dense) 18.dp else 20.dp), tint = if (focusedTv) CinemaColors.OnLight else CinemaColors.Accent) }
+        else if (icon != null) Box(Modifier.size(if (dense) 30.dp else 36.dp).clip(CinemaShapes.S).background(when {
+                focusedTv -> CinemaColors.OnLight.copy(alpha = .08f); danger -> CinemaColors.ErrorContainer; else -> CinemaColors.Surface3 }),
+            contentAlignment = Alignment.Center) {
+            Icon(icon, null, Modifier.size(if (dense) 18.dp else 20.dp), tint = when {
+                focusedTv -> CinemaColors.OnLight; danger -> CinemaColors.Error; else -> CinemaColors.Accent })
+        }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             CinemaText(title, style = CinemaStyle.TitleS, color = content, maxLines = 2)
             if (supporting != null) CinemaText(supporting, style = CinemaStyle.BodyS, color = secondary, maxLines = 3)
         }
         when {
+            busy -> CircularProgressIndicator(Modifier.size(20.dp), color = if (focusedTv) CinemaColors.OnLight else CinemaColors.Accent,
+                strokeWidth = 2.dp)
             trailing != null -> CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides secondary,
                 LocalRowFocused provides focusedTv) { trailing() }
             selected == true -> Icon(Icons.Default.Check, null, Modifier.size(22.dp), tint = if (focusedTv) CinemaColors.OnLight else CinemaColors.Accent)

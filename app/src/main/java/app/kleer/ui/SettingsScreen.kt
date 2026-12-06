@@ -32,6 +32,13 @@ import app.kleer.update.AppUpdater
 import app.kleer.update.UpdatePhase
 
 private val SeekSteps = listOf(5_000L, 10_000L, 20_000L, 30_000L, 60_000L)
+
+/** "30 seconds", "1 minute": whole minutes read as minutes. */
+internal fun skipStepLabel(ms: Long): String {
+    val seconds = ms / 1000
+    return if (seconds >= 60 && seconds % 60 == 0L) (seconds / 60).let { if (it == 1L) "1 minute" else "$it minutes" }
+    else if (seconds == 1L) "1 second" else "$seconds seconds"
+}
 private val Speeds = listOf(0.75f, 1f, 1.25f, 1.5f, 2f)
 
 private fun speedLabel(speed: Float): String {
@@ -161,9 +168,10 @@ private fun VideoFit.label() = when (this) { VideoFit.FIT -> "Fit"; VideoFit.CRO
             UpdatePhase.READY -> "Downloaded and ready to install"
             else -> "See what's new and install"
         }, icon = KleerIcons.Download, onClick = updater::openSheet)
+        // Acts in place, so no chevron; while a check runs it shows a spinner and ignores presses but keeps TV focus.
         CinemaListRow(if (state.checking) "Checking for updates…" else "Check for updates",
             supporting = state.message.ifBlank { "Installed version ${state.installedVersion}" }, icon = KleerIcons.History,
-            onClick = { updater.check() })
+            chevron = false, busy = state.checking, onClick = { updater.check() })
         if (state.supported) CinemaListRow("Check automatically", supporting = "Once a day when Kleer opens", icon = KleerIcons.Timer,
             role = Role.Switch, trailing = { Switch(state.automatic, null) }, onClick = { updater.automatic(!state.automatic) })
     }
@@ -186,7 +194,7 @@ private fun VideoFit.label() = when (this) { VideoFit.FIT -> "Fit"; VideoFit.CRO
         CinemaListRow("Skip intro button", supporting = if (prefs.skipIntros) "In series, when the intro or recap is known"
             else "Off · nothing is looked up", icon = KleerIcons.FastForward, role = Role.Switch,
             trailing = { Switch(prefs.skipIntros, null) }, onClick = { update { it.copy(skipIntros = !it.skipIntros) } })
-        ChoiceRow("Skip step", prefs.seekStepMs, (SeekSteps + prefs.seekStepMs).distinct().sorted().map { "${it / 1000} seconds" to it },
+        ChoiceRow("Skip step", prefs.seekStepMs, (SeekSteps + prefs.seekStepMs).distinct().sorted().map { skipStepLabel(it) to it },
             KleerIcons.Forward) { value -> update { it.copy(seekStepMs = value) } }
         ChoiceRow("Time display", prefs.timeDisplay, TimeDisplay.entries.map { it.label() to it }, KleerIcons.Timer) { value ->
             update { it.copy(timeDisplay = value) }

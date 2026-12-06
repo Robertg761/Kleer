@@ -31,6 +31,9 @@ class PlaybackSettingsWarningTest {
                     playbackSettings = settings, retrySettingsRead = { reads++ }, retrySettingsSave = { saves++ })
             }
         }
+        // Several failures share one banner; Details lists each with its own retry.
+        compose.onNodeWithText("3 problems saving your changes.").assertExists()
+        compose.onNodeWithText("Details").performClick()
         compose.onNodeWithText("Playback settings could not be loaded.").assertExists()
         compose.onNodeWithText("Playback settings could not be saved.").assertExists()
         compose.onNodeWithText("Playback history could not be saved.").assertExists()

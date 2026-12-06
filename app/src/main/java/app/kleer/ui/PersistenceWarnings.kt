@@ -11,7 +11,10 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import app.kleer.core.*
@@ -25,10 +28,15 @@ import app.kleer.player.PlaybackSettingsState
     val any: Boolean get() = settingsRead || settingsSave || profile || library || progress || other || libraryAction != null
 }
 
+/** One thing that could not be saved, with its retry when there is one. */
+private class WarningLine(val key: String, val message: String, val retryLabel: String? = null, val retry: (() -> Unit)? = null)
+
 /**
  * Owned by the shell, so late native writes remain visible after leaving the player or addon pane.
- * Each failure is a compact [InlineBanner] with its retry; the stack expands and collapses smoothly and keeps
- * announcing each new failure through its own banner.
+ * Every save failure shares one compact [InlineBanner]: a single failure says what failed and offers its retry; several
+ * say how many, with Retry all and Details (each failure and its own retry). Dismiss hides what the banner shows for
+ * the rest of the session (the shell lives as long as the app); a different failure shows the banner again. A failed
+ * library action keeps its own error banner. The stack expands and collapses smoothly.
  */
 @Composable internal fun PersistenceWarnings(errors: List<CoreError>, playback: PlaybackState,
     retryProfile: () -> Unit, retryLibrary: () -> Unit, retryProgress: () -> Unit,
@@ -43,14 +51,29 @@ import app.kleer.player.PlaybackSettingsState
         (!profile && !library && storage.any { it.requestKey == "command" } && playback.progressFailure == null)
     val libraryAction = errors.firstOrNull { it.operation == CoreOperation.LIBRARY }
     var libraryActionDismissed by remember(libraryAction) { mutableStateOf(false) }
+    var dismissed by remember { mutableStateOf(emptySet<String>()) }
+    fun shows(key: String, failing: Boolean) = failing && key !in dismissed
     val current = Warnings(
-        settingsRead = playbackSettings.readFailure != null, settingsSave = playbackSettings.saveFailure != null,
-        profile = profile, library = library, progress = playback.progressFailure != null && !library,
-        canRetryProgress = playback.canRetryProgress, other = other,
+        settingsRead = shows("settings-read", playbackSettings.readFailure != null),
+        settingsSave = shows("settings-save", playbackSettings.saveFailure != null),
+        profile = shows("profile", profile), library = shows("library", library),
+        progress = shows("progress", playback.progressFailure != null && !library),
+        canRetryProgress = playback.canRetryProgress, other = shows("other", other),
         libraryAction = if (libraryActionDismissed) null else libraryAction?.message)
     val visible = current.any
     // While the stack leaves, keep drawing what it last said.
     val shown = rememberHeld(current.takeIf { visible }) ?: current
+    val lines = buildList {
+        if (shown.settingsRead) add(WarningLine("settings-read", "Playback settings could not be loaded.", "Retry loading settings", retrySettingsRead))
+        if (shown.settingsSave) add(WarningLine("settings-save", "Playback settings could not be saved.", "Retry saving settings", retrySettingsSave))
+        if (shown.profile) add(WarningLine("profile", "Addon changes could not be saved.", "Retry saving addons", retryProfile))
+        if (shown.library) add(WarningLine("library", "Library and playback history could not be saved.", "Retry saving library", retryLibrary))
+        if (shown.progress) add(if (shown.canRetryProgress) WarningLine("progress", "Playback history could not be saved.", "Retry saving progress", retryProgress)
+            else WarningLine("progress", "Playback history could not be saved."))
+        if (shown.other) add(WarningLine("other", "Private storage is unavailable. Changes may not survive a restart."))
+    }
+    var details by remember { mutableStateOf(false) }
+    if (lines.size < 2 && details) details = false
     val motion = LocalMotion.current
     AnimatedVisibility(visible, modifier,
         enter = expandVertically(motion.spring(spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow))) + fadeIn(motion.tween(Motion.Medium)),
@@ -59,22 +82,33 @@ import app.kleer.player.PlaybackSettingsState
         Column(Modifier.fillMaxWidth().heightIn(max = 240.dp)
             .verticalScroll(rememberScrollState()).animateContentSize().padding(horizontal = cinemaMetrics().gutter, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (shown.settingsRead) InlineBanner("Playback settings could not be loaded.", tone = FeedbackTone.Warning) {
-                CinemaButton("Retry loading settings", retrySettingsRead, size = ButtonSize.Compact)
+            val dismiss: @Composable () -> Unit = {
+                CinemaIconButton(Icons.Default.Close, "Dismiss warning", { dismissed = dismissed + lines.map { it.key }; details = false },
+                    variant = ButtonVariant.Ghost, size = ButtonSize.Compact)
             }
-            if (shown.settingsSave) InlineBanner("Playback settings could not be saved.", tone = FeedbackTone.Warning) {
-                CinemaButton("Retry saving settings", retrySettingsSave, size = ButtonSize.Compact)
+            lines.singleOrNull()?.let { line ->
+                InlineBanner(line.message, tone = FeedbackTone.Warning) {
+                    if (line.retry != null) CinemaButton(line.retryLabel.orEmpty(), line.retry, size = ButtonSize.Compact)
+                    dismiss()
+                }
             }
-            if (shown.profile) InlineBanner("Addon changes could not be saved.", tone = FeedbackTone.Warning) {
-                CinemaButton("Retry saving addons", retryProfile, size = ButtonSize.Compact)
+            if (lines.size > 1) {
+                val retries = lines.mapNotNull { it.retry }
+                InlineBanner("${lines.size} problems saving your changes.", tone = FeedbackTone.Warning) {
+                    if (retries.isNotEmpty()) CinemaButton("Retry all", { retries.forEach { it() } }, size = ButtonSize.Compact)
+                    CinemaButton(if (details) "Hide details" else "Details", { details = !details }, variant = ButtonVariant.Ghost,
+                        size = ButtonSize.Compact)
+                    dismiss()
+                }
+                if (details) Column(Modifier.padding(start = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    lines.forEach { line ->
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            CinemaText(line.message, Modifier.weight(1f, fill = false), style = CinemaStyle.BodyS, color = CinemaColors.TextSecondary)
+                            if (line.retry != null) CinemaButton(line.retryLabel.orEmpty(), line.retry, variant = ButtonVariant.Ghost, size = ButtonSize.Compact)
+                        }
+                    }
+                }
             }
-            if (shown.library) InlineBanner("Library and playback history could not be saved.", tone = FeedbackTone.Warning) {
-                CinemaButton("Retry saving library", retryLibrary, size = ButtonSize.Compact)
-            }
-            if (shown.progress) InlineBanner("Playback history could not be saved.", tone = FeedbackTone.Warning) {
-                if (shown.canRetryProgress) CinemaButton("Retry saving progress", retryProgress, size = ButtonSize.Compact)
-            }
-            if (shown.other) InlineBanner("Private storage is unavailable. Changes may not survive a restart.", tone = FeedbackTone.Warning)
             shown.libraryAction?.let { message ->
                 InlineBanner("Library change failed. $message Try the library action again.", tone = FeedbackTone.Error) {
                     CinemaButton("Dismiss library error", { libraryActionDismissed = true }, size = ButtonSize.Compact)

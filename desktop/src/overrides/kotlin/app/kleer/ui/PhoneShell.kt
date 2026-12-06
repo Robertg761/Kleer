@@ -245,6 +245,8 @@ import app.kleer.imports.*
         }
     }
     fun beginQuick(type: String, metaId: String, videoId: String, startOver: Boolean = false, bingeGroup: String? = null) {
+        // A place taken out of Continue Watching is cleared before anything plays, never while it plays.
+        model.commitClearProgress()
         // A request that replaces one still being prepared (another card on the TV home row) keeps where Back
         // returns to; otherwise Back would lead to the preparing page itself.
         if (pane != "preparing") {
@@ -409,7 +411,7 @@ import app.kleer.imports.*
             pane = "details"
         }
     }
-    fun streams(type: String, id: String) { quick.cancel(); model.openStreams(type, id); pane = "streams" }
+    fun streams(type: String, id: String) { quick.cancel(); model.commitClearProgress(); model.openStreams(type, id); pane = "streams" }
     // A card on the TV home screen's Continue watching row: resume the title once the library has loaded,
     // or open its page when there is nothing left to resume.
     val resumeLibrary by rememberUpdatedState(state.library)
@@ -631,6 +633,21 @@ import app.kleer.imports.*
                     CinemaButton("Undo", { model.undoLibraryRemoval() }, Modifier.onFocusChanged { undoFocused = it.hasFocus },
                         variant = ButtonVariant.Primary, size = ButtonSize.Compact)
                     CinemaIconButton(Icons.Default.Close, "Dismiss", { model.dismissLibraryUndo() }, variant = ButtonVariant.Ghost, size = ButtonSize.Compact)
+                }
+                // Continue Watching removal has the same Undo; its place is cleared once the toast has gone.
+                val cleared = if (!pictureInPicture && pane != "player") state.clearedProgress else null
+                var clearUndoFocused by remember { mutableStateOf(false) }
+                LaunchedEffect(cleared, clearUndoFocused) {
+                    if (cleared != null && !clearUndoFocused) { delay(8_000); model.commitClearProgress() }
+                }
+                CinemaToast(cleared != null, "Removed ${cleared?.name.orEmpty()} from Continue Watching",
+                    Modifier.align(if (television) Alignment.BottomStart else Alignment.BottomCenter)
+                        .padding(if (television) PaddingValues(start = TvRailCollapsed + 20.dp, bottom = 27.dp)
+                            else PaddingValues(16.dp, 16.dp, 16.dp, 16.dp + with(LocalDensity.current) { phoneNavPx.toDp() }))) {
+                    CinemaButton("Undo", { model.undoClearProgress() }, Modifier.onFocusChanged { clearUndoFocused = it.hasFocus }
+                        .actionDescription("Put ${cleared?.name.orEmpty()} back in Continue Watching"),
+                        variant = ButtonVariant.Primary, size = ButtonSize.Compact)
+                    CinemaIconButton(Icons.Default.Close, "Dismiss", { model.commitClearProgress() }, variant = ButtonVariant.Ghost, size = ButtonSize.Compact)
                 }
                 Box(Modifier.matchParentSize().drawBehind { if (scrim.value > 0f) drawRect(Color.Black, alpha = scrim.value) })
             }

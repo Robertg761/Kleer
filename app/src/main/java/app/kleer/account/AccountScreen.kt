@@ -140,7 +140,22 @@ private fun AccountMessage.Tone.feedback() = when (this) {
     CinemaButton(if (busy) "Syncing…" else "Sync now", { c.syncNow() }, Modifier.focusRequester(focus).fillMaxWidth(),
         variant = ButtonVariant.Primary, enabled = !busy)
     CinemaButton("Import from Stremio", { c.openStremioImport() }, Modifier.fillMaxWidth(), enabled = !busy)
-    CinemaButton("Sign out", { c.signOut() }, Modifier.fillMaxWidth(), enabled = !busy)
+    // Signing out takes the account's Library, places and addons off this device, so it asks first, like removing an addon.
+    var confirming by remember { mutableStateOf(false) }
+    if (!confirming) CinemaButton("Sign out", { confirming = true }, Modifier.fillMaxWidth(), variant = ButtonVariant.Danger,
+        enabled = !busy)
+    else Column(Modifier.fillMaxWidth().clip(CinemaShapes.M).background(CinemaColors.Surface3)
+        .border(1.dp, CinemaColors.Error.copy(alpha = .35f), CinemaShapes.M).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        CinemaText("Sign out of this device?", style = CinemaStyle.TitleS, semanticHeading = true)
+        CinemaText("Your Library, your place in each title and your addons leave this device. They stay in your account for when you sign in again.",
+            muted = true, style = CinemaStyle.BodyM)
+        val keep = remember { FocusRequester() }
+        LaunchedEffect(Unit) { withFrameNanos { }; runCatching { keep.requestFocus() } }
+        CinemaButton("Stay signed in", { confirming = false }, Modifier.focusRequester(keep).fillMaxWidth())
+        CinemaButton("Sign out", { confirming = false; c.signOut() }, Modifier.fillMaxWidth(), variant = ButtonVariant.Danger,
+            enabled = !busy)
+    }
 }
 
 @Composable private fun ApproveStep(c: AccountController, step: AccountStep.ApproveTv, busy: Boolean, focus: FocusRequester) {
@@ -174,5 +189,6 @@ private fun AccountMessage.Tone.feedback() = when (this) {
     })
     CinemaButton(if (busy) "Syncing…" else "Wait until it's synced", { c.syncThenSignOut() }, Modifier.focusRequester(focus).fillMaxWidth(),
         variant = ButtonVariant.Primary, enabled = !busy)
-    CinemaButton("Sign out anyway", { c.signOut(force = true) }, Modifier.fillMaxWidth(), enabled = !busy)
+    CinemaButton("Sign out anyway", { c.signOut(force = true) }, Modifier.fillMaxWidth(), variant = ButtonVariant.Danger,
+        enabled = !busy)
 }

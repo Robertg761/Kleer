@@ -38,6 +38,8 @@ import kotlinx.coroutines.launch
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable fun CinemaSheet(title: String?, onDismiss: () -> Unit, focus: FocusRequester? = null,
+    /** False when [content] scrolls a part of itself (a `weight`ed region) and keeps the rest, such as actions, in view. */
+    scrolls: Boolean = true,
     content: @Composable ColumnScope.(dismiss: () -> Unit) -> Unit) {
     val tv = LocalTelevision.current
     if (tv) {
@@ -55,7 +57,8 @@ import kotlinx.coroutines.launch
                 }
             }.widthIn(max = 480.dp).fillMaxWidth(.92f).shadow(CinemaElevation.Overlay, CinemaShapes.Xl)
                 .clip(CinemaShapes.Xl).background(CinemaColors.Surface3).border(1.dp, CinemaColors.Outline, CinemaShapes.Xl)
-                .padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                .padding(16.dp).then(if (scrolls) Modifier.verticalScroll(rememberScrollState()) else Modifier),
+                verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 if (title != null) CinemaText(title, Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 10.dp),
                     style = CinemaStyle.TitleL, maxLines = 2, semanticHeading = true)
                 content(onDismiss)
@@ -67,7 +70,7 @@ import kotlinx.coroutines.launch
         val dismiss: () -> Unit = { scope.launch { runCatching { sheetState.hide() }; onDismiss() } }
         ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = CinemaColors.Surface2,
             contentColor = CinemaColors.TextPrimary, scrimColor = Color.Black.copy(alpha = .6f), shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)) {
-            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)
+            Column(Modifier.fillMaxWidth().then(if (scrolls) Modifier.verticalScroll(rememberScrollState()) else Modifier).padding(horizontal = 12.dp)
                 .navigationBarsPadding().padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 if (title != null) CinemaText(title, Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
                     style = CinemaStyle.TitleL, maxLines = 2, semanticHeading = true)
@@ -79,10 +82,10 @@ import kotlinx.coroutines.launch
 
 /** One row in a [CinemaSheet]: an action (icon, no check) or a radio choice ([selected] non-null). */
 @Composable fun SheetRow(title: String, onClick: () -> Unit, modifier: Modifier = Modifier, description: String? = null,
-    supporting: String? = null, icon: ImageVector? = null, selected: Boolean? = null) {
+    supporting: String? = null, icon: ImageVector? = null, selected: Boolean? = null, danger: Boolean = false) {
     CinemaListRow(title, modifier.then(if (description != null) Modifier.semantics {
         contentDescription = SafeDiagnostics.displayText(description) } else Modifier),
-        supporting = supporting, icon = icon, selected = selected, chevron = false,
+        supporting = supporting, icon = icon, selected = selected, chevron = false, danger = danger,
         role = if (selected != null) Role.RadioButton else Role.Button, onClick = onClick)
 }
 

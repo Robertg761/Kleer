@@ -17,7 +17,9 @@ data class BrowseUiState(
     val catalogLoading: Boolean = false, val catalogHasNextPage: Boolean = false,
     val selectedCatalog: CatalogSelection? = null, val metaId: String? = null, val videoId: String? = null,
     val message: String? = null, val recentSearches: List<String> = emptyList(),
-    val removedFromLibrary: LibraryEntry? = null)
+    val removedFromLibrary: LibraryEntry? = null,
+    /** A title just taken out of Continue Watching while Undo is still offered: its place is not cleared yet. */
+    val clearedProgress: LibraryEntry? = null)
 
 /** Where recent searches outlive the process; kept on this device only. */
 interface RecentSearchStore {
@@ -62,6 +64,8 @@ class BrowseViewModel internal constructor(private val source: StateFlow<CoreSna
     private var streamsReloadJob: Job? = null
     private var membershipJob: Job? = null
     private var undoPending = false
+    /** Titles shown as out of Continue Watching: the one Undo is offered for, and ones whose clear is on its way. */
+    private val hiddenProgress = mutableSetOf<Pair<String, String>>()
     private var routeGeneration = 0L
     init {
         scope.launch { source.collect(::project) }
@@ -129,7 +133,7 @@ class BrowseViewModel internal constructor(private val source: StateFlow<CoreSna
             else -> old.streamsLoading
         }
         mutableState.value = old.copy(
-            addons = snapshot.addons, library = snapshot.library, errors = snapshot.errors,
+            addons = snapshot.addons, library = withHiddenProgress(snapshot.library), errors = snapshot.errors,
             catalogRows = if (matchingCatalog) snapshot.catalogRows else old.catalogRows,
             searchRows = if (matchingSearch) snapshot.searchRows else old.searchRows,
             details = if (matchingMeta) snapshot.details?.takeIf { it.type == mediaType && it.id == old.metaId } else old.details,
@@ -301,6 +305,7 @@ class BrowseViewModel internal constructor(private val source: StateFlow<CoreSna
         }
     }
     fun setLibrary(type: String, id: String, inLibrary: Boolean) {
+        commitClearProgress()
         mutableState.value = state.value.copy(removedFromLibrary = if (inLibrary) null else
             state.value.library.firstOrNull { it.type == type && it.id == id && it.inLibrary })
         sendMembership(CoreCommand.SetLibraryMembership(type, id, inLibrary))
@@ -323,6 +328,37 @@ class BrowseViewModel internal constructor(private val source: StateFlow<CoreSna
         persistSelection()
         project(source.value)
     }
-    fun clearProgress(entry: LibraryEntry) { send(CoreCommand.ClearProgress(entry.type, entry.id)) }
+    private fun withHiddenProgress(library: List<LibraryEntry>): List<LibraryEntry> =
+        if (hiddenProgress.isEmpty()) library
+        else library.map { if (it.type to it.id in hiddenProgress) it.copy(positionMs = 0) else it }
+    /**
+     * Takes [entry] out of Continue Watching with an Undo: the title leaves the rows at once, and its place is cleared
+     * in the core only by [commitClearProgress] (Undo's time is up, it was dismissed, or playback or another removal
+     * begins), because the core cannot put a cleared place back. Callers must first stop playback of this title.
+     */
+    fun clearProgress(entry: LibraryEntry) {
+        commitClearProgress()
+        hiddenProgress += entry.type to entry.id
+        mutableState.value = state.value.copy(clearedProgress = entry, removedFromLibrary = null,
+            library = withHiddenProgress(source.value.library))
+    }
+    fun undoClearProgress() {
+        val entry = state.value.clearedProgress ?: return
+        hiddenProgress -= entry.type to entry.id
+        mutableState.value = state.value.copy(clearedProgress = null, library = withHiddenProgress(source.value.library))
+    }
+    /** Clears the place of the title Undo was offered for. Call before anything starts playing. */
+    fun commitClearProgress() {
+        val entry = state.value.clearedProgress ?: return
+        mutableState.value = state.value.copy(clearedProgress = null)
+        scope.launch {
+            // Hidden until the core has cleared it, so the card never flickers back in between.
+            try { dispatchAndProject(CoreCommand.ClearProgress(entry.type, entry.id)) }
+            finally {
+                if (state.value.clearedProgress?.let { it.type == entry.type && it.id == entry.id } != true) hiddenProgress -= entry.type to entry.id
+                project(source.value)
+            }
+        }
+    }
     override fun onCleared() { scope.cancel() }
 }
