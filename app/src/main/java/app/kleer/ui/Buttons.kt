@@ -184,7 +184,7 @@ private val OK_KEYS = setOf(Key.DirectionCenter, Key.Enter, Key.NumPadEnter)
     val colors = buttonColors(variant, selected == true, state.shownFocused && tv, pressed, enabled)
     val large = LocalDensity.current.fontScale >= 1.5f
     val shape = if (large) CinemaShapes.L else CinemaShapes.Pill
-    Row(modifier.heightIn(min = size.height(tv))
+    Row(modifier.touchTarget().heightIn(min = size.height(tv))
         .cinemaControl(state, shape, colors.container, colors.border, enabled, role, selected, onClick)
         .padding(horizontal = size.padding(tv), vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
@@ -205,7 +205,7 @@ private val OK_KEYS = setOf(Key.DirectionCenter, Key.Enter, Key.NumPadEnter)
     val state = rememberControlState()
     val pressed by state.interaction.collectIsPressedAsState()
     val colors = buttonColors(variant, false, state.focused && tv, pressed, enabled)
-    Box(modifier.size(size.height(tv))
+    Box(modifier.touchTarget().size(size.height(tv))
         .cinemaControl(state, CinemaShapes.Circle, colors.container, colors.border, enabled, Role.Button, null, onClick, focusScale = 1.1f)
         .semantics { this.contentDescription = SafeDiagnostics.displayText(contentDescription) },
         contentAlignment = Alignment.Center) {
@@ -225,7 +225,7 @@ private val OK_KEYS = setOf(Key.DirectionCenter, Key.Enter, Key.NumPadEnter)
         selected -> ButtonColors(CinemaColors.AccentContainer, CinemaColors.Accent, CinemaColors.Accent.copy(alpha = .5f))
         else -> ButtonColors(if (pressed) CinemaColors.Surface3 else CinemaColors.Surface1, CinemaColors.TextSecondary, CinemaColors.Outline)
     }
-    Row(modifier.heightIn(min = if (tv) 40.dp else 36.dp)
+    Row(modifier.touchTarget().heightIn(min = if (tv) 40.dp else 36.dp)
         .cinemaControl(state, CinemaShapes.Pill, c.container, c.border, enabled, role, selected, onClick, focusScale = 1.06f)
         .padding(horizontal = if (tv) 16.dp else 14.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {

@@ -549,6 +549,8 @@ private fun InstalledAddonRow(addon: AddonInfo, name: String, television: Boolea
         } else FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             // Touch has no focus to name an icon, so every action carries its word.
             actions.forEach {
+                // Remove sits apart from the reorder actions so a thumb aiming for Move down can't land on it.
+                if (it.dangerous) Spacer(Modifier.width(16.dp))
                 AddonAction(it.label, television, it.enabled, variant = if (it.dangerous) ButtonVariant.Danger else ButtonVariant.Ghost,
                     icon = it.icon, spokenName = it.description, size = ButtonSize.Compact, action = it.onClick)
             }

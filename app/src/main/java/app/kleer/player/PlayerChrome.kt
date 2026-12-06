@@ -74,7 +74,7 @@ import kotlinx.coroutines.launch
         primary -> { container = if (pressed) CinemaColors.AccentBright else CinemaColors.Accent; content = CinemaColors.OnAccent }
         else -> { container = if (pressed) CinemaColors.GlassStrong else CinemaColors.Glass; content = Color.White }
     }
-    Box(modifier.size(size)
+    Box(modifier.touchTarget().size(size)
         .cinemaControl(state, CinemaShapes.Circle, container, null, enabled, Role.Button, null, onClick, focusScale = 1.1f)
         .semantics { text = AnnotatedString(label) },
         contentAlignment = Alignment.Center) {
