@@ -106,7 +106,7 @@ class CometSetupFlow(
 
     private suspend fun installLink(input: String): HandoffReply {
         val request = try { InstallLinkParser().parse(input) } catch (_: IllegalArgumentException) {
-            return HandoffReply(false, "Enter an HTTP(S) or stremio addon manifest link.")
+            return HandoffReply(false, InstallLinkParser.NOT_A_SETUP_LINK)
         }
         if (installed().any { it.key == request.identity }) return HandoffReply(true, "That addon is already installed on your TV.")
         return if (install(request.transportUrl)) HandoffReply(true, "The addon was added to your TV.")

@@ -18,6 +18,7 @@ class AddonControllerTest {
         assertSame(reviewed, controller.state.value.preview)
         assertEquals(draft, controller.state.value.input)
         assertNotNull(controller.state.value.message)
+        assertFalse(controller.state.value.installed)
         controller.install(reviewed)
         assertEquals(2, attempts)
         assertNull(controller.state.value.preview)
@@ -72,6 +73,9 @@ class AddonControllerTest {
         controller.install(preview)
         assertEquals(1, installs)
         assertNull(controller.state.value.preview)
+        // Issue #22: the success banner follows a confirmed install, never a failed one.
+        assertTrue(controller.state.value.installed)
+        assertEquals(AddonController.INSTALLED, controller.state.value.message)
         assertThrows(IllegalStateException::class.java) { runBlocking { controller.install(preview) } }
     }
     @Test fun cancelledSlowPreviewCannotReplaceNewerPreview() = runBlocking<Unit> {
@@ -139,6 +143,6 @@ class AddonControllerTest {
     @Test fun failedPreviewHasSafeMessage() = runBlocking<Unit> {
         val controller = AddonController { throw IllegalArgumentException("https://secret.test/token") }
         assertNull(controller.preview(InstallLinkParser().parse("https://example.test/manifest.json")))
-        assertEquals("Could not preview this addon. Check the link or try again.", controller.state.value.message)
+        assertEquals("Couldn't open this addon. Check the setup link, or try again.", controller.state.value.message)
     }
 }

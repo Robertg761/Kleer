@@ -1,7 +1,6 @@
 package app.kleer.addons
 
 import android.graphics.Bitmap
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -14,7 +13,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -25,6 +23,9 @@ import androidx.compose.ui.window.SecureFlagPolicy
 import app.kleer.core.CoreCommand
 import app.kleer.core.CoreCommandResult
 import app.kleer.core.CoreFacade
+import app.kleer.ui.FeedbackTone
+import app.kleer.ui.InlineBanner
+import app.kleer.ui.QrCode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -62,24 +63,25 @@ internal fun CometSetupCard(core: CoreFacade, television: Boolean, cometInstalle
     var phone by remember { mutableStateOf<PhoneLink?>(null) }
     var server by remember { mutableStateOf<PhoneHandoffServer?>(null) }
     var status by remember { mutableStateOf<String?>(null) }
+    var result by remember { mutableStateOf<HandoffReply?>(null) }
     var finished by remember { mutableStateOf(false) }
     var typing by remember { mutableStateOf(false) }
     var token by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
-    var message by remember { mutableStateOf<String?>(null) }
+    var message by remember { mutableStateOf<HandoffReply?>(null) }
 
-    fun closePhone() { server?.stop(); server = null; phone = null; status = null; finished = false }
+    fun closePhone() { server?.stop(); server = null; phone = null; status = null; result = null; finished = false }
     DisposableEffect(Unit) { onDispose { server?.stop() } }
     LaunchedEffect(typing && token.isNotEmpty()) { onPrivateInput(typing && token.isNotEmpty()) }
 
     fun openPhone() {
-        message = null; status = null; finished = false
+        message = null; status = null; result = null; finished = false
         val host = PhoneHandoffServer.localAddress()
         if (host == null) { phone = PhoneLink.NoNetwork; return }
         val handoff = PhoneHandoffServer(scope, onSubmit = { submission ->
-            status = "Connecting to Real-Debrid…"
+            status = "Connecting to Real-Debrid…"; result = null
             val reply = flow.submit(submission)
-            status = reply.message; finished = reply.done
+            status = null; result = reply; finished = reply.done
             reply
         })
         scope.launch {
@@ -120,26 +122,29 @@ internal fun CometSetupCard(core: CoreFacade, television: Boolean, cometInstalle
         }
         if (typing) {
             AddonManifestInput(token, { token = it; message = null }, television, enabled = !busy,
-                label = "Real-Debrid API token", tag = "comet-token-input")
+                label = "Real-Debrid API token", tag = "comet-token-input", placeholder = "Paste or type your token")
             AddonAction(if (busy) "Connecting…" else "Connect", television, enabled = !busy && token.isNotBlank(), primary = true) {
                 busy = true; message = null
                 scope.launch {
                     val reply = try { flow.connectToken(token) } catch (cancelled: CancellationException) { throw cancelled }
                         catch (_: Exception) { HandoffReply(false, "Something went wrong. Try again.") }
-                    busy = false; message = reply.message
+                    busy = false; message = reply
                     if (reply.done) { token = ""; typing = false }
                 }
             }
             AddonAction("Cancel", television, enabled = !busy) { token = ""; typing = false; message = null }
         }
-        message?.let { AddonText(it, television, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+        message?.let { InlineBanner(safeAddonText(it.message), tone = it.feedbackTone()) }
     }
 
-    phone?.let { link -> CometPhoneDialog(link, status, television, ::closePhone) }
+    phone?.let { link -> CometPhoneDialog(link, status, result, television, ::closePhone) }
 }
 
+/** A finished setup reads as a success, anything else as an error, so the two never look alike. */
+internal fun HandoffReply.feedbackTone() = if (done) FeedbackTone.Success else FeedbackTone.Error
+
 @Composable
-private fun CometPhoneDialog(link: PhoneLink, status: String?, television: Boolean, onDismiss: () -> Unit) {
+private fun CometPhoneDialog(link: PhoneLink, status: String?, result: HandoffReply?, television: Boolean, onDismiss: () -> Unit) {
     val closeFocus = remember { FocusRequester() }
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn)) {
         Column(Modifier.fillMaxWidth().background(cardSurface, RoundedCornerShape(24.dp)).padding(24.dp),
@@ -152,11 +157,11 @@ private fun CometPhoneDialog(link: PhoneLink, status: String?, television: Boole
                         AddonText(if (television) "Scan with a phone on the same Wi-Fi. Then open real-debrid.com/apitoken, copy your token and paste it on that page."
                             else "Scan with another phone, or type the address below on a computer, on the same Wi-Fi. Then open real-debrid.com/apitoken, copy your token and paste it on that page.",
                             television, muted = true)
-                        Image(link.qr.asImageBitmap(), contentDescription = "Setup QR code",
-                            modifier = Modifier.widthIn(max = 260.dp).fillMaxWidth().aspectRatio(1f))
+                        QrCode(link.qr, "Setup QR code", Modifier.widthIn(max = 260.dp).fillMaxWidth())
                         // Shown in full so it can be typed if the camera can't read the code. It works once, only on this network.
                         PlainText(link.url, television)
-                        AddonText(status ?: "Waiting for your phone…", television,
+                        if (result != null) InlineBanner(safeAddonText(result.message), tone = result.feedbackTone())
+                        else AddonText(status ?: "Waiting for your phone…", television,
                             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                     }
                     PhoneLink.NoNetwork -> AddonText(if (television) "This TV isn't on a home network Kleer can share. Use Type token on this screen instead."

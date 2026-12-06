@@ -28,7 +28,7 @@ class InstallLinkParserTest {
             "https://example.test/secret/manifest.json/", "https:///secret/manifest.json", "https://example.test/%zz/manifest.json",
             "", "https://example.test/secret space/manifest.json").forEach { input ->
             val error = assertThrows(IllegalArgumentException::class.java) { parser.parse(input) }
-            assertEquals("Enter an HTTP(S) or stremio addon manifest link.", error.message)
+            assertEquals(InstallLinkParser.NOT_A_SETUP_LINK, error.message)
         }
     }
     @Test fun sameManifestIdConfigurationsHaveDistinctPrivateIdentities() {

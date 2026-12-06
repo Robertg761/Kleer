@@ -263,10 +263,10 @@ private val TvDetailPeek = 64.dp
                                 }) else null, onMarkedWatched = { watchedUndo = true })
                             else if (current == 2) Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                 Spacer(Modifier.height(56.dp))
-                                CinemaText("Metadata is unavailable.", Modifier.browseStatus(), style = CinemaStyle.Headline, semanticHeading = true)
+                                CinemaText("Couldn't load this title", Modifier.browseStatus(), style = CinemaStyle.Headline, semanticHeading = true)
                                 state.message?.let { CinemaText(it, Modifier.browseStatus(), muted = true) }
                                 state.errors.filter { it.operation == CoreOperation.DETAILS }.forEach { InlineBanner(it.message) }
-                                CinemaButton("Retry details", { model.retryDetails() }, variant = ButtonVariant.Primary,
+                                CinemaButton("Try again", { model.retryDetails() }, variant = ButtonVariant.Primary,
                                     size = ButtonSize.Large, icon = Icons.Default.Refresh)
                             } else Column {
                                 Spacer(Modifier.height(56.dp))

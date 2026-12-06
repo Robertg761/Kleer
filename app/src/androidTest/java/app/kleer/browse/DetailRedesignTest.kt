@@ -27,7 +27,7 @@ class DetailRedesignTest {
             DetailScreen(BrowseUiState(metaId = "film", detailsLoading = true), model, {}, onStreams = { _, _ -> })
         } }
         compose.onNodeWithText("Loading details…").assertIsDisplayed()
-        compose.onNodeWithText("Retry details").assertDoesNotExist()
+        compose.onNodeWithText("Try again").assertDoesNotExist()
         compose.onNodeWithText("Back").assertIsDisplayed()
     }
 
@@ -38,7 +38,7 @@ class DetailRedesignTest {
                 errors = listOf(CoreError(CoreOperation.DETAILS, "film", CoreErrorCategory.NETWORK))), model, {}, onStreams = { _, _ -> })
         } }
         compose.onNodeWithText("Loading details…").assertDoesNotExist()
-        compose.onNodeWithText("Retry details").assertIsDisplayed()
+        compose.onNodeWithText("Try again").assertIsDisplayed()
     }
 
     @Test fun settledLoadWithoutErrorHoldsSkeletonUntilGraceExpires() {
@@ -48,10 +48,10 @@ class DetailRedesignTest {
             DetailScreen(BrowseUiState(metaId = "film", detailsLoading = false), model, {}, onStreams = { _, _ -> })
         } }
         compose.mainClock.advanceTimeBy(300)
-        compose.onNodeWithText("Retry details").assertDoesNotExist()
+        compose.onNodeWithText("Try again").assertDoesNotExist()
         compose.onNodeWithText("Loading details…").assertExists()
         compose.mainClock.advanceTimeBy(2_000)
-        compose.onNodeWithText("Retry details").assertExists()
+        compose.onNodeWithText("Try again").assertExists()
     }
 
     @Test fun richMetadataFromCoreLinksRendersGenresCastAndSimilarTitles() {

@@ -55,13 +55,16 @@ class MainActivity : ComponentActivity() {
         this.television = television
         setContent {
             var core by remember { mutableStateOf<CoreFacade?>(null) }
-            var failed by remember { mutableStateOf(false) }
+            var failed by remember { mutableStateOf<StartupProblem?>(null) }
             var attempt by remember { mutableIntStateOf(0) }
             LaunchedEffect(attempt) {
-                failed = false
+                failed = null
+                var stage = StartupProblem.Library
                 try {
                     val opened = AddonRuntime.core(applicationContext, retryFailed = attempt > 0).await()
+                    stage = StartupProblem.Settings
                     PlaybackSettingsRuntime.coordinator(applicationContext, opened).initialize().await()
+                    stage = StartupProblem.Other
                     playback = PlaybackRuntime.controller(applicationContext, opened)
                     app.kleer.account.AccountRuntime.sync(opened)
                     app.kleer.account.AccountRuntime.watchNetwork(applicationContext)
@@ -69,7 +72,10 @@ class MainActivity : ComponentActivity() {
                     core = opened
                 }
                 catch (cancelled: CancellationException) { throw cancelled }
-                catch (_: Exception) { failed = true }
+                catch (_: Exception) {
+                    val free = runCatching { applicationContext.noBackupFilesDir.usableSpace }.getOrDefault(-1L)
+                    failed = startupProblem(stage, free)
+                }
             }
             LaunchedEffect(core) {
                 val controller = playback

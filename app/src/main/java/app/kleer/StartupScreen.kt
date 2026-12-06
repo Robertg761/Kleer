@@ -32,16 +32,37 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.kleer.ui.*
 
+/** Which part of starting up failed. Opening Kleer needs no internet, so none of these blames the connection. */
+internal enum class StartupProblem { LowStorage, Library, Settings, Other }
+
+/** Below this much free space on the app's own storage, a failed start is put down to a full device. */
+internal const val LOW_STORAGE_BYTES = 64L * 1024 * 1024
+
+/** [stage] is the step that threw; a nearly full device explains any of them best, so it wins. */
+internal fun startupProblem(stage: StartupProblem, freeBytes: Long): StartupProblem =
+    if (freeBytes in 0 until LOW_STORAGE_BYTES) StartupProblem.LowStorage else stage
+
+/** The recovery message for [problem], in the viewer's words. */
+internal fun startupMessage(problem: StartupProblem, television: Boolean): String {
+    val device = if (television) "TV" else "phone"
+    return when (problem) {
+        StartupProblem.LowStorage -> "This $device is almost out of storage. Free up some space, then try again."
+        StartupProblem.Library -> "Kleer couldn't open your library on this $device. Try again, and restart the $device if it keeps happening."
+        StartupProblem.Settings -> "Kleer couldn't load your playback settings. Try again."
+        StartupProblem.Other -> "Something went wrong while Kleer was starting. Try again."
+    }
+}
+
 /** Startup chrome shown until the core opens: brand moment while loading, a calm recovery state on failure. */
 @Composable
-internal fun StartupScreen(failed: Boolean, television: Boolean, onRetry: () -> Unit) {
+internal fun StartupScreen(failure: StartupProblem?, television: Boolean, onRetry: () -> Unit) {
     val motion = LocalMotion.current
     Box(Modifier.fillMaxSize().background(CinemaColors.Ink).drawBehind {
         drawRect(Brush.radialGradient(listOf(CinemaColors.AccentContainer.copy(alpha = .55f), Color.Transparent),
             center = Offset(size.width / 2f, size.height * .42f), radius = size.minDimension * .85f))
     }.padding(horizontal = if (television) 48.dp else 24.dp, vertical = if (television) 27.dp else 24.dp), contentAlignment = Alignment.Center) {
-        Crossfade(failed, animationSpec = motion.tween(Motion.Long), label = "startup") { isFailed ->
-            if (isFailed) StartupFailure(onRetry) else StartupLoading(television)
+        Crossfade(failure, animationSpec = motion.tween(Motion.Long), label = "startup") { problem ->
+            if (problem != null) StartupFailure(startupMessage(problem, television), onRetry) else StartupLoading(television)
         }
     }
 }
@@ -79,8 +100,8 @@ private fun StartupProgress() {
 }
 
 @Composable
-private fun StartupFailure(onRetry: () -> Unit) {
-    EmptyState("Kleer couldn't start", "Your media library could not start. Check your connection and try again.", icon = Icons.Default.Warning) {
+private fun StartupFailure(message: String, onRetry: () -> Unit) {
+    EmptyState("Kleer couldn't start", message, icon = Icons.Default.Warning) {
         CinemaButton("Try again", onRetry, rememberFocusOnAppear(true), variant = ButtonVariant.Primary, icon = Icons.Default.Refresh)
     }
 }

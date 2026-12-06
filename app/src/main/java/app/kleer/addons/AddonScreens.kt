@@ -71,6 +71,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -96,9 +97,12 @@ fun KleerAddonTheme(television: Boolean, content: @Composable () -> Unit) = Klee
 
 @Composable
 fun AddonAction(label: String, television: Boolean, enabled: Boolean = true, primary: Boolean = false,
-    modifier: Modifier = Modifier, variant: ButtonVariant? = null, icon: ImageVector? = null, action: () -> Unit) =
-    CinemaButton(safeAddonText(label), action, modifier, variant ?: if (primary) ButtonVariant.Primary else ButtonVariant.Secondary,
-        enabled = enabled, icon = icon)
+    modifier: Modifier = Modifier, variant: ButtonVariant? = null, icon: ImageVector? = null,
+    /** The longer spoken name ("Remove Living room") when the short visible [label] alone would be ambiguous. */
+    spokenName: String? = null, size: ButtonSize = ButtonSize.Regular, action: () -> Unit) =
+    CinemaButton(safeAddonText(label), action,
+        if (spokenName != null) modifier.semantics { contentDescription = safeAddonText(spokenName) } else modifier,
+        variant ?: if (primary) ButtonVariant.Primary else ButtonVariant.Secondary, size = size, enabled = enabled, icon = icon)
 
 @Composable
 internal fun AddonText(text: String, television: Boolean, heading: Boolean = false,
@@ -163,7 +167,7 @@ internal fun AddonContent(snapshot: CoreSnapshot, controller: AddonController, t
     }
     LaunchedEffect(installer.loading) { if (installer.loading) everLoaded = true }
     LaunchedEffect(installer.message) {
-        if (installer.message == "Installation request sent.") {
+        if (installer.installed) {
             showSuccessBanner = true
             successJob?.cancel()
             successJob = scope.launch {
@@ -262,7 +266,7 @@ internal fun AddonContent(snapshot: CoreSnapshot, controller: AddonController, t
                     }
                     Column(Modifier.weight(1f)) {
                         AddonText("Add an addon", television, heading = true)
-                        AddonText("Paste the setup link from your addon's configuration page.", television, muted = true, style = CinemaStyle.BodyM)
+                        AddonText("Paste the setup link from the addon's website.", television, muted = true, style = CinemaStyle.BodyM)
                     }
                 }
                 AddonManifestInput(input, controller::updateInput, television, enabled = !installer.loading,
@@ -287,20 +291,27 @@ internal fun AddonContent(snapshot: CoreSnapshot, controller: AddonController, t
                 AnimatedVisibility(guideOpen, enter = expandVertically(motion.tween(Motion.Medium)) + fadeIn(motion.tween(Motion.Medium)),
                     exit = shrinkVertically(motion.tween(Motion.Short)) + fadeOut(motion.tween(Motion.Short))) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("Open your addon's configuration page in a browser and finish setup.",
-                            "Copy or share the setup link, then paste it here to preview and install.",
-                            "For an installed addon, use its settings or QR button to configure it on another device, then return here with the new link. Keep private links out of local labels.")
+                        listOf("Open the addon's website in a browser and finish its setup.",
+                            "Copy or share the setup link it gives you, then paste it here to preview and install.",
+                            "To change an installed addon, use Configure or Show QR on its row, then paste the new setup link here. Keep private links out of local labels.")
                             .forEach { AddonText(it, television, muted = true, style = CinemaStyle.BodyS) }
                     }
                 }
             }
         }
-        if (showSuccessBanner && installer.message == "Installation request sent.") {
+        if (showSuccessBanner && installer.installed) {
             item(key = "message") {
-                InlineBanner("Addon installed successfully.", pane.animateItem(fadeInSpec = itemFade, placementSpec = itemMove, fadeOutSpec = itemFade),
+                InlineBanner(safeAddonText(installer.message ?: AddonController.INSTALLED), pane.animateItem(fadeInSpec = itemFade, placementSpec = itemMove, fadeOutSpec = itemFade),
                     tone = FeedbackTone.Success)
             }
         } else {
+            // A refused link, a preview that didn't open or an install that failed.
+            installer.message?.takeIf { !installer.installed }?.let { text ->
+                item(key = "installer-message") {
+                    InlineBanner(safeAddonText(text), pane.animateItem(fadeInSpec = itemFade, placementSpec = itemMove, fadeOutSpec = itemFade),
+                        tone = FeedbackTone.Error)
+                }
+            }
             message?.let { text ->
                 item(key = "message") {
                     InlineBanner(safeAddonText(text), pane.animateItem(fadeInSpec = itemFade, placementSpec = itemMove, fadeOutSpec = itemFade),
@@ -334,16 +345,18 @@ internal fun AddonContent(snapshot: CoreSnapshot, controller: AddonController, t
                     if (reviewed.resources.none { it == "catalog" })
                         InlineBanner("This addon has no browse catalog. Install a browse addon to discover titles.", tone = FeedbackTone.Info)
                     if (reviewed.requiresConfiguration)
-                        InlineBanner("This addon requires setup. Install the configuration link before browsing.", tone = FeedbackTone.Warning)
+                        InlineBanner("This addon needs setting up first. Configure it, then paste the setup link it gives you.", tone = FeedbackTone.Warning)
                     val installFocus = rememberFocusOnAppear(television)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        AddonAction("Install $name", television, !reviewed.requiresConfiguration, primary = true, modifier = installFocus,
-                            icon = Icons.Default.Check) { controller.submitInstall(reviewed) }
+                        AddonAction("Install", television, !reviewed.requiresConfiguration, primary = true, modifier = installFocus,
+                            icon = Icons.Default.Check, spokenName = "Install $name") { controller.submitInstall(reviewed) }
                         if (reviewed.supportsConfiguration) {
-                            AddonAction("Configure $name in browser", television, !configurationLoading, icon = Icons.Default.Settings) { configure(reviewed.configure, false) }
-                            AddonAction("Show configuration QR for $name", television, !configurationLoading, icon = KleerIcons.QrCode) { configure(reviewed.configure, true) }
+                            AddonAction("Configure in browser", television, !configurationLoading, icon = Icons.Default.Settings,
+                                spokenName = "Configure $name in browser") { configure(reviewed.configure, false) }
+                            AddonAction("Show QR", television, !configurationLoading, icon = KleerIcons.QrCode,
+                                spokenName = "Show configuration QR for $name") { configure(reviewed.configure, true) }
                         }
-                        AddonAction("Cancel preview of $name", television, variant = ButtonVariant.Ghost) { cancelConfiguration(); controller.cancelPreview() }
+                        AddonAction("Cancel", television, variant = ButtonVariant.Ghost, spokenName = "Cancel preview of $name") { cancelConfiguration(); controller.cancelPreview() }
                     }
                 }
             }
@@ -353,7 +366,7 @@ internal fun AddonContent(snapshot: CoreSnapshot, controller: AddonController, t
             SectionHeader("Installed", pane, supporting = "$count ${if (count == 1) "addon" else "addons"}")
         }
         if (snapshot.addons.isEmpty()) item(key = "empty") {
-            EmptyState("No addons installed", "Add a catalog manifest link above to begin.", pane, icon = KleerIcons.Extension)
+            EmptyState("No addons installed", "Paste an addon's setup link above to add one.", pane, icon = KleerIcons.Extension)
         }
         itemsIndexed(snapshot.addons, key = { _, addon -> addon.key }) { index, addon ->
             val name = safeAddonText(addon.displayName).ifBlank { "addon" }.take(60)
@@ -391,7 +404,7 @@ internal fun AddonContent(snapshot: CoreSnapshot, controller: AddonController, t
                 television, muted = true, style = CinemaStyle.BodyM)
             managementMessage?.let { InlineBanner(it, tone = FeedbackTone.Error) }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                AddonAction("Keep $name", television, !managementBusy, primary = true,
+                AddonAction("Keep", television, !managementBusy, primary = true, spokenName = "Keep $name",
                     modifier = Modifier.fillMaxWidth().focusRequester(keepFocus).onGloballyPositioned {
                         // Dialog content attaches after effects in the parent composition.
                         if (initialKeepFocusPending) {
@@ -399,8 +412,8 @@ internal fun AddonContent(snapshot: CoreSnapshot, controller: AddonController, t
                             initialKeepFocusPending = false
                         }
                     }, action = ::back)
-                AddonAction("Confirm removal of $name", television, !managementBusy, variant = ButtonVariant.Danger,
-                    modifier = Modifier.fillMaxWidth(), icon = Icons.Default.Delete) {
+                AddonAction("Remove", television, !managementBusy, variant = ButtonVariant.Danger,
+                    modifier = Modifier.fillMaxWidth(), icon = Icons.Default.Delete, spokenName = "Confirm removal of $name") {
                     managementBusy = true
                     scope.launch {
                         try {
@@ -424,7 +437,8 @@ internal fun AddonContent(snapshot: CoreSnapshot, controller: AddonController, t
             AddonLabelInput(label, { label = safeAddonLabelInput(it) }, television, enabled = !managementBusy)
             managementMessage?.let { InlineBanner(it, tone = FeedbackTone.Error) }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                AddonAction("Save label for $name", television, !managementBusy, primary = true, modifier = Modifier.fillMaxWidth()) {
+                AddonAction("Save", television, !managementBusy, primary = true, modifier = Modifier.fillMaxWidth(),
+                    spokenName = "Save label for $name") {
                     managementBusy = true
                     scope.launch {
                         try {
@@ -436,8 +450,8 @@ internal fun AddonContent(snapshot: CoreSnapshot, controller: AddonController, t
                         } finally { managementBusy = false }
                     }
                 }
-                AddonAction("Cancel label edit for $name", television, !managementBusy, variant = ButtonVariant.Ghost,
-                    modifier = Modifier.fillMaxWidth(), action = ::back)
+                AddonAction("Cancel", television, !managementBusy, variant = ButtonVariant.Ghost,
+                    modifier = Modifier.fillMaxWidth(), spokenName = "Cancel label edit for $name", action = ::back)
             }
         }
     }
@@ -516,25 +530,34 @@ private fun InstalledAddonRow(addon: AddonInfo, name: String, television: Boolea
             }
             AddonSwitch(addon.enabled, "${if (addon.enabled) "Disable" else "Enable"} $name", onToggle)
         }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            RowAction(Icons.Default.Edit, "Edit label for $name", "Edit label", focusHint, onClick = onEdit)
+        val actions = buildList {
+            add(RowActionSpec(Icons.Default.Edit, "Edit label for $name", "Edit label", onClick = onEdit))
             if (addon.supportsConfiguration) {
-                RowAction(Icons.Default.Settings, "Configure $name in browser", "Configure in browser", focusHint,
-                    enabled = !configurationBusy, onClick = onConfigure)
-                RowAction(KleerIcons.QrCode, "Show configuration QR for $name", "Configuration QR", focusHint,
-                    enabled = !configurationBusy, onClick = onQr)
+                add(RowActionSpec(Icons.Default.Settings, "Configure $name in browser", "Configure", enabled = !configurationBusy, onClick = onConfigure))
+                add(RowActionSpec(KleerIcons.QrCode, "Show configuration QR for $name", "Show QR", enabled = !configurationBusy, onClick = onQr))
             }
-            RowAction(KleerIcons.ArrowUpward, "Move $name up", "Move up", focusHint, enabled = canMoveUp, onClick = onMoveUp)
-            RowAction(KleerIcons.ArrowDownward, "Move $name down", "Move down", focusHint, enabled = canMoveDown, onClick = onMoveDown)
-            if (addon.manifestId != "com.linvo.cinemeta") {
-                RowAction(Icons.Default.Delete, "Remove $name", "Remove", focusHint, isDangerous = true, onClick = onRemove)
-            }
-            if (television) Crossfade(hint, Modifier.weight(1f).padding(start = 12.dp), animationSpec = motion.tween(Motion.Short), label = "action hint") { text ->
+            add(RowActionSpec(KleerIcons.ArrowUpward, "Move $name up", "Move up", enabled = canMoveUp, onClick = onMoveUp))
+            add(RowActionSpec(KleerIcons.ArrowDownward, "Move $name down", "Move down", enabled = canMoveDown, onClick = onMoveDown))
+            if (addon.manifestId != "com.linvo.cinemeta") add(RowActionSpec(Icons.Default.Delete, "Remove $name", "Remove", dangerous = true, onClick = onRemove))
+        }
+        if (television) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            // A remote moves through compact icons; the focused one's name shows beside them.
+            actions.forEach { RowAction(it.icon, it.description, it.label, focusHint, enabled = it.enabled, isDangerous = it.dangerous, onClick = it.onClick) }
+            Crossfade(hint, Modifier.weight(1f).padding(start = 12.dp), animationSpec = motion.tween(Motion.Short), label = "action hint") { text ->
                 if (text != null) CinemaText(text, style = CinemaStyle.Caption, color = CinemaColors.TextTertiary, maxLines = 1)
+            }
+        } else FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            // Touch has no focus to name an icon, so every action carries its word.
+            actions.forEach {
+                AddonAction(it.label, television, it.enabled, variant = if (it.dangerous) ButtonVariant.Danger else ButtonVariant.Ghost,
+                    icon = it.icon, spokenName = it.description, size = ButtonSize.Compact, action = it.onClick)
             }
         }
     }
 }
+
+private class RowActionSpec(val icon: ImageVector, val description: String, val label: String, val enabled: Boolean = true,
+    val dangerous: Boolean = false, val onClick: () -> Unit)
 
 @Composable
 private fun RowAction(icon: ImageVector, description: String, hint: String, onFocusHint: (String, Boolean) -> Unit,
@@ -608,9 +631,7 @@ internal fun ConfigurationQrDialog(bitmap: Bitmap, television: Boolean, onDismis
                 AddonText("Setup QR code", television, heading = true)
                 AddonText("Scan this QR with another device to configure the addon. Close when finished.", television,
                     muted = true, style = CinemaStyle.BodyM)
-                Box(Modifier.widthIn(max = 300.dp).fillMaxWidth().aspectRatio(1f).clip(CinemaShapes.L).background(Color.White).padding(12.dp)) {
-                    Image(bitmap.asImageBitmap(), contentDescription = "Addon configuration QR code", modifier = Modifier.fillMaxSize())
-                }
+                QrCode(bitmap, "Addon configuration QR code", Modifier.widthIn(max = 300.dp).fillMaxWidth())
             }
             AddonAction("Close QR", television, primary = true, modifier = Modifier.fillMaxWidth().focusRequester(closeFocus), action = onDismiss)
         }
@@ -630,16 +651,26 @@ internal fun safeAddonText(text: String): String = text.replace(Regex("(?i)(?:ht
 
 private tailrec fun Context.activity(): Activity? = when (this) { is Activity -> this; is ContextWrapper -> baseContext.activity(); else -> null }
 
-/** The raw value remains transient and masked. On a remote the field waits for OK before opening the keyboard. */
+/**
+ * The raw value remains transient and masked until the viewer asks to see it, so a paste can be checked. On a remote the
+ * field waits for OK before opening the keyboard.
+ */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 internal fun AddonManifestInput(value: String, onValueChange: (String) -> Unit, television: Boolean, enabled: Boolean = true,
-    label: String = "Manifest link", tag: String = "addon-manifest-input", autoFocus: Boolean = true,
-    onSubmit: () -> Unit = {}) {
+    label: String = "Setup link", tag: String = "addon-manifest-input", autoFocus: Boolean = true,
+    placeholder: String = "Paste or type a link", onSubmit: () -> Unit = {}) {
+    var revealed by remember { mutableStateOf(false) }
     CompositionLocalProvider(LocalTelevision provides television) {
-        TvSafeTextField(value, onValueChange, label, Modifier, Modifier.testTag(tag),
-            placeholder = "Paste or type a link", leadingIcon = KleerIcons.Link, onClear = { onValueChange("") },
-            enabled = enabled, imeAction = ImeAction.Go, onImeAction = onSubmit,
-            visualTransformation = PasswordVisualTransformation())
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            TvSafeTextField(value, onValueChange, label, Modifier, Modifier.testTag(tag),
+                placeholder = placeholder, leadingIcon = KleerIcons.Link, onClear = { onValueChange("") },
+                enabled = enabled, imeAction = ImeAction.Go, onImeAction = onSubmit,
+                visualTransformation = if (revealed) VisualTransformation.None else PasswordVisualTransformation())
+            if (value.isNotEmpty()) CinemaButton(if (revealed) "Hide" else "Show", { revealed = !revealed },
+                Modifier.semantics { contentDescription = "${if (revealed) "Hide" else "Show"} $label" },
+                variant = ButtonVariant.Ghost, size = ButtonSize.Compact,
+                icon = if (revealed) KleerIcons.VisibilityOff else KleerIcons.Visibility)
+        }
     }
 }

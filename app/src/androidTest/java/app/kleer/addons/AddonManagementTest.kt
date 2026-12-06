@@ -35,10 +35,10 @@ class AddonManagementTest {
         scrollToAction("Remove Living room").performClick()
         compose.runOnIdle { assertTrue(commands.isEmpty()) }
         compose.onNodeWithText("Remove Living room?").assertIsDisplayed()
-        compose.onNodeWithText("Keep Living room").performScrollTo().performClick()
+        compose.onNode(named("Keep Living room")).performScrollTo().performClick()
         compose.runOnIdle { assertTrue(commands.isEmpty()) }
         scrollToAction("Remove Living room").performClick()
-        compose.onNodeWithText("Confirm removal of Living room").performScrollTo().performClick()
+        compose.onNode(named("Confirm removal of Living room")).performScrollTo().performClick()
         compose.runOnIdle { assertEquals("opaque-key", (commands.single() as CoreCommand.RemoveAddon).addonKey) }
     }
 
@@ -52,15 +52,15 @@ class AddonManagementTest {
         }
         scrollToAction("Edit label for Living room").performClick()
         compose.onNodeWithTag("addon-label-input").performTextReplacement("Bedroom")
-        compose.onNodeWithText("Save label for Living room").performScrollTo().performClick()
+        compose.onNode(named("Save label for Living room")).performScrollTo().performClick()
         compose.onNodeWithTag("addon-label-input").assertTextContains("Bedroom")
         compose.runOnIdle { fail = false }
-        compose.onNodeWithText("Save label for Living room").performScrollTo().performClick()
+        compose.onNode(named("Save label for Living room")).performScrollTo().performClick()
         compose.onNodeWithTag("addon-label-input").assertDoesNotExist()
         compose.runOnIdle { assertEquals(listOf("Bedroom", "Bedroom"), commands.map { it.label }) }
         scrollToAction("Edit label for Living room").performClick()
         compose.onNodeWithTag("addon-label-input").performTextClearance()
-        compose.onNodeWithText("Save label for Living room").performScrollTo().performClick()
+        compose.onNode(named("Save label for Living room")).performScrollTo().performClick()
         compose.runOnIdle { assertEquals("", commands.last().label) }
     }
 
@@ -113,10 +113,10 @@ class AddonManagementTest {
             commands += it; CoreCommandResult.Success
         }
         activateRemote(scrollToAction("Remove Living room"))
-        compose.onNodeWithText("Keep Living room").assertIsDisplayed().assertIsFocused()
+        compose.onNode(named("Keep Living room")).assertIsDisplayed().assertIsFocused()
         compose.runOnIdle { assertTrue(commands.isEmpty()) }
         awaitConfirmationKeyboardDismissal()
-        compose.onNodeWithText("Keep Living room").assertIsFocused()
+        compose.onNode(named("Keep Living room")).assertIsFocused()
         remoteBack()
         compose.onNodeWithText("Remove Living room?").assertDoesNotExist()
         scrollToAction("Remove Living room").assertExists()

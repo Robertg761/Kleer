@@ -730,7 +730,7 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
             }
             // Mid-playback rebuffering keeps the quiet chip; the first start belongs to the preparing layer.
             val busyText = if (state.failure != null || !started) null
-                else state.busyStatus(swarmEmpty, includeSwarm = !touchExploration)?.let { if (it == "Starting playback…") "Resolving source…" else it }
+                else state.busyStatus(swarmEmpty, includeSwarm = !touchExploration)?.let { if (it == "Starting playback…") "Loading…" else it }
             val heldBusy = rememberHeld(busyText)
             // With the transport in the middle, the chip sits just above it instead of on it.
             val chipLift by androidx.compose.animation.core.animateDpAsState(

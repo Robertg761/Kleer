@@ -1,6 +1,5 @@
 package app.kleer.account
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -14,11 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -70,7 +65,8 @@ private val AccountPaneWidth = 640.dp
                     is AccountStep.UnsentWarning -> UnsentStep(controller, step, state.busy, primaryFocus)
                 }
                 state.message?.let {
-                    CinemaText(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("account-message"), style = CinemaStyle.BodyM)
+                    // InlineBanner announces itself, so no live region of its own here.
+                    InlineBanner(it.text, Modifier.testTag("account-message"), tone = it.tone.feedback())
                 }
             }
         }
@@ -79,6 +75,12 @@ private val AccountPaneWidth = 640.dp
                 pane.padding(horizontal = 4.dp), muted = true, style = CinemaStyle.BodyS)
         }
     }
+}
+
+private fun AccountMessage.Tone.feedback() = when (this) {
+    AccountMessage.Tone.Success -> FeedbackTone.Success
+    AccountMessage.Tone.Info -> FeedbackTone.Info
+    AccountMessage.Tone.Error -> FeedbackTone.Error
 }
 
 @Composable private fun Title(text: String) = CinemaText(text, heading = true, style = CinemaStyle.TitleM)
@@ -122,7 +124,7 @@ private val AccountPaneWidth = 640.dp
     val qr = remember(step.url) { configurationQr(step.url) }
     Title("Scan with your phone")
     Row(horizontalArrangement = Arrangement.spacedBy(24.dp), verticalAlignment = Alignment.CenterVertically) {
-        Image(qr.asImageBitmap(), contentDescription = "Sign-in QR code", modifier = Modifier.size(220.dp))
+        QrCode(qr, "Sign-in QR code", Modifier.size(220.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Body("Point your phone's camera at the code. It opens Kleer if it's installed, or a sign-in page if not.")
             CinemaText(step.code.chunked(4).joinToString(" "), Modifier.testTag("account-tv-code"), style = CinemaStyle.Headline)

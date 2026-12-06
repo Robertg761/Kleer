@@ -11,8 +11,12 @@ class InstallRequest internal constructor(val transportUrl: String) {
 }
 
 class InstallLinkParser {
+    companion object {
+        /** Why a paste was refused, in the viewer's words; never echoes the paste itself. */
+        const val NOT_A_SETUP_LINK = "That isn't an addon setup link. Copy the link again from the addon's website."
+    }
     fun parse(input: String): InstallRequest {
-        val error = "Enter an HTTP(S) or stremio addon manifest link."
+        val error = NOT_A_SETUP_LINK
         try {
             val trimmed = input.trim()
             val normalized = if (trimmed.startsWith("stremio://", ignoreCase = true))

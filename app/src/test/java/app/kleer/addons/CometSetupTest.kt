@@ -59,6 +59,7 @@ class CometSetupTest {
             addon("old", "comet.elfhosted.com", "Comet | ElfHosted")))
         val reply = flow(core, RealDebridAccount.Valid("robert")).connectToken(token)
         assertTrue(reply.done)
+        assertEquals(app.kleer.ui.FeedbackTone.Success, reply.feedbackTone())
         assertTrue(reply.message.contains("robert"))
         assertEquals(listOf(CometSetup.manifestUrl(token)), core.installs)
         assertEquals(listOf("old"), core.removed)
@@ -76,7 +77,9 @@ class CometSetupTest {
 
     @Test fun rejectedOrUnreachableTokensInstallNothing() = runBlocking {
         val core = FakeCore(mutableListOf(addon("old", "comet.elfhosted.com", "Comet")))
-        assertFalse(flow(core, RealDebridAccount.Rejected).connectToken(token).done)
+        val rejected = flow(core, RealDebridAccount.Rejected).connectToken(token)
+        assertFalse(rejected.done)
+        assertEquals(app.kleer.ui.FeedbackTone.Error, rejected.feedbackTone())
         assertFalse(flow(core, RealDebridAccount.Unreachable).connectToken(token).done)
         assertFalse(flow(core, RealDebridAccount.Valid("x")).connectToken("not a token").done)
         core.accept = false

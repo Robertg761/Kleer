@@ -29,8 +29,21 @@ sealed interface AccountStep {
     data class UnsentWarning(val titles: Int, val addons: Boolean) : AccountStep
 }
 
+/** A line under the Account card. [tone] decides how it looks, so a failure never reads like a success. */
+data class AccountMessage(val text: String, val tone: Tone) {
+    enum class Tone { Success, Info, Error }
+    companion object {
+        fun success(text: String) = AccountMessage(text, Tone.Success)
+        fun info(text: String) = AccountMessage(text, Tone.Info)
+        fun error(text: String) = AccountMessage(text, Tone.Error)
+        /** What a failed account call tells the viewer: the account error's own words, or a generic retry line. */
+        fun failure(cause: Throwable): AccountMessage =
+            error((cause as? AccountException)?.message ?: "Something went wrong. Try again.")
+    }
+}
+
 data class AccountUiState(val email: String? = null, val step: AccountStep = AccountStep.Start, val busy: Boolean = false,
-    val message: String? = null)
+    val message: AccountMessage? = null)
 
 class AccountController(private val scope: CoroutineScope, private val sync: AccountSync,
     private val television: Boolean, private val pollIntervalMs: Long = 3_000) {
@@ -62,12 +75,12 @@ class AccountController(private val scope: CoroutineScope, private val sync: Acc
         mutable.update { it.copy(busy = true, message = null) }
         scope.launch {
             val message = try { block(); null } catch (cancelled: CancellationException) { throw cancelled }
-                catch (e: AccountException) { e.message } catch (_: Exception) { "Something went wrong. Try again." }
+                catch (e: Exception) { AccountMessage.failure(e) }
             mutable.update { it.copy(busy = false, message = message ?: it.message) }
         }
     }
 
-    private fun go(step: AccountStep, message: String? = null) = mutable.update { it.copy(step = step, message = message) }
+    private fun go(step: AccountStep, message: AccountMessage? = null) = mutable.update { it.copy(step = step, message = message) }
 
     // ---- signed out ----
 
@@ -75,7 +88,7 @@ class AccountController(private val scope: CoroutineScope, private val sync: Acc
 
     fun sendCode(email: String) {
         val trimmed = email.trim()
-        if (!trimmed.contains('@') || trimmed.length < 5) { mutable.update { it.copy(message = "Enter the email you want to use.") }; return }
+        if (!trimmed.contains('@') || trimmed.length < 5) { mutable.update { it.copy(message = AccountMessage.error("Enter the email you want to use.")) }; return }
         run { sync.requestCode(trimmed); go(AccountStep.Code(trimmed)) }
     }
 
@@ -106,8 +119,8 @@ class AccountController(private val scope: CoroutineScope, private val sync: Acc
             while (true) {
                 val start: TvSignInStart = try { sync.startTvSignIn() } catch (cancelled: CancellationException) { throw cancelled }
                     catch (e: Exception) {
-                        mutable.update { it.copy(busy = false, step = AccountStep.Start, message = (e as? AccountException)?.message
-                            ?: "Kleer's account service didn't answer. Try again in a minute.") }
+                        mutable.update { it.copy(busy = false, step = AccountStep.Start, message = AccountMessage.error((e as? AccountException)?.message
+                            ?: "Kleer's account service didn't answer. Try again in a minute.")) }
                         return@launch
                     }
                 mutable.update { it.copy(busy = false, step = AccountStep.TvCode(start.code, start.url)) }
@@ -138,12 +151,12 @@ class AccountController(private val scope: CoroutineScope, private val sync: Acc
     fun approveTv(code: String) = run {
         sync.approveTv(code)
         pendingTvCode = null
-        go(AccountStep.SignedIn, "Your TV is signing in now.")
+        go(AccountStep.SignedIn, AccountMessage.success("Your TV is signing in now."))
     }
 
     // ---- signed in ----
 
-    fun syncNow() = run { sync.syncNow(); go(AccountStep.SignedIn, "Up to date.") }
+    fun syncNow() = run { sync.syncNow(); go(AccountStep.SignedIn, AccountMessage.success("Up to date.")) }
 
     fun signOut(force: Boolean = false) = run {
         when (val result = sync.signOut(force)) {
@@ -159,7 +172,7 @@ class AccountController(private val scope: CoroutineScope, private val sync: Acc
             AccountSync.SignOutResult.SignedOut -> go(AccountStep.Start)
             is AccountSync.SignOutResult.Unsent -> mutable.update {
                 it.copy(step = AccountStep.UnsentWarning(result.titles, result.addons),
-                    message = "Still not synced. Check the internet connection, or sign out anyway.")
+                    message = AccountMessage.error("Still not synced. Check the internet connection, or sign out anyway."))
             }
         }
     }
@@ -168,7 +181,7 @@ class AccountController(private val scope: CoroutineScope, private val sync: Acc
 
     fun importFromStremio(email: String, password: String) = run {
         val (titles, addons) = sync.importFromStremio(email, password)
-        go(AccountStep.SignedIn, importSummary(titles, addons))
+        go(AccountStep.SignedIn, AccountMessage.success(importSummary(titles, addons)))
     }
 
     val isTelevision get() = television
