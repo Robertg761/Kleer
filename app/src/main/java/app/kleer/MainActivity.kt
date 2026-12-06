@@ -46,6 +46,7 @@ class MainActivity : ComponentActivity() {
     private var videoAspect: Float? = null
     private val pending by lazy { ViewModelProvider(this)[PendingInputs::class.java] }
     override fun onCreate(savedInstanceState: Bundle?) {
+        drawBehindSystemBars()
         super.onCreate(savedInstanceState)
         pictureInPicture = isInPictureInPictureMode
         if (intent.action == app.kleer.playback.PlaybackRuntime.ACTION_OPEN_PLAYER) openPlayerRequest++
