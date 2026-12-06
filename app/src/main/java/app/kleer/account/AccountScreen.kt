@@ -104,7 +104,7 @@ private fun AccountMessage.Tone.feedback() = when (this) {
     Title("Your email")
     Body("We'll email you a 6-digit code. There's no password, and the first code creates your account.")
     TvSafeTextField(email, { email = it }, "Email", fieldModifier = Modifier.testTag("account-email"), focusRequester = focus,
-        placeholder = "you@example.com", enabled = !busy, imeAction = ImeAction.Send, onImeAction = { c.sendCode(email) })
+        placeholder = "you@example.com", enabled = !busy, imeAction = ImeAction.Send, input = FieldInput.Email, onImeAction = { c.sendCode(email) })
     CinemaButton(if (busy) "Sending…" else "Email me a code", { c.sendCode(email) }, Modifier.fillMaxWidth(),
         variant = ButtonVariant.Primary, enabled = !busy && email.isNotBlank())
 }
@@ -114,7 +114,7 @@ private fun AccountMessage.Tone.feedback() = when (this) {
     Title("Check your email")
     Body("Type the 6-digit code we sent to ${step.email}.")
     TvSafeTextField(code, { code = it.filter(Char::isDigit).take(6) }, "Code", fieldModifier = Modifier.testTag("account-code"),
-        focusRequester = focus, placeholder = "123456", enabled = !busy, imeAction = ImeAction.Done, onImeAction = { c.verify(code) })
+        focusRequester = focus, placeholder = "123456", enabled = !busy, imeAction = ImeAction.Done, input = FieldInput.OneTimeCode, onImeAction = { c.verify(code) })
     CinemaButton(if (busy) "Signing in…" else "Sign in", { c.verify(code) }, Modifier.fillMaxWidth(),
         variant = ButtonVariant.Primary, enabled = !busy && code.length == 6)
     CinemaButton("Send a new code", { c.sendCode(step.email) }, Modifier.fillMaxWidth(), enabled = !busy)
@@ -157,9 +157,9 @@ private fun AccountMessage.Tone.feedback() = when (this) {
     Title("Import from Stremio")
     Body("Brings your Stremio library, what you've watched and your addons into Kleer, once. Kleer doesn't keep your Stremio password.")
     TvSafeTextField(email, { email = it }, "Stremio email", fieldModifier = Modifier.testTag("stremio-email"), focusRequester = focus,
-        enabled = !busy, imeAction = ImeAction.Next)
+        enabled = !busy, imeAction = ImeAction.Next, input = FieldInput.Email)
     TvSafeTextField(password, { password = it }, "Stremio password", fieldModifier = Modifier.testTag("stremio-password"),
-        enabled = !busy, imeAction = ImeAction.Done, visualTransformation = PasswordVisualTransformation(),
+        enabled = !busy, imeAction = ImeAction.Done, visualTransformation = PasswordVisualTransformation(), input = FieldInput.Password,
         onImeAction = { c.importFromStremio(email, password) })
     CinemaButton(if (busy) "Importing…" else "Import", { c.importFromStremio(email, password); password = "" }, Modifier.fillMaxWidth(),
         variant = ButtonVariant.Primary, enabled = !busy && email.isNotBlank() && password.isNotEmpty())

@@ -412,7 +412,8 @@ val LocalRowFocused = staticCompositionLocalOf { false }
 @Composable fun CinemaTextField(value: String, onValueChange: (String) -> Unit, label: String, modifier: Modifier = Modifier,
     fieldModifier: Modifier = Modifier, placeholder: String? = null, leadingIcon: ImageVector? = null, onClear: (() -> Unit)? = null,
     enabled: Boolean = true, singleLine: Boolean = true, imeAction: ImeAction = ImeAction.Search, onImeAction: () -> Unit = {},
-    visualTransformation: VisualTransformation = VisualTransformation.None, showLabel: Boolean = true) {
+    visualTransformation: VisualTransformation = VisualTransformation.None, showLabel: Boolean = true,
+    input: FieldInput = FieldInput.Text) {
     var focused by remember { mutableStateOf(false) }
     val type = LocalCinemaType.current
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -425,10 +426,11 @@ val LocalRowFocused = staticCompositionLocalOf { false }
             Box(Modifier.weight(1f).padding(vertical = 14.dp)) {
                 if (value.isEmpty() && placeholder != null) CinemaText(placeholder, style = CinemaStyle.BodyL, color = CinemaColors.TextTertiary, maxLines = 1)
                 BasicTextField(value, onValueChange, fieldModifier.fillMaxWidth().semantics { contentDescription = label }
+                    .autofill(input, active = enabled, onFill = onValueChange)
                     .onFocusChanged { focused = it.isFocused }, enabled = enabled, singleLine = singleLine,
                     textStyle = type.bodyL.copy(color = CinemaColors.TextPrimary), cursorBrush = SolidColor(CinemaColors.Accent),
                     visualTransformation = visualTransformation,
-                    keyboardOptions = KeyboardOptions(imeAction = imeAction),
+                    keyboardOptions = input.keyboardOptions(imeAction),
                     keyboardActions = KeyboardActions(onAny = { onImeAction() }))
             }
             if (onClear != null && value.isNotEmpty()) CinemaIconButton(Icons.Default.Close, "Clear $label", onClear,

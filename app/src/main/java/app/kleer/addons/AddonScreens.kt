@@ -666,7 +666,8 @@ internal fun AddonManifestInput(value: String, onValueChange: (String) -> Unit, 
             TvSafeTextField(value, onValueChange, label, Modifier, Modifier.testTag(tag),
                 placeholder = placeholder, leadingIcon = KleerIcons.Link, onClear = { onValueChange("") },
                 enabled = enabled, imeAction = ImeAction.Go, onImeAction = onSubmit,
-                visualTransformation = if (revealed) VisualTransformation.None else PasswordVisualTransformation())
+                visualTransformation = if (revealed) VisualTransformation.None else PasswordVisualTransformation(),
+                input = FieldInput.Link)
             if (value.isNotEmpty()) CinemaButton(if (revealed) "Hide" else "Show", { revealed = !revealed },
                 Modifier.semantics { contentDescription = "${if (revealed) "Hide" else "Show"} $label" },
                 variant = ButtonVariant.Ghost, size = ButtonSize.Compact,

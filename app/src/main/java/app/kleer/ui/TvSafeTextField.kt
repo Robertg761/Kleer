@@ -53,12 +53,14 @@ import kotlinx.coroutines.delay
     fieldModifier: Modifier = Modifier, focusRequester: FocusRequester? = null, placeholder: String? = null,
     leadingIcon: ImageVector? = null, onClear: (() -> Unit)? = null, enabled: Boolean = true, singleLine: Boolean = true,
     imeAction: ImeAction = ImeAction.Done, onImeAction: () -> Unit = {},
-    visualTransformation: VisualTransformation = VisualTransformation.None, showLabel: Boolean = true) {
+    visualTransformation: VisualTransformation = VisualTransformation.None, showLabel: Boolean = true,
+    input: FieldInput = FieldInput.Text) {
     if (!LocalTelevision.current) {
         CinemaTextField(value, onValueChange, label, modifier,
             fieldModifier = if (focusRequester != null) fieldModifier.focusRequester(focusRequester) else fieldModifier,
             placeholder = placeholder, leadingIcon = leadingIcon, onClear = onClear, enabled = enabled, singleLine = singleLine,
-            imeAction = imeAction, onImeAction = onImeAction, visualTransformation = visualTransformation, showLabel = showLabel)
+            imeAction = imeAction, onImeAction = onImeAction, visualTransformation = visualTransformation, showLabel = showLabel,
+            input = input)
         return
     }
     val type = LocalCinemaType.current
@@ -104,6 +106,7 @@ import kotlinx.coroutines.delay
                     fieldModifier.fillMaxWidth()
                         .focusRequester(requester)
                         .semantics { contentDescription = label }
+                        .autofill(input, active = editing && enabled, onFill = onValueChange)
                         .onFocusChanged { focused = it.isFocused }
                         .onPreviewKeyEvent { event ->
                             if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
@@ -132,7 +135,7 @@ import kotlinx.coroutines.delay
                     enabled = enabled, readOnly = !editing, singleLine = singleLine, maxLines = if (singleLine) 1 else 3,
                     textStyle = type.bodyL.copy(color = CinemaColors.TextPrimary), cursorBrush = SolidColor(CinemaColors.Accent),
                     visualTransformation = visualTransformation,
-                    keyboardOptions = KeyboardOptions(imeAction = imeAction),
+                    keyboardOptions = input.keyboardOptions(imeAction),
                     keyboardActions = KeyboardActions(onAny = { stopEditing(); onImeAction() }))
             }
             if (focused && !editing && enabled) CinemaText("OK to type", style = CinemaStyle.Caption, color = CinemaColors.TextTertiary, maxLines = 1)

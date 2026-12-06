@@ -106,7 +106,8 @@ private val ImportPaneWidth = 760.dp
                             inputFocusPending = false
                         }
                     }, focusRequester = inputFocus, placeholder = "magnet:?xt=…", leadingIcon = KleerIcons.Link,
-                    onClear = { controller.pending(ImportInput.Magnet("")) }, enabled = !busy, singleLine = false)
+                    onClear = { controller.pending(ImportInput.Magnet("")) }, enabled = !busy, singleLine = false,
+                    input = FieldInput.Link)
                 CinemaListRow("Choose torrent file", Modifier.clip(CinemaShapes.M).background(CinemaColors.Surface2),
                     supporting = "Pick a .torrent from this device", icon = KleerIcons.Folder, enabled = !busy) {
                     pickerUnavailable = false
