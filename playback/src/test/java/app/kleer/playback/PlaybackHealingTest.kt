@@ -124,6 +124,36 @@ class PlaybackHealingTest {
         assertSame(second.stream, rig.last.request!!.selection.stream)
     }
 
+    /**
+     * Paused for a long time, the player was let go (parked). Play starts the same source again where it was paused; its
+     * link may have died meanwhile, so it gets a fresh start, then the next best source, at the same place, and no error
+     * or source list is shown on the way.
+     */
+    @Test fun playAfterALongPauseFindsTheSourceAgainOrTheNextBestAtTheSamePlace() = runTest {
+        val rig = Rig(this)
+        val seen = mutableListOf<PlaybackPhase>()
+        val first = selection("a"); val second = selection("b")
+        rig.controller.alternativeSource = { second }
+        rig.controller.play(first, choice = SourceChoice.PICKED); runCurrent()
+        rig.last.playing()
+        rig.last.positionMs = 1_800_000
+        rig.controller.pause(); rig.controller.park(); runCurrent()
+        assertTrue(rig.state.parked)
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { rig.controller.state.collect { seen += it.phase } }
+        rig.controller.resume(); runCurrent()
+        assertEquals(2, rig.engines.size)
+        assertSame(first.stream, rig.last.request!!.selection.stream)
+        assertEquals(1_800_000L, rig.last.request!!.resumeMs)
+        rig.last.listener(EngineEvent.Failed(PlaybackFailure.EXPIRED)); advanceTimeBy(1_001); runCurrent()
+        assertSame("a dead link first gets a fresh start", first.stream, rig.last.request!!.selection.stream)
+        rig.last.listener(EngineEvent.Failed(PlaybackFailure.EXPIRED)); runCurrent()
+        assertSame("then the next best source", second.stream, rig.last.request!!.selection.stream)
+        assertEquals(1_800_000L, rig.last.request!!.resumeMs)
+        rig.last.playing()
+        assertEquals(PlaybackPhase.PLAYING, rig.state.phase)
+        assertFalse("no error was ever on screen", PlaybackPhase.FAILED in seen)
+    }
+
     @Test fun whenEverySourceFailsAlikeEachStandInGetsOneStart() = runTest {
         val rig = Rig(this)
         val others = List(6) { selection("other$it") }

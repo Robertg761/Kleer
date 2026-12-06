@@ -431,6 +431,67 @@ class PlayerTvOverlayTest {
         compose.onNodeWithText("Next episode").assertIsDisplayed()
     }
 
+    /**
+     * Left paused long enough, the TV lets the player go (parked: artwork behind the paused controls). OK then plays:
+     * the same source starts again at the same place behind the loading screen. The key comes up a moment after it went
+     * down, by when focus has moved to the loading screen's Cancel; that release is the end of the Play press and must
+     * not also press Cancel, which leaves for the source list (Robert's report of 2026-12-06).
+     */
+    @Test fun playOnAParkedPlayerStartsTheSameSourceAndStaysInThePlayer() {
+        var left = 0
+        withPlayer(resumeMs = START_MS, onLeave = { left++ }) { f ->
+            press(KeyEvent.KEYCODE_DPAD_CENTER) // pause
+            assertFalse(f.controller.state.value.playWhenReady)
+            compose.runOnIdle { f.engine.startPlaying = false; f.controller.park() }
+            compose.waitForIdle()
+            assertTrue(f.controller.state.value.parked)
+            seek().assertIsFocused()
+            shot("10-parked")
+            val before = f.engine.requests.size
+            pressAndRelease(KeyEvent.KEYCODE_DPAD_CENTER)
+            compose.onNodeWithText("Loading…").assertIsDisplayed()
+            compose.onNodeWithText("Cancel").assertIsFocused()
+            shot("11-parked-resuming")
+            assertEquals("Play on a parked player never leaves for the source list", 0, left)
+            assertEquals(before + 1, f.engine.requests.size)
+            val restart = f.engine.requests.last()
+            assertEquals("https://fixture.invalid/video", restart.selection.stream.payload["url"]?.toString()?.trim('"'))
+            assertTrue("Starts where it was paused", restart.resumeMs >= START_MS)
+            // The picture arrives: playing again, still in the player.
+            compose.runOnIdle { f.engine.emit(EngineEvent.Playing) }
+            compose.mainClock.advanceTimeBy(2_000)
+            assertEquals(PlaybackPhase.PLAYING, f.controller.state.value.phase)
+            assertEquals(0, left)
+        }
+    }
+
+    @Test fun cancelOnTheLoadingScreenStillLeavesWhenPressedThere() {
+        var left = 0
+        withPlayer(resumeMs = START_MS, onLeave = { left++ }) { f ->
+            press(KeyEvent.KEYCODE_DPAD_CENTER)
+            compose.runOnIdle { f.engine.startPlaying = false; f.controller.park() }
+            compose.waitForIdle()
+            pressAndRelease(KeyEvent.KEYCODE_DPAD_CENTER)
+            compose.onNodeWithText("Cancel").assertIsFocused()
+            assertEquals(0, left)
+            pressAndRelease(KeyEvent.KEYCODE_DPAD_CENTER)
+            assertEquals(1, left)
+        }
+    }
+
+    /** A real remote: the key comes up a frame or more after it went down, after focus may have moved. */
+    private fun pressAndRelease(key: Int) {
+        val at = android.os.SystemClock.uptimeMillis()
+        compose.runOnIdle { compose.activity.dispatchKeyEvent(KeyEvent(at, at, KeyEvent.ACTION_DOWN, key, 0)) }
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(120)
+        compose.runOnIdle {
+            val up = android.os.SystemClock.uptimeMillis()
+            compose.activity.dispatchKeyEvent(KeyEvent(at, up, KeyEvent.ACTION_UP, key, 0))
+        }
+        compose.waitForIdle()
+    }
+
     private fun shot(name: String) {
         val dir = System.getProperty("kleer.shots") ?: return
         compose.waitForIdle()
@@ -571,7 +632,8 @@ class PlayerTvOverlayTest {
         override fun handleClearVideoOutput(videoOutput: Any?) = com.google.common.util.concurrent.Futures.immediateVoidFuture()
     }
 
-    private class Engine(private val startPlaying: Boolean = true) : PlaybackEngine {
+    private class Engine(var startPlaying: Boolean = true) : PlaybackEngine {
+        val requests = mutableListOf<PlaybackRequest>()
         var emit: (EngineEvent) -> Unit = {}
         val seeks = mutableListOf<Long>()
         var pauses = 0
@@ -582,6 +644,7 @@ class PlayerTvOverlayTest {
         override val bufferedPositionMs get() = positionMs + 90_000L
         override fun prepare(request: PlaybackRequest, listener: (EngineEvent) -> Unit) {
             emit = listener
+            requests += request
             if (request.resumeMs > 0) positionMs = request.resumeMs
             listener(EngineEvent.Capabilities(true, Seekability.SEEKABLE))
             listener(if (startPlaying) EngineEvent.Playing else EngineEvent.Buffering)

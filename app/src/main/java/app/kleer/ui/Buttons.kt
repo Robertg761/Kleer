@@ -120,12 +120,32 @@ private fun ButtonSize.icon(tv: Boolean): Dp = when (this) {
         .drawBehind { drawRect(fill) }
         .then(border?.let { Modifier.border(1.dp, it, shape) } ?: Modifier)
         .semantics { if (selected != null) this.selected = selected }
+        .okPressBeganHere()
         .then(if (onLongClick == null) Modifier.clickable(interactionSource = state.interaction,
             indication = if (tv) null else LocalIndication.current, enabled = enabled, role = role, onClick = onClick)
         else Modifier.holdToAct(enabled, onClick, onLongClick).combinedClickable(interactionSource = state.interaction,
             indication = if (tv) null else LocalIndication.current, enabled = enabled, role = role,
             onLongClickLabel = onLongClickLabel, onLongClick = onLongClick, onClick = onClick))
 }
+
+/**
+ * OK acts only for a press that began on this control. A key that went down somewhere else can move focus here before it
+ * comes up: OK on a TV player paused long enough to have let its player go starts the video again, and the loading
+ * screen's Cancel takes focus at once. Compose's click on key-up would then press Cancel with the same press and leave
+ * for the source list. The release (and any repeats) of such a press is taken here and does nothing.
+ */
+@Composable private fun Modifier.okPressBeganHere(): Modifier {
+    val down = remember { mutableSetOf<Key>() }
+    return onFocusChanged { if (!it.isFocused) down.clear() }.onPreviewKeyEvent { event ->
+        if (event.key !in OK_KEYS) false
+        else when (event.type) {
+            KeyEventType.KeyDown -> if (event.nativeKeyEvent.repeatCount == 0) { down += event.key; false } else event.key !in down
+            KeyEventType.KeyUp -> !down.remove(event.key)
+            else -> false
+        }
+    }
+}
+private val OK_KEYS = setOf(Key.DirectionCenter, Key.Enter, Key.NumPadEnter)
 
 /**
  * A remote's OK held down is the long press. The key is taken whole so that letting go after a hold is not also a
