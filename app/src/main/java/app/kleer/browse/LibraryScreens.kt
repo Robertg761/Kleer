@@ -38,7 +38,10 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.layout.layout
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import app.kleer.core.LibraryEntry
@@ -126,18 +129,32 @@ internal fun LibraryEntry.caption(): String = when {
             if (continuing.isNotEmpty() && filter == "All") item(key = "continue", span = { GridItemSpan(maxLineSpan) }) {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     SectionHeader("Continue watching", Modifier.padding(horizontal = spec.bleed))
-                    LazyRow(contentPadding = PaddingValues(0.dp),
+                    // Full width, out over the grid's side padding, so the row runs to the screen's edges as Home's do;
+                    // its padding puts the first card in line with the posters below.
+                    CompositionLocalProvider(LocalBringIntoViewSpec provides rememberRowScroll(spec.padding, spec.padding)) {
+                    LazyRow(Modifier.bleedOver(spec.padding), contentPadding = PaddingValues(horizontal = spec.padding),
                         horizontalArrangement = Arrangement.spacedBy(if (tv) 0.dp else 12.dp)) {
                         rowItems(continuing, key = { "cw:" + it.type + it.id }) { entry ->
                             val name = entry.name.trim().ifEmpty { "Untitled" }
                             val menuKey = entry.type + ":" + entry.id
-                            BackdropCard(name, entry.poster, { primary(entry) },
-                                // Menu or a held OK opens the title's actions here too, as on the posters below.
-                                if (tv) restorationFocus("cw:${entry.type}:${entry.id}", { focus }) { focus = it }.holdForActions { actionsFor = menuKey } else Modifier,
-                                supporting = mediaTypeSingular(entry.type), remaining = remainingLabel(entry),
-                                progress = entry.progress(), playGlyph = true, description = "Resume $name",
-                                artAlignment = BiasAlignment(0f, -.35f))
+                            Box {
+                                BackdropCard(name, entry.poster, { primary(entry) },
+                                    // Menu or a held OK opens the title's actions here too, as on the posters below.
+                                    if (tv) restorationFocus("cw:${entry.type}:${entry.id}", { focus }) { focus = it }.holdForActions { actionsFor = menuKey } else Modifier,
+                                    supporting = mediaTypeSingular(entry.type), remaining = remainingLabel(entry),
+                                    progress = entry.progress(), playGlyph = true, description = "Resume $name",
+                                    artAlignment = BiasAlignment(0f, -.35f))
+                                // Touch: a long press opens the title's actions (details among them), as on the posters, and
+                                // a visible button does the same for those who don't know to hold.
+                                if (!tv) {
+                                    Box(Modifier.matchParentSize().clearAndSetSemantics { }
+                                        .combinedClickable(onClick = { primary(entry) }, onLongClick = { actionsFor = menuKey }))
+                                    CinemaIconButton(Icons.Default.MoreVert, "More actions for $name", { actionsFor = menuKey },
+                                        Modifier.align(Alignment.TopEnd).padding(6.dp), variant = ButtonVariant.Glass, size = ButtonSize.Compact)
+                                }
+                            }
                         }
+                    }
                     }
                 }
             }
@@ -239,4 +256,16 @@ private class LibraryAction(val title: String, val description: String, val icon
             else -> false
         }
     }
+}
+
+/**
+ * Widens a full-span grid item by [side] on each side, over the grid's content padding, so a row inside can run to
+ * the screen's edges. The grid still lays the item out at its own width.
+ */
+internal fun Modifier.bleedOver(side: Dp): Modifier = layout { measurable, constraints ->
+    val extra = side.roundToPx()
+    if (!constraints.hasBoundedWidth) return@layout measurable.measure(constraints).let { p -> layout(p.width, p.height) { p.place(0, 0) } }
+    val wide = constraints.maxWidth + extra * 2
+    val placeable = measurable.measure(constraints.copy(minWidth = wide, maxWidth = wide))
+    layout(constraints.maxWidth, placeable.height) { placeable.place(-extra, 0) }
 }

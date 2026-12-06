@@ -54,6 +54,9 @@ internal fun detailFacts(media: MediaItem): List<Pair<String, String>> = buildLi
     media.writers.takeIf { it.isNotEmpty() }?.let { add((if (it.size == 1) "Writer" else "Writers") to it.take(3).joinToString(", ")) }
 }
 
+/** About ends the page (no More like this under it): the only way a remote reaches it is as a stop of its own. */
+internal fun aboutIsLastStop(rows: List<DetailRow>) = rows.lastOrNull() == DetailRow.About
+
 internal fun hasAboutContent(media: MediaItem) = media.cast.isNotEmpty() || detailFacts(media).isNotEmpty()
 
 /** Cast as quiet text chips plus a facts grid. Not focusable: it exists to fill the page with real information. */

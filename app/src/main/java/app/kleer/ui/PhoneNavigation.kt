@@ -18,12 +18,12 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 
-private class Destination(val name: String, val icon: ImageVector, val selectedIcon: ImageVector)
+internal class Destination(val name: String, val icon: ImageVector, val selectedIcon: ImageVector)
 
-private val Destinations = listOf(
+internal val Destinations = listOf(
     Destination("Home", Icons.Outlined.Home, Icons.Default.Home),
     Destination("Search", Icons.Outlined.Search, Icons.Default.Search),
-    Destination("Library", KleerIcons.VideoLibrary, KleerIcons.VideoLibrary),
+    Destination("Library", KleerIcons.VideoLibraryOutlined, KleerIcons.VideoLibrary),
     Destination("Settings", Icons.Outlined.Settings, Icons.Default.Settings))
 
 @Composable private fun navigationColors() = NavigationBarItemDefaults.colors(

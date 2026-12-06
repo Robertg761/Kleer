@@ -10,6 +10,7 @@ import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
@@ -37,6 +38,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -73,12 +75,53 @@ import app.kleer.core.SafeDiagnostics
             if (lift > 0.01f) {
                 val stroke = 3.dp.toPx()
                 val gap = 3.dp.toPx()
-                drawRoundRect(CinemaColors.FocusRing.copy(alpha = lift.coerceIn(0f, 1f)),
-                    topLeft = androidx.compose.ui.geometry.Offset(-gap, -gap),
-                    size = androidx.compose.ui.geometry.Size(size.width + gap * 2, size.height + gap * 2),
-                    cornerRadius = CornerRadius(12.dp.toPx() + gap), style = androidx.compose.ui.graphics.drawscope.Stroke(stroke))
+                drawOutline(focusRingOutline(shape, size, gap, layoutDirection, this),
+                    CinemaColors.FocusRing.copy(alpha = lift.coerceIn(0f, 1f)), style = androidx.compose.ui.graphics.drawscope.Stroke(stroke))
             }
         }
+}
+
+/**
+ * The focus ring's outline: [shape] grown by [gap] on every side, with each corner radius grown by the same gap so the
+ * ring stays concentric with the artwork's own corners (a 16dp tile gets a 16dp + gap ring, a 12dp card 12dp + gap).
+ */
+internal fun focusRingOutline(shape: androidx.compose.ui.graphics.Shape, size: androidx.compose.ui.geometry.Size, gap: Float,
+    layoutDirection: androidx.compose.ui.unit.LayoutDirection, density: androidx.compose.ui.unit.Density): androidx.compose.ui.graphics.Outline {
+    fun CornerRadius.grown() = if (x <= 0f && y <= 0f) this else CornerRadius(x + gap, y + gap)
+    return when (val outline = shape.createOutline(size, layoutDirection, density)) {
+        is androidx.compose.ui.graphics.Outline.Rectangle -> androidx.compose.ui.graphics.Outline.Rectangle(outline.rect.inflate(gap))
+        is androidx.compose.ui.graphics.Outline.Rounded -> outline.roundRect.let { r ->
+            androidx.compose.ui.graphics.Outline.Rounded(androidx.compose.ui.geometry.RoundRect(
+                r.left - gap, r.top - gap, r.right + gap, r.bottom + gap,
+                r.topLeftCornerRadius.grown(), r.topRightCornerRadius.grown(),
+                r.bottomRightCornerRadius.grown(), r.bottomLeftCornerRadius.grown()))
+        }
+        is androidx.compose.ui.graphics.Outline.Generic -> androidx.compose.ui.graphics.Outline.Generic(
+            androidx.compose.ui.graphics.Path().apply {
+                addPath(shape.createOutline(androidx.compose.ui.geometry.Size(size.width + gap * 2, size.height + gap * 2), layoutDirection, density)
+                    .let { (it as? androidx.compose.ui.graphics.Outline.Generic)?.path ?: outline.path },
+                    androidx.compose.ui.geometry.Offset(-gap, -gap))
+            })
+    }
+}
+
+/**
+ * On a television, makes a block of information under the screen's last control a focus stop, ringed while focused,
+ * so the remote can scroll down to it: a list only scrolls as far as focus goes, and text with no control below it
+ * (the version line, a title's About) was otherwise never brought on screen. OK on it does nothing. Off a television
+ * it changes nothing. Only the last block needs it: bringing it into view shows whatever lies between.
+ */
+@Composable fun Modifier.tvReadingStop(shape: androidx.compose.ui.graphics.Shape = CinemaShapes.M, enabled: Boolean = true): Modifier {
+    if (!LocalTelevision.current || !enabled) return this
+    var focused by remember { mutableStateOf(false) }
+    return this
+        .onFocusChanged { focused = it.isFocused }
+        // Drawn just outside the block, like the artwork ring, so the text keeps its place on the page's gutter.
+        .drawBehind {
+            if (focused) drawOutline(focusRingOutline(shape, size, 8.dp.toPx(), layoutDirection, this), CinemaColors.FocusRing,
+                style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx()))
+        }
+        .focusable()
 }
 
 /** Thin progress bar drawn inside the bottom of artwork. */

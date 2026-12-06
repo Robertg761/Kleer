@@ -79,6 +79,23 @@ internal fun genreSource(addons: List<AddonInfo>): GenreSource? = addons.asSeque
     }
 }.firstOrNull()
 
+/** How long typing pauses before a phone runs the search. */
+internal const val TypedSearchDelayMs = 350L
+
+/**
+ * The search to run for what is typed in the field, or null for none: nothing new to run (the field already shows
+ * those results), or a single letter, which matches too much to be worth a request. An emptied field clears at once.
+ */
+internal fun typedSearch(typed: String, current: String): String? {
+    val next = typed.trim()
+    return when {
+        next == current -> null
+        next.isEmpty() -> ""
+        next.length < 2 -> null
+        else -> next
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable fun SearchScreen(state: BrowseUiState, model: BrowseViewModel, onOpen: (String, String) -> Unit,
     onAddons: () -> Unit, entryFocusRequest: Boolean = false, onEntryFocusHandled: () -> Unit = {}, freshVisit: Int = 0) {
@@ -132,7 +149,22 @@ internal fun genreSource(addons: List<AddonInfo>): GenreSource? = addons.asSeque
             onEntryFocusHandled()
         }
     }
-    LaunchedEffect(state.query) { query = state.query }
+    // The field follows a search run elsewhere (a recent search, Search chosen again), but not its own typed search
+    // coming back trimmed: that would eat the space just typed between two words.
+    LaunchedEffect(state.query) { if (query.trim() != state.query) query = state.query }
+    // Phone: results follow the typing, a moment after the last key. A TV's keyboard covers the screen, so there the
+    // keyboard's Search key runs it and sends focus to the results.
+    val shownQuery by rememberUpdatedState(state.query)
+    if (!tv) LaunchedEffect(query) {
+        if (typedSearch(query, shownQuery).isNullOrEmpty().not()) delay(TypedSearchDelayMs)
+        // Read again after the pause: the keyboard's Search key may have run it meanwhile.
+        typedSearch(query, shownQuery)?.let { model.search(it, remember = false) }
+    }
+    // A typed search is remembered once one of its results is opened, as a submitted one is at once.
+    val openResult: (String, String) -> Unit = { type, id ->
+        if (!tv && state.query.isNotBlank()) model.rememberSearch(state.query)
+        onOpen(type, id)
+    }
     var selectedAddon by rememberSaveable { mutableStateOf(state.selectedCatalog?.addonKey.orEmpty()) }
     var selectedCatalog by rememberSaveable { mutableStateOf(state.selectedCatalog?.catalogId.orEmpty()) }
     var selectedType by rememberSaveable { mutableStateOf(state.selectedCatalog?.type.orEmpty()) }
@@ -330,7 +362,7 @@ internal fun genreSource(addons: List<AddonInfo>): GenreSource? = addons.asSeque
                     InlineBanner(message, Modifier.statusRegion(), tone = FeedbackTone.Warning)
                 } }
 
-                // Empty query: recent searches, genre tiles and a trending row replace the blank page.
+                // Empty query: recent searches, genre tiles and the first catalog's row replace the blank page.
                 if (!hasQuery && !discovering && !chooserVisible) {
                     if (state.recentSearches.isNotEmpty()) full("recent") {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -360,7 +392,9 @@ internal fun genreSource(addons: List<AddonInfo>): GenreSource? = addons.asSeque
                         }
                     }
                     if (trending != null) {
-                        full("trending-header") { SectionHeader("Trending now") }
+                        // Named for the catalog it comes from (Popular Movies, say): nothing here measures what is trending.
+                        full("trending-header") { SectionHeader(shelfTitle(trending.name, trending.type).heading,
+                            supporting = state.addons.firstOrNull { it.key == trending.addonKey }?.name?.trim()?.takeIf { it.isNotEmpty() }) }
                         resultCells(trending.items.take(spec.columns * 2), "trending:", spec, tv, { focus }, { focus = it }, onOpen, firstResultFocus = null)
                     } else if (genres == null && state.recentSearches.isEmpty()) full("idle") {
                         EmptyState("Find something to watch", "Search a title, or browse catalog filters to explore what your addons offer.",
@@ -423,7 +457,7 @@ internal fun genreSource(addons: List<AddonInfo>): GenreSource? = addons.asSeque
                         // scrolled away, since the grid brings back the card nearest in its own order first.
                         val above = filled.getOrNull(index - 1)
                         val below = filled.getOrNull(index + 1)
-                        resultCells(section.items, "", spec, tv, { focus }, { focus = it }, onOpen,
+                        resultCells(section.items, "", spec, tv, { focus }, { focus = it }, openResult,
                             if (index == 0) firstResultFocus else null, cells = cellFocus, onMove = onMove@{ at, up ->
                                 val size = section.items.size
                                 val column = at % spec.columns

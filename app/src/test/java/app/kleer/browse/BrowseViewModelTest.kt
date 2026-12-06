@@ -61,6 +61,16 @@ class BrowseViewModelTest {
         assertNull(h.model.selectStream(pressed))
         assertNull(h.model.selectStream(StreamDescriptor("b", buildJsonObject { put("url", "https://example.test/other") })))
     }
+    @Test fun aSearchRunWhileTypingIsRememberedOnlyOnceAResultIsOpened() {
+        val h = Harness()
+        h.model.search("br", remember = false); h.model.search("breaking", remember = false)
+        assertEquals("breaking", (h.commands.last() as CoreCommand.Search).query)
+        assertTrue(h.model.state.value.recentSearches.isEmpty())
+        h.model.rememberSearch("breaking ")
+        assertEquals(listOf("breaking"), h.model.state.value.recentSearches)
+        h.model.search("dune")
+        assertEquals(listOf("dune", "breaking"), h.model.state.value.recentSearches)
+    }
     @Test fun newerSearchWinsEvenWhenOldSnapshotArrivesLast() {
         val h = Harness()
         h.model.search("old"); h.model.search("new")

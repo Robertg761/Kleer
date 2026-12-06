@@ -47,7 +47,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.*
 
-private sealed interface DetailRow {
+internal sealed interface DetailRow {
     val key: String
     data object Hero : DetailRow { override val key = "hero" }
     data object EpisodesHeader : DetailRow { override val key = "episodes-header" }
@@ -71,7 +71,7 @@ private fun visibleEpisodes(media: MediaItem, season: Int?): List<VideoInfo> {
     return regular + specials
 }
 
-private fun detailRows(media: MediaItem?, season: Int?, about: Boolean = false, more: Boolean = false): List<DetailRow> = buildList {
+internal fun detailRows(media: MediaItem?, season: Int?, about: Boolean = false, more: Boolean = false): List<DetailRow> = buildList {
     add(DetailRow.Hero)
     if (media != null && media.videos.isNotEmpty()) {
         add(DetailRow.EpisodesHeader)
@@ -349,7 +349,9 @@ private val TvDetailPeek = 64.dp
                                 episodeNote = (if (video.watched) "Marked unwatched: " else "Marked watched: ") + shortLabel
                             })
                     }
-                    DetailRow.About -> media?.let { AboutSection(it, Modifier.padding(top = 12.dp).animateItem()) }
+                    // With nothing focusable under it, About is a TV focus stop, or a remote could never scroll down to it.
+                    DetailRow.About -> media?.let { AboutSection(it, Modifier.padding(top = 12.dp).animateItem()
+                        .tvReadingStop(enabled = aboutIsLastStop(rows))) }
                     DetailRow.More -> MoreLikeThis(similar, { focus }, { focus = it }, onOpenTitle, hPad,
                         Modifier.padding(top = 12.dp).animateItem())
                 }

@@ -363,7 +363,7 @@ internal class RowScroll(private val lead: Float, private val trail: Float) : Br
     }
 }
 
-@Composable private fun rememberRowScroll(start: Dp, end: Dp): RowScroll {
+@Composable internal fun rememberRowScroll(start: Dp, end: Dp): RowScroll {
     val density = LocalDensity.current
     return remember(start, end, density) { with(density) { RowScroll(start.toPx(), end.toPx()) } }
 }
@@ -685,7 +685,7 @@ private fun LazyListScope.homeRows(env: HomeEnv) {
 // Shelves
 // ---------------------------------------------------------------------------------------------
 
-private enum class ShelfPhase { Loading, Content, Error, Empty }
+internal enum class ShelfPhase { Loading, Content, Error, Empty }
 
 @Composable private fun PosterRowSkeleton(start: Dp, width: Dp, showTitle: Boolean, modifier: Modifier = Modifier) {
     val metrics = cinemaMetrics()
@@ -759,7 +759,7 @@ private enum class ShelfPhase { Loading, Content, Error, Empty }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(metrics.headerGap)) {
         SectionHeader(heading, Modifier.padding(start = gutter, end = gutterEnd), supporting = provider.takeIf { showProvider },
             actionLabel = "See all".takeIf { seeAll && !television }, actionDescription = SafeDiagnostics.displayText(exploreDescription), onAction = onMore.takeIf { !television })
-        AnimatedContent(phase, Modifier.fillMaxWidth().heightIn(min = minHeight), label = "shelf", transitionSpec = {
+        AnimatedContent(phase, Modifier.fillMaxWidth().heightIn(min = shelfMinHeight(phase, minHeight)), label = "shelf", transitionSpec = {
             fadeIn(motion.tween(Motion.Medium, Motion.Micro, Motion.Decelerate)) togetherWith fadeOut(motion.tween(Motion.Short, easing = Motion.Linear)) using
                 SizeTransform(clip = false) { _, _ -> snap() }
         }) { current ->
@@ -791,6 +791,12 @@ private enum class ShelfPhase { Loading, Content, Error, Empty }
         }
     }
 }
+
+/**
+ * A shelf holds a poster row's height while it loads or shows posters (and while a load failed, so Retry does not
+ * jump the page), but an empty catalog collapses to its one line instead of a poster-tall gap.
+ */
+internal fun shelfMinHeight(phase: ShelfPhase, posterRowHeight: Dp): Dp = if (phase == ShelfPhase.Empty) 0.dp else posterRowHeight
 
 @Composable private fun ShelfError(heading: String, provider: String, retryLabel: String, onRetry: () -> Unit, modifier: Modifier = Modifier) {
     InlineBanner("Couldn't load $heading from $provider.", modifier, tone = FeedbackTone.Warning) {

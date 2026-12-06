@@ -7,6 +7,8 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import androidx.compose.ui.test.assertIsDisplayed
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -122,6 +124,24 @@ class TvNavigationTest {
         tv.press(KEYCODE_BACK, 2_500)
         assertEquals("Open torrent, Play a magnet link or a .torrent file", tv.focused())
         press(KEYCODE_BACK, "Settings", 1_500)
+    }
+
+    /** Issue #13: the privacy note and version line sit under the last control; Down has to bring them on screen. */
+    @Test fun downPastSettingsLastControlShowsThePrivacyNoteAndVersion() {
+        tv.start()
+        press(KEYCODE_DPAD_LEFT, "Home")
+        repeat(4) { tv.press(KEYCODE_DPAD_DOWN, 500) }
+        press(KEYCODE_DPAD_CENTER, "Settings", 2_000)
+        tv.press(KEYCODE_DPAD_RIGHT, 800)
+        var presses = 0
+        while (!tv.focused().startsWith("Kleer ·") && presses++ < 30) tv.press(KEYCODE_DPAD_DOWN, 500)
+        assertTrue("focus stopped at ${tv.focused()}", tv.focused().startsWith("Kleer ·"))
+        tv.settle(1_000)
+        compose.onNodeWithText("Kleer ·", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Private on this device").assertIsDisplayed()
+        // And back up to the controls.
+        tv.press(KEYCODE_DPAD_UP, 600)
+        assertTrue(tv.focused(), !tv.focused().startsWith("Kleer ·"))
     }
 
     @Test fun accountOpensOnItsMainActionAndBackReturnsToItsRow() {

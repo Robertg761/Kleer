@@ -162,13 +162,16 @@ class BrowseViewModel internal constructor(private val source: StateFlow<CoreSna
         persistSelection()
         send(CoreCommand.LoadCatalog())
     }
-    fun search(query: String) {
+    /**
+     * Runs a search. [remember] adds it to the recent searches: a submitted search does, a search run while typing
+     * does not (its half-typed words would crowd the list); [rememberSearch] records that one once a result is opened.
+     */
+    fun search(query: String, remember: Boolean = true) {
         startNavigation()
         searchJob?.cancel()
         val normalized = query.trim()
         val cached = source.value.takeIf { it.searchQuery == normalized }
-        val recent = if (normalized.isEmpty()) state.value.recentSearches else
-            (listOf(normalized) + state.value.recentSearches.filterNot { it.equals(normalized, ignoreCase = true) }).take(8)
+        val recent = if (remember) withRecent(normalized) else state.value.recentSearches
         if (recent != state.value.recentSearches) runCatching { recentStore?.save(recent) }
         mutableState.value = state.value.copy(query = normalized, discovering = false,
             recentSearches = recent, searchRows = cached?.searchRows.orEmpty(),
@@ -177,6 +180,17 @@ class BrowseViewModel internal constructor(private val source: StateFlow<CoreSna
         persistSelection()
         if (normalized.isNotBlank()) searchJob = scope.launch { dispatchAndProject(CoreCommand.Search(normalized)) }
     }
+    /** Adds [query] to the front of the recent searches (a search typed, not submitted, whose result was opened). */
+    fun rememberSearch(query: String) {
+        val recent = withRecent(query.trim())
+        if (recent == state.value.recentSearches) return
+        runCatching { recentStore?.save(recent) }
+        mutableState.value = state.value.copy(recentSearches = recent)
+    }
+
+    private fun withRecent(normalized: String) = if (normalized.isEmpty()) state.value.recentSearches else
+        (listOf(normalized) + state.value.recentSearches.filterNot { it.equals(normalized, ignoreCase = true) }).take(8)
+
     fun openCatalog(addonKey: String, type: String, id: String, extras: Map<String, String>,
         extraSelections: Map<String, List<String>> = emptyMap()) {
         val catalog = source.value.addons.firstOrNull { it.key == addonKey && it.enabled }?.catalogs?.firstOrNull { it.type == type && it.id == id }

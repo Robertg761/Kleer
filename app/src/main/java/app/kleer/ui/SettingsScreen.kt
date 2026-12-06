@@ -139,8 +139,11 @@ private fun VideoFit.label() = when (this) { VideoFit.FIT -> "Fit"; VideoFit.CRO
                             else "Your addons, saved titles and playback progress are kept in your Kleer account. Addon settings are stored encrypted.",
                         icon = KleerIcons.Shield)
                 }
-                else -> CinemaText("Kleer · ${appVersion()}", Modifier.fillMaxWidth(), style = CinemaStyle.Caption,
-                    color = CinemaColors.TextTertiary, textAlign = TextAlign.Center)
+                // The page's last block; on a TV a focus stop so Down scrolls the privacy note and this line into view.
+                else -> Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    CinemaText("Kleer · ${appVersion()}", Modifier.tvReadingStop(CinemaShapes.Pill),
+                        style = CinemaStyle.Caption, color = CinemaColors.TextTertiary, textAlign = TextAlign.Center)
+                }
             }
         }
     }
