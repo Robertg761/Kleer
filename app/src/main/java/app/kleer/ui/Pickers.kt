@@ -1,6 +1,9 @@
 package app.kleer.ui
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -89,14 +92,25 @@ import kotlinx.coroutines.launch
         role = if (selected != null) Role.RadioButton else Role.Button, onClick = onClick)
 }
 
-/** A choice sheet: one radio row per option, the current one checked and focused first on TV. */
+/**
+ * A choice sheet: one radio row per option, the current one checked and focused first on TV. On a touch screen a long
+ * list opens scrolled so the current choice is in sight (focusing it does that on TV).
+ */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable fun <T> ChoiceSheet(title: String, options: List<Pair<String, T>>, selected: T, onSelect: (T) -> Unit,
     onDismiss: () -> Unit) {
     val focus = remember { FocusRequester() }
+    val reveal = remember { BringIntoViewRequester() }
+    val tv = LocalTelevision.current
     CinemaSheet(title, onDismiss, focus) { dismiss ->
         val current = options.indexOfFirst { it.second == selected }.coerceAtLeast(0)
+        if (!tv) LaunchedEffect(Unit) {
+            withFrameNanos { } // laid out, so the row's place in the list is known
+            runCatching { reveal.bringIntoView() }
+        }
         options.forEachIndexed { index, (label, value) ->
-            SheetRow(label, { onSelect(value); dismiss() }, if (index == current) Modifier.focusRequester(focus) else Modifier,
+            SheetRow(label, { onSelect(value); dismiss() },
+                if (index == current) Modifier.focusRequester(focus).bringIntoViewRequester(reveal) else Modifier,
                 selected = value == selected)
         }
     }

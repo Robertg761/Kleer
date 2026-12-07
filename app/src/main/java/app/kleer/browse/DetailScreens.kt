@@ -301,7 +301,7 @@ private val TvDetailPeek = 64.dp
                         val item = media ?: return@items
                         val video = row.video
                         val label = episodeLabel(video)
-                        // An episode only queued behind a finished one is not "in progress · 0 min".
+                        // An episode only queued behind a finished one has no time left to show.
                         val resume = entry?.takeIf { it.canResume && it.begun && it.videoId == video.id }
                         val multiSeason = season == null && orderedSeasons(item.videos).size > 1
                         val shortLabel = buildList {
@@ -332,7 +332,7 @@ private val TvDetailPeek = 64.dp
                         EpisodeCard(shortLabel, label, video.thumbnail ?: item.background ?: item.poster,
                             formatAirDate(video.released), video.overview,
                             progress = progress,
-                            resumeMinutes = resume?.let { (it.positionMs / 60000).toInt() },
+                            resumeText = resume?.let { remainingLabel(it) ?: resumeFromLabel(it.positionMs) },
                             // One press plays the best source; the player's source button and Choose source pick another.
                             onClick = { if (onQuickPlay != null) onQuickPlay(item.type, video.id, false) else onStreams(item.type, video.id) },
                             modifier = Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null)

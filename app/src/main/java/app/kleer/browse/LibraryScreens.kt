@@ -70,7 +70,7 @@ private fun LibraryEntry.progress(): Float? = progressFraction(this)
 internal fun LibraryEntry.caption(): String = when {
     // A series waiting at the start of its next episode has no place to continue from.
     canResume && !begun -> episodeCaption(this)?.let { "Next: $it" } ?: "Ready to play"
-    canResume -> remainingLabel(this) ?: "Continue from ${positionMs / 60000} min"
+    canResume -> remainingLabel(this) ?: resumeFromLabel(positionMs)
     watched -> "Watched"
     else -> mediaTypeSingular(type)
 }

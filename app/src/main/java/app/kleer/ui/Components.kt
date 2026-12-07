@@ -268,14 +268,32 @@ internal fun focusRingOutline(shape: androidx.compose.ui.graphics.Shape, size: a
     }
 }
 
+/*
+ * One way to write time everywhere (issue #20): lengths as "45m", "1h", "2h 5m"; a place in a video as time left
+ * ("42m left"), or "Resume from 12m" when the video's length is unknown; seconds as "10s".
+ */
+
+/** A length in whole minutes: "45m", "1h", "2h 5m". Under a minute reads "1m". */
+fun durationWords(minutes: Long): String {
+    val m = minutes.coerceAtLeast(1)
+    return when {
+        m < 60 -> "${m}m"
+        m % 60 == 0L -> "${m / 60}h"
+        else -> "${m / 60}h ${m % 60}m"
+    }
+}
+
+/** Seconds as "10s", or with [signed] as "+10s" / "−10s". */
+fun secondsWords(seconds: Long, signed: Boolean = false): String = when {
+    !signed -> "${seconds}s"
+    seconds < 0 -> "−${-seconds}s"
+    else -> "+${seconds}s"
+}
+
 /** "2h 15m" from "135 min", "2h 15min", "45m". Unknown formats pass through. */
 fun formatRuntime(raw: String?): String? {
     val text = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
-    Regex("""^(\d+)\s*min""", RegexOption.IGNORE_CASE).find(text)?.let { match ->
-        val minutes = match.groupValues[1].toInt()
-        return if (minutes >= 60) "${minutes / 60}h ${(minutes % 60).toString().padStart(2, '0')}m" else "${minutes}m"
-    }
-    return text
+    return runtimeMs(text)?.let { durationWords(it / 60_000) } ?: text
 }
 
 /** An addon's runtime text ("169 min", "2h 49min", "1h") in milliseconds, or null when it is not a plain length. */
@@ -290,9 +308,11 @@ fun runtimeMs(raw: String?): Long? {
 /** "42m left" style remaining time, or null when unknown. */
 fun remainingLabel(positionMs: Long, durationMs: Long): String? {
     if (durationMs <= 0 || positionMs <= 0) return null
-    val minutes = ((durationMs - positionMs).coerceAtLeast(0) + 59_999) / 60_000
-    return if (minutes >= 60) "${minutes / 60}h ${minutes % 60}m left" else "${minutes}m left"
+    return "${durationWords(((durationMs - positionMs).coerceAtLeast(0) + 59_999) / 60_000)} left"
 }
+
+/** A place in a video whose length is not known: "Resume from 12m". */
+fun resumeFromLabel(positionMs: Long): String = "Resume from ${durationWords(positionMs / 60_000)}"
 
 /** Centered empty state with an icon medallion. */
 @Composable fun EmptyState(title: String, message: String, modifier: Modifier = Modifier, icon: ImageVector? = null,

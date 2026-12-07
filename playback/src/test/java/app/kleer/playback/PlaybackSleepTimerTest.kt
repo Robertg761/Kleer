@@ -25,4 +25,14 @@ class PlaybackSleepTimerTest {
         timer.schedule(null); advanceTimeBy(10_000); runCurrent()
         assertEquals(0, paused); assertNull(timer.remainingMs.value)
     }
+    @Test fun remembersWhichLengthWasChosenUntilItEndsOrIsCleared() = runTest {
+        val timer = PlaybackSleepTimer(backgroundScope, {}, { testScheduler.currentTime })
+        assertNull(timer.chosenMs.value)
+        timer.schedule(30 * 60_000L); advanceTimeBy(60_000); runCurrent()
+        assertEquals(30 * 60_000L, timer.chosenMs.value)
+        timer.schedule(null)
+        assertNull(timer.chosenMs.value)
+        timer.schedule(2_000); advanceTimeBy(2_000); runCurrent()
+        assertNull("an ended timer has no active choice", timer.chosenMs.value)
+    }
 }

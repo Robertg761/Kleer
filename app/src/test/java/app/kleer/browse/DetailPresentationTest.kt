@@ -287,9 +287,10 @@ class DetailPresentationTest {
     @Test fun resumeLabelNamesTheEpisodeAndAnUnstartedNextEpisodeReadsPlay() {
         fun entry(type: String, video: String?, position: Long) =
             app.kleer.core.LibraryEntry("tt1", type, "Title", null, true, false, video, position, 3_000_000)
-        assertEquals("Resume · 12 min", resumeLabel(entry("movie", "tt1", 12 * 60_000L + 5)))
+        // The same words as the cards: time left (the entries are 50 minutes long).
+        assertEquals("Resume · 38m left", resumeLabel(entry("movie", "tt1", 12 * 60_000L + 5)))
         assertEquals("Resume", resumeLabel(entry("movie", "tt1", 20_000)))
-        assertEquals("Resume S2 E5 · 7 min", resumeLabel(entry("series", "tt1:2:5", 7 * 60_000L)))
+        assertEquals("Resume S2 E5 · 43m left", resumeLabel(entry("series", "tt1:2:5", 7 * 60_000L)))
         assertEquals("Play S2 E6", resumeLabel(entry("series", "tt1:2:6", 1)))
     }
     @Test fun anEpisodeNotBegunShowsNoTimeLeftAndNoProgress() {
@@ -308,7 +309,8 @@ class DetailPresentationTest {
         assertEquals("Play S1 E12", resumeLabel(waiting))
         // A place without a known length keeps its plain wording, and a finished title has nothing to continue.
         assertNull(remainingLabel(entry("movie", "tt1", 90_000, 0)))
-        assertEquals("Continue from 1 min", entry("movie", "tt1", 90_000, 0).caption())
+        assertEquals("Resume from 1m", entry("movie", "tt1", 90_000, 0).caption())
+        assertEquals("Resume from 1m", resumeLabel(entry("movie", "tt1", 90_000, 0)))
         assertEquals("Movie", entry("movie", "tt1", 0, 7_000_000).caption())
     }
     @Test fun aSeriesInProgressOpensOnItsCurrentSeason() {

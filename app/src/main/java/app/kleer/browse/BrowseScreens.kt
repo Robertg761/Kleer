@@ -227,17 +227,15 @@ private fun featuredTitles(rows: List<CatalogRow>): List<HeroTitle> {
 private val EpisodeId = Regex("""^.+:(\d+):(\d+)$""")
 
 /**
- * The resume action's label. It names the episode, and an episode not really begun (the core moves a finished
- * series on to the next one at its first millisecond) reads "Play", not "Resume · 0 min".
+ * The resume action's label. It names the episode and the time left, like the cards do, and an episode not really
+ * begun (the core moves a finished series on to the next one at its first millisecond) reads "Play", not "Resume".
  */
 internal fun resumeLabel(entry: LibraryEntry): String {
     val episode = episodeCaption(entry)
-    val minutes = entry.positionMs / 60_000
-    return when {
-        minutes < 1 -> if (episode != null) "Play $episode" else "Resume"
-        episode != null -> "Resume $episode · $minutes min"
-        else -> "Resume · $minutes min"
-    }
+    if (entry.positionMs < 60_000) return if (episode != null) "Play $episode" else "Resume"
+    val left = remainingLabel(entry) ?: return resumeFromLabel(entry.positionMs).let { label ->
+        if (episode != null) label.replaceFirst("Resume", "Resume $episode") else label }
+    return if (episode != null) "Resume $episode · $left" else "Resume · $left"
 }
 
 /**

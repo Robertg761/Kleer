@@ -114,9 +114,13 @@ private val playPauseKeys = setOf(KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_
     KeyEvent.KEYCODE_MEDIA_STOP)
 /** True while a player screen is composed; auto-enter picture-in-picture is only armed then. */
 object PlayerPresence { val shown = kotlinx.coroutines.flow.MutableStateFlow(false) }
+/** The sleep timer's lengths, in milliseconds. */
+internal val SleepTimerChoices = listOf(15, 30, 60, 90).map { it * 60_000L }
+/** Time left on the sleep timer, rounded up to the minute: "25m", "1h 5m". */
+internal fun sleepLeft(remainingMs: Long): String = durationWords((remainingMs + 59_999) / 60_000)
 internal fun subtitleDelayLabel(delayMs: Long): String = when {
     delayMs == 0L -> "In sync"
-    else -> String.format(java.util.Locale.ROOT, "%+.2f s %s", delayMs / 1000.0, if (delayMs > 0) "later" else "earlier")
+    else -> String.format(java.util.Locale.ROOT, "%+.2fs %s", delayMs / 1000.0, if (delayMs > 0) "later" else "earlier")
 }
 internal fun formatRate(bytesPerSecond: Long): String = when {
     bytesPerSecond >= 1_000_000 -> String.format(java.util.Locale.ROOT, "%.1f MB/s", bytesPerSecond / 1_000_000.0)
@@ -743,7 +747,7 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
             }
 
             seekFeedback?.takeIf { !pictureInPicture }?.let { (forward, _) ->
-                CinemaText("${if (forward) "+" else "−"}${state.preferences.seekStepMs / 1000} s",
+                CinemaText(secondsWords(state.preferences.seekStepMs / 1000 * if (forward) 1 else -1, signed = true),
                     Modifier.align(if (forward) Alignment.CenterEnd else Alignment.CenterStart).padding(horizontal = 48.dp)
                         // A narrow screen has the seek discs under these words: they go just above the transport's line.
                         .offset(y = if (centerTransport && maxWidth < 600.dp) -(centerMain / 2 + 40.dp) else 0.dp)
@@ -784,10 +788,10 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                     CinemaText("Subtitle timing · ${subtitleDelayLabel(state.subtitleDelayMs)}",
                         Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = CinemaStyle.TitleS)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        PlayerPill("−1 s", null, { controller.adjustSubtitleDelay(-1_000) })
-                        PlayerPill("−0.25 s", null, { controller.adjustSubtitleDelay(-250) }, Modifier.focusRequester(syncFocus))
-                        PlayerPill("+0.25 s", null, { controller.adjustSubtitleDelay(250) })
-                        PlayerPill("+1 s", null, { controller.adjustSubtitleDelay(1_000) })
+                        PlayerPill("−1s", null, { controller.adjustSubtitleDelay(-1_000) })
+                        PlayerPill("−0.25s", null, { controller.adjustSubtitleDelay(-250) }, Modifier.focusRequester(syncFocus))
+                        PlayerPill("+0.25s", null, { controller.adjustSubtitleDelay(250) })
+                        PlayerPill("+1s", null, { controller.adjustSubtitleDelay(1_000) })
                         PlayerPill("Reset timing", null, { controller.setSubtitleDelay(0) }, enabled = state.subtitleDelayMs != 0L)
                         PlayerPill("Done", null, { closeAll() }, primary = true)
                     }
@@ -910,7 +914,7 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                     enter = enter + slideInVertically(motion.tween(Motion.Medium, easing = Motion.Decelerate)) { -it / 3 },
                     exit = exit + slideOutVertically(motion.tween(Motion.Short, easing = Motion.Accelerate)) { -it / 4 }) {
                     PlayerTopBar(headline.first, headline.second,
-                        sleepRemaining?.let { "Sleep in ${(it + 59_999) / 60_000} min" }, onBack = onChooseSource,
+                        sleepRemaining?.let { "Sleep in ${sleepLeft(it)}" }, onBack = onChooseSource,
                         onPictureInPicture = onPictureInPicture?.takeIf { active && state.phase != PlaybackPhase.RESOLVING }
                             ?.let { pip -> { closeAll(false); pip() } },
                         onHide = { controlsVisible = false },
@@ -979,7 +983,7 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                                         textAlign = TextAlign.Center) }
                                     nextCountdown?.let { seconds ->
                                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                            CinemaText("Playing in $seconds s", style = CinemaStyle.LabelL, tabular = true)
+                                            CinemaText("Playing in ${secondsWords(seconds.toLong())}", style = CinemaStyle.LabelL, tabular = true)
                                             PlayerPill("Cancel autoplay", null, { nextCancelledFor = controller.state.value.sourceGeneration },
                                                 quiet = true, size = ButtonSize.Compact)
                                         }
@@ -1032,7 +1036,7 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                     if (television) {
                         // Subtitles clear the strip's content, not the top of its fade.
                         val fadePx = with(androidx.compose.ui.platform.LocalDensity.current) { 24.dp.roundToPx() }
-                        val sleepNote = sleepRemaining?.let { "Sleep in ${(it + 59_999) / 60_000} min" }
+                        val sleepNote = sleepRemaining?.let { "Sleep in ${sleepLeft(it)}" }
                         // A menu has the screen to itself: the strip steps back rather than being cut off by the sheet.
                         val stripAlpha by androidx.compose.animation.core.animateFloatAsState(if (panelOpen) 0f else 1f,
                             motion.tween(Motion.Short), label = "strip")
@@ -1361,7 +1365,7 @@ private fun PlayerPanelBody(kind: PlayerSelector, controller: PlaybackController
                 clearSubtitleRestore()
                 if (!restored) runCatching { currentChoiceFocus.requestFocus() }
             }
-            kind != PlayerSelector.SLEEP && kind != PlayerSelector.SYNC -> runCatching { currentChoiceFocus.requestFocus() }
+            kind != PlayerSelector.SYNC -> runCatching { currentChoiceFocus.requestFocus() }
         }
     }
     fun focusCurrent(selected: Boolean): Modifier = if (selected) Modifier.focusRequester(currentChoiceFocus) else Modifier
@@ -1393,39 +1397,34 @@ private fun PlayerPanelBody(kind: PlayerSelector, controller: PlaybackController
                 if (previousEpisodeLabel != null)
                     // One line on a television, so the whole menu fits the screen without scrolling.
                     PanelRow(if (television) "Previous episode" else "Previous episode · $previousEpisodeLabel",
-                        { onCloseAll(false); onPreviousEpisode() }, icon = KleerIcons.Replay)
+                        { onCloseAll(false); onPreviousEpisode() }, icon = KleerIcons.SkipPrevious)
                 PanelRow("Speed · ${speedLabel(options.speed)}", { onOpen(PlayerSelector.SPEED) },
                     Modifier.focusRequester(launcherFocus.getValue(PlayerSelector.SPEED)).semantics {
                         if (!speedAvailable) stateDescription = "Unavailable for this source"
                     }, icon = KleerIcons.Speed, enabled = speedAvailable)
                 PanelRow("Picture · ${options.videoFit.label()}", { onOpen(PlayerSelector.PICTURE) },
                     Modifier.focusRequester(launcherFocus.getValue(PlayerSelector.PICTURE)), icon = KleerIcons.AspectRatio)
-                PanelRow("Seek · ${state.preferences.seekStepMs / 1000}s", { onOpen(PlayerSelector.SEEK) },
-                    Modifier.focusRequester(launcherFocus.getValue(PlayerSelector.SEEK)), icon = KleerIcons.FastForward)
+                PanelRow("Seek · ${secondsWords(state.preferences.seekStepMs / 1000)}", { onOpen(PlayerSelector.SEEK) },
+                    Modifier.focusRequester(launcherFocus.getValue(PlayerSelector.SEEK)), icon = KleerIcons.Forward)
                 PanelRow("Time · ${state.preferences.timeDisplay.label()}", { onOpen(PlayerSelector.TIME) },
                     Modifier.focusRequester(launcherFocus.getValue(PlayerSelector.TIME)), icon = KleerIcons.Timer)
                 if (skipAvailable) {
                     val skipping = state.preferences.skipIntros
-                    PanelRow("Skip intro button", {
+                    PanelSwitchRow("Skip intro button", skipping, {
                         val current = controller.state.value.preferences
                         controller.updatePreferences(current.copy(skipIntros = !current.skipIntros))
-                    }, Modifier.semantics { toggleableState = if (skipping) ToggleableState.On else ToggleableState.Off },
-                        icon = KleerIcons.FastForward, role = Role.Switch,
-                        trailing = { Switch(checked = skipping, onCheckedChange = null, colors = SwitchDefaults.colors(
-                            checkedThumbColor = CinemaColors.OnAccent, checkedTrackColor = CinemaColors.Accent,
-                            checkedBorderColor = CinemaColors.Accent, uncheckedThumbColor = CinemaColors.TextSecondary,
-                            uncheckedTrackColor = CinemaColors.Surface2, uncheckedBorderColor = CinemaColors.OutlineStrong)) })
+                    }, icon = KleerIcons.FastForward)
                 }
-                PanelRow("Sleep timer · ${sleepRemaining?.let { "${(it + 59_999) / 60_000} min" } ?: "Off"}", { onOpen(PlayerSelector.SLEEP) },
+                PanelRow("Sleep timer · ${sleepRemaining?.let { "${sleepLeft(it)} left" } ?: "Off"}", { onOpen(PlayerSelector.SLEEP) },
                     Modifier.focusRequester(launcherFocus.getValue(PlayerSelector.SLEEP)), icon = KleerIcons.Bedtime, enabled = active)
                 if (!television && active) PanelRow("Lock controls", onLock, icon = Icons.Default.Lock)
                 if (onPictureInPicture != null && active) PanelRow("Picture in picture", { onCloseAll(false); onPictureInPicture() },
                     icon = KleerIcons.PictureInPicture, enabled = state.phase != PlaybackPhase.RESOLVING)
                 LocalPlaybackDetails.current?.let { details ->
-                    PanelRow("Playback details · ${if (details.value) "On" else "Off"}", { details.value = !details.value }, icon = Icons.Default.Info)
+                    PanelSwitchRow("Playback details", details.value, { details.value = !details.value }, icon = Icons.Default.Info)
                 }
                 PanelRow("Choose another source", { onCloseAll(false); onChooseSource() }, icon = KleerIcons.VideoLibrary)
-                PanelRow("Stop playback", { onCloseAll(false); (onStopPlayback ?: onChooseSource)() }, icon = Icons.Default.Close)
+                PanelRow("Stop playback", { onCloseAll(false); (onStopPlayback ?: onChooseSource)() }, icon = KleerIcons.Stop)
             }
             PlayerSelector.TRACKS -> TracksPage(controller, state, wide, ::focusCurrent, onCloseAll, restoreSubtitleLanguage,
                 subtitleLanguageFocus, onOpenSubtitleLanguage, onOpenSync)
@@ -1449,10 +1448,17 @@ private fun PlayerPanelBody(kind: PlayerSelector, controller: PlaybackController
             PlayerSelector.SLEEP -> {
                 CinemaText("Pause playback after a while. Stopping or changing videos clears this timer.",
                     Modifier.padding(horizontal = 8.dp, vertical = 4.dp), style = CinemaStyle.BodyM, color = CinemaColors.TextSecondary)
-                for (minutes in listOf(15, 30, 60, 90)) PanelRow("$minutes minutes", {
-                    controller.sleepTimer.schedule(minutes * 60_000L); onClose()
-                }, icon = KleerIcons.Timer)
-                PanelRow("Turn timer off", { controller.sleepTimer.schedule(null); onClose() })
+                // A choice list like the other pages: the running length is checked (with its time left), Off when none runs.
+                val chosen by controller.sleepTimer.chosenMs.collectAsState()
+                val running = chosen?.takeIf { sleepRemaining != null }
+                PanelRow("Off", { controller.sleepTimer.schedule(null); onClose() },
+                    focusCurrent(running == null), selected = running == null)
+                for (option in SleepTimerChoices) {
+                    val selected = running == option
+                    PanelRow("${option / 60_000} minutes", { controller.sleepTimer.schedule(option); onClose() },
+                        focusCurrent(selected), selected = selected,
+                        supporting = sleepRemaining?.takeIf { selected }?.let { "${sleepLeft(it)} left" })
+                }
             }
             PlayerSelector.SPEED -> {
                 speedPresets.forEach { speed ->
@@ -1473,21 +1479,14 @@ private fun PlayerPanelBody(kind: PlayerSelector, controller: PlaybackController
             PlayerSelector.SEEK -> {
                 seekSteps.forEach { step ->
                     val selected = state.preferences.seekStepMs == step
-                    PanelRow("${step / 1000}s", { onAccept { it.copy(seekStepMs = step) } }, focusCurrent(selected), selected = selected)
+                    PanelRow(secondsWords(step / 1000), { onAccept { it.copy(seekStepMs = step) } }, focusCurrent(selected), selected = selected)
                 }
                 // A separate toggle stays on this page until a step is chosen.
                 val progressive = state.preferences.progressiveSeeking
-                PanelRow("Progressive seeking", {
+                PanelSwitchRow("Progressive seeking", progressive, {
                     val current = controller.state.value.preferences
                     controller.updatePreferences(current.copy(progressiveSeeking = !current.progressiveSeeking))
-                }, Modifier.semantics { toggleableState = if (progressive) ToggleableState.On else ToggleableState.Off },
-                    role = Role.Switch, supporting = "Hold left or right to speed up",
-                    trailing = {
-                        Switch(checked = progressive, onCheckedChange = null, colors = SwitchDefaults.colors(
-                            checkedThumbColor = CinemaColors.OnAccent, checkedTrackColor = CinemaColors.Accent,
-                            checkedBorderColor = CinemaColors.Accent, uncheckedThumbColor = CinemaColors.TextSecondary,
-                            uncheckedTrackColor = CinemaColors.Surface2, uncheckedBorderColor = CinemaColors.OutlineStrong))
-                    })
+                }, supporting = "Hold left or right to speed up")
             }
             PlayerSelector.TIME -> TimeDisplay.entries.forEach { display ->
                 val selected = state.preferences.timeDisplay == display

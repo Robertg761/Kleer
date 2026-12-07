@@ -10,6 +10,8 @@ import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.InputModeManager
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.test.*
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.media3.ui.PlayerView
 import app.kleer.core.*
@@ -225,9 +227,9 @@ class PlayerTvOverlayTest {
         withPlayer(onNext = { next++ }) { f ->
             compose.mainClock.advanceTimeBy(4_000)
             compose.runOnIdle { f.engine.emit(EngineEvent.Ended) }
-            compose.onNodeWithText("Playing in 10 s").assertIsDisplayed()
+            compose.onNodeWithText("Playing in 10s").assertIsDisplayed()
             compose.mainClock.advanceTimeBy(2_000)
-            compose.onNodeWithText("Playing in 8 s").assertIsDisplayed()
+            compose.onNodeWithText("Playing in 8s").assertIsDisplayed()
             // The TV's Home button, then Kleer again a while later.
             compose.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
             compose.mainClock.advanceTimeBy(30_000)
@@ -251,7 +253,7 @@ class PlayerTvOverlayTest {
         withPlayer(onNext = { next++ }) { f ->
             compose.mainClock.advanceTimeBy(4_000)
             compose.runOnIdle { f.engine.emit(EngineEvent.Ended) }
-            compose.onNodeWithText("Playing in 10 s").assertIsDisplayed()
+            compose.onNodeWithText("Playing in 10s").assertIsDisplayed()
             compose.mainClock.advanceTimeBy(10_500)
             assertEquals(1, next)
         }
@@ -423,6 +425,42 @@ class PlayerTvOverlayTest {
         compose.mainClock.advanceTimeBy(600)
         compose.onNodeWithText("Skip intro button").performScrollTo().assertIsDisplayed().performClick()
         assertTrue(f.controller.state.value.preferences.skipIntros)
+    }
+
+    /** The settings menu: one switch style for toggles, its own icons, and a sleep timer page that shows its choice. */
+    @Test fun sleepTimerPageMarksTheRunningLengthAndOffWhenNoneRuns() = withPlayer(skips = intro) { f ->
+        compose.runOnIdle { f.controller.updatePreferences(f.controller.state.value.preferences.copy(skipIntros = false)) }
+        compose.mainClock.advanceTimeBy(600)
+        press(KeyEvent.KEYCODE_DPAD_DOWN)
+        press(KeyEvent.KEYCODE_DPAD_UP)
+        press(KeyEvent.KEYCODE_DPAD_UP)
+        press(KeyEvent.KEYCODE_DPAD_RIGHT)
+        compose.onNodeWithText("Playback settings").assertIsFocused()
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        compose.mainClock.advanceTimeBy(600)
+        // Playback details is a switch like Skip intro button, not "· On/Off" text.
+        compose.onNode(hasText("Playback details") and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch))
+            .performScrollTo().assertIsDisplayed()
+        compose.onNode(hasText("Skip intro button") and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch))
+            .assertExists()
+        compose.onNode(hasText("Playback details", substring = true) and hasText("·", substring = true)).assertDoesNotExist()
+        shot("settings-menu")
+        compose.onNodeWithText("Sleep timer · Off").performScrollTo().performClick()
+        compose.mainClock.advanceTimeBy(600)
+        // No timer: Off is the checked, focused choice; there is no separate "Turn timer off".
+        compose.onNodeWithText("Off").assertIsSelected().assertIsFocused()
+        compose.onNodeWithText("Turn timer off").assertDoesNotExist()
+        compose.onNodeWithText("30 minutes").assertIsNotSelected().performClick()
+        compose.mainClock.advanceTimeBy(600)
+        assertEquals(30 * 60_000L, f.controller.sleepTimer.chosenMs.value)
+        compose.onNodeWithText("Sleep timer · 30m left").performScrollTo().performClick()
+        compose.mainClock.advanceTimeBy(600)
+        compose.onNodeWithText("30 minutes").assertIsSelected().assertIsFocused()
+        compose.onNodeWithText("30m left").assertIsDisplayed()
+        compose.onNodeWithText("Off").assertIsNotSelected()
+        shot("sleep-timer-running")
+        compose.onNodeWithText("Off").performClick()
+        assertNull(f.controller.sleepTimer.remainingMs.value)
     }
 
     @Test fun creditsTimingFromTheDatabasesOffersTheNextEpisodeEarly() = withPlayer(

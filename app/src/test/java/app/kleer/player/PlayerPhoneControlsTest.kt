@@ -217,7 +217,7 @@ abstract class PlayerPhoneControlsBase(private val shots: String) {
         withPlayer(onNext = { next++ }) { f ->
             compose.mainClock.advanceTimeBy(4_000)
             compose.runOnIdle { f.engine.emit(EngineEvent.Ended) }
-            compose.onNodeWithText("Playing in 10 s").assertIsDisplayed()
+            compose.onNodeWithText("Playing in 10s").assertIsDisplayed()
             compose.onNodeWithText("Pause").assertDoesNotExist()
             compose.onNodeWithText("Play").assertDoesNotExist()
             compose.onNode(hasText("Episodes") and hasClickAction()).performScrollTo().performClick()

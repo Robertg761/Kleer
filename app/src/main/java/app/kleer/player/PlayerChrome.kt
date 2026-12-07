@@ -44,6 +44,10 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -345,6 +349,17 @@ private val RotateIcon: ImageVector by lazy {
 }
 
 /** A menu row. A non-null [selected] makes it a radio choice with a trailing check. */
+/** An on/off setting in the player's menus: the same switch for every toggle (issue #24). */
+@Composable internal fun PanelSwitchRow(title: String, checked: Boolean, onToggle: () -> Unit, modifier: Modifier = Modifier,
+    icon: ImageVector? = null, supporting: String? = null) {
+    PanelRow(title, onToggle, modifier.semantics { toggleableState = if (checked) ToggleableState.On else ToggleableState.Off },
+        icon = icon, role = Role.Switch, supporting = supporting,
+        trailing = { Switch(checked = checked, onCheckedChange = null, colors = SwitchDefaults.colors(
+            checkedThumbColor = CinemaColors.OnAccent, checkedTrackColor = CinemaColors.Accent,
+            checkedBorderColor = CinemaColors.Accent, uncheckedThumbColor = CinemaColors.TextSecondary,
+            uncheckedTrackColor = CinemaColors.Surface2, uncheckedBorderColor = CinemaColors.OutlineStrong)) })
+}
+
 @Composable internal fun PanelRow(title: String, onClick: () -> Unit, modifier: Modifier = Modifier, icon: ImageVector? = null,
     selected: Boolean? = null, enabled: Boolean = true, supporting: String? = null, trailing: (@Composable () -> Unit)? = null,
     role: Role = if (selected != null) Role.RadioButton else Role.Button) {

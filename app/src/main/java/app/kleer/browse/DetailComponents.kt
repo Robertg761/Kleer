@@ -210,7 +210,7 @@ internal fun metaFacts(media: MediaItem): MetaFacts = MetaFacts(
 }
 
 @Composable internal fun EpisodeCard(title: String, lookupLabel: String, art: String?, airDate: String?, overview: String?,
-    progress: Float?, resumeMinutes: Int?, onClick: () -> Unit, modifier: Modifier = Modifier, runtime: String? = null,
+    progress: Float?, resumeText: String?, onClick: () -> Unit, modifier: Modifier = Modifier, runtime: String? = null,
     watched: Boolean = false, onToggleWatched: (() -> Unit)? = null) {
     val tv = LocalTelevision.current
     val state = rememberControlState()
@@ -230,10 +230,10 @@ internal fun metaFacts(media: MediaItem): MetaFacts = MetaFacts(
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             CinemaText(title, style = CinemaStyle.TitleS, color = CinemaColors.TextPrimary, maxLines = 2)
-            val facts = listOfNotNull(airDate, runtime, resumeMinutes?.let { "In progress · $it min" }
+            val facts = listOfNotNull(airDate, runtime, resumeText
                 ?: "Watched".takeIf { watched })
             if (facts.isNotEmpty()) CinemaText(facts.joinToString("  ·  "), style = CinemaStyle.Caption,
-                color = if (resumeMinutes != null) CinemaColors.Accent else CinemaColors.TextSecondary, maxLines = 1)
+                color = if (resumeText != null) CinemaColors.Accent else CinemaColors.TextSecondary, maxLines = 1)
             if (!overview.isNullOrBlank()) CinemaText(overview, style = CinemaStyle.BodyS, color = CinemaColors.TextSecondary,
                 maxLines = if (tv) 3 else 2)
             if (progress != null) ArtworkProgress(progress, Modifier.padding(top = 4.dp), height = 3.dp)
