@@ -52,6 +52,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.kleer.core.SafeDiagnostics
@@ -216,13 +217,15 @@ internal fun focusRingOutline(shape: androidx.compose.ui.graphics.Shape, size: a
 }
 
 /** Shelf header: title, optional quiet provider tag and a phone "See all" affordance. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable fun SectionHeader(title: String, modifier: Modifier = Modifier, supporting: String? = null,
     actionLabel: String? = null, actionDescription: String? = null, onAction: (() -> Unit)? = null) {
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Row(Modifier.weight(1f), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            CinemaText(title, style = CinemaStyle.TitleL, maxLines = 1, semanticHeading = true)
-            if (supporting != null) CinemaText(supporting, Modifier.padding(bottom = 2.dp), style = CinemaStyle.Caption,
-                color = CinemaColors.TextTertiary, maxLines = 1)
+        // Beside the title when it fits, else on the line under it, where it may take two lines: never cut short.
+        FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            CinemaText(title, Modifier.align(Alignment.Bottom), style = CinemaStyle.TitleL, maxLines = 1, semanticHeading = true)
+            if (supporting != null) CinemaText(supporting, Modifier.align(Alignment.Bottom).padding(bottom = 2.dp), style = CinemaStyle.Caption,
+                color = CinemaColors.TextTertiary, maxLines = 2)
         }
         if (actionLabel != null && onAction != null) {
             val state = rememberControlState()
@@ -259,11 +262,54 @@ internal fun focusRingOutline(shape: androidx.compose.ui.graphics.Shape, size: a
     }
     val spoken = listOfNotNull(facts.rating?.let { "Rated %.1f out of 10".format(java.util.Locale.US, it) }, facts.kind, facts.year,
         facts.runtime, *facts.badges.toTypedArray(), facts.genres.take(maxGenres).joinToString(", ").ifEmpty { null }).joinToString(", ")
-    FlowRow(modifier.clearAndSetSemantics { contentDescription = SafeDiagnostics.displayText(spoken) },
-        horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        parts.forEachIndexed { index, part ->
-            if (index > 0) Box(Modifier.align(Alignment.CenterVertically).size(4.dp).clip(CinemaShapes.Circle).background(CinemaColors.TextTertiary))
-            Box(Modifier.align(Alignment.CenterVertically)) { part() }
+    SeparatedFlow(parts, modifier.clearAndSetSemantics { contentDescription = SafeDiagnostics.displayText(spoken) })
+}
+
+/**
+ * Lays [parts] out in lines like a flow row, with a drawn dot between neighbours on the same line only: a line never
+ * starts or ends on a separator, however the parts wrap.
+ */
+@Composable private fun SeparatedFlow(parts: List<@Composable () -> Unit>, modifier: Modifier = Modifier,
+    gap: Dp = 10.dp, lineGap: Dp = 6.dp) {
+    Layout(content = {
+        parts.forEach { part -> Box { part() } }
+        repeat((parts.size - 1).coerceAtLeast(0)) {
+            Box(Modifier.size(4.dp).clip(CinemaShapes.Circle).background(CinemaColors.TextTertiary))
+        }
+    }, modifier = modifier) { measurables, constraints ->
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val items = measurables.take(parts.size).map { it.measure(loose) }
+        val dots = measurables.drop(parts.size).map { it.measure(loose) }
+        val gapPx = gap.roundToPx()
+        // Width a part adds to its line: the dot before it (with a gap either side) unless it opens the line.
+        fun joined(index: Int) = dots[index - 1].width + 2 * gapPx + items[index].width
+        val lines = mutableListOf<MutableList<Int>>()
+        var lineWidth = 0
+        items.indices.forEach { index ->
+            if (lines.isEmpty() || lineWidth + joined(index) > constraints.maxWidth) {
+                lines += mutableListOf(index); lineWidth = items[index].width
+            } else { lines.last() += index; lineWidth += joined(index) }
+        }
+        val heights = lines.map { line -> line.maxOf { items[it].height } }
+        val widths = lines.map { line -> items[line.first()].width + line.drop(1).sumOf { joined(it) } }
+        val lineGapPx = lineGap.roundToPx()
+        val width = (widths.maxOrNull() ?: 0).coerceIn(constraints.minWidth, constraints.maxWidth)
+        val height = (heights.sum() + lineGapPx * (lines.size - 1).coerceAtLeast(0)).coerceIn(constraints.minHeight, constraints.maxHeight)
+        layout(width, height) {
+            var y = 0
+            lines.forEachIndexed { number, line ->
+                val lineHeight = heights[number]
+                var x = 0
+                line.forEachIndexed { position, index ->
+                    if (position > 0) {
+                        val dot = dots[index - 1]
+                        x += gapPx; dot.placeRelative(x, y + (lineHeight - dot.height) / 2); x += dot.width + gapPx
+                    }
+                    items[index].placeRelative(x, y + (lineHeight - items[index].height) / 2)
+                    x += items[index].width
+                }
+                y += lineHeight + lineGapPx
+            }
         }
     }
 }

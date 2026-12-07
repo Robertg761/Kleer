@@ -140,5 +140,5 @@ tasks.withType<Test>().configureEach {
     // Robolectric's native graphics have no Linux arm64 build; the rendered checks run on x86_64 and macOS hosts.
     if (System.getProperty("os.name").startsWith("Linux") && System.getProperty("os.arch") in setOf("aarch64", "arm64"))
         exclude("**/PlayerTvOverlayTest*", "**/PlayerPhone*Test*", "**/TvHomeFocusTest*", "**/TvNavigationTest*", "**/TvPersonSearchTest*",
-            "**/PersistenceBannerTest*", "**/UpdateSheetLayoutTest*")
+            "**/PersistenceBannerTest*", "**/UpdateSheetLayoutTest*", "**/PhoneDetailTest*")
 }

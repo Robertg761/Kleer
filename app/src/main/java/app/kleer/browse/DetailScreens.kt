@@ -92,6 +92,9 @@ private fun rowKeyFor(focusKey: String): String = when {
 
 private val MarkWatchedUndoMs = 6_000L
 
+/** A watched change just made on a title's page, and how to take it back. A new one replaces it. */
+private class WatchedChange(val message: String, val undoDescription: String, val undo: () -> Unit)
+
 /** Episodes composed this soon after a season pick belong to the new list on screen and rise in. */
 private const val SeasonRiseWindowNs = 300_000_000L
 
@@ -144,9 +147,9 @@ private val TvDetailPeek = 64.dp
         season = number
     }
     var expanded by rememberSaveable(media?.id) { mutableStateOf(false) }
-    var watchedUndo by remember(media?.id) { mutableStateOf(false) }
-    // What a held OK on an episode just did, shown briefly.
-    var episodeNote by remember(media?.id) { mutableStateOf<String?>(null) }
+    // The last watched change (the whole title, or one episode by a held OK, a long press or its tick), shown for a
+    // few seconds with Undo.
+    var watchedChange by remember(media?.id) { mutableStateOf<WatchedChange?>(null) }
     val listState = rememberLazyListState()
     // The season chips' row keeps its place here, not in the row: scrolled off the page and back, a row of its own
     // started again at "All seasons", so the chosen season further along was not there for Up to reach.
@@ -213,8 +216,7 @@ private val TvDetailPeek = 64.dp
             initializedFocus = true
         }
     }
-    LaunchedEffect(watchedUndo) { if (watchedUndo) { delay(MarkWatchedUndoMs); watchedUndo = false } }
-    LaunchedEffect(episodeNote) { if (episodeNote != null) { delay(3_000); episodeNote = null } }
+    LaunchedEffect(watchedChange) { if (watchedChange != null) { delay(MarkWatchedUndoMs); watchedChange = null } }
     val hPad = if (television) 48.dp else 20.dp
     BoxWithConstraints(Modifier.fillMaxSize().background(CinemaColors.Canvas)) {
         val landscape = !television && maxWidth > maxHeight && maxWidth >= 520.dp
@@ -260,7 +262,11 @@ private val TvDetailPeek = 64.dp
                                         listState.scrollToItem(header)
                                         focus = "episode:${first.id}"
                                     }
-                                }) else null, onMarkedWatched = { watchedUndo = true })
+                                }) else null, onMarkedWatched = {
+                                    watchedChange = WatchedChange("Marked as watched", "Undo marking ${item.name} watched") {
+                                        model.setWatched(item.type, item.id, false)
+                                    }
+                                })
                             else if (current == 2) Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                 Spacer(Modifier.height(56.dp))
                                 CinemaText("Couldn't load this title", Modifier.browseStatus(), style = CinemaStyle.Headline, semanticHeading = true)
@@ -344,9 +350,12 @@ private val TvDetailPeek = 64.dp
                             // Holding OK (or a long press) ticks or unticks the episode: the way to mark one seen
                             // elsewhere, or to take back a tick that playback put there.
                             onToggleWatched = {
-                                watchedUndo = false
-                                model.setWatched(item.type, item.id, !video.watched, video.id)
-                                episodeNote = (if (video.watched) "Marked unwatched: " else "Marked watched: ") + shortLabel
+                                val was = video.watched
+                                model.setWatched(item.type, item.id, !was, video.id)
+                                watchedChange = WatchedChange((if (was) "Marked unwatched: " else "Marked watched: ") + shortLabel,
+                                    "Undo marking $label " + if (was) "unwatched" else "watched") {
+                                    model.setWatched(item.type, item.id, was, video.id)
+                                }
                             })
                     }
                     // With nothing focusable under it, About is a TV focus stop, or a remote could never scroll down to it.
@@ -360,13 +369,12 @@ private val TvDetailPeek = 64.dp
         }
         if (landscape) BackPill("Back", onBack, Modifier.align(Alignment.TopStart).padding(start = hPad, top = 12.dp)
             .then(restorationFocus("back", { focus }) { focus = it }))
-        CinemaToast(episodeNote != null && !watchedUndo, episodeNote.orEmpty(), Modifier.align(Alignment.BottomCenter)
-            .padding(start = hPad, end = hPad, bottom = if (television) 32.dp else 24.dp))
-        CinemaToast(watchedUndo, "Marked as watched", Modifier.align(Alignment.BottomCenter)
-            .padding(start = hPad, end = hPad, bottom = if (television) 32.dp else 24.dp).inert(!watchedUndo)) {
-            media?.let { item ->
-                CinemaButton("Undo", { watchedUndo = false; model.setWatched(item.type, item.id, false) },
-                    Modifier.actionDescription("Undo marking ${item.name} watched"), variant = ButtonVariant.Ghost, size = ButtonSize.Compact)
+        val change = rememberHeld(watchedChange)
+        CinemaToast(watchedChange != null, change?.message.orEmpty(), Modifier.align(Alignment.BottomCenter)
+            .padding(start = hPad, end = hPad, bottom = if (television) 32.dp else 24.dp).inert(watchedChange == null)) {
+            change?.let { shown ->
+                CinemaButton("Undo", { if (watchedChange === shown) { watchedChange = null; shown.undo() } },
+                    Modifier.actionDescription(shown.undoDescription), variant = ButtonVariant.Ghost, size = ButtonSize.Compact)
             }
         }
     }
@@ -463,11 +471,11 @@ private val TvDetailPeek = 64.dp
             CinemaButton(if (saved) "Saved" else "Save", toggleLibrary,
                 center.then(restorationFocus("library", focus, onFocused)).width(132.dp)
                     .actionDescription(if (saved) "Remove ${media.name} from library" else "Save ${media.name} to library"),
-                variant = glass, icon = if (saved) Icons.Default.Check else Icons.Default.Add)
+                variant = glass, icon = libraryIcon(saved))
             CinemaButton(if (watched) "Watched" else "Mark watched", toggleWatched,
                 center.then(restorationFocus("watched", focus, onFocused)).width(196.dp)
                     .actionDescription(if (watched) "Mark ${media.name} unwatched" else "Mark ${media.name} watched"),
-                variant = glass, icon = if (watched) Icons.Default.Check else KleerIcons.Visibility)
+                variant = glass, icon = watchedIcon(watched))
             if (resuming) CinemaButton("Remove from Continue Watching", clearProgress,
                 center.then(restorationFocus("clear-progress", focus, onFocused))
                     .actionDescription("Remove ${media.name} from Continue Watching"),
@@ -493,19 +501,22 @@ private val TvDetailPeek = 64.dp
         media.videos.isEmpty() -> "Play ${media.name}"
         else -> "$primaryLabel of ${media.name}"
     }
-    Row(Modifier.widthIn(max = 460.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalAlignment = Alignment.CenterVertically) {
-        CinemaButton(primaryLabel, primaryClick, Modifier.weight(1f).actionDescription(primaryDescription),
+    // The primary button has the whole width, so "Resume S1 E2 · 12 min" is never cut short; the smaller actions
+    // sit on the line under it.
+    Column(Modifier.widthIn(max = 460.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        CinemaButton(primaryLabel, primaryClick, Modifier.fillMaxWidth().actionDescription(primaryDescription),
             variant = ButtonVariant.Primary, size = ButtonSize.Large, icon = Icons.Default.PlayArrow)
-        if (!resuming && media.videos.isEmpty()) CinemaIconButton(KleerIcons.Tune, "Choose source for ${media.name}",
-            chooseSource, Modifier.lookupText("Choose a source"))
-        CinemaIconButton(if (saved) Icons.Default.Check else Icons.Default.Add,
-            if (saved) "Remove ${media.name} from library" else "Save ${media.name} to library", toggleLibrary,
-            variant = if (saved) ButtonVariant.Secondary else glass)
-        CinemaIconButton(if (watched) Icons.Default.Check else KleerIcons.Visibility,
-            if (watched) "Mark ${media.name} unwatched" else "Mark ${media.name} watched", toggleWatched,
-            variant = if (watched) ButtonVariant.Secondary else glass)
-        if (needsMore) CinemaIconButton(Icons.Default.MoreVert, "More actions for ${media.name}", { moreOpen = true })
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (!resuming && media.videos.isEmpty()) CinemaIconButton(KleerIcons.Tune, "Choose source for ${media.name}",
+                chooseSource, Modifier.lookupText("Choose a source"))
+            CinemaIconButton(libraryIcon(saved),
+                if (saved) "Remove ${media.name} from library" else "Save ${media.name} to library", toggleLibrary,
+                variant = if (saved) ButtonVariant.Secondary else glass)
+            CinemaIconButton(watchedIcon(watched),
+                if (watched) "Mark ${media.name} unwatched" else "Mark ${media.name} watched", toggleWatched,
+                variant = if (watched) ButtonVariant.Secondary else glass)
+            if (needsMore) CinemaIconButton(Icons.Default.MoreVert, "More actions for ${media.name}", { moreOpen = true })
+        }
     }
     if (moreOpen && entry != null) DetailMoreSheet({ moreOpen = false }, media.name) { dismiss ->
         SheetRow("Start over", { dismiss(); startOver() }, description = "Start ${media.name} over", icon = KleerIcons.Replay)
@@ -514,6 +525,10 @@ private val TvDetailPeek = 64.dp
             description = "Remove ${media.name} from Continue Watching", icon = Icons.Default.Delete, danger = true)
     }
 }
+
+/** Save and Watched each have their own "on" icon (a filled bookmark, a tick), so the two are told apart when both are on. */
+internal fun libraryIcon(saved: Boolean) = if (saved) KleerIcons.Bookmark else KleerIcons.BookmarkAdd
+internal fun watchedIcon(watched: Boolean) = if (watched) Icons.Default.Check else KleerIcons.Visibility
 
 @Composable fun StreamPickerScreen(state: BrowseUiState, model: BrowseViewModel, onBack: () -> Unit,
     onSelect: (SelectedStream) -> Unit) = StreamPickerScreen(state, model, onBack, onSelect, {})

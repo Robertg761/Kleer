@@ -238,6 +238,11 @@ internal fun metaFacts(media: MediaItem): MetaFacts = MetaFacts(
                 maxLines = if (tv) 3 else 2)
             if (progress != null) ArtworkProgress(progress, Modifier.padding(top = 4.dp), height = 3.dp)
         }
+        // On a touch screen the tick is a visible button too, so a long press is not the only way to it. (The remote
+        // holds OK on the card: a second stop in each row would only lengthen the walk down the list.)
+        if (!tv && onToggleWatched != null) CinemaIconButton(watchedIcon(watched),
+            if (watched) "Mark $lookupLabel unwatched" else "Mark $lookupLabel watched", onToggleWatched,
+            variant = if (watched) ButtonVariant.Secondary else ButtonVariant.Ghost, size = ButtonSize.Compact)
     }
 }
 

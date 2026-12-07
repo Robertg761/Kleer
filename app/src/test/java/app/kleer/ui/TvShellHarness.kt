@@ -131,8 +131,10 @@ internal class TvShellDriver(private val compose: AndroidComposeTestRule<Activit
         /**
          * A core whose model is this document: four shelves, five titles in progress, whichever title's page was asked
          * for (series with [withEpisodes] get [seasons] seasons of [perSeason] episodes), three sources for any video, and search results for any query.
+         * Every action the app sends is added to [dispatched], when given, as "<field> <action JSON>".
          */
-        fun standInCore(withEpisodes: Boolean = false, seasons: Int = 2, perSeason: Int = 8, showAt: String? = null): CoreFacade {
+        fun standInCore(withEpisodes: Boolean = false, seasons: Int = 2, perSeason: Int = 8, showAt: String? = null,
+            dispatched: MutableList<String>? = null): CoreFacade {
             var model = buildJsonObject {
                 put("ctx", buildJsonObject { put("profile", buildJsonObject { put("addons", buildJsonArray { add(buildJsonObject {
                     put("transportUrl", BASE)
@@ -176,6 +178,7 @@ internal class TvShellDriver(private val compose: AndroidComposeTestRule<Activit
                 }) })
             }) }
             fun dispatch(field: String, action: JsonObject) {
+                dispatched?.let { synchronized(it) { it += "$field $action" } }
                 val args = (action["args"] as? JsonObject)?.get("args") as? JsonObject
                 when (field) {
                     "MetaDetails" -> {
