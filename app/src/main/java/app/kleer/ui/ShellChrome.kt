@@ -148,7 +148,7 @@ internal val LocalSectionRail = staticCompositionLocalOf<FocusRequester?> { null
 @Immutable internal class RailItem(val name: String, val icon: ImageVector)
 
 /** The profile this device is watching as, shown on the TV rail and the phone top bar to switch from. */
-@Immutable internal data class RailProfile(val name: String, val color: Int)
+@Immutable internal data class RailProfile(val name: String, val color: Int, /** The account has other profiles to switch to. */ val several: Boolean = true)
 
 internal val RailItems = listOf(
     RailItem("Home", Icons.Default.Home), RailItem("Search", Icons.Default.Search),
@@ -163,7 +163,7 @@ internal val RailItems = listOf(
 @Composable internal fun TvRail(selected: String, requesters: Map<String, FocusRequester>, onSelect: (String) -> Unit,
     onPreviewKey: (String, KeyEvent) -> Boolean, onFocusWithin: (Boolean) -> Unit, contentFocus: FocusRequester? = null,
     onItemFocused: (String) -> Unit = {}, profile: RailProfile? = null, onProfile: () -> Unit = {},
-    modifier: Modifier = Modifier) {
+    profileFocus: FocusRequester? = null, modifier: Modifier = Modifier) {
     val motion = LocalMotion.current
     var within by remember { mutableStateOf(false) }
     val progress = animateFloatAsState(if (within) 1f else 0f, motion.tween(Motion.Medium), label = "rail expansion")
@@ -196,7 +196,8 @@ internal val RailItems = listOf(
             RailBrand(progress)
             Spacer(Modifier.height(20.dp))
             if (profile != null) {
-                RailProfileEntry(profile, progress, if (contentFocus != null) Modifier.focusProperties { right = contentFocus } else Modifier, onProfile)
+                RailProfileEntry(profile, progress, (if (profileFocus != null) Modifier.focusRequester(profileFocus) else Modifier)
+                    .then(if (contentFocus != null) Modifier.focusProperties { right = contentFocus } else Modifier), onProfile)
                 Spacer(Modifier.height(4.dp))
             }
             RailItems.forEach { item ->
@@ -224,16 +225,18 @@ internal val RailItems = listOf(
 @Composable private fun RailProfileEntry(profile: RailProfile, progress: State<Float>, modifier: Modifier, onClick: () -> Unit) {
     val state = rememberControlState()
     val focused = state.focused
+    // With nobody to switch to, the entry is still the way to add someone.
+    val hint = if (profile.several) "Switch profile" else "Add a profile"
     Box(Modifier.fillMaxWidth().height(52.dp)) {
         Row(Modifier.padding(start = 24.dp, end = 12.dp).fillMaxWidth().height(52.dp).then(modifier)
-            .semantics { contentDescription = "Profile: ${profile.name}. Switch profile" }
+            .semantics { contentDescription = "Profile: ${profile.name}. $hint" }
             .cinemaControl(state, CinemaShapes.Pill, if (focused) CinemaColors.FocusFill else Color.Transparent, null, true, Role.Button,
                 null, onClick, focusScale = 1.03f, glow = false)
             .padding(start = 9.dp), verticalAlignment = Alignment.CenterVertically) {
             app.kleer.account.ProfileAvatar(profile.name, profile.color, 34.dp)
             Column(Modifier.padding(start = 12.dp).requiredWidth(150.dp).graphicsLayer { alpha = progress.value }) {
                 CinemaText(profile.name, style = CinemaStyle.LabelL, color = if (focused) CinemaColors.OnLight else CinemaColors.TextPrimary, maxLines = 1)
-                CinemaText("Switch profile", style = CinemaStyle.Caption,
+                CinemaText(hint, style = CinemaStyle.Caption,
                     color = if (focused) CinemaColors.OnLight.copy(alpha = .7f) else CinemaColors.TextTertiary, maxLines = 1)
             }
         }
@@ -295,7 +298,8 @@ internal val PhoneTopBarContent = 52.dp
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             CinemaButton("Addons", onAddons, variant = if (scrolled) ButtonVariant.Ghost else ButtonVariant.Glass,
                 size = ButtonSize.Compact, icon = KleerIcons.Extension)
-            if (profile != null) Box(Modifier.size(48.dp).clip(CinemaShapes.Circle)
+            // A 32dp avatar in a 48dp touch target: nudged so the avatar, not its target, keeps the bar's 20dp margin.
+            if (profile != null) Box(Modifier.offset(x = 8.dp).size(48.dp).clip(CinemaShapes.Circle)
                 .clickable(role = Role.Button, onClickLabel = "Switch profile", onClick = onProfile)
                 .semantics { contentDescription = "Profile: ${profile.name}" }, contentAlignment = Alignment.Center) {
                 app.kleer.account.ProfileAvatar(profile.name, profile.color, 32.dp)

@@ -95,7 +95,7 @@ private fun VideoFit.label() = when (this) { VideoFit.FIT -> "Fit"; VideoFit.CRO
 @Composable internal fun SettingsScreen(onAddons: () -> Unit, onImports: () -> Unit,
     restoreRow: String? = null, onFocusRestored: () -> Unit = {},
     playback: PlaybackController? = null, onAccount: () -> Unit = {}, accountEmail: String? = null,
-    onProfiles: () -> Unit = {}, profileName: String? = null) {
+    onProfiles: () -> Unit = {}, profile: RailProfile? = null) {
     val listState = rememberLazyListState()
     val addonsFocus = remember { FocusRequester() }
     val importsFocus = remember { FocusRequester() }
@@ -131,9 +131,11 @@ private fun VideoFit.label() = when (this) { VideoFit.FIT -> "Fit"; VideoFit.CRO
                         supporting = if (accountEmail == null) "Keep your place, Library and addons the same on your TV and phone"
                             else "Syncing your place, Library and addons", icon = KleerIcons.Account, onClick = onAccount)
                     // Profiles live under the account: each person's own Continue watching, Library and Watched marks.
-                    if (accountEmail != null) CinemaListRow(profileName?.let { "Watching as $it" } ?: "Profiles",
+                    // The row shows who: the avatar in the leading place tells it apart from the account row above.
+                    if (accountEmail != null) CinemaListRow(profile?.let { "Watching as ${it.name}" } ?: "Profiles",
                         Modifier.focusRequester(profilesFocus).onFocusChanged { if (restoreRow == "profiles") rowFocused = it.isFocused },
-                        supporting = "Switch, add or edit profiles", icon = KleerIcons.Account, onClick = onProfiles)
+                        supporting = "Switch, add or edit profiles", icon = KleerIcons.Account,
+                        leading = profile?.let { { app.kleer.account.ProfileAvatar(it.name, it.color, 36.dp) } }, onClick = onProfiles)
                 }
                 "files" -> SettingsCard("Your files") {
                     CinemaListRow("Open torrent", Modifier.focusRequester(importsFocus).onFocusChanged { if (restoreRow == "imports") rowFocused = it.isFocused },

@@ -55,7 +55,10 @@ private fun buttonColors(variant: ButtonVariant, selected: Boolean, focusedTv: B
         ButtonVariant.Ghost -> ButtonColors(Color.Transparent, CinemaColors.TextDisabled, null)
         else -> ButtonColors(CinemaColors.Surface2.copy(alpha = .7f), CinemaColors.TextDisabled, null)
     }
-    if (focusedTv) return ButtonColors(if (pressed) CinemaColors.TextSecondary else CinemaColors.FocusFill, CinemaColors.OnLight, null)
+    // A focused button is the bright one on screen. One that deletes or signs out stays red under focus, so OK on it
+    // never looks like OK on the safe button beside it.
+    if (focusedTv) return ButtonColors(when { variant == ButtonVariant.Danger -> CinemaColors.Error; pressed -> CinemaColors.TextSecondary
+        else -> CinemaColors.FocusFill }, CinemaColors.OnLight, null)
     if (selected) return ButtonColors(CinemaColors.AccentContainer, CinemaColors.Accent, CinemaColors.Accent.copy(alpha = .55f))
     return when (variant) {
         ButtonVariant.Primary -> ButtonColors(if (pressed) CinemaColors.AccentBright else CinemaColors.Accent, CinemaColors.OnAccent, null)

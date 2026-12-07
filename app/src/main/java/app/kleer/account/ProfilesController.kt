@@ -21,11 +21,27 @@ sealed interface ProfilesStep {
     data class Edit(val profile: KleerProfile?) : ProfilesStep
 }
 
+/** Where a remote's focus belongs when the tiles appear: where the viewer came from, never just "the first one". */
+sealed interface ProfilesFocus {
+    data class Tile(val id: String) : ProfilesFocus
+    data object Add : ProfilesFocus
+    /** The button under the tiles ("Manage profiles", "Done", or "Try again" when there is no list). */
+    data object Action : ProfilesFocus
+}
+
 data class ProfilesUiState(val list: ProfileList = ProfileList(emptyList(), null), val step: ProfilesStep = ProfilesStep.Choose,
-    val busy: Boolean = false, val switchingTo: String? = null, val message: AccountMessage? = null) {
+    val busy: Boolean = false, val switchingTo: String? = null, val message: AccountMessage? = null,
+    /** Asked before the app proper (at start): there is nothing behind the screen, so Back leaves the app. */
+    val gate: Boolean = false,
+    /** The tile (or button) to focus, and a count that rises each time focus should be placed again. */
+    val focus: ProfilesFocus? = null, val focusRequest: Int = 0,
+    /** The list could not be fetched and none is kept on the device. */
+    val loadFailed: Boolean = false) {
     val canAdd get() = list.profiles.size < MAX_PROFILES
     /** The device's profile was deleted on another device: it has to pick one before going on. */
     val mustChoose get() = list.profiles.isNotEmpty() && list.currentProfile == null
+    /** Back on "Who's watching?" has nowhere in the app to go: it leaves the app, as on the big streaming apps. */
+    val backLeavesApp get() = step == ProfilesStep.Choose && !busy && (gate || mustChoose)
 
     companion object { const val MAX_PROFILES = 6 }
 }
@@ -36,17 +52,38 @@ class ProfilesController(private val scope: CoroutineScope, private val sync: Ac
     val state: StateFlow<ProfilesUiState> = mutable.asStateFlow()
 
     init {
-        scope.launch { sync.profiles.collect { list -> mutable.update { it.copy(list = list) } } }
+        scope.launch { sync.profiles.collect { list -> mutable.update { it.copy(list = list, loadFailed = it.loadFailed && list.profiles.isEmpty()) } } }
     }
 
-    /** Opens on "Who's watching?" (or straight on the editors) and quietly fetches the latest list. */
-    fun open(manage: Boolean = false) {
-        mutable.update { it.copy(step = if (manage) ProfilesStep.Manage else ProfilesStep.Choose, message = null, busy = false, switchingTo = null) }
+    /**
+     * Opens on "Who's watching?" with focus on the profile in use, and quietly fetches the latest list. [gate] is the
+     * question asked when the app starts.
+     */
+    fun open(gate: Boolean = false) {
+        // A switch still under way keeps its screen: opening again must not let a second one start behind it.
+        if (!mutable.value.busy) mutable.update {
+            it.copy(step = ProfilesStep.Choose, message = null, switchingTo = null, gate = gate, loadFailed = false).focusing(it.inUse())
+        }
+        refresh()
+    }
+
+    /** Fetches the list again after it could not be loaded. */
+    fun retry() {
+        mutable.update { it.copy(message = null, loadFailed = false) }
+        refresh()
+    }
+
+    private fun refresh() {
         scope.launch {
             runCatching { sync.refreshProfiles() }.onFailure { e ->
                 if (e is CancellationException) throw e
-                // Nothing to show yet: say why instead of loading forever.
-                if (mutable.value.list.profiles.isEmpty()) mutable.update { it.copy(message = AccountMessage.failure(e)) }
+                // Nothing to show yet: say why, and offer to try again, instead of loading forever.
+                if (mutable.value.list.profiles.isEmpty()) mutable.update {
+                    it.copy(message = AccountMessage.failure(e), loadFailed = true).focusing(ProfilesFocus.Action)
+                }
+            }.onSuccess {
+                // Opened before there was a list: focus could not be placed then.
+                mutable.update { if (it.focus == null && it.step == ProfilesStep.Choose) it.focusing(it.inUse()) else it }
             }
         }
     }
@@ -62,18 +99,25 @@ class ProfilesController(private val scope: CoroutineScope, private val sync: Ac
     }
 
     /**
-     * Watches as [id]. [beforeSwitch] runs first (the shell stops playback); [onChosen] runs once the device has the
-     * profile's history, or at once when it is already the profile in use.
+     * Watches as [id]. [beforeSwitch] runs first (the shell stops playback). [onChosen] runs once the device has the
+     * profile's history (true), or at once when it is already the profile in use (false: nothing changed).
      */
-    fun choose(id: String, beforeSwitch: () -> Unit = {}, onChosen: () -> Unit) {
-        if (mutable.value.list.current == id) { onChosen(); return }
-        run(switching = id) { beforeSwitch(); sync.switchProfile(id); onChosen() }
+    fun choose(id: String, beforeSwitch: () -> Unit = {}, onChosen: (switched: Boolean) -> Unit) {
+        if (mutable.value.busy) return
+        if (mutable.value.list.current == id) { mutable.update { it.copy(gate = false) }; onChosen(false); return }
+        run(switching = id) {
+            beforeSwitch(); sync.switchProfile(id)
+            mutable.update { it.copy(gate = false) }
+            onChosen(true)
+        }
     }
 
-    fun manage() = go(ProfilesStep.Manage)
-    fun doneManaging() = go(ProfilesStep.Choose)
-    fun add() { if (mutable.value.canAdd) go(ProfilesStep.Edit(null)) }
-    fun edit(profile: KleerProfile) = go(ProfilesStep.Edit(profile))
+    // The button under the tiles keeps focus through Manage and Done: it is the same button with another label, so a
+    // second press of OK undoes the first instead of landing on whatever took focus.
+    fun manage() { if (!mutable.value.busy) go(ProfilesStep.Manage) }
+    fun doneManaging() { if (!mutable.value.busy) go(ProfilesStep.Choose) }
+    fun add() { if (mutable.value.canAdd && !mutable.value.busy) go(ProfilesStep.Edit(null)) }
+    fun edit(profile: KleerProfile) { if (!mutable.value.busy) go(ProfilesStep.Edit(profile)) }
 
     fun save(name: String, color: Int) {
         val step = mutable.value.step as? ProfilesStep.Edit ?: return
@@ -83,28 +127,53 @@ class ProfilesController(private val scope: CoroutineScope, private val sync: Ac
             mutable.update { it.copy(message = AccountMessage.error("Names are up to $NAME_LIMIT characters.")) }; return
         }
         run {
-            sync.saveProfile(step.profile?.id, clean, color)
-            go(if (step.profile == null) ProfilesStep.Choose else ProfilesStep.Manage)
+            val before = mutable.value.list.profiles.map { it.id }.toSet()
+            val after = sync.saveProfile(step.profile?.id, clean, color)
+            // Back on the tiles, focus is on the profile just saved: the new one after Add, the edited one after Edit.
+            val saved = step.profile?.id ?: after.profiles.firstOrNull { it.id !in before }?.id
+            go(if (step.profile == null) ProfilesStep.Choose else ProfilesStep.Manage, focus = saved?.let { ProfilesFocus.Tile(it) })
         }
     }
 
     fun remove(profile: KleerProfile) = run {
         sync.removeProfile(profile.id)
-        go(ProfilesStep.Manage, AccountMessage.success("Deleted ${profile.name}."))
+        go(ProfilesStep.Manage, AccountMessage.success("Deleted ${profile.name}."), mutable.value.inUse())
     }
 
     /** Back inside the screen. False when Back should leave it. */
-    fun back(): Boolean = when (mutable.value.step) {
-        ProfilesStep.Choose -> false
-        ProfilesStep.Manage -> { go(ProfilesStep.Choose); true }
-        is ProfilesStep.Edit -> { go(if ((mutable.value.step as ProfilesStep.Edit).profile == null) ProfilesStep.Choose else ProfilesStep.Manage); true }
+    fun back(): Boolean {
+        val now = mutable.value
+        // A save or a switch under way finishes first: leaving in the middle would drop the viewer somewhere else when it ends.
+        if (now.busy) return true
+        return when (val step = now.step) {
+            ProfilesStep.Choose -> false
+            ProfilesStep.Manage -> { go(ProfilesStep.Choose); true }
+            is ProfilesStep.Edit -> {
+                if (step.profile == null) go(ProfilesStep.Choose, focus = ProfilesFocus.Add)
+                else go(ProfilesStep.Manage, focus = ProfilesFocus.Tile(step.profile.id))
+                true
+            }
+        }
     }
 
-    private fun go(step: ProfilesStep, message: AccountMessage? = null) = mutable.update { it.copy(step = step, message = message) }
+    /** The viewer changed what the message was about (typed a new name), or it has been read. */
+    fun clearMessage() = mutable.update { if (it.message == null || it.loadFailed) it else it.copy(message = null) }
+
+    private fun go(step: ProfilesStep, message: AccountMessage? = null, focus: ProfilesFocus? = null) = mutable.update {
+        it.copy(step = step, message = message).let { next -> if (focus != null) next.focusing(focus) else next }
+    }
+
+    private fun ProfilesUiState.focusing(target: ProfilesFocus?) = copy(focus = target, focusRequest = focusRequest + 1)
+    /** The tile of the profile in use, or the first one. */
+    private fun ProfilesUiState.inUse(): ProfilesFocus? =
+        (list.currentProfile ?: list.profiles.firstOrNull())?.let { ProfilesFocus.Tile(it.id) }
 
     companion object {
         const val NAME_LIMIT = 20
         /** The first letter shown on a profile's avatar. */
         fun initial(name: String): String = name.trim().let { if (it.isEmpty()) "?" else String(Character.toChars(it.codePointAt(0))).uppercase() }
+        /** [typed] cut to the longest name a profile may have. */
+        fun limited(typed: String): String =
+            if (typed.codePointCount(0, typed.length) <= NAME_LIMIT) typed else typed.substring(0, typed.offsetByCodePoints(0, NAME_LIMIT))
     }
 }

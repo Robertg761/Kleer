@@ -9,12 +9,17 @@ import kotlinx.serialization.json.*
 
 /**
  * The account service's profile endpoints, answered in memory, for rendering and driving the profile screens on the
- * JVM. Switching is not answered (it needs the real core: AccountSyncIntegrationTest covers it).
+ * JVM. A switch is answered with a session key "kls_<profile id>"; the stand-in core (TvShellHarness) takes it and
+ * shows another person's Continue watching. What a real core does with a switch is AccountSyncIntegrationTest's.
  */
 internal class StandInAccountService(names: List<String>, var current: String = "p0") {
     data class P(val id: String, var name: String, var color: Int)
     val profiles = names.mapIndexed { i, n -> P("p$i", n, i) }.toMutableList()
-    val calls = mutableListOf<String>()
+    val calls = java.util.concurrent.CopyOnWriteArrayList<String>()
+    /** Endpoints ("profiles/save", "profiles/switch", ...) that answer with a failure while they are listed here. */
+    val failing: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    /** While set, every answer waits for it: a slow network. */
+    @Volatile var hold: java.util.concurrent.CountDownLatch? = null
 
     private fun list() = buildJsonObject {
         put("profiles", JsonArray(profiles.map { p -> buildJsonObject {
@@ -26,6 +31,8 @@ internal class StandInAccountService(names: List<String>, var current: String = 
     val transport = HttpTransport { url, _, body ->
         val path = url.substringAfter("/functions/v1/kleer/")
         calls += path
+        hold?.await(30, java.util.concurrent.TimeUnit.SECONDS)
+        if (path in failing) return@HttpTransport 500 to """{"error":{"code":500,"message":"Unavailable"}}"""
         val request = Json.parseToJsonElement(body).jsonObject
         val result: JsonElement = when (path) {
             "profiles/list" -> list()
@@ -38,6 +45,9 @@ internal class StandInAccountService(names: List<String>, var current: String = 
                 list()
             }
             "profiles/remove" -> { profiles.removeAll { it.id == request["id"]!!.jsonPrimitive.content }; list() }
+            "profiles/switch" -> { current = request["id"]!!.jsonPrimitive.content; buildJsonObject { put("authKey", "kls_$current") } }
+            "addons/sync" -> buildJsonObject { put("addons", JsonArray(emptyList())) }
+            "api/datastorePut", "api/logout" -> buildJsonObject { put("success", true) }
             else -> return@HttpTransport 404 to """{"error":{"code":404,"message":"Not supported"}}"""
         }
         200 to buildJsonObject { put("result", result) }.toString()

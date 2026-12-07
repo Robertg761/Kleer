@@ -119,7 +119,8 @@ import app.kleer.imports.*
     // from sources keeps the visit (and its episode focus and scroll). Phones keep one key per title.
     var visit by rememberSaveable { mutableIntStateOf(0) }
     val holder = rememberSaveableStateHolder()
-    val railFocus = remember { RailItems.associate { it.name to FocusRequester() } }
+    // The rail's sections, and the profile entry above them ("Profile").
+    val railFocus = remember { (RailItems.map { it.name } + "Profile").associateWith { FocusRequester() } }
     // Home opens on its content (the rail stays collapsed); every other section opens on the rail.
     var railHasFocus by remember { mutableStateOf(!television || section != "Home") }
     var contentHasFocus by remember { mutableStateOf(false) }
@@ -149,12 +150,18 @@ import app.kleer.imports.*
     val profilesState by profiles.state.collectAsState()
     val currentProfile = profilesState.list.currentProfile
     val accountState by account.state.collectAsState()
-    fun openProfiles(manage: Boolean = false) {
+    // "Who's watching?" asked before anything else, when the app starts: there is nothing behind it, so Back leaves the app.
+    var profilesGate by rememberSaveable { mutableStateOf(pane == "profiles") }
+    // What opened it from inside the app ("rail", "settings"), so leaving it puts focus back on that control.
+    var profilesOpener by rememberSaveable { mutableStateOf<String?>(null) }
+    fun openProfiles(opener: String? = null) {
         if (pane == "player" || pane == "preparing") return
-        profiles.open(manage)
+        profilesGate = false
+        profilesOpener = opener
+        profiles.open()
         pane = "profiles"
     }
-    LaunchedEffect(Unit) { if (pane == "profiles") profiles.open() }
+    LaunchedEffect(Unit) { if (pane == "profiles") profiles.open(gate = profilesGate) }
     // Signed in just now to an account several people use.
     LaunchedEffect(accountState.askWhoIsWatching) {
         if (accountState.askWhoIsWatching) { account.whoIsWatchingShown(); openProfiles() }
@@ -342,6 +349,22 @@ import app.kleer.imports.*
         railReturn = if (television && fromRail && returnPane == "root") "Addons" else null
         pane = "addons"
     }
+    /** Leaves "Who's watching?" with nothing switched: back to what opened it, with focus on the control that did. */
+    fun leaveProfiles() {
+        if (pane != "profiles") return
+        if (television && profilesOpener == "rail") railReturn = "Profile"
+        if (profilesOpener != "settings") settingsReturn = null
+        profilesOpener = null
+        pane = "root"
+    }
+    fun profileChosen(switched: Boolean) {
+        // A switch can end after the viewer was taken elsewhere (a title opened from the TV's home screen): leave them there.
+        if (pane != "profiles") return
+        if (!switched && !profilesGate) { leaveProfiles(); return }
+        // Someone else's Home (or the first screen of this run): nothing of the last place in the app carries over.
+        profilesGate = false; profilesOpener = null; settingsReturn = null; railReturn = null
+        section = "Home"; model.openHome(); pane = "root"
+    }
     fun back() {
         quick.cancel()
         when (pane) {
@@ -356,7 +379,7 @@ import app.kleer.imports.*
                 }
             }
             "imports" -> { imports.cancel(); pane = "root" }
-            "profiles" -> if (!profiles.back() && !profiles.state.value.mustChoose) pane = "root"
+            "profiles" -> if (!profiles.back()) leaveProfiles()
             "account" -> {
                 val step = account.state.value.step
                 if (step == app.kleer.account.AccountStep.Start || step == app.kleer.account.AccountStep.SignedIn) pane = "root"
@@ -377,7 +400,10 @@ import app.kleer.imports.*
         }
     }
     // A phone tab root goes to Home before Back may leave the app.
-    BackHandler(pane != "root" || (television && (section != "Home" || !railHasFocus)) || (!television && section != "Home")) {
+    // "Who's watching?" at start (or after this device's profile was deleted) has nothing behind it: Back is left to the
+    // system there and leaves the app, as on the big streaming apps.
+    val backLeavesProfiles = pane == "profiles" && profilesState.backLeavesApp
+    BackHandler(!backLeavesProfiles && (pane != "root" || (television && (section != "Home" || !railHasFocus)) || (!television && section != "Home"))) {
         if (pane != "root") back()
         else if (!television) { section = "Home"; model.openHome() }
         // Television: Back in a section's content goes to that section on the rail; Back on the rail goes Home.
@@ -499,8 +525,8 @@ import app.kleer.imports.*
             else -> SettingsScreen(onAddons = { openAddons(); settingsReturn = if (television) "addons" else null },
                 onImports = { imports.refresh(); settingsReturn = if (television) "imports" else null; pane = "imports" },
                 onAccount = { settingsReturn = if (television) "account" else null; pane = "account" }, accountEmail = accountEmail,
-                onProfiles = { settingsReturn = if (television) "profiles" else null; openProfiles(manage = true) },
-                profileName = currentProfile?.name,
+                onProfiles = { settingsReturn = if (television) "profiles" else null; openProfiles("settings") },
+                profile = currentProfile?.let { RailProfile(it.name, it.color, profilesState.list.profiles.size > 1) },
                 restoreRow = settingsReturn, onFocusRestored = { settingsReturn = null }, playback = player)
         }
     }
@@ -579,10 +605,9 @@ import app.kleer.imports.*
                                     cancelLooksFocused = television)
                             }
                             "imports" -> ImportsScreen(imports, ::back)
-                            "profiles" -> app.kleer.account.ProfilesScreen(profiles,
-                                onChosen = { section = "Home"; model.openHome(); pane = "root" },
+                            "profiles" -> app.kleer.account.ProfilesScreen(profiles, onChosen = ::profileChosen,
                                 beforeSwitch = { quick.cancel(); player.stop() },
-                                onLeave = if (profilesState.mustChoose) null else ({ pane = "root" }))
+                                onLeave = if (profilesGate || profilesState.mustChoose) null else ::leaveProfiles)
                             "account" -> app.kleer.account.AccountScreen(account) { pane = "root" }
                             "addons" -> AddonScreen(core, addonController, television, incomingLink, onLinkConsumed, ::leaveAddons)
                             "details" -> {
@@ -605,8 +630,9 @@ import app.kleer.imports.*
                             else -> if (television) Box(Modifier.fillMaxSize().onPreviewKeyEvent { userKeyed = true; false }) {
                                 // Composed before the content so its initial-focus request runs first and content focus
                                 // restoration (Home's featured action, a restored card) can still win; zIndex keeps it on top.
-                                TvRail(section, railFocus, ::navigate, profile = currentProfile?.let { RailProfile(it.name, it.color) },
-                                    onProfile = { openProfiles() }, onPreviewKey = { name, event ->
+                                TvRail(section, railFocus, ::navigate,
+                                    profile = currentProfile?.let { RailProfile(it.name, it.color, profilesState.list.profiles.size > 1) },
+                                    onProfile = { openProfiles("rail") }, profileFocus = railFocus.getValue("Profile"), onPreviewKey = { name, event ->
                                     if (name == "Search" && section == "Search" && event.key == Key.DirectionRight) {
                                         if (event.type == KeyEventType.KeyDown) searchEntryRequested = true
                                         true
@@ -683,7 +709,7 @@ import app.kleer.imports.*
                                                 }
                                             }
                                             CinemaTopBar(scrolled = section != "Home" || homeScrolled, onAddons = { navigate("Addons") },
-                                                profile = currentProfile?.let { RailProfile(it.name, it.color) }, onProfile = { openProfiles() },
+                                                profile = currentProfile?.let { RailProfile(it.name, it.color) }, onProfile = { openProfiles("topbar") },
                                                 modifier = Modifier.align(Alignment.TopCenter))
                                         }
                                         if (!compactHeight) Box(Modifier.onSizeChanged { phoneNavPx = it.height }) { PhoneNavigation(section, ::navigate) }

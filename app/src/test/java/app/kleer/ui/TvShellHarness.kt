@@ -74,7 +74,7 @@ internal class TvShellDriver(private val compose: AndroidComposeTestRule<Activit
     private var core: CoreFacade? = null
 
     /** Closes the stand-in core [start] was given. */
-    fun close() { core?.close(); core = null }
+    fun close() { core?.close(); core = null; forgetSharedPlayer() }
 
     fun start(core: CoreFacade = standInCore(), initialFocus: String = "More info about Film 1") {
         this.core = core
@@ -92,6 +92,16 @@ internal class TvShellDriver(private val compose: AndroidComposeTestRule<Activit
     }
 
     companion object {
+        /**
+         * The app has one player per process, tied to the core it was first given. A test's core is closed when the test
+         * ends, so the next test in the same JVM would get a player that can no longer save, and a false "Playback
+         * history could not be saved" banner the first time anything stops playback (a profile switch does).
+         */
+        fun forgetSharedPlayer() {
+            val runtime = app.kleer.playback.PlaybackRuntime
+            runtime.javaClass.getDeclaredField("owner").apply { isAccessible = true }.set(runtime, null)
+        }
+
         const val BASE = "https://provider.test/manifest.json"
         fun title(id: String, type: String, name: String) = buildJsonObject { put("id", id); put("type", type); put("name", name) }
         fun shelf(type: String, catalog: String, prefix: String, count: Int) = buildJsonArray { add(buildJsonObject {
@@ -185,6 +195,19 @@ internal class TvShellDriver(private val compose: AndroidComposeTestRule<Activit
                 dispatched?.let { synchronized(it) { it += "$field $action" } }
                 val args = (action["args"] as? JsonObject)?.get("args") as? JsonObject
                 when (field) {
+                    // A profile switch signs the core in with another session: the library becomes that person's.
+                    "Ctx" -> if ((action["args"] as? JsonObject)?.get("action")?.jsonPrimitive?.content == "Authenticate") {
+                        val token = args?.get("token")?.jsonPrimitive?.content
+                        if (token != null) synchronized(this) {
+                            val ctx = model["ctx"]!!.jsonObject; val profile = ctx["profile"]!!.jsonObject
+                            val auth = JsonObject(profile["auth"]!!.jsonObject + ("key" to JsonPrimitive(token)))
+                            model = JsonObject(model + ("ctx" to JsonObject(ctx + ("profile" to JsonObject(profile + ("auth" to auth))))) +
+                                ("library" to buildJsonObject { put("items", buildJsonObject {
+                                    put("s1", watching("s1", "series", "Bluey", "s1:2:3", 3, "2026-11-12T05:00:00Z"))
+                                    put("s2", watching("s2", "movie", "Paddington", null, 25, "2026-11-11T05:00:00Z"))
+                                }) }))
+                        }
+                    }
                     "MetaDetails" -> {
                         val path = args?.get("metaPath") as? JsonObject
                         val streamPath = args?.get("streamPath") as? JsonObject
