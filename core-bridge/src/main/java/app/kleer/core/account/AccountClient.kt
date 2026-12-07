@@ -46,6 +46,15 @@ sealed class AccountException(message: String) : Exception(message) {
     class Expired : AccountException("This sign-in has expired. Start again.")
     class StremioRefused : AccountException("Stremio didn't accept that email and password.")
     class Service : AccountException("Kleer's account service didn't answer. Try again in a minute.")
+    /** The service turned the request down and said why in words meant for the viewer (a duplicate profile name...). */
+    class Refused(message: String) : AccountException(message)
+}
+
+/** One person on the account. The main profile ([main]) holds everything synced before profiles existed. */
+data class KleerProfile(val id: String, val name: String, val color: Int, val main: Boolean)
+/** The account's profiles, main first, and the one this device is using. */
+data class ProfileList(val profiles: List<KleerProfile>, val current: String?) {
+    val currentProfile get() = profiles.firstOrNull { it.id == current }
 }
 
 data class TvSignInStart(val code: String, val pollSecret: String, val url: String, val expiresInSeconds: Int)
@@ -67,10 +76,13 @@ class AccountClient(private val config: AccountConfig = AccountConfig.Default,
         val (_, json) = call(url, body)
         val obj = json as? JsonObject ?: throw AccountException.Service()
         obj["result"]?.let { return it }
-        val code = (obj["error"] as? JsonObject)?.get("code")?.jsonPrimitive?.intOrNull
+        val error = obj["error"] as? JsonObject
+        val code = error?.get("code")?.jsonPrimitive?.intOrNull
         throw when (code) {
             1, 3 -> AccountException.Expired()
             4 -> AccountException.StremioRefused()
+            2 -> error.str("message")?.takeIf { it.isNotBlank() && it.length <= 120 }?.let { AccountException.Refused(it) }
+                ?: AccountException.Service()
             else -> AccountException.Service()
         }
     }
@@ -114,7 +126,36 @@ class AccountClient(private val config: AccountConfig = AccountConfig.Default,
         }
     }
 
+    /** Ends a session on the service (the core's own Logout does this too, but not when it switches profiles). */
+    fun logout(authKey: String) {
+        envelope(config.stremioApi + "logout", buildJsonObject { put("authKey", authKey) })
+    }
+
     // ---- Kleer endpoints ----
+
+    private fun profileList(result: JsonObject): ProfileList = ProfileList(
+        result["profiles"]?.jsonArray.orEmpty().mapNotNull { it as? JsonObject }.mapNotNull { p ->
+            KleerProfile(p.str("id") ?: return@mapNotNull null, p.str("name") ?: return@mapNotNull null,
+                p["color"]?.jsonPrimitive?.intOrNull ?: 0, p["main"]?.jsonPrimitive?.booleanOrNull ?: false)
+        }, result.str("current"))
+
+    fun profiles(authKey: String): ProfileList =
+        profileList(envelope(config.kleerApi + "profiles/list", buildJsonObject { put("authKey", authKey) }).jsonObject)
+
+    /** Creates a profile ([id] null) or renames and recolours one. */
+    fun saveProfile(authKey: String, id: String?, name: String, color: Int): ProfileList =
+        profileList(envelope(config.kleerApi + "profiles/save", buildJsonObject {
+            put("authKey", authKey); id?.let { put("id", it) }; put("name", name); put("color", color)
+        }).jsonObject)
+
+    fun removeProfile(authKey: String, id: String): ProfileList =
+        profileList(envelope(config.kleerApi + "profiles/remove", buildJsonObject { put("authKey", authKey); put("id", id) }).jsonObject)
+
+    /** A new session key for another profile of the same account. */
+    fun switchProfile(authKey: String, id: String, device: String): String =
+        envelope(config.kleerApi + "profiles/switch", buildJsonObject {
+            put("authKey", authKey); put("id", id); put("device", device)
+        }).jsonObject.str("authKey") ?: throw AccountException.Service()
 
     fun syncAddons(authKey: String, changes: List<AddonChange>): List<AccountAddon> {
         val result = envelope(config.kleerApi + "addons/sync", buildJsonObject {

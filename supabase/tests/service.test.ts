@@ -232,3 +232,102 @@ test("unknown methods are refused, harmless ones succeed", async () => {
   assert.equal(await code(service.stremio("deleteUser", {})), 404);
   assert.deepEqual(await service.stremio("events", {}), { success: true });
 });
+
+// ---- profiles ----
+
+async function profiles(service: SyncService, authKey: string) {
+  return await service.kleer("profiles/list", { authKey }) as { profiles: { id: string; name: string; color: number; main: boolean }[]; current: string };
+}
+
+test("profiles: the main profile is the account's own history, named from the email", async () => {
+  const { service } = setup();
+  const a = await signIn(service);
+  await service.stremio("datastorePut", { authKey: a, changes: [item("tt1", "2026-12-01T10:00:00Z", 100)] });
+  const list = await profiles(service, a);
+  assert.deepEqual(list.profiles, [{ id: "u1", name: "A", color: 0, main: true }]);
+  assert.equal(list.current, "u1");
+  const lib = await service.stremio("datastoreGet", { authKey: a, all: true }) as any[];
+  assert.deepEqual(lib.map((i) => i._id), ["tt1"]);
+});
+
+test("profiles: each profile has its own watch history; addons stay shared", async () => {
+  const { service } = setup();
+  const a = await signIn(service);
+  await service.stremio("datastorePut", { authKey: a, changes: [item("tt1", "2026-12-01T10:00:00Z", 100)] });
+  const comet = await descriptor("https://comet.test/manifest.json");
+  await service.kleer("addons/sync", { authKey: a, changes: [{ ...comet, enabled: true, position: 0, mtime: 1 }] });
+  const saved = await service.kleer("profiles/save", { authKey: a, name: "  Sam  ", color: 3 }) as any;
+  assert.equal(saved.profile.name, "Sam");
+  assert.equal(saved.profile.color, 3);
+  assert.deepEqual(saved.profiles.map((p: any) => p.name), ["A", "Sam"]);
+  const sw = await service.kleer("profiles/switch", { authKey: a, id: saved.profile.id, device: "TV" }) as any;
+  assert.match(sw.authKey, /^kls_/);
+  assert.equal(sw.current, saved.profile.id);
+  const sam = sw.authKey;
+  assert.deepEqual(await service.stremio("datastoreGet", { authKey: sam, all: true }), []);
+  await service.stremio("datastorePut", { authKey: sam, changes: [item("tt2", "2026-12-01T10:00:00Z", 5)] });
+  assert.deepEqual((await service.stremio("datastoreGet", { authKey: a, all: true }) as any[]).map((i) => i._id), ["tt1"]);
+  assert.deepEqual((await service.stremio("datastoreMeta", { authKey: sam }) as any[]).map((m) => m[0]), ["tt2"]);
+  const unsent = await service.kleer("library/unsent", { authKey: sam, mtimes: { tt1: 1, tt2: Date.parse("2026-12-01T10:00:00Z") } }) as any;
+  assert.deepEqual(unsent.unsent, ["tt1"]);
+  // Same account to the core, and the same addons.
+  assert.equal((await service.stremio("getUser", { authKey: sam }) as any)._id, "u1");
+  assert.deepEqual((await service.stremio("addonCollectionGet", { authKey: sam }) as any).addons.map((d: any) => d.transportUrl), ["https://comet.test/manifest.json"]);
+  assert.equal((await profiles(service, sam)).current, saved.profile.id);
+  // Switching back to main works from the other profile's session.
+  const back = await service.kleer("profiles/switch", { authKey: sam, id: "u1" }) as any;
+  assert.deepEqual((await service.stremio("datastoreGet", { authKey: back.authKey, all: true }) as any[]).map((i) => i._id), ["tt1"]);
+});
+
+test("profiles: rename, limits, duplicate names and other accounts' profiles", async () => {
+  const { service } = setup();
+  const a = await signIn(service);
+  const b = await signIn(service, "jwt-u2");
+  const kid = (await service.kleer("profiles/save", { authKey: a, name: "Kid" }) as any).profile;
+  const renamed = await service.kleer("profiles/save", { authKey: a, id: kid.id, name: "Kids", color: 9 }) as any;
+  assert.equal(renamed.profile.name, "Kids");
+  assert.equal(renamed.profile.color, 1);
+  assert.equal(await code(service.kleer("profiles/save", { authKey: a, name: "kids" })), 2);
+  assert.equal(await code(service.kleer("profiles/save", { authKey: a, name: "" })), 2);
+  assert.equal(await code(service.kleer("profiles/save", { authKey: a, name: "x".repeat(21) })), 2);
+  assert.equal(await code(service.kleer("profiles/save", { authKey: a, id: "u1", name: "Robert" })), 0);
+  for (const n of ["C", "D", "E", "F"]) await service.kleer("profiles/save", { authKey: a, name: n });
+  assert.equal((await profiles(service, a)).profiles.length, 6);
+  assert.equal(await code(service.kleer("profiles/save", { authKey: a, name: "G" })), 2);
+  // Another account can neither see nor use them.
+  assert.equal((await profiles(service, b)).profiles.length, 1);
+  assert.equal(await code(service.kleer("profiles/switch", { authKey: b, id: kid.id })), 2);
+  assert.equal(await code(service.kleer("profiles/remove", { authKey: b, id: kid.id })), 2);
+  assert.equal(await code(service.kleer("profiles/save", { authKey: b, id: kid.id, name: "Mine" })), 2);
+});
+
+test("profiles: deleting one removes its history; its devices stay signed in and are asked who's watching", async () => {
+  const { service } = setup();
+  const a = await signIn(service);
+  const kid = (await service.kleer("profiles/save", { authKey: a, name: "Kid" }) as any).profile;
+  const k = (await service.kleer("profiles/switch", { authKey: a, id: kid.id }) as any).authKey;
+  await service.stremio("datastorePut", { authKey: k, changes: [item("tt5", "2026-12-01T10:00:00Z")] });
+  assert.equal(await code(service.kleer("profiles/remove", { authKey: k, id: kid.id })), 2);
+  assert.equal(await code(service.kleer("profiles/remove", { authKey: a, id: "u1" })), 2);
+  const r = await service.kleer("profiles/remove", { authKey: a, id: kid.id }) as any;
+  assert.deepEqual(r.profiles.map((p: any) => p.id), ["u1"]);
+  // The device that was using it keeps its sign-in but has no profile: nothing is read or kept, and it can switch.
+  assert.deepEqual(await service.stremio("datastoreGet", { authKey: k, all: true }), []);
+  await service.stremio("datastorePut", { authKey: k, changes: [item("tt6", "2026-12-01T10:00:00Z")] });
+  assert.deepEqual(await service.stremio("datastoreMeta", { authKey: k }), []);
+  assert.deepEqual((await service.kleer("library/unsent", { authKey: k, mtimes: { tt6: 1 } }) as any).unsent, []);
+  assert.equal((await profiles(service, k)).current, null);
+  const moved = (await service.kleer("profiles/switch", { authKey: k, id: "u1" }) as any).authKey;
+  assert.deepEqual((await service.stremio("datastoreGet", { authKey: moved, all: true }) as any[]).map((i) => i._id), []);
+  // A new profile with the same name starts empty.
+  const again = (await service.kleer("profiles/save", { authKey: a, name: "Kid" }) as any).profile;
+  const k2 = (await service.kleer("profiles/switch", { authKey: a, id: again.id }) as any).authKey;
+  assert.deepEqual(await service.stremio("datastoreGet", { authKey: k2, all: true }), []);
+});
+
+test("nameFromEmail picks a first name", async () => {
+  const { nameFromEmail } = await import("../functions/kleer/service.ts");
+  assert.equal(nameFromEmail("jane.doe42@x.com"), "Jane");
+  assert.equal(nameFromEmail("ROBERT_g@x.com"), "Robert");
+  assert.equal(nameFromEmail("1234@x.com"), "Me");
+});

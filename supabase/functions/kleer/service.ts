@@ -2,7 +2,7 @@
 // See docs/adr/0002-kleer-service-speaks-stremio-api.md and the sync spec.
 
 import { randomToken, Sealer, sha256hex, shortCode } from "./crypto.ts";
-import type { AddonRow, Store, UserInfo } from "./store.ts";
+import type { AddonRow, Owner, ProfileRow, Store, UserInfo } from "./store.ts";
 
 export const SESSION_PREFIX = "kls_";
 export const ONE_TIME_PREFIX = "klt_";
@@ -11,6 +11,11 @@ export const ONE_TIME_TOKEN_TTL_MS = 5 * 60 * 1000;
 export const STREMIO_API = "https://api.strem.io/api/";
 const MAX_ITEMS = 20000;
 const MAX_ADDONS = 200;
+/** Like the big streaming apps: a handful of people per account. */
+export const MAX_PROFILES = 6;
+/** Avatar colours the apps know (an index into their palette). */
+export const PROFILE_COLORS = 8;
+const MAX_NAME = 20;
 
 /** Stremio API error codes the core understands; 1 means "session expired" and signs the device out. */
 export const SESSION_EXPIRED = 1;
@@ -62,6 +67,21 @@ function str(body: Record<string, unknown>, field: string): string {
   return v;
 }
 
+export interface Profile { id: string; name: string; color: number; main: boolean }
+
+/** A first name from the address, for the main profile until it is renamed: "jane.doe42@x" -> "Jane". */
+export function nameFromEmail(email: string): string {
+  const word = email.split("@")[0].split(/[^A-Za-z\u00C0-\u024F]+/).find((w) => w.length > 0) ?? "";
+  return word ? (word[0].toUpperCase() + word.slice(1).toLowerCase()).slice(0, MAX_NAME) : "Me";
+}
+
+function cleanName(value: unknown): string {
+  if (typeof value !== "string") throw new ApiError(2, "Missing name");
+  const name = value.replace(/[\u0000-\u001f\u007f]/g, "").replace(/\s+/g, " ").trim();
+  if (name.length === 0 || [...name].length > MAX_NAME) throw new ApiError(2, "Names are 1 to 20 characters");
+  return name;
+}
+
 export async function addonKey(transportUrl: string): Promise<string> {
   return sha256hex(transportUrl);
 }
@@ -74,20 +94,25 @@ export class SyncService {
 
   // ---- sessions ----
 
-  private async createSession(userId: string, device: string | null): Promise<string> {
+  private async createSession(userId: string, device: string | null, profileId = userId): Promise<string> {
     const key = randomToken(SESSION_PREFIX);
-    await this.deps.store.createSession(userId, await sha256hex(key), device);
+    await this.deps.store.createSession(userId, await sha256hex(key), device, profileId);
     return key;
   }
 
-  async userForSession(authKey: unknown): Promise<string> {
+  /** The account and profile a session key belongs to. */
+  async ownerForSession(authKey: unknown): Promise<Owner> {
     if (typeof authKey !== "string" || !authKey.startsWith(SESSION_PREFIX)) {
       throw new ApiError(SESSION_EXPIRED, "Session expired");
     }
     const session = await this.deps.store.findSession(await sha256hex(authKey));
     if (!session || session.revoked) throw new ApiError(SESSION_EXPIRED, "Session expired");
     await this.deps.store.touchSession(session.id);
-    return session.userId;
+    return { user: session.userId, profile: session.profileId ?? session.userId };
+  }
+
+  async userForSession(authKey: unknown): Promise<string> {
+    return (await this.ownerForSession(authKey)).user;
   }
 
   /** A Supabase access token or a Kleer session key, for the web page and the phone. */
@@ -150,18 +175,22 @@ export class SyncService {
         // Addon changes merge per addon through kleer/addons/sync.
         await this.userForSession(body.authKey);
         return { success: true };
+      // The library (watch progress, Watched marks, saved titles) belongs to the session's profile.
+      // A profile deleted on another device has no history any more, and keeps none.
       case "datastoreMeta": {
-        const userId = await this.userForSession(body.authKey);
-        return this.deps.store.libraryMeta(userId);
+        const owner = await this.ownerForSession(body.authKey);
+        if (!await this.profileExists(owner)) return [];
+        return this.deps.store.libraryMeta(owner);
       }
       case "datastoreGet": {
-        const userId = await this.userForSession(body.authKey);
+        const owner = await this.ownerForSession(body.authKey);
+        if (!await this.profileExists(owner)) return [];
         const ids = body.all === true ? null : Array.isArray(body.ids) ? body.ids.filter((x) => typeof x === "string") as string[] : [];
-        return (await this.deps.store.libraryGet(userId, ids)).map((r) => r.item);
+        return (await this.deps.store.libraryGet(owner, ids)).map((r) => r.item);
       }
       case "datastorePut": {
-        const userId = await this.userForSession(body.authKey);
-        await this.deps.store.libraryPut(userId, validLibraryItems(body.changes));
+        const owner = await this.ownerForSession(body.authKey);
+        if (await this.profileExists(owner)) await this.deps.store.libraryPut(owner, validLibraryItems(body.changes));
         return { success: true };
       }
       case "events":
@@ -199,9 +228,10 @@ export class SyncService {
       }
       case "library/unsent": {
         // Which of the device's items the account doesn't have at that mtime yet.
-        const userId = await this.userForSession(body.authKey);
+        const owner = await this.ownerForSession(body.authKey);
+        if (!await this.profileExists(owner)) return { unsent: [] };
         const local = isObject(body.mtimes) ? body.mtimes : {};
-        const remote = new Map(await this.deps.store.libraryMeta(userId));
+        const remote = new Map(await this.deps.store.libraryMeta(owner));
         const unsent = Object.entries(local).filter(([id, mtime]) =>
           typeof mtime === "number" && (remote.get(id) ?? -1) < mtime
         ).map(([id]) => id);
@@ -236,11 +266,92 @@ export class SyncService {
         await this.deps.store.createOneTimeToken(await sha256hex(token), row.approvedUser, this.deps.now() + ONE_TIME_TOKEN_TTL_MS);
         return { approved: true, token };
       }
-      case "stremio/import":
-        return this.importFromStremio(await this.userForSession(body.authKey), str(body, "stremioAuthKey"));
+      case "stremio/import": {
+        const owner = await this.ownerForSession(body.authKey);
+        if (!await this.profileExists(owner)) throw new ApiError(2, "This profile was deleted. Choose who's watching first");
+        return this.importFromStremio(owner, str(body, "stremioAuthKey"));
+      }
+      case "profiles/list": {
+        const owner = await this.ownerForSession(body.authKey);
+        const profiles = await this.profileList(owner.user);
+        // current is null when this device's profile was deleted elsewhere: the app then asks who's watching.
+        return { profiles, current: profiles.some((p) => p.id === owner.profile) ? owner.profile : null };
+      }
+      case "profiles/save": {
+        // Create (no id) or rename/recolour (id). Any profile of the account may edit any other, like the big apps.
+        const owner = await this.ownerForSession(body.authKey);
+        const profile = await this.saveProfile(owner.user, body);
+        return { profile, profiles: await this.profileList(owner.user), current: owner.profile };
+      }
+      case "profiles/remove": {
+        const owner = await this.ownerForSession(body.authKey);
+        const id = str(body, "id");
+        if (id === owner.user) throw new ApiError(2, "The main profile can't be deleted");
+        if (id === owner.profile) throw new ApiError(2, "Switch to another profile before deleting this one");
+        if (!(await this.deps.store.profiles(owner.user)).some((p) => p.id === id)) throw new ApiError(2, "No such profile");
+        await this.deps.store.removeProfile(owner.user, id);
+        return { profiles: await this.profileList(owner.user), current: owner.profile };
+      }
+      case "profiles/switch": {
+        // A new session for another profile of the same account. The device signs its core in with it, then logs the
+        // old session out itself, so a failed switch never leaves it signed out.
+        const owner = await this.ownerForSession(body.authKey);
+        const id = str(body, "id");
+        if (!(await this.profileList(owner.user)).some((p) => p.id === id)) throw new ApiError(2, "No such profile");
+        const device = typeof body.device === "string" ? body.device.slice(0, 80) : null;
+        return { authKey: await this.createSession(owner.user, device, id), current: id };
+      }
       default:
         throw new ApiError(404, "Not supported", 404);
     }
+  }
+
+  // ---- profiles ----
+
+  private async profileExists(owner: Owner): Promise<boolean> {
+    if (owner.profile === owner.user) return true;
+    return (await this.deps.store.profiles(owner.user)).some((p) => p.id === owner.profile);
+  }
+
+  /** Every profile, main first; the main one is stored the first time it's asked for. */
+  async profileList(userId: string): Promise<Profile[]> {
+    let rows = await this.deps.store.profiles(userId);
+    if (!rows.some((r) => r.id === userId)) {
+      const info = await this.deps.store.user(userId);
+      const main: ProfileRow = { id: userId, name: nameFromEmail(info?.email ?? ""), color: 0, position: 0, createdAt: info?.createdAt ?? 0 };
+      await this.deps.store.putProfile(userId, main);
+      rows = [...rows, main];
+    }
+    return rows
+      .sort((a, b) => (a.id === userId ? -1 : b.id === userId ? 1 : a.position - b.position || a.createdAt - b.createdAt))
+      .map((r) => ({ id: r.id, name: r.name, color: r.color, main: r.id === userId }));
+  }
+
+  private async saveProfile(userId: string, body: Record<string, unknown>): Promise<Profile> {
+    const name = cleanName(body.name);
+    const color = typeof body.color === "number" && Number.isInteger(body.color) ? Math.abs(body.color) % PROFILE_COLORS : 0;
+    await this.profileList(userId); // the main profile exists before any other
+    const all = await this.deps.store.profiles(userId);
+    if (all.some((r) => r.name.toLowerCase() === name.toLowerCase() && r.id !== body.id)) {
+      throw new ApiError(2, "Another profile already has that name");
+    }
+    let row: ProfileRow;
+    if (typeof body.id === "string") {
+      const prev = all.find((r) => r.id === body.id);
+      if (!prev) throw new ApiError(2, "No such profile");
+      row = { ...prev, name, color };
+    } else {
+      if (all.length >= MAX_PROFILES) throw new ApiError(2, `An account can have up to ${MAX_PROFILES} profiles`);
+      row = {
+        id: crypto.randomUUID(),
+        name,
+        color,
+        position: Math.max(0, ...all.map((r) => r.position)) + 1,
+        createdAt: this.deps.now(),
+      };
+    }
+    await this.deps.store.putProfile(userId, row);
+    return { id: row.id, name: row.name, color: row.color, main: row.id === userId };
   }
 
   private async liveTvSignIn(code: string) {
@@ -302,7 +413,8 @@ export class SyncService {
     return json.result;
   }
 
-  async importFromStremio(userId: string, stremioAuthKey: string): Promise<unknown> {
+  async importFromStremio(owner: Owner, stremioAuthKey: string): Promise<unknown> {
+    const userId = owner.user;
     const library = await this.stremioCall("datastoreGet", {
       authKey: stremioAuthKey,
       collection: "libraryItem",
@@ -310,7 +422,7 @@ export class SyncService {
       all: true,
     });
     const items = validLibraryItems(library);
-    await this.deps.store.libraryPut(userId, items);
+    await this.deps.store.libraryPut(owner, items);
 
     const collection = await this.stremioCall("addonCollectionGet", { authKey: stremioAuthKey, update: false });
     const descriptors = isObject(collection) && Array.isArray(collection.addons) ? collection.addons.filter(isObject) : [];

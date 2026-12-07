@@ -23,6 +23,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -54,6 +55,7 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -145,6 +147,9 @@ internal val LocalSectionRail = staticCompositionLocalOf<FocusRequester?> { null
 
 @Immutable internal class RailItem(val name: String, val icon: ImageVector)
 
+/** The profile this device is watching as, shown on the TV rail and the phone top bar to switch from. */
+@Immutable internal data class RailProfile(val name: String, val color: Int)
+
 internal val RailItems = listOf(
     RailItem("Home", Icons.Default.Home), RailItem("Search", Icons.Default.Search),
     RailItem("Library", KleerIcons.VideoLibrary), RailItem("Addons", KleerIcons.Extension),
@@ -157,7 +162,7 @@ internal val RailItems = listOf(
  */
 @Composable internal fun TvRail(selected: String, requesters: Map<String, FocusRequester>, onSelect: (String) -> Unit,
     onPreviewKey: (String, KeyEvent) -> Boolean, onFocusWithin: (Boolean) -> Unit, contentFocus: FocusRequester? = null,
-    onItemFocused: (String) -> Unit = {},
+    onItemFocused: (String) -> Unit = {}, profile: RailProfile? = null, onProfile: () -> Unit = {},
     modifier: Modifier = Modifier) {
     val motion = LocalMotion.current
     var within by remember { mutableStateOf(false) }
@@ -190,6 +195,10 @@ internal val RailItems = listOf(
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             RailBrand(progress)
             Spacer(Modifier.height(20.dp))
+            if (profile != null) {
+                RailProfileEntry(profile, progress, if (contentFocus != null) Modifier.focusProperties { right = contentFocus } else Modifier, onProfile)
+                Spacer(Modifier.height(4.dp))
+            }
             RailItems.forEach { item ->
                 RailEntry(item, selected == item.name, progress,
                     Modifier.focusRequester(requesters.getValue(item.name))
@@ -208,6 +217,26 @@ internal val RailItems = listOf(
         Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) { KleerMark(27.dp) }
         Text("KLEER", Modifier.padding(start = 14.dp).requiredWidth(120.dp).graphicsLayer { alpha = progress.value },
             style = WordmarkStyle, color = CinemaColors.Accent, maxLines = 1)
+    }
+}
+
+/** Who's watching, at the top of the rail like the big apps: OK opens "Who's watching?". */
+@Composable private fun RailProfileEntry(profile: RailProfile, progress: State<Float>, modifier: Modifier, onClick: () -> Unit) {
+    val state = rememberControlState()
+    val focused = state.focused
+    Box(Modifier.fillMaxWidth().height(52.dp)) {
+        Row(Modifier.padding(start = 24.dp, end = 12.dp).fillMaxWidth().height(52.dp).then(modifier)
+            .semantics { contentDescription = "Profile: ${profile.name}. Switch profile" }
+            .cinemaControl(state, CinemaShapes.Pill, if (focused) CinemaColors.FocusFill else Color.Transparent, null, true, Role.Button,
+                null, onClick, focusScale = 1.03f, glow = false)
+            .padding(start = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+            app.kleer.account.ProfileAvatar(profile.name, profile.color, 34.dp)
+            Column(Modifier.padding(start = 12.dp).requiredWidth(150.dp).graphicsLayer { alpha = progress.value }) {
+                CinemaText(profile.name, style = CinemaStyle.LabelL, color = if (focused) CinemaColors.OnLight else CinemaColors.TextPrimary, maxLines = 1)
+                CinemaText("Switch profile", style = CinemaStyle.Caption,
+                    color = if (focused) CinemaColors.OnLight.copy(alpha = .7f) else CinemaColors.TextTertiary, maxLines = 1)
+            }
+        }
     }
 }
 
@@ -242,7 +271,8 @@ internal val PhoneTopBarContent = 52.dp
  * Transparent over the hero with a soft top scrim; once content scrolls under it the scrim gives way to a solid
  * background and hairline. It pads for the status bar itself so heroes can bleed under it.
  */
-@Composable internal fun CinemaTopBar(scrolled: Boolean, onAddons: () -> Unit, modifier: Modifier = Modifier) {
+@Composable internal fun CinemaTopBar(scrolled: Boolean, onAddons: () -> Unit, modifier: Modifier = Modifier,
+    profile: RailProfile? = null, onProfile: () -> Unit = {}) {
     val motion = LocalMotion.current
     val solid = animateFloatAsState(if (scrolled) 1f else 0f, motion.tween(Motion.Medium), label = "top bar")
     Row(modifier.fillMaxWidth()
@@ -262,7 +292,14 @@ internal val PhoneTopBarContent = 52.dp
             KleerMark(20.dp)
             Text("KLEER", style = WordmarkStyle, color = CinemaColors.Accent, maxLines = 1)
         }
-        CinemaButton("Addons", onAddons, variant = if (scrolled) ButtonVariant.Ghost else ButtonVariant.Glass,
-            size = ButtonSize.Compact, icon = KleerIcons.Extension)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            CinemaButton("Addons", onAddons, variant = if (scrolled) ButtonVariant.Ghost else ButtonVariant.Glass,
+                size = ButtonSize.Compact, icon = KleerIcons.Extension)
+            if (profile != null) Box(Modifier.size(48.dp).clip(CinemaShapes.Circle)
+                .clickable(role = Role.Button, onClickLabel = "Switch profile", onClick = onProfile)
+                .semantics { contentDescription = "Profile: ${profile.name}" }, contentAlignment = Alignment.Center) {
+                app.kleer.account.ProfileAvatar(profile.name, profile.color, 32.dp)
+            }
+        }
     }
 }

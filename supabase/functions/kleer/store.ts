@@ -1,7 +1,11 @@
 // Storage the sync handlers need. The Supabase implementation lives in supabase-store.ts;
 // tests use MemoryStore below. Nothing here may log keys, tokens or addon URLs.
 
-export interface SessionRow { id: string; userId: string; revoked: boolean }
+/** profileId is the user's own id for the main profile (the account's original watch history). */
+export interface SessionRow { id: string; userId: string; profileId: string; revoked: boolean }
+/** Whose watch history a call reads or writes: an account and one of its profiles. */
+export interface Owner { user: string; profile: string }
+export interface ProfileRow { id: string; name: string; color: number; position: number; createdAt: number }
 export interface LibraryRow { id: string; mtime: number; item: Record<string, unknown> }
 export interface AddonRow {
   key: string;
@@ -21,15 +25,21 @@ export interface TvSignInRow {
 export interface UserInfo { id: string; email: string; createdAt: number }
 
 export interface Store {
-  createSession(userId: string, keyHash: string, device: string | null): Promise<void>;
+  createSession(userId: string, keyHash: string, device: string | null, profileId: string): Promise<void>;
   findSession(keyHash: string): Promise<SessionRow | null>;
   touchSession(id: string): Promise<void>;
   revokeSession(keyHash: string): Promise<void>;
 
-  libraryMeta(userId: string): Promise<Array<[string, number]>>;
-  libraryGet(userId: string, ids: string[] | null): Promise<LibraryRow[]>;
+  libraryMeta(owner: Owner): Promise<Array<[string, number]>>;
+  libraryGet(owner: Owner, ids: string[] | null): Promise<LibraryRow[]>;
   /** Stores each item unless the stored copy has a newer mtime. */
-  libraryPut(userId: string, items: Record<string, unknown>[]): Promise<void>;
+  libraryPut(owner: Owner, items: Record<string, unknown>[]): Promise<void>;
+
+  /** The account's profiles, the main one (id = user id) included once it has been stored. */
+  profiles(userId: string): Promise<ProfileRow[]>;
+  putProfile(userId: string, row: ProfileRow): Promise<void>;
+  /** Deletes a profile with its watch history. Devices using it stay signed in and are asked who's watching. */
+  removeProfile(userId: string, profileId: string): Promise<void>;
 
   addons(userId: string): Promise<AddonRow[]>;
   putAddon(userId: string, row: AddonRow): Promise<void>;
@@ -47,46 +57,64 @@ export interface Store {
 
 export class MemoryStore implements Store {
   sessions = new Map<string, SessionRow & { keyHash: string; device: string | null }>();
+  /** Keyed by "user/profile". */
   library = new Map<string, Map<string, LibraryRow>>();
+  profileRows = new Map<string, Map<string, ProfileRow>>();
   addonRows = new Map<string, Map<string, AddonRow>>();
   tv = new Map<string, TvSignInRow>();
   tokens = new Map<string, { userId: string; expiresAt: number; used: boolean }>();
   users = new Map<string, UserInfo>();
   private nextId = 1;
 
-  async createSession(userId: string, keyHash: string, device: string | null) {
+  async createSession(userId: string, keyHash: string, device: string | null, profileId: string) {
     const id = String(this.nextId++);
-    this.sessions.set(keyHash, { id, userId, revoked: false, keyHash, device });
+    this.sessions.set(keyHash, { id, userId, profileId, revoked: false, keyHash, device });
   }
   async findSession(keyHash: string) {
     const s = this.sessions.get(keyHash);
-    return s ? { id: s.id, userId: s.userId, revoked: s.revoked } : null;
+    return s ? { id: s.id, userId: s.userId, profileId: s.profileId, revoked: s.revoked } : null;
   }
   async touchSession(_id: string) {}
   async revokeSession(keyHash: string) {
     const s = this.sessions.get(keyHash);
     if (s) s.revoked = true;
   }
-  private lib(userId: string) {
-    let m = this.library.get(userId);
-    if (!m) this.library.set(userId, (m = new Map()));
+  private lib(owner: Owner) {
+    const k = `${owner.user}/${owner.profile}`;
+    let m = this.library.get(k);
+    if (!m) this.library.set(k, (m = new Map()));
     return m;
   }
-  async libraryMeta(userId: string) {
-    return [...this.lib(userId).values()].map((r) => [r.id, r.mtime] as [string, number]);
+  async libraryMeta(owner: Owner) {
+    return [...this.lib(owner).values()].map((r) => [r.id, r.mtime] as [string, number]);
   }
-  async libraryGet(userId: string, ids: string[] | null) {
-    const rows = [...this.lib(userId).values()];
+  async libraryGet(owner: Owner, ids: string[] | null) {
+    const rows = [...this.lib(owner).values()];
     return ids ? rows.filter((r) => ids.includes(r.id)) : rows;
   }
-  async libraryPut(userId: string, items: Record<string, unknown>[]) {
-    const m = this.lib(userId);
+  async libraryPut(owner: Owner, items: Record<string, unknown>[]) {
+    const m = this.lib(owner);
     for (const item of items) {
       const id = item._id as string;
       const mtime = Date.parse(item._mtime as string);
       const prev = m.get(id);
       if (!prev || prev.mtime <= mtime) m.set(id, { id, mtime, item });
     }
+  }
+  private prof(userId: string) {
+    let m = this.profileRows.get(userId);
+    if (!m) this.profileRows.set(userId, (m = new Map()));
+    return m;
+  }
+  async profiles(userId: string) {
+    return [...this.prof(userId).values()];
+  }
+  async putProfile(userId: string, row: ProfileRow) {
+    this.prof(userId).set(row.id, row);
+  }
+  async removeProfile(userId: string, profileId: string) {
+    this.prof(userId).delete(profileId);
+    this.library.delete(`${userId}/${profileId}`);
   }
   private add(userId: string) {
     let m = this.addonRows.get(userId);

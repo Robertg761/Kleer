@@ -106,7 +106,9 @@ import app.kleer.imports.*
         @Suppress("UNCHECKED_CAST") override fun <T : ViewModel> create(modelClass: Class<T>): T = AddonController(core) as T
     } })
     var section by rememberSaveable { mutableStateOf("Home") }
-    var pane by rememberSaveable { mutableStateOf("root") }
+    val accountSync = remember(core) { app.kleer.account.AccountRuntime.sync(core) }
+    // Like the big streaming apps: an account with several profiles asks who's watching when the app starts.
+    var pane by rememberSaveable { mutableStateOf(if (accountSync.profiles.value.profiles.size > 1) "profiles" else "root") }
     var preparationBack by rememberSaveable { mutableStateOf("root") }
     // Where the current playback was started from, so Back returns there instead of walking through screens never opened.
     var playbackOrigin by rememberSaveable { mutableStateOf("streams") }
@@ -142,6 +144,25 @@ import app.kleer.imports.*
         app.kleer.account.AccountController(accountScope, app.kleer.account.AccountRuntime.sync(core), television)
     }
     val accountEmail by core.accountEmail.collectAsState()
+    val profilesScope = rememberCoroutineScope()
+    val profiles = remember(core) { app.kleer.account.ProfilesController(profilesScope, accountSync) }
+    val profilesState by profiles.state.collectAsState()
+    val currentProfile = profilesState.list.currentProfile
+    val accountState by account.state.collectAsState()
+    fun openProfiles(manage: Boolean = false) {
+        if (pane == "player" || pane == "preparing") return
+        profiles.open(manage)
+        pane = "profiles"
+    }
+    LaunchedEffect(Unit) { if (pane == "profiles") profiles.open() }
+    // Signed in just now to an account several people use.
+    LaunchedEffect(accountState.askWhoIsWatching) {
+        if (accountState.askWhoIsWatching) { account.whoIsWatchingShown(); openProfiles() }
+    }
+    // This device's profile was deleted on another device: it has to choose again before it records anything more.
+    LaunchedEffect(profilesState.mustChoose, pane) {
+        if (profilesState.mustChoose && pane != "profiles" && pane != "player" && pane != "preparing") openProfiles()
+    }
     // A TV's sign-in QR code scanned with this phone opens Account at "Sign in this TV?".
     LaunchedEffect(account) {
         app.kleer.account.AccountRuntime.pendingTvCode.collect { code ->
@@ -335,6 +356,7 @@ import app.kleer.imports.*
                 }
             }
             "imports" -> { imports.cancel(); pane = "root" }
+            "profiles" -> if (!profiles.back() && !profiles.state.value.mustChoose) pane = "root"
             "account" -> {
                 val step = account.state.value.step
                 if (step == app.kleer.account.AccountStep.Start || step == app.kleer.account.AccountStep.SignedIn) pane = "root"
@@ -477,6 +499,8 @@ import app.kleer.imports.*
             else -> SettingsScreen(onAddons = { openAddons(); settingsReturn = if (television) "addons" else null },
                 onImports = { imports.refresh(); settingsReturn = if (television) "imports" else null; pane = "imports" },
                 onAccount = { settingsReturn = if (television) "account" else null; pane = "account" }, accountEmail = accountEmail,
+                onProfiles = { settingsReturn = if (television) "profiles" else null; openProfiles(manage = true) },
+                profileName = currentProfile?.name,
                 restoreRow = settingsReturn, onFocusRestored = { settingsReturn = null }, playback = player)
         }
     }
@@ -555,6 +579,10 @@ import app.kleer.imports.*
                                     cancelLooksFocused = television)
                             }
                             "imports" -> ImportsScreen(imports, ::back)
+                            "profiles" -> app.kleer.account.ProfilesScreen(profiles,
+                                onChosen = { section = "Home"; model.openHome(); pane = "root" },
+                                beforeSwitch = { quick.cancel(); player.stop() },
+                                onLeave = if (profilesState.mustChoose) null else ({ pane = "root" }))
                             "account" -> app.kleer.account.AccountScreen(account) { pane = "root" }
                             "addons" -> AddonScreen(core, addonController, television, incomingLink, onLinkConsumed, ::leaveAddons)
                             "details" -> {
@@ -577,7 +605,8 @@ import app.kleer.imports.*
                             else -> if (television) Box(Modifier.fillMaxSize().onPreviewKeyEvent { userKeyed = true; false }) {
                                 // Composed before the content so its initial-focus request runs first and content focus
                                 // restoration (Home's featured action, a restored card) can still win; zIndex keeps it on top.
-                                TvRail(section, railFocus, ::navigate, onPreviewKey = { name, event ->
+                                TvRail(section, railFocus, ::navigate, profile = currentProfile?.let { RailProfile(it.name, it.color) },
+                                    onProfile = { openProfiles() }, onPreviewKey = { name, event ->
                                     if (name == "Search" && section == "Search" && event.key == Key.DirectionRight) {
                                         if (event.type == KeyEventType.KeyDown) searchEntryRequested = true
                                         true
@@ -654,6 +683,7 @@ import app.kleer.imports.*
                                                 }
                                             }
                                             CinemaTopBar(scrolled = section != "Home" || homeScrolled, onAddons = { navigate("Addons") },
+                                                profile = currentProfile?.let { RailProfile(it.name, it.color) }, onProfile = { openProfiles() },
                                                 modifier = Modifier.align(Alignment.TopCenter))
                                         }
                                         if (!compactHeight) Box(Modifier.onSizeChanged { phoneNavPx = it.height }) { PhoneNavigation(section, ::navigate) }

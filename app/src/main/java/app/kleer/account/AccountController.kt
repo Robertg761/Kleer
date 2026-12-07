@@ -43,7 +43,9 @@ data class AccountMessage(val text: String, val tone: Tone) {
 }
 
 data class AccountUiState(val email: String? = null, val step: AccountStep = AccountStep.Start, val busy: Boolean = false,
-    val message: AccountMessage? = null)
+    val message: AccountMessage? = null,
+    /** Just signed in to an account with several profiles: the shell shows "Who's watching?" and clears this. */
+    val askWhoIsWatching: Boolean = false)
 
 class AccountController(private val scope: CoroutineScope, private val sync: AccountSync,
     private val television: Boolean, private val pollIntervalMs: Long = 3_000) {
@@ -97,6 +99,7 @@ class AccountController(private val scope: CoroutineScope, private val sync: Acc
         run {
             sync.signInWithCode(email, code)
             go(if (pendingTvCode != null) AccountStep.ApproveTv(pendingTvCode!!) else AccountStep.SignedIn)
+            if (pendingTvCode == null) askIfShared()
         }
     }
 
@@ -129,11 +132,17 @@ class AccountController(private val scope: CoroutineScope, private val sync: Acc
                     delay(pollIntervalMs)
                     val done = try { sync.pollTvSignIn(start) } catch (cancelled: CancellationException) { throw cancelled }
                         catch (_: AccountException.Offline) { false } catch (_: AccountException.Expired) { break }
-                    if (done) { go(AccountStep.SignedIn); return@launch }
+                    if (done) { go(AccountStep.SignedIn); askIfShared(); return@launch }
                 }
             }
         }
     }
+
+    private fun askIfShared() {
+        if (sync.profiles.value.profiles.size > 1) mutable.update { it.copy(askWhoIsWatching = true) }
+    }
+
+    fun whoIsWatchingShown() = mutable.update { it.copy(askWhoIsWatching = false) }
 
     private fun stopTv() { tvJob?.cancel(); tvJob = null }
 

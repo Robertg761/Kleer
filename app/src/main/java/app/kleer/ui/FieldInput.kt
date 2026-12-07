@@ -39,6 +39,8 @@ enum class FieldInput(
     Password(KeyboardType.Password, KeyboardCapitalization.None, false, listOf(AutofillType.Password)),
     /** A one-time code from an email or text: digits only. */
     OneTimeCode(KeyboardType.NumberPassword, KeyboardCapitalization.None, false, listOf(AutofillType.SmsOtpCode)),
+    /** A person's name (a profile): capital first letters, no autocorrect, and no autofill of the owner's own name. */
+    Name(KeyboardType.Text, KeyboardCapitalization.Words, false, emptyList()),
     /** Links, magnets and pasted tokens: typed exactly, never corrected. */
     Link(KeyboardType.Uri, KeyboardCapitalization.None, false, emptyList());
 

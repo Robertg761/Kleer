@@ -10,6 +10,14 @@ _Avoid_: Stremio account, profile, user
 Using Kleer on a device without signing in to a Kleer account. Everything stays on that device. Kleer works fully as a Guest; an account only adds sync.
 _Avoid_: offline mode, local account
 
+**Profile**
+One person watching under a **Kleer account**. Each profile has its own **Watch progress**, **Watched marks** and **Library**; **Installed addons** belong to the account and are shared. A device watches as one profile at a time, chosen on "Who's watching?".
+_Avoid_: user, sub-account, Stremio profile
+
+**Main profile**
+The profile every **Kleer account** starts with. It holds everything the account synced before profiles existed, and can be renamed but not deleted.
+_Avoid_: owner, default profile
+
 **Sign-in code**
 The short one-time code emailed to a person to sign in to their **Kleer account**. There are no passwords.
 _Avoid_: password, PIN, OTP
@@ -50,3 +58,4 @@ _Avoid_: Stremio sync, migration
 
 - A **Kleer account** can be signed in on many devices; a device is signed in to at most one **Kleer account**, or is a **Guest**.
 - **Sync** carries a **Kleer account**'s **Watch progress**, **Watched marks**, **Library** and **Installed addons**. Playback and subtitle settings stay on each device.
+- A **Kleer account** has one to six **Profiles**, the **Main profile** first. **Watch progress**, **Watched marks** and **Library** sync per **Profile**; **Installed addons** sync per **Kleer account**. A **Guest** has no profiles.

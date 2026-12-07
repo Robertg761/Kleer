@@ -170,4 +170,55 @@ class AccountSyncIntegrationTest {
             assertNull(core.accountEmail.value)
         }
     }
+
+    @Test fun eachProfileKeepsItsOwnPlaceAndSwitchingKeepsAddonsAndTheLastSource() = scenario {
+        val tv = Device()
+        val phone = Device()
+        var kidsId = ""
+        on(tv) { core, account ->
+            watchSomeOfEpisodeOne(core, 120_000)
+            account.signInWithAccessToken("jwt:family@example.com")
+            // The account's own history is the main profile.
+            val main = account.profiles.value
+            assertEquals(listOf("Family"), main.profiles.map { it.name })
+            assertEquals(main.profiles.single().id, main.current)
+            kidsId = account.saveProfile(null, "Kids", 3).profiles.first { it.name == "Kids" }.id
+            account.switchProfile(kidsId)
+            assertEquals(kidsId, account.profiles.value.current)
+            until("Kids starts with no place") { core.place() == null }
+            assertEquals("family@example.com", core.accountEmail.value)
+            assertEquals(2, core.state.value.addons.size)
+            delay(1_100)
+            watchSomeOfEpisodeOne(core, 30_000)
+            // The last source picked on this device stays through a switch (it belongs to the device, not a person).
+            val remembered = core.state.value.rememberedStreams
+            assertTrue(remembered.isNotEmpty())
+            account.switchProfile(main.profiles.single().id)
+            until("TV back on the main place") { core.place()?.positionMs == 120_000L }
+            assertEquals(remembered, core.state.value.rememberedStreams)
+            account.switchProfile(kidsId)
+            until("TV on the Kids place again") { core.place()?.positionMs == 30_000L }
+        }
+        // The phone signs in on the main profile and sees only the main profile's place.
+        on(phone) { core, account ->
+            account.signInWithAccessToken("jwt:family@example.com")
+            until("phone has the main place") { core.place()?.positionMs == 120_000L }
+            assertEquals(listOf("Family", "Kids"), account.profiles.value.profiles.map { it.name })
+            account.switchProfile(kidsId)
+            until("phone has the Kids place") { core.place()?.positionMs == 30_000L }
+            val main = account.profiles.value.profiles.first { it.main }.id
+            account.switchProfile(main)
+            until("phone back on the main place") { core.place()?.positionMs == 120_000L }
+            // Deleting Kids (from main) leaves the TV, still on Kids, signed in but asked to choose.
+            assertEquals(listOf("Family"), account.removeProfile(kidsId).profiles.map { it.name })
+        }
+        on(tv) { core, account ->
+            assertEquals(kidsId, account.profiles.value.current)
+            account.syncNow()
+            assertEquals("family@example.com", core.accountEmail.value)
+            assertNull(account.profiles.value.current)
+            account.switchProfile(account.profiles.value.profiles.single().id)
+            until("TV on the main place") { core.place()?.positionMs == 120_000L }
+        }
+    }
 }

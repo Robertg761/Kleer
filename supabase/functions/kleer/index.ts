@@ -1,6 +1,6 @@
 // Kleer's account service, one function:
 //   POST /functions/v1/kleer/api/<method>  Stremio API protocol for stremio-core (ADR 0002)
-//   POST /functions/v1/kleer/<path>        Kleer-only endpoints (addons/sync, library/unsent, tv/*, stremio/import)
+//   POST /functions/v1/kleer/<path>        Kleer-only endpoints (addons/sync, library/unsent, tv/*, stremio/import, profiles/*)
 import { ApiError, apiResponse, CORS, errorResponse, SyncService } from "./service.ts";
 import { supabaseDeps } from "./supabase-store.ts";
 

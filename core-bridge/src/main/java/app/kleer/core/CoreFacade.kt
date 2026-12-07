@@ -471,6 +471,9 @@ class CoreFacade internal constructor(nativeDriver: CoreDriver,
         keys.forEach { addonChanges[it] = now to true }
     }
     internal fun authKey(): String? = raw.obj("ctx").obj("profile").obj("auth").str("key")
+    /** Small account values kept beside the core's own (the cached profile list). Null when there is no storage. */
+    internal fun storedText(key: String): String? = (storage?.get(key) as? Storage.Result.Ok)?.value
+    internal fun storeText(key: String, value: String?) { storage?.set(key, value) }
     private fun libraryItems(): List<JsonObject> = raw.obj("library").obj("items").values.mapNotNull { it as? JsonObject }
     private fun syncable(item: JsonObject, now: Long): Boolean {
         val mtime = item.str("_mtime")?.let { runCatching { java.time.Instant.parse(it).toEpochMilli() }.getOrNull() } ?: return false

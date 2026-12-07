@@ -26,6 +26,9 @@ object AccountRuntime {
     /** A TV code from a scanned QR link, waiting for the shell to open Account. */
     val pendingTvCode = MutableStateFlow<String?>(null)
 
+    /** Tests and renders: an account sync talking to a stand-in service. */
+    @Synchronized internal fun install(replacement: AccountSync?) { sync = replacement }
+
     @Synchronized fun sync(core: CoreFacade): AccountSync =
         sync ?: AccountSync(core, deviceName = "${Build.MANUFACTURER} ${Build.MODEL}".trim().take(80)).also { sync = it }
 

@@ -134,9 +134,13 @@ internal class TvShellDriver(private val compose: AndroidComposeTestRule<Activit
          * Every action the app sends is added to [dispatched], when given, as "<field> <action JSON>".
          */
         fun standInCore(withEpisodes: Boolean = false, seasons: Int = 2, perSeason: Int = 8, showAt: String? = null,
-            dispatched: MutableList<String>? = null): CoreFacade {
+            dispatched: MutableList<String>? = null, signedInAs: String? = null): CoreFacade {
             var model = buildJsonObject {
-                put("ctx", buildJsonObject { put("profile", buildJsonObject { put("addons", buildJsonArray { add(buildJsonObject {
+                put("ctx", buildJsonObject { put("profile", buildJsonObject {
+                    signedInAs?.let { email -> put("auth", buildJsonObject {
+                        put("key", "kls_standin"); put("user", buildJsonObject { put("_id", "u1"); put("email", email) })
+                    }) }
+                    put("addons", buildJsonArray { add(buildJsonObject {
                     put("transportUrl", BASE)
                     put("manifest", buildJsonObject {
                         put("id", "provider"); put("name", "Provider"); put("types", buildJsonArray { add("movie"); add("series") })

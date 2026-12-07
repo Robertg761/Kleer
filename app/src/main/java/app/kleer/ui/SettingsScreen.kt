@@ -94,11 +94,13 @@ private fun VideoFit.label() = when (this) { VideoFit.FIT -> "Fit"; VideoFit.CRO
 
 @Composable internal fun SettingsScreen(onAddons: () -> Unit, onImports: () -> Unit,
     restoreRow: String? = null, onFocusRestored: () -> Unit = {},
-    playback: PlaybackController? = null, onAccount: () -> Unit = {}, accountEmail: String? = null) {
+    playback: PlaybackController? = null, onAccount: () -> Unit = {}, accountEmail: String? = null,
+    onProfiles: () -> Unit = {}, profileName: String? = null) {
     val listState = rememberLazyListState()
     val addonsFocus = remember { FocusRequester() }
     val importsFocus = remember { FocusRequester() }
     val accountFocus = remember { FocusRequester() }
+    val profilesFocus = remember { FocusRequester() }
     var rowFocused by remember { mutableStateOf(false) }
     // Sections are keyed, never indexed by hand, so inserting a group cannot break focus restoration.
     val sections = remember(playback != null) {
@@ -107,8 +109,8 @@ private fun VideoFit.label() = when (this) { VideoFit.FIT -> "Fit"; VideoFit.CRO
     // Back from a screen a row opened (Manage addons, Open torrent) lands on that row.
     LaunchedEffect(restoreRow) {
         val row = restoreRow ?: return@LaunchedEffect
-        val requester = when (row) { "imports" -> importsFocus; "account" -> accountFocus; else -> addonsFocus }
-        listState.scrollToItem(sections.indexOf(when (row) { "imports" -> "files"; "account" -> "account"; else -> "addons" }).coerceAtLeast(0))
+        val requester = when (row) { "imports" -> importsFocus; "account" -> accountFocus; "profiles" -> profilesFocus; else -> addonsFocus }
+        listState.scrollToItem(sections.indexOf(when (row) { "imports" -> "files"; "account", "profiles" -> "account"; else -> "addons" }).coerceAtLeast(0))
         withFrameNanos { }
         runCatching { requester.requestFocus() }
         // The returning pane fades in while the other one leaves; re-assert once the transition has settled.
@@ -128,6 +130,10 @@ private fun VideoFit.label() = when (this) { VideoFit.FIT -> "Fit"; VideoFit.CRO
                         Modifier.focusRequester(accountFocus).onFocusChanged { if (restoreRow == "account") rowFocused = it.isFocused },
                         supporting = if (accountEmail == null) "Keep your place, Library and addons the same on your TV and phone"
                             else "Syncing your place, Library and addons", icon = KleerIcons.Account, onClick = onAccount)
+                    // Profiles live under the account: each person's own Continue watching, Library and Watched marks.
+                    if (accountEmail != null) CinemaListRow(profileName?.let { "Watching as $it" } ?: "Profiles",
+                        Modifier.focusRequester(profilesFocus).onFocusChanged { if (restoreRow == "profiles") rowFocused = it.isFocused },
+                        supporting = "Switch, add or edit profiles", icon = KleerIcons.Account, onClick = onProfiles)
                 }
                 "files" -> SettingsCard("Your files") {
                     CinemaListRow("Open torrent", Modifier.focusRequester(importsFocus).onFocusChanged { if (restoreRow == "imports") rowFocused = it.isFocused },
