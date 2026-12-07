@@ -112,12 +112,12 @@ private fun classifyArgument(value: String): Incoming? = when {
 
 @Composable private fun KleerApp(television: Boolean, incoming: Incoming?) {
     var core by remember { mutableStateOf<CoreFacade?>(null) }
-    var failed by remember { mutableStateOf(false) }
+    var failure by remember { mutableStateOf<app.kleer.StartupProblem?>(null) }
     var attempt by remember { mutableIntStateOf(0) }
     var addonLink by remember { mutableStateOf((incoming as? Incoming.AddonLink)?.url) }
     var imported by remember { mutableStateOf((incoming as? Incoming.Import)?.input) }
     LaunchedEffect(attempt) {
-        failed = false
+        failure = null
         try {
             val context = Context.application
             val opened = AddonRuntime.core(context, retryFailed = attempt > 0).await()
@@ -125,14 +125,14 @@ private fun classifyArgument(value: String): Incoming? = when {
             PlaybackRuntime.controller(context, opened)
             core = opened
         } catch (cancelled: CancellationException) { throw cancelled }
-        catch (error: Exception) { System.err.println("Kleer: startup failed: ${error.javaClass.simpleName}"); failed = true }
+        catch (error: Exception) { System.err.println("Kleer: startup failed: ${error.javaClass.simpleName}"); failure = app.kleer.StartupProblem.Other }
     }
     KleerTheme(television) {
         val ready = core
         if (ready != null) {
             if (television) TvShell(ready, addonLink, { addonLink = null }, imported, { imported = null })
             else PhoneShell(ready, addonLink, { addonLink = null }, imported, { imported = null })
-        } else StartupScreen(failed, television) { attempt++ }
+        } else StartupScreen(failure, television) { attempt++ }
     }
 }
 

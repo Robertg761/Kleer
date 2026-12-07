@@ -41,7 +41,7 @@ val androidOnly = listOf(
     "app/kleer/playback/PrivateTorrentDataSource.kt",
     "app/kleer/playback/torrent/TorrentDataSource.kt", "app/kleer/playback/RangeSupport.kt", "app/kleer/playback/SecureHttp.kt",
     // app
-    "app/kleer/MainActivity.kt", "app/kleer/home/WatchNext.kt", "app/kleer/imports/ImportIntentInput.kt",
+    "app/kleer/MainActivity.kt", "app/kleer/SystemBars.kt", "app/kleer/home/WatchNext.kt", "app/kleer/imports/ImportIntentInput.kt",
     "app/kleer/addons/AddonIntentInput.kt", "app/kleer/player/SeekControl.kt", "app/kleer/account/AccountRuntime.kt",
     // in-app updates install APKs (the updater and ReleaseInfo have desktop stand-ins under src/overrides)
     "app/kleer/update/UpdateFileProvider.kt", "app/kleer/ui/UpdateSheet.kt",
