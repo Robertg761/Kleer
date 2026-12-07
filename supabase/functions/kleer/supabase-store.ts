@@ -34,7 +34,7 @@ export class SupabaseStore implements Store {
   async libraryMeta(owner: Owner) {
     const rows: Array<[string, number]> = [];
     for (let from = 0; ; from += 1000) {
-      const page = check(await this.db.from("library_items").select("id,mtime").eq("user_id", owner.user)
+      const page = check(await this.db.from("profile_library_items").select("id,mtime").eq("user_id", owner.user)
         .eq("profile_id", owner.profile).order("id").range(from, from + 999));
       for (const r of page ?? []) rows.push([r.id, Date.parse(r.mtime)]);
       if (!page || page.length < 1000) return rows;
@@ -44,7 +44,7 @@ export class SupabaseStore implements Store {
     const rows: LibraryRow[] = [];
     if (ids && ids.length === 0) return rows;
     for (let from = 0; ; from += 500) {
-      let q = this.db.from("library_items").select("id,mtime,item").eq("user_id", owner.user).eq("profile_id", owner.profile);
+      let q = this.db.from("profile_library_items").select("id,mtime,item").eq("user_id", owner.user).eq("profile_id", owner.profile);
       if (ids) q = q.in("id", ids);
       const page = check(await q.order("id").range(from, from + 499));
       for (const r of page ?? []) rows.push({ id: r.id, mtime: Date.parse(r.mtime), item: r.item });
@@ -72,7 +72,7 @@ export class SupabaseStore implements Store {
     }));
   }
   async removeProfile(userId: string, profileId: string) {
-    check(await this.db.from("library_items").delete().eq("user_id", userId).eq("profile_id", profileId));
+    check(await this.db.from("profile_library_items").delete().eq("user_id", userId).eq("profile_id", profileId));
     check(await this.db.from("profiles").delete().eq("user_id", userId).eq("id", profileId));
   }
 
