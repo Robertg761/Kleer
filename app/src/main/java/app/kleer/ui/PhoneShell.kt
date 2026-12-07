@@ -110,6 +110,9 @@ import app.kleer.imports.*
     // Like the big streaming apps: an account with several profiles asks who's watching when the app starts.
     var pane by rememberSaveable { mutableStateOf(if (accountSync.profiles.value.profiles.size > 1) "profiles" else "root") }
     var preparationBack by rememberSaveable { mutableStateOf("root") }
+    // Where Back leads from the sources page. A Play that found nothing to start shows that page in place of the
+    // player: Back then returns to the card that was pressed, not to a title page that was never opened.
+    var streamsBack by rememberSaveable { mutableStateOf("details") }
     // Where the current playback was started from, so Back returns there instead of walking through screens never opened.
     var playbackOrigin by rememberSaveable { mutableStateOf("streams") }
     // Titles left behind by opening a related title ("type\nid"), so Back returns to each in turn.
@@ -287,7 +290,8 @@ import app.kleer.imports.*
                     imports.clearPlayback(); player.play(selection, playbackMetadata(model.state.value.details, selection), SourceChoice.AUTOMATIC)
                     handOver(look) { pane = "player" }
                 }
-                else pane = if (model.state.value.details != null) "streams" else "details"
+                else if (model.state.value.details != null) { streamsBack = if (preparationBack == "root") "root" else "details"; pane = "streams" }
+                else pane = "details"
             }
         }
     }
@@ -388,7 +392,7 @@ import app.kleer.imports.*
                 else account.back()
             }
             "addons" -> leaveAddons()
-            "streams" -> { player.stop(); pane = "details" }
+            "streams" -> { player.stop(); pane = streamsBack; streamsBack = "details" }
             "details" -> {
                 val previous = titleTrail.lastOrNull()?.split('\n')?.takeIf { it.size >= 2 }
                 if (previous == null) { titleTrail = emptyList(); pane = "root" }
@@ -503,7 +507,7 @@ import app.kleer.imports.*
             pane = "details"
         }
     }
-    fun streams(type: String, id: String) { quick.cancel(); model.commitClearProgress(); model.openStreams(type, id); pane = "streams" }
+    fun streams(type: String, id: String) { quick.cancel(); model.commitClearProgress(); model.openStreams(type, id); streamsBack = "details"; pane = "streams" }
     // A card on the TV home screen's Continue watching row: resume the title once the library has loaded,
     // or open its page when there is nothing left to resume.
     val resumeLibrary by rememberUpdatedState(state.library)
@@ -654,7 +658,8 @@ import app.kleer.imports.*
                                         player.updatePreferences(player.state.value.preferences.copy(preferredAddonKey = addonKey))
                                     }
                                     playbackOrigin = "streams"
-                                    imports.clearPlayback(); player.play(selection, playbackMetadata(shown.details, selection), pickedChoice(selection.stream)); throughBlack { pane = "player" } }, onSetupProvider = { openAddons("streams") }) }
+                                    imports.clearPlayback(); player.play(selection, playbackMetadata(shown.details, selection), pickedChoice(selection.stream)); throughBlack { pane = "player" } }, onSetupProvider = { openAddons("streams") },
+                                    backLabel = if (frozenWhileExiting(streamsBack) == "root") "Back" else "Back to details") }
                             }
                             else -> if (television) Box(Modifier.fillMaxSize().onPreviewKeyEvent { userKeyed = true; false }) {
                                 // Composed before the content so its initial-focus request runs first and content focus

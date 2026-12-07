@@ -984,7 +984,12 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                                     nextCountdown?.let { seconds ->
                                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                                             CinemaText("Playing in ${secondsWords(seconds.toLong())}", style = CinemaStyle.LabelL, tabular = true)
-                                            PlayerPill("Cancel autoplay", null, { nextCancelledFor = controller.state.value.sourceGeneration },
+                                            // The pill goes away with its own press: focus moves to the main button first, or a remote
+                                            // was left with nothing in focus and a dead D-pad.
+                                            PlayerPill("Cancel autoplay", null, {
+                                                runCatching { sourceFocus.requestFocus() }
+                                                nextCancelledFor = controller.state.value.sourceGeneration
+                                            },
                                                 quiet = true, size = ButtonSize.Compact)
                                         }
                                     }
@@ -1417,14 +1422,14 @@ private fun PlayerPanelBody(kind: PlayerSelector, controller: PlaybackController
                 }
                 PanelRow("Sleep timer · ${sleepRemaining?.let { "${sleepLeft(it)} left" } ?: "Off"}", { onOpen(PlayerSelector.SLEEP) },
                     Modifier.focusRequester(launcherFocus.getValue(PlayerSelector.SLEEP)), icon = KleerIcons.Bedtime, enabled = active)
-                if (!television && active) PanelRow("Lock controls", onLock, icon = Icons.Default.Lock)
+                if (!television && active) PanelRow("Lock controls", onLock, icon = Icons.Default.Lock, opens = false)
                 if (onPictureInPicture != null && active) PanelRow("Picture in picture", { onCloseAll(false); onPictureInPicture() },
-                    icon = KleerIcons.PictureInPicture, enabled = state.phase != PlaybackPhase.RESOLVING)
+                    icon = KleerIcons.PictureInPicture, enabled = state.phase != PlaybackPhase.RESOLVING, opens = false)
                 LocalPlaybackDetails.current?.let { details ->
                     PanelSwitchRow("Playback details", details.value, { details.value = !details.value }, icon = Icons.Default.Info)
                 }
                 PanelRow("Choose another source", { onCloseAll(false); onChooseSource() }, icon = KleerIcons.VideoLibrary)
-                PanelRow("Stop playback", { onCloseAll(false); (onStopPlayback ?: onChooseSource)() }, icon = KleerIcons.Stop)
+                PanelRow("Stop playback", { onCloseAll(false); (onStopPlayback ?: onChooseSource)() }, icon = KleerIcons.Stop, opens = false)
             }
             PlayerSelector.TRACKS -> TracksPage(controller, state, wide, ::focusCurrent, onCloseAll, restoreSubtitleLanguage,
                 subtitleLanguageFocus, onOpenSubtitleLanguage, onOpenSync)

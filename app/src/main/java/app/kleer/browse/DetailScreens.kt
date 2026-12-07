@@ -272,7 +272,10 @@ private val TvDetailPeek = 64.dp
                                 CinemaText("Couldn't load this title", Modifier.browseStatus(), style = CinemaStyle.Headline, semanticHeading = true)
                                 state.message?.let { CinemaText(it, Modifier.browseStatus(), muted = true) }
                                 state.errors.filter { it.operation == CoreOperation.DETAILS }.forEach { InlineBanner(it.message) }
-                                CinemaButton("Try again", { model.retryDetails() }, variant = ButtonVariant.Primary,
+                                // TV: the page opened on Back while it loaded; the remote belongs on the way forward.
+                                val retry = remember { FocusRequester() }
+                                LaunchedEffect(Unit) { if (television) { withFrameNanos { }; runCatching { retry.requestFocus() } } }
+                                CinemaButton("Try again", { model.retryDetails() }, Modifier.focusRequester(retry), variant = ButtonVariant.Primary,
                                     size = ButtonSize.Large, icon = Icons.Default.Refresh)
                             } else Column {
                                 Spacer(Modifier.height(56.dp))
@@ -535,7 +538,7 @@ internal fun watchedIcon(watched: Boolean) = if (watched) Icons.Default.Check el
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable fun StreamPickerScreen(state: BrowseUiState, model: BrowseViewModel, onBack: () -> Unit,
-    onSelect: (SelectedStream) -> Unit, onSetupProvider: () -> Unit) {
+    onSelect: (SelectedStream) -> Unit, onSetupProvider: () -> Unit, backLabel: String = "Back to details") {
     val television = LocalTelevision.current
     val ranked = remember(state.streams, state.details?.country) { rankedSources(state.streams, wantedLanguages(state.details?.country)) }
     // The best match owns first focus on every visit, so one press of OK plays; Back is the fallback. Not saved
@@ -589,6 +592,10 @@ internal fun watchedIcon(watched: Boolean) = if (watched) Icons.Default.Check el
     LaunchedEffect(ranked.isNotEmpty()) {
         if (ranked.isNotEmpty() && !autoFocused) { autoFocused = true; if (focus == "back") focus = "best" }
     }
+    // TV: a list that came back empty puts the remote on the way out of it, not on Back.
+    LaunchedEffect(state.streamsLoading, ranked.isEmpty()) {
+        if (television && !state.streamsLoading && ranked.isEmpty() && focus == "back") { delay(300); if (ranked.isEmpty() && focus == "back") focus = "add" }
+    }
     var unavailableOpen by rememberSaveable(state.videoId) { mutableStateOf(false) }
     val title = state.details?.name.orEmpty()
     val unavailable = remember(state.streams) {
@@ -602,10 +609,13 @@ internal fun watchedIcon(watched: Boolean) = if (watched) Icons.Default.Check el
             variant = ButtonVariant.Glass, size = ButtonSize.Compact, icon = Icons.Default.Refresh, enabled = !state.streamsLoading)
     }
     val status: @Composable () -> Unit = {
-        state.message?.let { CinemaText(it, Modifier.browseStatus(), style = CinemaStyle.BodyS, color = CinemaColors.TextTertiary) }
+        // One line says what happened: a message that nothing was found is not shown over "Finding sources…", and
+        // the list's own "nothing returned" line is left out when a message already says so.
+        val note = state.message?.takeIf { !(state.streamsLoading && ranked.isEmpty()) }
+        note?.let { CinemaText(it, Modifier.browseStatus(), style = CinemaStyle.BodyS, color = CinemaColors.TextTertiary) }
         if (state.details == null && !state.detailsLoading) state.errors.filter { it.operation == CoreOperation.DETAILS }
             .forEach { CinemaText(it.message, Modifier.browseStatus(), style = CinemaStyle.BodyS, color = CinemaColors.TextTertiary) }
-        Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (state.streamsLoading || ranked.isNotEmpty() || note == null) Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (state.streamsLoading) CircularProgressIndicator(Modifier.size(16.dp), color = CinemaColors.Accent, strokeWidth = 2.dp)
             CinemaText(when {
                 state.streamsLoading -> "Finding sources…"
@@ -615,7 +625,8 @@ internal fun watchedIcon(watched: Boolean) = if (watched) Icons.Default.Check el
             }, Modifier.browseStatus(), style = CinemaStyle.BodyS, color = CinemaColors.TextTertiary)
         }
         // Hidden once anything is playable; still the way out of an empty list.
-        if (ranked.isEmpty()) CinemaButton("Add a source addon", onSetupProvider, Modifier.padding(top = 6.dp),
+        if (ranked.isEmpty()) CinemaButton("Add a source addon", onSetupProvider,
+            Modifier.padding(top = 6.dp).then(if (television) restorationFocus("add", { focus }, onFocus) else Modifier),
             variant = ButtonVariant.Glass, size = ButtonSize.Compact, icon = KleerIcons.Extension)
     }
     fun LazyListScope.sources() {
@@ -668,7 +679,7 @@ internal fun watchedIcon(watched: Boolean) = if (watched) Icons.Default.Check el
                 Modifier.graphicsLayer { alpha = .7f })
             Row(Modifier.fillMaxSize().padding(start = hPad, end = hPad - 8.dp), horizontalArrangement = Arrangement.spacedBy(40.dp)) {
                 Column(Modifier.weight(.38f).fillMaxHeight().padding(top = 27.dp, bottom = 40.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    BackPill("Back to details", onBack, restorationFocus("back", { focus }, onFocus))
+                    BackPill(backLabel, onBack, restorationFocus("back", { focus }, onFocus))
                     Spacer(Modifier.weight(1f))
                     CinemaText("Choose your source", style = CinemaStyle.TitleS, color = CinemaColors.Accent, semanticHeading = true)
                     state.details?.let { TitleBlock(it.name, it.logo) }
@@ -701,7 +712,7 @@ internal fun watchedIcon(watched: Boolean) = if (watched) Icons.Default.Check el
                 item(key = "toolbar") {
                     // Back and Refresh share one row; provider setup moves into the empty state.
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        BackPill("Back to details", onBack, restorationFocus("back", { focus }, onFocus))
+                        BackPill(backLabel, onBack, restorationFocus("back", { focus }, onFocus))
                         Spacer(Modifier.weight(1f))
                         refresh()
                     }

@@ -151,7 +151,10 @@ internal fun metaFacts(media: MediaItem): MetaFacts = MetaFacts(
     var overflows by remember(text) { mutableStateOf(false) }
     val type = LocalCinemaType.current
     val motion = LocalMotion.current
-    Column(modifier.animateContentSize(motion.spring(spring<IntSize>(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow))), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    // TV: the opened text puts its button above itself. Below, the focused "Show less" was pushed under the screen's
+    // edge by the text it had just opened. It is placed, not composed, there, so it stays the same focused control.
+    val buttonFirst = LocalTelevision.current && expanded
+    androidx.compose.ui.layout.Layout({
         androidx.compose.material3.Text(SafeDiagnostics.displayText(text), color = CinemaColors.TextSecondary, style = type.bodyL,
             maxLines = if (expanded) Int.MAX_VALUE else 3, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
             onTextLayout = { layout -> if (!expanded) overflows = layout.hasVisualOverflow })
@@ -159,6 +162,16 @@ internal fun metaFacts(media: MediaItem): MetaFacts = MetaFacts(
             Modifier.actionDescription(if (expanded) "Show less synopsis for $title" else "Read full synopsis for $title"),
             variant = ButtonVariant.Ghost, size = ButtonSize.Compact,
             trailingIcon = if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown)
+    }, modifier.animateContentSize(motion.spring(spring<IntSize>(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow)))) { measurables, constraints ->
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val body = measurables[0].measure(loose)
+        val button = measurables.getOrNull(1)?.measure(loose)
+        val gap = if (button != null) 4.dp.roundToPx() else 0
+        val width = maxOf(body.width, button?.width ?: 0).coerceAtLeast(constraints.minWidth)
+        layout(width, body.height + gap + (button?.height ?: 0)) {
+            if (buttonFirst && button != null) { button.place(0, 0); body.place(0, button.height + gap) }
+            else { body.place(0, 0); button?.place(0, body.height + gap) }
+        }
     }
 }
 

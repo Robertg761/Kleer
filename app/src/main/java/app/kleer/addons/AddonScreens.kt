@@ -1,5 +1,7 @@
 package app.kleer.addons
 
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.gestures.animateScrollBy
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Context
@@ -133,7 +135,7 @@ fun AddonScreen(core: CoreFacade, controller: AddonController, television: Boole
 }
 
 @Composable
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 internal fun AddonContent(snapshot: CoreSnapshot, controller: AddonController, television: Boolean,
     dispatch: suspend (CoreCommand) -> CoreCommandResult, configurationUrl: suspend (String) -> String?,
     incomingLink: String? = null, onLinkConsumed: () -> Unit = {}, onBack: () -> Unit = {},
@@ -154,6 +156,23 @@ internal fun AddonContent(snapshot: CoreSnapshot, controller: AddonController, t
     val addonKeys by rememberUpdatedState(snapshot.addons.map { it.key })
     val errorRows by rememberUpdatedState(if (hasErrorRow) 1 else 0)
     /** Scrolls an installed addon's row onto the screen: a row that moved, or one about to take focus. */
+    // A preview that opened shows its "Ready to review" card, with Install, under the Add card: often below the
+    // screen's edge, where a phone showed no change at all. The list brings it into view.
+    LaunchedEffect(installer.preview != null) {
+        // (A TV puts the remote on Install, and focus brings the card in.)
+        if (installer.preview == null || television) return@LaunchedEffect
+        repeat(6) {
+            withFrameNanos { }
+            val info = listState.layoutInfo
+            val card = info.visibleItemsInfo.firstOrNull { it.key == "review" }
+            val over = card?.let { it.offset + it.size - info.viewportEndOffset + info.afterContentPadding }
+            when {
+                card == null -> listState.animateScrollBy(info.viewportSize.height * .5f)
+                over != null && over > 0 -> { listState.animateScrollBy(minOf(over, card.offset - info.viewportStartOffset).toFloat().coerceAtLeast(0f)); return@LaunchedEffect }
+                else -> return@LaunchedEffect
+            }
+        }
+    }
     suspend fun reveal(key: String) {
         repeat(4) {
             withFrameNanos { }
@@ -323,6 +342,13 @@ internal fun AddonContent(snapshot: CoreSnapshot, controller: AddonController, t
                 }
                 AddonManifestInput(input, controller::updateInput, television, enabled = !installer.loading,
                     onSubmit = { if (input.isNotBlank() && !installer.loading) preview(input) })
+                // A refused link, a preview that didn't open or an install that failed: said here, under the field it
+                // is about. As an item of its own after the card it was below the screen's edge, so nothing seemed to happen.
+                installer.message?.takeIf { !installer.installed && !installer.loading }?.let { text ->
+                    val bring = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
+                    LaunchedEffect(text) { withFrameNanos { }; runCatching { bring.bringIntoView() } }
+                    InlineBanner(safeAddonText(text), Modifier.bringIntoViewRequester(bring), tone = FeedbackTone.Error)
+                }
                 if (installer.loading) {
                     val cancelFocus = rememberFocusOnAppear(television)
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -357,13 +383,6 @@ internal fun AddonContent(snapshot: CoreSnapshot, controller: AddonController, t
                     tone = FeedbackTone.Success)
             }
         } else {
-            // A refused link, a preview that didn't open or an install that failed.
-            installer.message?.takeIf { !installer.installed }?.let { text ->
-                item(key = "installer-message") {
-                    InlineBanner(safeAddonText(text), pane.animateItem(fadeInSpec = itemFade, placementSpec = itemMove, fadeOutSpec = itemFade),
-                        tone = FeedbackTone.Error)
-                }
-            }
             message?.let { text ->
                 item(key = "message") {
                     InlineBanner(safeAddonText(text), pane.animateItem(fadeInSpec = itemFade, placementSpec = itemMove, fadeOutSpec = itemFade),

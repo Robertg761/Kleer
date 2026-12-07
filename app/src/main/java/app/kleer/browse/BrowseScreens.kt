@@ -639,9 +639,14 @@ private fun LazyListScope.homeRows(env: HomeEnv) {
         // on screen to keep or take it, so the row follows it: on the way back from a film started from a card
         // far along the row, and when the order changes while that card is focused.
         val order = remember(cards) { cards.map(::resumeFocusKey) }
+        val firstBefore = remember { arrayOf(order.firstOrNull()) }
         LaunchedEffect(order) {
             val index = order.indexOf(androidx.compose.runtime.snapshots.Snapshot.withoutReadObservation { env.focusKey() })
             if (index >= 0 && rowState.layoutInfo.visibleItemsInfo.none { it.index == index }) rowState.requestScrollToItem(index)
+            // Phone: a card that comes back at the front of the row (Undo after a removal) is shown. The row holds
+            // on to the card it was showing first, so the restored one sat just off its left edge.
+            if (!television && order.firstOrNull() != firstBefore[0] && rowState.firstVisibleItemIndex <= 1) rowState.requestScrollToItem(0)
+            firstBefore[0] = order.firstOrNull()
         }
         CompositionLocalProvider(LocalBringIntoViewSpec provides rememberRowScroll(padStart, padEnd)) {
             LazyRow(state = rowState, horizontalArrangement = Arrangement.spacedBy(metrics.cardGap - bleed * 2),

@@ -1,5 +1,7 @@
 package app.kleer.ui
 
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
@@ -551,16 +553,23 @@ val LocalRowFocused = staticCompositionLocalOf { false }
     input: FieldInput = FieldInput.Text) {
     var focused by remember { mutableStateOf(false) }
     val type = LocalCinemaType.current
+    // A tap anywhere in the box starts typing. Only the line of text itself did: the icon, the padding above and
+    // below it and the rest of the 56dp box looked like the field and did nothing.
+    val field = remember { FocusRequester() }
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (showLabel) CinemaText(label, style = CinemaStyle.LabelM, color = CinemaColors.TextSecondary)
         Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(CinemaShapes.M)
+            .then(if (enabled) Modifier.pointerInput(Unit) {
+                detectTapGestures { runCatching { field.requestFocus() }; keyboard?.show() }
+            } else Modifier)
             .background(if (focused) CinemaColors.Surface3 else CinemaColors.Surface2)
             .border(if (focused) 2.dp else 1.dp, if (focused) CinemaColors.Accent else CinemaColors.Outline, CinemaShapes.M)
             .padding(start = 16.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             leadingIcon?.let { Icon(it, null, Modifier.size(22.dp), tint = if (focused) CinemaColors.Accent else CinemaColors.TextTertiary) }
             Box(Modifier.weight(1f).padding(vertical = 14.dp)) {
                 if (value.isEmpty() && placeholder != null) CinemaText(placeholder, style = CinemaStyle.BodyL, color = CinemaColors.TextTertiary, maxLines = 1)
-                BasicTextField(value, onValueChange, fieldModifier.fillMaxWidth().semantics { contentDescription = label }
+                BasicTextField(value, onValueChange, fieldModifier.fillMaxWidth().focusRequester(field).semantics { contentDescription = label }
                     .autofill(input, active = enabled, onFill = onValueChange)
                     .onFocusChanged { focused = it.isFocused }, enabled = enabled, singleLine = singleLine,
                     textStyle = type.bodyL.copy(color = CinemaColors.TextPrimary), cursorBrush = SolidColor(CinemaColors.Accent),

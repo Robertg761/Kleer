@@ -362,7 +362,9 @@ private val RotateIcon: ImageVector by lazy {
 
 @Composable internal fun PanelRow(title: String, onClick: () -> Unit, modifier: Modifier = Modifier, icon: ImageVector? = null,
     selected: Boolean? = null, enabled: Boolean = true, supporting: String? = null, trailing: (@Composable () -> Unit)? = null,
-    role: Role = if (selected != null) Role.RadioButton else Role.Button) {
+    role: Role = if (selected != null) Role.RadioButton else Role.Button,
+    /** False for a row that acts at once (Stop, Lock controls): a chevron promises another page. */
+    opens: Boolean = true) {
     CinemaListRow(title, modifier, supporting = supporting, icon = icon, trailing = trailing, selected = selected,
-        enabled = enabled, role = role, dense = LocalTelevision.current, onClick = onClick)
+        enabled = enabled, role = role, chevron = opens && selected == null, dense = LocalTelevision.current, onClick = onClick)
 }
