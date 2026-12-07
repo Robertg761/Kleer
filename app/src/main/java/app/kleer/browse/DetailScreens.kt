@@ -289,7 +289,7 @@ private val TvDetailPeek = 64.dp
                         // Down from the actions above enters on the chosen season, like Up from the episodes below.
                         LazyRow(Modifier.animateItem().then(if (television) Modifier.focusProperties {
                             enter = { if (chosenChipShown()) chosenChip else FocusRequester.Default }
-                        }.focusGroup() else Modifier), state = seasonRow, horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        }.rowStopsAtEnds().focusGroup() else Modifier), state = seasonRow, horizontalArrangement = Arrangement.spacedBy(8.dp),
                             contentPadding = PaddingValues(horizontal = if (television) 8.dp else 0.dp, vertical = if (television) 6.dp else 0.dp)) {
                             item(key = "season:all") {
                                 CinemaChip("All seasons", season == null, { pickSeason(null) },
@@ -370,8 +370,8 @@ private val TvDetailPeek = 64.dp
         if (landscape) BackPill("Back", onBack, Modifier.align(Alignment.TopStart).padding(start = hPad, top = 12.dp)
             .then(restorationFocus("back", { focus }) { focus = it }))
         val change = rememberHeld(watchedChange)
-        CinemaToast(watchedChange != null, change?.message.orEmpty(), Modifier.align(Alignment.BottomCenter)
-            .padding(start = hPad, end = hPad, bottom = if (television) 32.dp else 24.dp).inert(watchedChange == null)) {
+        CinemaToast(watchedChange != null, change?.message.orEmpty(), toastPlace(phonePadding = PaddingValues(start = hPad, end = hPad, bottom = 24.dp))
+            .inert(watchedChange == null)) {
             change?.let { shown ->
                 CinemaButton("Undo", { if (watchedChange === shown) { watchedChange = null; shown.undo() } },
                     Modifier.actionDescription(shown.undoDescription), variant = ButtonVariant.Ghost, size = ButtonSize.Compact)
@@ -723,7 +723,7 @@ internal fun watchedIcon(watched: Boolean) = if (watched) Icons.Default.Check el
 /** A quiet card for an addon that returned nothing playable: its name, then one calm line per entry saying why. */
 @Composable private fun UnavailableGroup(name: String, group: StreamGroup, modifier: Modifier = Modifier) {
     var focused by remember { mutableStateOf(false) }
-    Column(modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }.focusable()
+    Column(modifier.fillMaxWidth().focusTrail().onFocusChanged { focused = it.isFocused }.focusable()
         .background(CinemaColors.Surface1.copy(alpha = .8f), CinemaShapes.M)
         .border(if (focused) 2.dp else 1.dp, if (focused) CinemaColors.Accent else CinemaColors.Outline, CinemaShapes.M)
         .padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

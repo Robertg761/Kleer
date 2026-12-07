@@ -82,8 +82,8 @@ class TvNavigationTest {
         press(KEYCODE_DPAD_LEFT, "Home")
         press(KEYCODE_DPAD_DOWN, "Search", 500)
         press(KEYCODE_DPAD_DOWN, "Library", 500)
-        press(KEYCODE_DPAD_CENTER, "Library", 2_000)
-        press(KEYCODE_DPAD_RIGHT, "All")
+        // OK on a rail item enters its page.
+        press(KEYCODE_DPAD_CENTER, "All", 2_000)
         press(KEYCODE_BACK, "Library", 1_500)
         press(KEYCODE_BACK, "Home", 1_500)
     }
@@ -92,8 +92,8 @@ class TvNavigationTest {
         tv.start()
         press(KEYCODE_DPAD_LEFT, "Home")
         repeat(2) { tv.press(KEYCODE_DPAD_DOWN, 500) }
-        press(KEYCODE_DPAD_CENTER, "Library", 2_000)
-        press(KEYCODE_DPAD_RIGHT, "All")
+        // OK on a rail item enters its page.
+        press(KEYCODE_DPAD_CENTER, "All", 2_000)
         press(KEYCODE_DPAD_DOWN, "Resume War")
         press(KEYCODE_DPAD_DOWN, "War")
         // Right goes along the posters; the actions button under each poster is no longer a stop of its own.
@@ -117,8 +117,8 @@ class TvNavigationTest {
         tv.start()
         press(KEYCODE_DPAD_LEFT, "Home")
         repeat(4) { tv.press(KEYCODE_DPAD_DOWN, 500) }
-        press(KEYCODE_DPAD_CENTER, "Settings", 2_000)
-        press(KEYCODE_DPAD_RIGHT, SIGN_IN_ROW)
+        // OK on a rail item enters its page.
+        press(KEYCODE_DPAD_CENTER, SIGN_IN_ROW, 2_000)
         press(KEYCODE_DPAD_DOWN, "Open torrent, Play a magnet link or a .torrent file")
         tv.press(KEYCODE_DPAD_CENTER, 2_500)
         tv.press(KEYCODE_BACK, 2_500)
@@ -131,8 +131,7 @@ class TvNavigationTest {
         tv.start()
         press(KEYCODE_DPAD_LEFT, "Home")
         repeat(4) { tv.press(KEYCODE_DPAD_DOWN, 500) }
-        press(KEYCODE_DPAD_CENTER, "Settings", 2_000)
-        tv.press(KEYCODE_DPAD_RIGHT, 800)
+        press(KEYCODE_DPAD_CENTER, SIGN_IN_ROW, 2_000)
         var presses = 0
         while (!tv.focused().startsWith("Kleer ·") && presses++ < 30) tv.press(KEYCODE_DPAD_DOWN, 500)
         assertTrue("focus stopped at ${tv.focused()}", tv.focused().startsWith("Kleer ·"))
@@ -148,8 +147,8 @@ class TvNavigationTest {
         tv.start()
         press(KEYCODE_DPAD_LEFT, "Home")
         repeat(4) { tv.press(KEYCODE_DPAD_DOWN, 500) }
-        press(KEYCODE_DPAD_CENTER, "Settings", 2_000)
-        press(KEYCODE_DPAD_RIGHT, SIGN_IN_ROW)
+        // OK on a rail item enters its page.
+        press(KEYCODE_DPAD_CENTER, SIGN_IN_ROW, 2_000)
         // A TV signs in with a phone: the QR code is the first thing offered, not Back.
         press(KEYCODE_DPAD_CENTER, "Sign in with your phone", 2_500)
         press(KEYCODE_DPAD_DOWN, "Use email on this TV")
@@ -181,8 +180,8 @@ class TvNavigationTest {
         tv.start()
         press(KEYCODE_DPAD_LEFT, "Home")
         repeat(2) { tv.press(KEYCODE_DPAD_DOWN, 500) }
-        press(KEYCODE_DPAD_CENTER, "Library", 2_000)
-        press(KEYCODE_DPAD_RIGHT, "All")
+        // OK on a rail item enters its page.
+        press(KEYCODE_DPAD_CENTER, "All", 2_000)
         press(KEYCODE_DPAD_RIGHT, "Movies")
         // Films only: Interstellar and Dune, one short row with nothing to its right but the filters above.
         press(KEYCODE_DPAD_CENTER, "Movies")
@@ -202,8 +201,8 @@ class TvNavigationTest {
         press(KEYCODE_DPAD_RIGHT, "Show 2", 400)
         press(KEYCODE_BACK, "Home", 1_500)
         repeat(2) { tv.press(KEYCODE_DPAD_DOWN, 500) }
-        press(KEYCODE_DPAD_CENTER, "Library", 2_000)
-        press(KEYCODE_DPAD_RIGHT, "All")
+        // OK on a rail item enters its page.
+        press(KEYCODE_DPAD_CENTER, "All", 2_000)
         press(KEYCODE_BACK, "Library", 1_500)
         // Back on the rail goes Home with the rail focused; Right goes back to the card that was left (it went to the
         // first card of the nearest shelf).

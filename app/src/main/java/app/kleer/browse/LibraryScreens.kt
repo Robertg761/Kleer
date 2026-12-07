@@ -42,6 +42,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.layout.layout
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
+import kotlinx.coroutines.launch
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import app.kleer.core.LibraryEntry
@@ -88,6 +91,8 @@ internal fun LibraryEntry.caption(): String = when {
     var filter by rememberSaveable { mutableStateOf("All") }
     var sort by rememberSaveable { mutableStateOf(LibrarySorts.first()) }
     var actionsFor by rememberSaveable { mutableStateOf<String?>(null) }
+    // The card whose actions were opened last ("cw:…" or "open:…"): if it is removed, its neighbour takes focus.
+    var opener by remember { mutableStateOf("") }
     var sortOpen by rememberSaveable { mutableStateOf(false) }
     val gridState = rememberLazyGridState()
     val saved = state.library.filter { it.inLibrary }
@@ -99,8 +104,50 @@ internal fun LibraryEntry.caption(): String = when {
     // The entry can disappear (removed) while its menu is open; close with it.
     LaunchedEffect(actionEntry == null) { if (actionEntry == null) actionsFor = null }
 
+    // With a remote, a title removed through its actions hands focus to the one that takes its place (or the last one).
+    // Left alone, focus jumped to the first poster on screen, a row or more away from where the viewer was.
+    val posterKeys = visible.map { "open:${it.type}:${it.id}" }
+    val resumeKeys = saved.filter { it.canResume }.map { "cw:${it.type}:${it.id}" }
+    val savedKeys = saved.map { "open:${it.type}:${it.id}" }
+    val seenKeys = remember { object { var posters = posterKeys; var resumes = resumeKeys } }
+    if (tv) LaunchedEffect(posterKeys, resumeKeys) {
+        val posters = seenKeys.posters; val resumes = seenKeys.resumes
+        seenKeys.posters = posterKeys; seenKeys.resumes = resumeKeys
+        val gone = opener
+        when {
+            gone.startsWith("open:") && gone in posters && gone !in savedKeys ->
+                (posterKeys.getOrNull(posters.indexOf(gone)) ?: posterKeys.lastOrNull())?.let { focus = it }
+            gone.startsWith("cw:") && gone in resumes && gone !in resumeKeys ->
+                (resumeKeys.getOrNull(resumes.indexOf(gone)) ?: resumeKeys.lastOrNull() ?: posterKeys.firstOrNull())?.let { focus = it }
+        }
+    }
+
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val spec = posterGridSpec(maxWidth)
+        val rowGapPx = with(LocalDensity.current) { spec.rowGap.toPx() }
+        val steerScope = rememberCoroutineScope()
+        // TV: Up and Down keep the column. By geometry they drifted along the row, because the grid brings back the
+        // poster nearest in its own order first when the next row is not laid out yet. (Search steers the same way.)
+        fun steer(index: Int, up: Boolean): Boolean {
+            val columns = spec.columns
+            val target = when {
+                up -> if (index >= columns) index - columns else return false
+                index + columns < visible.size -> index + columns
+                // A shorter last row: its last poster, rather than nothing.
+                index / columns < (visible.size - 1) / columns -> visible.size - 1
+                else -> return false
+            }
+            val shown = gridState.layoutInfo.visibleItemsInfo
+            val here = shown.firstOrNull { it.key == visible[index].type + visible[index].id } ?: return false
+            val key = "open:${visible[target].type}:${visible[target].id}"
+            if (shown.any { it.key == visible[target].type + visible[target].id }) focus = key
+            else steerScope.launch {
+                gridState.scrollBy((if (up) -1 else 1) * (here.size.height + rowGapPx))
+                withFrameNanos { }
+                focus = key
+            }
+            return true
+        }
         LazyVerticalGrid(GridCells.Fixed(spec.columns), Modifier.fillMaxSize(), state = gridState,
             contentPadding = PaddingValues(start = spec.padding, end = spec.padding, top = 20.dp, bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(spec.rowGap), horizontalArrangement = Arrangement.spacedBy(spec.columnGap)) {
@@ -120,7 +167,8 @@ internal fun LibraryEntry.caption(): String = when {
                     if (saved.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         LibraryFilters.forEach { label -> CinemaChip(label, filter == label, { filter = label }) }
-                        CinemaButton("Sort: $sort", { sortOpen = true },
+                        // TV: the row ends here. Right used to drop to a poster in the grid below.
+                        CinemaButton("Sort: $sort", { sortOpen = true }, if (tv) Modifier.rowEnd() else Modifier,
                             variant = ButtonVariant.Ghost, size = ButtonSize.Compact, icon = KleerIcons.Tune)
                     }
                 }
@@ -140,7 +188,7 @@ internal fun LibraryEntry.caption(): String = when {
                             Box {
                                 BackdropCard(name, entry.poster, { primary(entry) },
                                     // Menu or a held OK opens the title's actions here too, as on the posters below.
-                                    if (tv) restorationFocus("cw:${entry.type}:${entry.id}", { focus }) { focus = it }.holdForActions { actionsFor = menuKey } else Modifier,
+                                    if (tv) restorationFocus("cw:${entry.type}:${entry.id}", { focus }) { focus = it }.holdForActions { opener = "cw:$menuKey"; actionsFor = menuKey } else Modifier,
                                     supporting = mediaTypeSingular(entry.type), remaining = remainingLabel(entry),
                                     progress = entry.progress(), playGlyph = true, description = "Resume $name",
                                     artAlignment = BiasAlignment(0f, -.35f))
@@ -169,11 +217,15 @@ internal fun LibraryEntry.caption(): String = when {
             itemsIndexed(visible, key = { _, it -> it.type + it.id }) { index, entry ->
                 val name = entry.name.trim().ifEmpty { "Untitled" }
                 val menuKey = entry.type + ":" + entry.id
-                Column(Modifier.width(spec.posterWidth + spec.bleed * 2).holdForActions { actionsFor = menuKey }) {
+                Column(Modifier.width(spec.posterWidth + spec.bleed * 2).holdForActions { opener = "open:$menuKey"; actionsFor = menuKey }) {
                     Box {
                         PosterCard(name, entry.poster, { primary(entry) },
                             if (tv) restorationFocus("open:${entry.type}:${entry.id}", { focus }) { focus = it }
-                                .then(gridRowEnd(index, visible.size, spec.columns)) else Modifier,
+                                .then(gridRowEnd(index, visible.size, spec.columns))
+                                .onPreviewKeyEvent { event ->
+                                    val up = event.key == Key.DirectionUp
+                                    if (event.type == KeyEventType.KeyDown && (up || event.key == Key.DirectionDown)) steer(index, up) else false
+                                } else Modifier,
                             width = spec.posterWidth, progress = entry.progress(), watched = entry.watched && !entry.canResume,
                             showTitle = false)
                         // Touch: a transparent layer over the art adds long-press to open the actions without

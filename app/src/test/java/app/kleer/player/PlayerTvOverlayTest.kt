@@ -512,6 +512,10 @@ class PlayerTvOverlayTest {
             pressAndRelease(KeyEvent.KEYCODE_DPAD_CENTER)
             compose.onNodeWithText("Cancel").assertIsFocused()
             assertEquals(0, left)
+            // A second OK right behind the first (a double press on Play) is not a decision to cancel either.
+            pressAndRelease(KeyEvent.KEYCODE_DPAD_CENTER)
+            assertEquals(0, left)
+            compose.mainClock.advanceTimeBy(CancelGuardMs + 100)
             pressAndRelease(KeyEvent.KEYCODE_DPAD_CENTER)
             assertEquals(1, left)
         }

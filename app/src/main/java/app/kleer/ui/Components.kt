@@ -36,6 +36,19 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.focusGroup
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.platform.LocalFocusManager
+import kotlinx.coroutines.delay
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -118,6 +131,7 @@ internal fun focusRingOutline(shape: androidx.compose.ui.graphics.Shape, size: a
     if (!LocalTelevision.current || !enabled) return this
     var focused by remember { mutableStateOf(false) }
     return this
+        .focusTrail()
         .onFocusChanged { focused = it.isFocused }
         // Drawn just outside the block, like the artwork ring, so the text keeps its place on the page's gutter.
         .drawBehind {
@@ -148,6 +162,7 @@ internal fun focusRingOutline(shape: androidx.compose.ui.graphics.Shape, size: a
     val interaction = remember { MutableInteractionSource() }
     val bleed = cinemaMetrics().focusBleed
     Column(modifier.width(width + bleed * 2)
+        .focusTrail()
         .onFocusChanged { focused = it.isFocused; onFocus(it.isFocused) }
         .semantics(mergeDescendants = true) { contentDescription = SafeDiagnostics.displayText(name) }
         // The click target includes the bleed so bring-into-view keeps the scaled ring visible.
@@ -187,6 +202,7 @@ internal fun focusRingOutline(shape: androidx.compose.ui.graphics.Shape, size: a
     val interaction = remember { MutableInteractionSource() }
     val bleed = cinemaMetrics().focusBleed
     Box(modifier.width(width + bleed * 2)
+        .focusTrail()
         .onFocusChanged { focused = it.isFocused; onFocus(it.isFocused) }
         .semantics(mergeDescendants = true) { contentDescription = SafeDiagnostics.displayText(description) }
         .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
@@ -401,14 +417,37 @@ private fun FeedbackTone.colors(): Triple<Color, Color, ImageVector> = when (thi
     }
 }
 
-/** Floating toast that slides up from the bottom. Never steals focus; actions are reachable by D-pad. */
+/**
+ * Floating toast. On a phone it slides up from the bottom and never takes focus.
+ *
+ * On a television a toast with [actions] ("Undo") borrows focus for as long as it shows, because a remote had no way
+ * to reach it: it sat outside every page's focus route. OK presses the action; Up or Down hands focus back and moves
+ * on from where the remote was, so the toast never costs a key press; Back hands focus back; and when the toast
+ * leaves, focus returns by itself. It sits at the top of the screen (see [toastPlace]), clear of the buttons that
+ * raised it. Without [borrowsFocus] it is only a message.
+ */
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable fun CinemaToast(visible: Boolean, message: String, modifier: Modifier = Modifier, tone: FeedbackTone = FeedbackTone.Neutral,
-    actions: @Composable RowScope.() -> Unit = {}) {
+    borrowsFocus: Boolean = true, actions: @Composable RowScope.() -> Unit = {}) {
     val motion = LocalMotion.current
     val held = rememberHeld(message.takeIf { visible })
+    val trail = LocalFocusTrail.current.takeIf { borrowsFocus }
+    val group = remember { FocusRequester() }
+    var inside by remember { mutableStateOf(false) }
+    val focusManager = LocalFocusManager.current
+    if (trail != null) {
+        LaunchedEffect(visible) {
+            // A moment first: the action that raised the toast is often still settling focus (a neighbour taking a
+            // removed card's place), and that is where focus must return.
+            if (visible) { delay(350); runCatching { group.requestFocus() } }
+            else if (inside) trail.restore()
+        }
+        BackHandler(visible && inside) { trail.restore() }
+    }
+    val side = if (trail != null) -1 else 1
     AnimatedVisibility(visible, modifier,
-        enter = fadeIn(motion.tween(Motion.Medium)) + slideInVertically(motion.tween(Motion.Long, easing = Motion.Decelerate)) { it / 2 },
-        exit = fadeOut(motion.tween(Motion.Short)) + slideOutVertically(motion.tween(Motion.Short, easing = Motion.Accelerate)) { it / 2 }) {
+        enter = fadeIn(motion.tween(Motion.Medium)) + slideInVertically(motion.tween(Motion.Long, easing = Motion.Decelerate)) { side * it / 2 },
+        exit = fadeOut(motion.tween(Motion.Short)) + slideOutVertically(motion.tween(Motion.Short, easing = Motion.Accelerate)) { side * it / 2 }) {
         val (_, accent, icon) = tone.colors()
         Row(Modifier.widthIn(max = 640.dp).shadow(CinemaElevation.Overlay, CinemaShapes.L).clip(CinemaShapes.L)
             .background(CinemaColors.Surface3).border(1.dp, CinemaColors.Outline, CinemaShapes.L)
@@ -417,10 +456,26 @@ private fun FeedbackTone.colors(): Triple<Color, Color, ImageVector> = when (thi
             Icon(icon, null, Modifier.size(20.dp), tint = accent)
             CinemaText(held.orEmpty(), Modifier.weight(1f, fill = false).semantics { liveRegion = LiveRegionMode.Polite },
                 style = CinemaStyle.BodyM, maxLines = 2)
-            actions()
+            if (trail == null) actions()
+            else Row(Modifier.focusRequester(group)
+                .focusProperties { exit = { if (it == FocusDirection.Left || it == FocusDirection.Right) FocusRequester.Cancel else FocusRequester.Default } }
+                .onFocusChanged { inside = it.hasFocus }
+                .onPreviewKeyEvent { event ->
+                    val direction = when (event.key) { Key.DirectionUp -> FocusDirection.Up; Key.DirectionDown -> FocusDirection.Down; else -> null }
+                    if (direction == null) false
+                    else { if (event.type == KeyEventType.KeyDown && trail.restore()) focusManager.moveFocus(direction); true }
+                }.focusGroup(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                // The toast's own buttons stay off the trail: they are never where focus should return.
+                CompositionLocalProvider(LocalFocusTrail provides null) { actions() }
+            }
         }
     }
 }
+
+/** Where a toast sits: the top of a television's screen, clear of the buttons that raised it; else the bottom. */
+@Composable fun BoxScope.toastPlace(phone: Alignment = Alignment.BottomCenter, phonePadding: PaddingValues = PaddingValues(16.dp)): Modifier =
+    if (LocalTelevision.current) Modifier.align(Alignment.TopCenter).padding(top = 27.dp, start = 48.dp, end = 48.dp)
+    else Modifier.align(phone).padding(phonePadding)
 
 /**
  * Row used for settings, sources, files and menus. Whole row is the control; [trailing] defaults to a chevron

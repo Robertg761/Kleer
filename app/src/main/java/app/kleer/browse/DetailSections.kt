@@ -106,17 +106,22 @@ internal fun hasAboutContent(media: MediaItem) = media.cast.isNotEmpty() || deta
         val last = remember { arrayOfNulls<FocusRequester>(1) }
         // The first card is only a way in while it is composed; a requester with nothing attached cannot take focus.
         val firstComposed = remember { booleanArrayOf(false) }
+        // Coming back to this page from a related title, the card that opened it is the saved focus: it is the way
+        // in then, or the request to give it focus back would be turned to the first card.
+        val byKey = remember { mutableMapOf<String, FocusRequester>() }
         LazyRow(Modifier.layout { measurable, constraints ->
             val edge = gutter.roundToPx()
             val placeable = measurable.measure(constraints.copy(minWidth = constraints.maxWidth + edge * 2, maxWidth = constraints.maxWidth + edge * 2))
             layout(constraints.maxWidth, placeable.height) { placeable.place(-edge, 0) }
-        }.then(if (tv) Modifier.focusProperties { enter = { last[0] ?: if (firstComposed[0]) first else FocusRequester.Default } }.focusGroup() else Modifier), horizontalArrangement = Arrangement.spacedBy((metrics.cardGap - metrics.focusBleed * 2).coerceAtLeast(0.dp)),
+        }.then(if (tv) Modifier.focusProperties { enter = { last[0] ?: byKey[focus()] ?: if (firstComposed[0]) first else FocusRequester.Default } }.focusGroup() else Modifier), horizontalArrangement = Arrangement.spacedBy((metrics.cardGap - metrics.focusBleed * 2).coerceAtLeast(0.dp)),
             contentPadding = PaddingValues(start = gutter - metrics.focusBleed, end = gutter)) {
             itemsIndexed(items, key = { _, item -> similarFocusKey(item) }) { index, item ->
                 val own = remember { FocusRequester() }
+                val cardKey = similarFocusKey(item)
                 DisposableEffect(own, index) {
                     if (index == 0) firstComposed[0] = true
-                    onDispose { if (last[0] === own) last[0] = null; if (index == 0) firstComposed[0] = false }
+                    byKey[cardKey] = own
+                    onDispose { if (last[0] === own) last[0] = null; if (index == 0) firstComposed[0] = false; if (byKey[cardKey] === own) byKey.remove(cardKey) }
                 }
                 PosterCard(item.name, item.poster, { onOpen(item.type, item.id) },
                     if (tv) Modifier.focusRequester(own).then(if (index == 0) Modifier.focusRequester(first) else Modifier)

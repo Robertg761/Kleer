@@ -11,6 +11,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridItemScope
@@ -126,9 +127,12 @@ internal fun typedSearch(typed: String, current: String): String? {
     }
     val discovering = state.discovering
     // Search chosen on the rail or tab bar again: the page starts over at the top, filters closed.
+    // TV: Back from a genre's page returns to the genre's tile, which may be rows down the landing page.
+    var returnTile by rememberSaveable { mutableStateOf<String?>(null) }
     var handledVisit by rememberSaveable { mutableIntStateOf(freshVisit) }
     if (freshVisit != handledVisit) {
         handledVisit = freshVisit
+        returnTile = null
         query = ""; showCatalogs = false; resultType = "All"; picker = null; focus = ""
         // Applied at the next layout, so the first frame of the page is already at the top.
         gridState.requestScrollToItem(0)
@@ -224,15 +228,50 @@ internal fun typedSearch(typed: String, current: String): String? {
             runCatching { queryFocus.requestFocus() }
         }
     }
-    // TV: arriving on a catalog page (from Home's See all) puts focus on its first poster, once.
-    var landedOnCatalog by remember { mutableStateOf(false) }
-    LaunchedEffect(tv, discovering, count > 0) {
-        if (!discovering) landedOnCatalog = false
-        else if (tv && !landedOnCatalog && count > 0) {
-            withFrameNanos { }
-            landedOnCatalog = runCatching { firstResultFocus.requestFocus() }.isSuccess
+    // TV: "Search titles" on a catalog page closes the page and goes to the search field. Focus used to be left on
+    // the button as it disappeared, and fell to the rail.
+    var seekQuery by remember { mutableStateOf(false) }
+    LaunchedEffect(seekQuery, discovering) {
+        if (seekQuery && !discovering) {
+            var attempts = 0
+            while (!fieldHasFocus && attempts++ < 20) { withFrameNanos { }; runCatching { queryFocus.requestFocus() }; if (!fieldHasFocus) delay(50) }
+            seekQuery = false
         }
     }
+    val returnTileFocus = remember { FocusRequester() }
+    var wasDiscovering by remember { mutableStateOf(discovering) }
+    LaunchedEffect(discovering) {
+        val back = wasDiscovering && !discovering
+        wasDiscovering = discovering
+        val tile = returnTile
+        if (!tv || !back || tile == null || seekQuery) return@LaunchedEffect
+        returnTile = tile   // keeps the requester on the tile while it is looked for
+        val row = tile.substringBefore('\n')
+        repeat(12) {
+            withFrameNanos { }
+            if (gridState.layoutInfo.visibleItemsInfo.none { it.key == row }) gridState.scrollBy(gridState.layoutInfo.viewportSize.height * .6f)
+            else if (runCatching { returnTileFocus.requestFocus() }.isSuccess) { returnTile = null; return@LaunchedEffect }
+        }
+        returnTile = null
+    }
+    // TV: arriving on a catalog page (from Home's See all) puts focus on its first poster, once. Saved, so that coming
+    // back from a title's page keeps the poster that opened it instead of landing on the first one again.
+    var landedOnCatalog by rememberSaveable { mutableStateOf(false) }
+    // TV: a catalog picked in the chooser closes it and lands on the new page's first poster. The chooser used to stay
+    // open above the posters, six presses away. [picked] waits for the new catalog rather than the one being replaced.
+    var picked by remember { mutableStateOf(false) }
+    LaunchedEffect(tv, discovering, count > 0, picked, loading) {
+        if (!discovering) landedOnCatalog = false
+        else if (tv && !landedOnCatalog && count > 0 && !(picked && loading)) {
+            // The chooser stays up, with focus on the chip, until the new posters are there to take it.
+            if (picked) { showCatalogs = false; withFrameNanos { }; gridState.scrollToItem(0) }
+            withFrameNanos { }
+            landedOnCatalog = runCatching { firstResultFocus.requestFocus() }.isSuccess
+            if (landedOnCatalog) picked = false
+        }
+    }
+    val pickCatalog = { if (tv) { picked = true; landedOnCatalog = false } }
+    val warningFocus = remember { FocusRequester() }
     // A new query or catalog starts at the top; a restored screen keeps its saved scroll.
     val contentKey = if (discovering) "d:${state.selectedCatalog.hashCode()}" else "q:${state.query}"
     var lastContentKey by rememberSaveable { mutableStateOf(contentKey) }
@@ -285,7 +324,8 @@ internal fun typedSearch(typed: String, current: String): String? {
                         Modifier.align(Alignment.CenterVertically).padding(start = 4.dp).statusRegion(),
                         style = CinemaStyle.Caption, color = CinemaColors.TextTertiary, tabular = true)
                 } else CinemaButton(if (showCatalogs) "Hide catalog filters" else "Browse catalog filters", { showCatalogs = !showCatalogs },
-                    Modifier.focusRequester(underField), variant = ButtonVariant.Secondary, size = ButtonSize.Compact, icon = KleerIcons.Tune)
+                    Modifier.focusRequester(underField).then(if (tv) Modifier.rowEnd() else Modifier),
+                    variant = ButtonVariant.Secondary, size = ButtonSize.Compact, icon = KleerIcons.Tune)
             }
             LazyVerticalGrid(GridCells.Fixed(spec.columns), Modifier.fillMaxWidth().weight(1f), state = gridState,
                 contentPadding = PaddingValues(start = spec.padding, end = spec.padding, top = 8.dp, bottom = 32.dp),
@@ -299,7 +339,7 @@ internal fun typedSearch(typed: String, current: String): String? {
                 if (discovering) full("discover-header") {
                     DiscoverHeader(state, active, activeCatalog, model, chooserOpen = showCatalogs,
                         onToggleChooser = { showCatalogs = !showCatalogs }, onPicker = { picker = it },
-                        onSearch = { model.search("") }, padTop = metrics.gutter / 2)
+                        onSearch = { if (tv) seekQuery = true; model.search("") }, padTop = metrics.gutter / 2)
                 }
                 if (chooserVisible) full("catalogs") {
                     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -315,7 +355,7 @@ internal fun typedSearch(typed: String, current: String): String? {
                                         selectedAddon == addon.key && selectedCatalog == item.id && selectedType == item.type, {
                                             selectedAddon = addon.key; selectedCatalog = item.id; selectedType = item.type
                                             extraValues = hashMapOf(); extraSelections = hashMapOf()
-                                            if (item.requiredExtras.isEmpty()) model.openCatalog(addon.key, item.type, item.id, emptyMap())
+                                            if (item.requiredExtras.isEmpty()) { model.openCatalog(addon.key, item.type, item.id, emptyMap()); pickCatalog() }
                                         })
                                 }
                             }
@@ -325,7 +365,7 @@ internal fun typedSearch(typed: String, current: String): String? {
                                 .map { name -> AddonExtra(name, name in catalog.requiredExtras) }).filter { it.name != "skip" }
                             declared.forEach { extra ->
                                 val required = extra.required || extra.name in catalog.requiredExtras
-                                val title = extra.name.replaceFirstChar { it.uppercase() }
+                                val title = if (extra.name == "search") "Search in this catalog" else extra.name.replaceFirstChar { it.uppercase() }
                                 if (extra.options.isEmpty()) QueryField(if (required) "$title (required)" else title,
                                     extraValues[extra.name].orEmpty(), { value ->
                                         extraValues = HashMap(extraValues).apply { put(extra.name, value) }
@@ -354,6 +394,7 @@ internal fun typedSearch(typed: String, current: String): String? {
                             }
                             CinemaButton("Open catalog", {
                                 model.openCatalog(selectedAddon, selectedType, selectedCatalog, extraValues.filterValues { it.isNotBlank() }, extraSelections)
+                                pickCatalog()
                             }, variant = ButtonVariant.Primary)
                         }
                     }
@@ -383,8 +424,11 @@ internal fun typedSearch(typed: String, current: String): String? {
                             full("genre-row-$index") {
                                 Row(Modifier.fillMaxWidth().padding(vertical = if (tv) 4.dp else 0.dp), horizontalArrangement = Arrangement.spacedBy(if (tv) 12.dp else 10.dp)) {
                                     chunk.forEachIndexed { index, genre ->
-                                        GenreTile(genre, genreArt[genre], { model.openCatalog(genres.addonKey, genres.type, genres.catalogId, emptyMap(), mapOf("genre" to listOf(genre))) },
-                                            Modifier.weight(1f).then(if (tv) gridRowEnd(index, chunk.size, perRow) else Modifier))
+                                        GenreTile(genre, genreArt[genre], {
+                                            returnTile = "genre-row-${genres.genres.indexOf(genre) / perRow}\n$genre"
+                                            model.openCatalog(genres.addonKey, genres.type, genres.catalogId, emptyMap(), mapOf("genre" to listOf(genre)))
+                                        }, Modifier.weight(1f).then(if (tv) gridRowEnd(index, chunk.size, perRow) else Modifier)
+                                            .then(if (tv && returnTile?.substringAfter('\n') == genre) Modifier.focusRequester(returnTileFocus) else Modifier))
                                     }
                                     repeat(perRow - chunk.size) { Spacer(Modifier.weight(1f)) }
                                 }
@@ -406,9 +450,15 @@ internal fun typedSearch(typed: String, current: String): String? {
                     CinemaText(if (discovering) "Loading catalog…" else "Searching…", Modifier.statusRegion(),
                         style = CinemaStyle.BodyM, color = CinemaColors.TextSecondary)
                 }
-                if (failedRows.isNotEmpty() && count > 0 && dismissedWarningFor != state.query + "|" + discovering) full("provider-errors") {
-                    SourceWarning(onRetry = { if (discovering) failedRows.first().let(model::retryCatalog) else model.retrySearch() },
-                        onDismiss = { dismissedWarningFor = state.query + "|" + discovering })
+                val warned = failedRows.isNotEmpty() && count > 0 && dismissedWarningFor != state.query + "|" + discovering
+                if (warned) full("provider-errors") {
+                    // TV: the warning is a stop between the chips and the first row of posters (Up from that row
+                    // reaches it); its buttons used to be out of the remote's reach. A button that goes away under
+                    // the remote hands focus to the first poster.
+                    val toPosters = { if (tv && runCatching { firstResultFocus.requestFocus() }.isFailure) runCatching { underField.requestFocus() } }
+                    SourceWarning(onRetry = { toPosters(); if (discovering) failedRows.first().let(model::retryCatalog) else model.retrySearch() },
+                        onDismiss = { toPosters(); dismissedWarningFor = state.query + "|" + discovering },
+                        retryFocus = warningFocus, up = underField.takeIf { tv && !discovering }, down = firstResultFocus.takeIf { tv })
                 }
                 if (!loading && (hasQuery || discovering) && count == 0) full("empty") {
                     val filtered = !discovering && resultType != "All" && allRows.any { it.items.isNotEmpty() }
@@ -469,6 +519,10 @@ internal fun typedSearch(typed: String, current: String): String? {
                                     up && above != null -> {
                                         val j = minOf((above.items.size - 1) / spec.columns * spec.columns + column, above.items.size - 1)
                                         above.items[j] to here - at - (if (section.title != null) 1 else 0) - (above.items.size - j)
+                                    }
+                                    up && warned -> {
+                                        scope.launch { gridState.scrollToItem(0); withFrameNanos { }; runCatching { warningFocus.requestFocus() } }
+                                        return@onMove true
                                     }
                                     up && !discovering -> {
                                         scope.launch { gridState.scrollToItem(0) }
@@ -531,7 +585,11 @@ internal fun typedSearch(typed: String, current: String): String? {
     Column(Modifier.padding(top = padTop.coerceAtMost(16.dp)), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             CinemaText(title, Modifier.weight(1f), style = CinemaStyle.Headline, maxLines = 2, semanticHeading = true)
-            CinemaIconButton(Icons.Default.Search, "Search titles", onSearch, variant = ButtonVariant.Ghost)
+            // TV: alone in its row, so Left goes to the rail like the start of any row (it used to drop to a chip below).
+            val rail = LocalSectionRail.current
+            CinemaIconButton(Icons.Default.Search, "Search titles", onSearch,
+                if (LocalTelevision.current && rail != null) Modifier.focusProperties { left = rail }.rowEnd() else Modifier,
+                variant = ButtonVariant.Ghost)
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (current != null && types.size > 1) types.forEach { type ->
@@ -557,14 +615,17 @@ internal fun typedSearch(typed: String, current: String): String? {
 }
 
 /** A thin, dismissable notice that some addons did not answer; results stay the focus of the page. */
-@Composable private fun SourceWarning(onRetry: () -> Unit, onDismiss: () -> Unit) {
+@Composable private fun SourceWarning(onRetry: () -> Unit, onDismiss: () -> Unit, retryFocus: FocusRequester? = null,
+    up: FocusRequester? = null, down: FocusRequester? = null) {
+    val route = Modifier.focusProperties { up?.let { this.up = it }; down?.let { this.down = it } }
     Row(Modifier.fillMaxWidth().clip(CinemaShapes.Pill).background(CinemaColors.WarningContainer).padding(start = 14.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Icon(Icons.Default.Warning, null, Modifier.size(16.dp), tint = CinemaColors.Warning)
         CinemaText("Some sources aren’t responding", Modifier.weight(1f).statusRegion(), style = CinemaStyle.BodyS, maxLines = 1)
         CinemaButton("Retry", onRetry, variant = ButtonVariant.Ghost, size = ButtonSize.Compact,
-            modifier = Modifier.describedAs("Refresh search results"))
-        CinemaIconButton(Icons.Default.Close, "Dismiss warning", onDismiss, variant = ButtonVariant.Ghost, size = ButtonSize.Compact)
+            modifier = Modifier.describedAs("Refresh search results").then(if (retryFocus != null) Modifier.focusRequester(retryFocus) else Modifier).then(route))
+        CinemaIconButton(Icons.Default.Close, "Dismiss warning", onDismiss, route.rowEnd(),
+            variant = ButtonVariant.Ghost, size = ButtonSize.Compact)
     }
 }
 
@@ -605,6 +666,7 @@ private fun LazyGridScope.resultCells(items: List<MediaItem>, prefix: String, sp
     val top = Color.hsv(hue, .46f, .42f)
     val bottom = Color.hsv((hue + 24f) % 360f, .52f, .24f)
     Box(modifier.height(if (tv) 96.dp else 84.dp).describedAs("Browse $genre")
+        .focusTrail()
         .onFocusChanged { focused = it.isFocused }
         .artworkFocus(focused, CinemaShapes.L, scale = if (tv) 1.04f else 1f)
         .clip(CinemaShapes.L).background(Brush.linearGradient(listOf(top, bottom)))

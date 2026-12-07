@@ -14,6 +14,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.runtime.*
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -75,11 +76,16 @@ private class WarningLine(val key: String, val message: String, val retryLabel: 
     var details by remember { mutableStateOf(false) }
     if (lines.size < 2 && details) details = false
     val motion = LocalMotion.current
-    AnimatedVisibility(visible, modifier,
+    // TV: when the warnings clear or are dismissed under the remote, focus goes back to the control it came from.
+    // It used to fall to the rail. The warning's own buttons stay off the trail so that "back" never means them.
+    val trail = LocalFocusTrail.current
+    var inside by remember { mutableStateOf(false) }
+    LaunchedEffect(visible) { if (!visible && inside) trail?.restore() }
+    AnimatedVisibility(visible, modifier.onFocusChanged { inside = it.hasFocus },
         enter = expandVertically(motion.spring(spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow))) + fadeIn(motion.tween(Motion.Medium)),
         exit = shrinkVertically(motion.tween(Motion.Short, easing = Motion.Accelerate)) + fadeOut(motion.tween(Motion.Short))) {
         // Each InlineBanner announces itself; a live region around the stack would read the whole stack again.
-        Column(Modifier.fillMaxWidth().heightIn(max = 240.dp)
+        CompositionLocalProvider(LocalFocusTrail provides null) { Column(Modifier.fillMaxWidth().heightIn(max = 240.dp)
             .verticalScroll(rememberScrollState()).animateContentSize().padding(horizontal = cinemaMetrics().gutter, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             val dismiss: @Composable () -> Unit = {
@@ -114,6 +120,6 @@ private class WarningLine(val key: String, val message: String, val retryLabel: 
                     CinemaButton("Dismiss library error", { libraryActionDismissed = true }, size = ButtonSize.Compact)
                 }
             }
-        }
+        } }
     }
 }

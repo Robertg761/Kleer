@@ -580,7 +580,7 @@ import app.kleer.imports.*
                                     // The inner group remembers where focus was, so Right from the rail re-enters there (or at the
                                     // first item) even though the rail overlays the content and geometry alone cannot find the way.
                                     Box(Modifier.fillMaxSize().focusRequester(contentFocus)
-                                        .focusProperties { enter = { contentMemory.last ?: FocusRequester.Default } }
+                                        .focusProperties { enter = { contentMemory.entry() ?: FocusRequester.Default } }
                                         .onFocusChanged { contentHasFocus = it.hasFocus }.focusGroup()) {
                                         CompositionLocalProvider(LocalContentFocusMemory provides contentMemory) { SectionHost(section) { s ->
                                             val shown = frozenWhileExiting(state)

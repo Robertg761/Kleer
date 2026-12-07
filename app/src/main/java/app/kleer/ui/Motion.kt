@@ -86,6 +86,7 @@ private fun readReducedMotion(context: Context): Boolean =
 
 /** Exiting content must not be reachable by focus, pointer or accessibility while it fades out. */
 fun Modifier.inert(inert: Boolean): Modifier = if (!inert) this else this
+    .then(InertMark)
     .focusProperties { canFocus = false }
     .clearAndSetSemantics { }
     .pointerInput(Unit) {
@@ -97,4 +98,19 @@ fun Modifier.inert(inert: Boolean): Modifier = if (!inert) this else this
     val held = remember { arrayOfNulls<Any>(1) }
     if (value != null) held[0] = value
     @Suppress("UNCHECKED_CAST") return value ?: held[0] as T?
+}
+
+/**
+ * Marks inert content for a control inside it that wants to know. A page's focus memory asks before it sends the
+ * remote back to a remembered control: one that is fading out cannot take focus, and a request sent there is lost.
+ */
+internal object InertKey
+private object InertMark : androidx.compose.ui.node.ModifierNodeElement<InertMarkNode>() {
+    override fun create() = InertMarkNode()
+    override fun update(node: InertMarkNode) {}
+    override fun hashCode() = 7919
+    override fun equals(other: Any?) = other === this
+}
+private class InertMarkNode : Modifier.Node(), androidx.compose.ui.node.TraversableNode {
+    override val traverseKey: Any = InertKey
 }

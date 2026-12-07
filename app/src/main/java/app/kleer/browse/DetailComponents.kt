@@ -246,6 +246,20 @@ internal fun metaFacts(media: MediaItem): MetaFacts = MetaFacts(
     }
 }
 
+/** TV: Right stops at this control, the last of its row. */
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+internal fun Modifier.rowEnd(): Modifier = focusProperties { right = androidx.compose.ui.focus.FocusRequester.Cancel }
+
+/** TV: Left and Right stay inside this row. At its ends they did what geometry found: another row, or "Back". */
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+internal fun Modifier.rowStopsAtEnds(): Modifier = focusProperties {
+    exit = {
+        if (it == androidx.compose.ui.focus.FocusDirection.Left || it == androidx.compose.ui.focus.FocusDirection.Right)
+            androidx.compose.ui.focus.FocusRequester.Cancel
+        else androidx.compose.ui.focus.FocusRequester.Default
+    }
+}
+
 /**
  * Right from the last poster of a grid row stays put. With nothing to its right, focus search took the nearest control
  * anywhere to the right, such as a filter chip above the grid. ([index] counts from a row's start.)

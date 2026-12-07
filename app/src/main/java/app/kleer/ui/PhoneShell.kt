@@ -271,7 +271,9 @@ import app.kleer.imports.*
     LaunchedEffect(openPlayerRequest) {
         if (openPlayerRequest > 0 && player.state.value.phase !in setOf(PlaybackPhase.IDLE, PlaybackPhase.FAILED)) pane = "player"
     }
-    LaunchedEffect(state.discovering) { if (state.discovering) section = "Search" }
+    // Where a catalog or genre page was opened from, for Back: Home's "See all", or Search itself.
+    var catalogFrom by rememberSaveable { mutableStateOf("Search") }
+    LaunchedEffect(state.discovering) { if (state.discovering) { catalogFrom = section; section = "Search" } }
     LaunchedEffect(state.addons, section, pane, state.discovering) {
         if (pane == "root" && section == "Home" && !state.discovering) model.openHome()
     }
@@ -388,11 +390,17 @@ import app.kleer.imports.*
             "addons" -> leaveAddons()
             "streams" -> { player.stop(); pane = "details" }
             "details" -> {
-                val previous = titleTrail.lastOrNull()?.split('\n')?.takeIf { it.size == 2 }
+                val previous = titleTrail.lastOrNull()?.split('\n')?.takeIf { it.size >= 2 }
                 if (previous == null) { titleTrail = emptyList(); pane = "root" }
                 else {
                     titleTrail = titleTrail.dropLast(1)
-                    if (television) { holder.removeState("details:${previous[1]}#$visit"); visit++ }
+                    if (television) {
+                        // Back to the title this one was opened from, as it was left: on the card that was pressed,
+                        // not at the top of the page on Play. The page being left is forgotten.
+                        holder.removeState("details:${model.state.value.metaId}#$visit")
+                        val left = previous.getOrNull(2)?.toIntOrNull()
+                        if (left != null) visit = left else { holder.removeState("details:${previous[1]}#$visit"); visit++ }
+                    }
                     model.openDetails(previous[0], previous[1])
                 }
             }
@@ -402,16 +410,28 @@ import app.kleer.imports.*
     // A phone tab root goes to Home before Back may leave the app.
     // "Who's watching?" at start (or after this device's profile was deleted) has nothing behind it: Back is left to the
     // system there and leaves the app, as on the big streaming apps.
+    // Raised to send a remote's focus into the page: the page a catalog was opened from takes focus back (its own
+    // memory picks the tile or the card), and OK on a rail item enters its page.
+    var catalogReturn by remember { mutableIntStateOf(0) }
     val backLeavesProfiles = pane == "profiles" && profilesState.backLeavesApp
     BackHandler(!backLeavesProfiles && (pane != "root" || (television && (section != "Home" || !railHasFocus)) || (!television && section != "Home"))) {
         if (pane != "root") back()
         else if (!television) { section = "Home"; model.openHome() }
-        // Television: Back in a section's content goes to that section on the rail; Back on the rail goes Home.
+        // Television: Back on a catalog or genre page closes that page first, and returns to where it was opened.
+        // It used to go to the rail with the page still showing, one level short.
+        else if (section == "Search" && state.discovering && !railHasFocus) {
+            if (catalogFrom == "Home") { section = "Home"; model.openHome() } else model.search("")
+            catalogReturn++
+        }
+        // Back in a section's content goes to that section on the rail; Back on the rail goes Home.
         else if (section != "Home" && !railHasFocus) runCatching { railFocus.getValue(section).requestFocus() }
         else {
             if (section != "Home") { section = "Home"; model.openHome() }
             homeRailRequested = true
         }
+    }
+    LaunchedEffect(catalogReturn) {
+        if (catalogReturn > 0) repeat(12) { withFrameNanos { }; if (!contentHasFocus) runCatching { contentFocus.requestFocus() }; delay(60) }
     }
     LaunchedEffect(homeRailRequested, section, pane) {
         if (homeRailRequested && !television) homeRailRequested = false
@@ -469,14 +489,16 @@ import app.kleer.imports.*
         else {
             // A new TV visit starts with the primary action. Sources return through back(),
             // retaining the episode and scroll state from the current visit.
+            val current = model.state.value
+            val from = current.details?.takeIf { pane == "details" && it.id == current.metaId && it.id != id }
+            // A title left for a related one keeps its visit, so Back finds the page as it was (see back()).
+            titleTrail = if (from == null) emptyList() else (titleTrail + "${from.type}\n${from.id}\n$visit").takeLast(12)
             if (television) {
                 // The previous visit is not composed any more (or is fading out under its own key).
                 holder.removeState("details:$id#$visit")
                 visit++
+                holder.removeState("details:$id#$visit")
             }
-            val current = model.state.value
-            val from = current.details?.takeIf { pane == "details" && it.id == current.metaId && it.id != id }
-            titleTrail = if (from == null) emptyList() else (titleTrail + "${from.type}\n${from.id}").takeLast(12)
             model.openDetails(type, id)
             pane = "details"
         }
@@ -509,8 +531,12 @@ import app.kleer.imports.*
                 // gives way to an empty field at the top, and on a TV focus moves into it so the rail folds away.
                 if (state.discovering || state.query.isNotEmpty()) model.search("")
                 searchVisit++
-                if (television) searchEntryRequested = true
+                // The field, not a chip or button the remote last sat on in this page.
+                if (television) { searchEntryRequested = true; contentMemory.last = null }
             }
+            // OK on a rail item enters its page, whichever it is. Library, Settings and a Home that was already
+            // showing used to leave focus on the open rail, where Search and Home from elsewhere moved into the page.
+            if (television && name != "Search") catalogReturn++
         }
     }
     val topInset = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
@@ -521,7 +547,7 @@ import app.kleer.imports.*
             "Search" -> SearchScreen(state, model, ::open, onAddons = { openAddons() },
                 entryFocusRequest = searchEntryRequested, onEntryFocusHandled = { searchEntryRequested = false }, freshVisit = searchVisit)
             "Library" -> LibraryScreen(state, model, ::open, onResume = ::resume, onClearProgress = ::clearProgress,
-                onBrowseHome = { navigate("Home"); if (television) homeRailRequested = true })
+                onBrowseHome = { navigate("Home"); if (television) catalogReturn++ })
             else -> SettingsScreen(onAddons = { openAddons(); settingsReturn = if (television) "addons" else null },
                 onImports = { imports.refresh(); settingsReturn = if (television) "imports" else null; pane = "imports" },
                 onAccount = { settingsReturn = if (television) "account" else null; pane = "account" }, accountEmail = accountEmail,
@@ -613,8 +639,11 @@ import app.kleer.imports.*
                             "details" -> {
                                 val shown = frozenWhileExiting(state)
                                 // Read the model directly: the collected state can trail a navigation by one frame.
-                                val key = remember { "details:${model.state.value.metaId}#$visit" }
-                                holder.SaveableStateProvider(key) { DetailScreen(shown, model, ::back, onClearProgress = ::clearProgress, onQuickPlay = { type, video, over -> state.metaId?.let { beginQuick(type, it, video, over) } }, onStreams = ::streams, onOpenTitle = ::open) }
+                                // The key follows the title shown, so a title left for a related one keeps its own
+                                // saved page (focus, scroll, season) for Back to return to; one key for the whole pane
+                                // started the first title over at the top.
+                                val key = remember(shown.metaId) { "details:${model.state.value.metaId}#$visit" }
+                                key(key) { holder.SaveableStateProvider(key) { DetailScreen(shown, model, ::back, onClearProgress = ::clearProgress, onQuickPlay = { type, video, over -> state.metaId?.let { beginQuick(type, it, video, over) } }, onStreams = ::streams, onOpenTitle = ::open) } }
                             }
                             "streams" -> {
                                 val shown = frozenWhileExiting(state)
@@ -678,7 +707,7 @@ import app.kleer.imports.*
                                     // The inner group remembers where focus was, so Right from the rail re-enters there (or at the
                                     // first item) even though the rail overlays the content and geometry alone cannot find the way.
                                     Box(Modifier.fillMaxSize().focusRequester(contentFocus)
-                                        .focusProperties { enter = { contentMemory.last ?: FocusRequester.Default } }
+                                        .focusProperties { enter = { contentMemory.entry() ?: FocusRequester.Default } }
                                         .onFocusChanged { contentHasFocus = it.hasFocus }.focusGroup()) {
                                         CompositionLocalProvider(LocalContentFocusMemory provides contentMemory) { SectionHost(section) { s ->
                                             val shown = frozenWhileExiting(state)
@@ -724,12 +753,11 @@ import app.kleer.imports.*
                 val removed = if (!pictureInPicture && pane != "player") state.removedFromLibrary else null
                 var undoFocused by remember { mutableStateOf(false) }
                 LaunchedEffect(removed, undoFocused) {
-                    if (removed != null && !undoFocused) { delay(8_000); model.dismissLibraryUndo() }
+                    // A television's toast holds focus the whole time it shows, so there the clock runs regardless.
+                    if (removed != null && (television || !undoFocused)) { delay(8_000); model.dismissLibraryUndo() }
                 }
                 CinemaToast(removed != null, "Removed ${removed?.name.orEmpty()}",
-                    Modifier.align(if (television) Alignment.BottomStart else Alignment.BottomCenter)
-                        .padding(if (television) PaddingValues(start = TvRailCollapsed + 20.dp, bottom = 27.dp)
-                            else PaddingValues(16.dp, 16.dp, 16.dp, 16.dp + with(LocalDensity.current) { phoneNavPx.toDp() }))) {
+                    toastPlace(phonePadding = PaddingValues(16.dp, 16.dp, 16.dp, 16.dp + with(LocalDensity.current) { phoneNavPx.toDp() }))) {
                     CinemaButton("Undo", { model.undoLibraryRemoval() }, Modifier.onFocusChanged { undoFocused = it.hasFocus },
                         variant = ButtonVariant.Primary, size = ButtonSize.Compact)
                     CinemaIconButton(Icons.Default.Close, "Dismiss", { model.dismissLibraryUndo() }, variant = ButtonVariant.Ghost, size = ButtonSize.Compact)
@@ -738,12 +766,10 @@ import app.kleer.imports.*
                 val cleared = if (!pictureInPicture && pane != "player") state.clearedProgress else null
                 var clearUndoFocused by remember { mutableStateOf(false) }
                 LaunchedEffect(cleared, clearUndoFocused) {
-                    if (cleared != null && !clearUndoFocused) { delay(8_000); model.commitClearProgress() }
+                    if (cleared != null && (television || !clearUndoFocused)) { delay(8_000); model.commitClearProgress() }
                 }
                 CinemaToast(cleared != null, "Removed ${cleared?.name.orEmpty()} from Continue Watching",
-                    Modifier.align(if (television) Alignment.BottomStart else Alignment.BottomCenter)
-                        .padding(if (television) PaddingValues(start = TvRailCollapsed + 20.dp, bottom = 27.dp)
-                            else PaddingValues(16.dp, 16.dp, 16.dp, 16.dp + with(LocalDensity.current) { phoneNavPx.toDp() }))) {
+                    toastPlace(phonePadding = PaddingValues(16.dp, 16.dp, 16.dp, 16.dp + with(LocalDensity.current) { phoneNavPx.toDp() }))) {
                     CinemaButton("Undo", { model.undoClearProgress() }, Modifier.onFocusChanged { clearUndoFocused = it.hasFocus }
                         .actionDescription("Put ${cleared?.name.orEmpty()} back in Continue Watching"),
                         variant = ButtonVariant.Primary, size = ButtonSize.Compact)

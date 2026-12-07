@@ -48,8 +48,7 @@ class TvReviewFixesTest {
         tv.start()
         press(KEYCODE_DPAD_LEFT, "Home")
         repeat(2) { tv.press(KEYCODE_DPAD_DOWN, 500) }
-        press(KEYCODE_DPAD_CENTER, "Library", 2_000)
-        press(KEYCODE_DPAD_RIGHT, "All")
+        press(KEYCODE_DPAD_CENTER, "All", 2_000)
         press(KEYCODE_DPAD_DOWN, "Resume War")
         press(KEYCODE_DPAD_DOWN, "War")
         tv.hold(KEYCODE_DPAD_CENTER)
@@ -90,12 +89,96 @@ class TvReviewFixesTest {
     @Test fun openTorrentOpensOnTheLinkField() {
         tv.start()
         rail("Settings")
-        tv.press(KEYCODE_DPAD_CENTER, 600)
-        tv.press(KEYCODE_DPAD_RIGHT, 600)
+        tv.press(KEYCODE_DPAD_CENTER, 1_200)
         var tries = 0
         while (!tv.focused().startsWith("Open torrent") && tries++ < 8) tv.press(KEYCODE_DPAD_DOWN, 350)
         assertTrue("Open torrent not reached, on ${tv.focused()}", tv.focused().startsWith("Open torrent"))
         tv.press(KEYCODE_DPAD_CENTER, 1_200)
         assertEquals("Magnet link", tv.focused())
+    }
+
+    private fun toTheWatchedButton(): String {
+        tv.start()
+        tv.press(KEYCODE_DPAD_DOWN); tv.press(KEYCODE_DPAD_DOWN); tv.press(KEYCODE_DPAD_CENTER, 1_500)
+        repeat(3) { tv.press(KEYCODE_DPAD_RIGHT) }
+        assertTrue("not on the watched button: ${tv.focused()}", tv.focused().startsWith("Mark ") && tv.focused().endsWith(" watched"))
+        return tv.focused()
+    }
+
+    /** "Undo" on a toast sat outside every page's focus route: no key reached it. It now takes focus while it shows. */
+    @Test fun undoOnAToastIsUnderTheRemoteAndGivesFocusBack() {
+        val button = toTheWatchedButton()
+        tv.press(KEYCODE_DPAD_CENTER, 150); tv.settle(700)
+        assertTrue("Undo did not take focus: ${tv.focused()}", tv.focused().startsWith("Undo "))
+        // OK undoes, and focus is back on the button that was pressed.
+        tv.press(KEYCODE_DPAD_CENTER, 900)
+        assertEquals(button, tv.focused())
+        // Down never costs a press: it carries on from where the remote was.
+        tv.press(KEYCODE_DPAD_CENTER, 150); tv.settle(700)
+        assertTrue(tv.focused().startsWith("Undo "))
+        tv.press(KEYCODE_DPAD_DOWN, 600)
+        assertTrue("Down stayed in the toast or on the button: ${tv.focused()}", !tv.focused().startsWith("Undo ") && !tv.focused().endsWith(" watched"))
+    }
+
+    @Test fun aToastThatLeavesHandsFocusBack() {
+        toTheWatchedButton()
+        tv.press(KEYCODE_DPAD_CENTER, 150); tv.settle(700)
+        assertTrue(tv.focused().startsWith("Undo "))
+        tv.settle(7_000)
+        assertTrue("focus was not handed back: ${tv.focused()}", tv.focused().endsWith(" watched") && !tv.focused().startsWith("Undo "))
+        // And Back while it shows closes nothing: it only gives focus back.
+        tv.press(KEYCODE_DPAD_CENTER, 150); tv.settle(700)
+        assertTrue(tv.focused().startsWith("Undo "))
+        tv.press(KEYCODE_BACK, 800)
+        assertTrue("Back left the page or the toast kept focus: ${tv.focused()}", tv.focused().endsWith(" watched") && !tv.focused().startsWith("Undo "))
+    }
+
+    /** Library and Settings left focus on the open rail after OK, where Home and Search moved into the page. One rule now. */
+    @Test fun okOnARailItemEntersItsPage() {
+        tv.start()
+        rail("Library")
+        press(KEYCODE_DPAD_CENTER, "All", 2_000)
+        rail("Settings")
+        tv.press(KEYCODE_DPAD_CENTER, 2_000)
+        assertTrue("still on the rail: ${tv.focused()}", tv.focused() !in setOf("Home", "Search", "Library", "Addons", "Settings"))
+        tv.press(KEYCODE_DPAD_LEFT, 500)
+        repeat(4) { tv.press(KEYCODE_DPAD_UP, 300) }
+        assertEquals("Home", tv.focused())
+        tv.press(KEYCODE_DPAD_CENTER, 2_000)
+        assertTrue("still on the rail: ${tv.focused()}", tv.focused() !in setOf("Home", "Search", "Library", "Addons", "Settings"))
+    }
+
+    /** Every control is a place the page remembers: Left to the rail and Right again used to restart Settings at its first row. */
+    @Test fun aPageRemembersItsRowAcrossTheRail() {
+        tv.start()
+        rail("Settings")
+        tv.press(KEYCODE_DPAD_CENTER, 2_000)
+        repeat(3) { tv.press(KEYCODE_DPAD_DOWN, 400) }
+        val row = tv.focused()
+        tv.press(KEYCODE_DPAD_LEFT, 600)
+        assertEquals("Settings", tv.focused())
+        press(KEYCODE_DPAD_RIGHT, row, 800)
+        tv.press(KEYCODE_DPAD_LEFT, 600)
+        repeat(4) { if (tv.focused() != "Library") tv.press(KEYCODE_DPAD_UP, 300) }
+        assertEquals("Library", tv.focused())
+        tv.press(KEYCODE_DPAD_CENTER, 2_000)
+        press(KEYCODE_DPAD_RIGHT, "Movies")
+        tv.press(KEYCODE_DPAD_LEFT, 400); tv.press(KEYCODE_DPAD_LEFT, 600)
+        assertEquals("Library", tv.focused())
+        press(KEYCODE_DPAD_RIGHT, "All", 800)
+    }
+
+    /** Back from a related title used to start the first title's page over at the top, on its Play button. */
+    @Test fun backFromARelatedTitleReturnsToItsCard() {
+        tv.start(TvShellDriver.standInCore(withEpisodes = true))
+        repeat(3) { tv.press(KEYCODE_DPAD_DOWN, 500) }
+        tv.press(KEYCODE_DPAD_CENTER); tv.awaitFocus("Choose an episode of The title's page")
+        press(KEYCODE_DPAD_CENTER, "Play The title's page, S1 · E1 · Chapter 1.1", 1_500)
+        repeat(20) { if (tv.focused() != "Show 2") tv.press(KEYCODE_DPAD_DOWN, 300) }
+        assertEquals("Show 2", tv.focused())
+        press(KEYCODE_DPAD_RIGHT, "Show 3", 400)
+        tv.press(KEYCODE_DPAD_CENTER, 2_500)
+        assertTrue("the related title did not open: ${tv.focused()}", tv.focused() != "Show 3")
+        press(KEYCODE_BACK, "Show 3", 3_500)
     }
 }

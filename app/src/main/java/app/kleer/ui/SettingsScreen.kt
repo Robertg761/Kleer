@@ -169,15 +169,21 @@ private fun VideoFit.label() = when (this) { VideoFit.FIT -> "Fit"; VideoFit.CRO
     val updater = remember(context) { AppUpdater.get(context) }
     val state by updater.state.collectAsState()
     val available = state.available
+    // TV: when the update row goes away under the remote (installed, or no longer offered), focus moves to the row
+    // below it instead of falling out of the page.
+    val check = remember { FocusRequester() }
+    val onUpdateRow = remember { booleanArrayOf(false) }
+    val toCheck = remember(available == null) { available == null && onUpdateRow[0] }
+    LaunchedEffect(toCheck) { if (toCheck) { onUpdateRow[0] = false; withFrameNanos { }; runCatching { check.requestFocus() } } }
     SettingsCard("App updates", footer = "Updates come from Kleer's releases on GitHub. Android asks before installing one.") {
-        if (available != null) CinemaListRow("Update to ${available.version}", supporting = when (state.phase) {
+        if (available != null) CinemaListRow("Update to ${available.version}", Modifier.onFocusChanged { onUpdateRow[0] = it.isFocused }, supporting = when (state.phase) {
             UpdatePhase.DOWNLOADING -> "Downloading… ${(state.progress * 100).toInt()}%"
             UpdatePhase.VERIFYING -> "Checking the download…"
             UpdatePhase.READY -> "Downloaded and ready to install"
             else -> "See what's new and install"
         }, icon = KleerIcons.Download, onClick = updater::openSheet)
         // Acts in place, so no chevron; while a check runs it shows a spinner and ignores presses but keeps TV focus.
-        CinemaListRow(if (state.checking) "Checking for updates…" else "Check for updates",
+        CinemaListRow(if (state.checking) "Checking for updates…" else "Check for updates", Modifier.focusRequester(check),
             supporting = state.message.ifBlank { "Installed version ${state.installedVersion}" }, icon = KleerIcons.History,
             chevron = false, busy = state.checking, onClick = { updater.check() })
         if (state.supported) CinemaListRow("Check automatically", supporting = "Once a day when Kleer opens", icon = KleerIcons.Timer,

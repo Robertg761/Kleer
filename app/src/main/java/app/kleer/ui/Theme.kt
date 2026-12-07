@@ -1,6 +1,7 @@
 package app.kleer.ui
 
 import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.findNearestAncestor
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -45,6 +46,7 @@ val LocalTelevision = staticCompositionLocalOf { false }
             primary = CinemaColors.Accent, onPrimary = CinemaColors.OnAccent, background = CinemaColors.Canvas,
             onBackground = CinemaColors.TextPrimary, surface = CinemaColors.Surface2, onSurface = CinemaColors.TextPrimary)) {
             CompositionLocalProvider(LocalTelevision provides television, LocalCinemaType provides type, LocalMotion provides motion,
+                LocalFocusTrail provides if (television) remember { FocusTrail() } else null,
                 androidx.compose.material3.LocalContentColor provides CinemaColors.TextPrimary,
                 androidx.tv.material3.LocalContentColor provides CinemaColors.TextPrimary,
                 androidx.compose.material3.LocalTextStyle provides type.bodyL) { ProvideShimmerClock(content) }
@@ -81,7 +83,65 @@ val LocalTelevision = staticCompositionLocalOf { false }
  * Remembers the last focused restorable control inside a content area, so a focus group can re-enter there.
  * Replaces Compose 1.7's focusRestorer(), whose lazy-item pinning can release twice and crash on TV.
  */
-class ContentFocusMemory { var last: FocusRequester? = null }
+class ContentFocusMemory {
+    var last: FocusRequester? = null
+        set(value) { field = value; usable = null }
+    /** Whether [last] can take focus now. Null when whoever set it has no way to tell (then it is tried). */
+    var usable: (() -> Boolean)? = null
+    /** Where to enter the content area: the remembered control, unless it is on its way out. */
+    fun entry(): FocusRequester? = last?.takeIf { usable?.invoke() != false }
+}
+
+/**
+ * The controls a remote visited last, newest first. A toast that borrows focus for its "Undo" hands it back to the
+ * newest one still on screen. Only a television has one.
+ */
+class FocusTrail {
+    private val recent = ArrayDeque<FocusRequester>()
+    fun note(requester: FocusRequester) { recent.remove(requester); recent.addFirst(requester); while (recent.size > 8) recent.removeLast() }
+    fun forget(requester: FocusRequester) { recent.remove(requester) }
+    /** Focuses the newest control that is still attached. False when none is left. */
+    fun restore(): Boolean = recent.toList().any { runCatching { it.requestFocus() }.isSuccess }
+}
+val LocalFocusTrail = staticCompositionLocalOf<FocusTrail?> { null }
+
+/**
+ * Puts a focusable control on the [FocusTrail]. Goes before the modifier that makes it focusable.
+ *
+ * Inside a page it is also what the page's [ContentFocusMemory] remembers, so every button, chip and row is a place
+ * Right from the rail returns to. Only posters and a few named controls were; from a Settings row, Left to the rail
+ * and Right again started the page over at its first row.
+ */
+@Composable fun Modifier.focusTrail(): Modifier {
+    val trail = LocalFocusTrail.current ?: return this
+    val memory = LocalContentFocusMemory.current
+    val requester = remember { FocusRequester() }
+    val live = remember { TrailLive() }
+    return focusRequester(requester).onFocusChanged {
+        if (it.isFocused) { trail.note(requester); memory?.let { m -> m.last = requester; m.usable = live::usable } }
+    }.then(TrailForget(trail, requester, memory, live))
+}
+/** The node behind a control on the trail, for asking whether it can still take focus. */
+private class TrailLive {
+    var node: TrailForgetNode? = null
+    fun usable(): Boolean = node?.let { it.isAttached && it.findNearestAncestor(InertKey) == null } == true
+}
+private data class TrailForget(val trail: FocusTrail, val requester: FocusRequester, val memory: ContentFocusMemory?,
+    val live: TrailLive) : ModifierNodeElement<TrailForgetNode>() {
+    override fun create() = TrailForgetNode(trail, requester, memory, live)
+    override fun update(node: TrailForgetNode) { node.trail = trail; node.requester = requester; node.memory = memory; node.live = live }
+}
+private class TrailForgetNode(var trail: FocusTrail, var requester: FocusRequester, var memory: ContentFocusMemory?,
+    var live: TrailLive) : Modifier.Node(), androidx.compose.ui.node.TraversableNode {
+    override val traverseKey: Any = TrailForgetNode::class
+    override fun onAttach() { live.node = this }
+    // As the node leaves, not in an effect: see [forgetOnDetach].
+    override fun onDetach() {
+        trail.forget(requester)
+        if (memory?.last === requester) memory?.last = null
+        if (live.node === this) live.node = null
+    }
+}
 val LocalContentFocusMemory = staticCompositionLocalOf<ContentFocusMemory?> { null }
 
 @Composable fun restorationFocus(key: String, selected: String, onFocused: (String) -> Unit): Modifier {

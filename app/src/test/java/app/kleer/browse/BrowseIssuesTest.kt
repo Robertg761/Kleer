@@ -19,11 +19,11 @@ class BrowseIssuesTest {
         assertFalse(aboutIsLastStop(detailRows(movie(), null, about = false, more = false)))
     }
 
-    @Test fun anEmptyShelfCollapsesButLoadingAndFailedShelvesKeepTheirHeight() {
+    @Test fun emptyAndFailedShelvesCollapseButLoadingShelvesKeepTheirHeight() {
         assertEquals(0.dp, shelfMinHeight(ShelfPhase.Empty, 240.dp))
         assertEquals(240.dp, shelfMinHeight(ShelfPhase.Loading, 240.dp))
         assertEquals(240.dp, shelfMinHeight(ShelfPhase.Content, 240.dp))
-        assertEquals(240.dp, shelfMinHeight(ShelfPhase.Error, 240.dp))
+        assertEquals(0.dp, shelfMinHeight(ShelfPhase.Error, 240.dp))
     }
 
     @Test fun typingRunsTheSearchOnceThereIsSomethingNewWorthLookingUp() {

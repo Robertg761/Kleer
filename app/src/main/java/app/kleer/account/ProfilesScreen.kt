@@ -278,7 +278,7 @@ private fun Modifier.liftAndRing(lift: () -> Float, scale: Float, ring: Float = 
                 AccountMessage.Tone.Success -> FeedbackTone.Success
                 AccountMessage.Tone.Error -> FeedbackTone.Error
                 else -> FeedbackTone.Info
-            })
+            }, borrowsFocus = false)
     }
 }
 

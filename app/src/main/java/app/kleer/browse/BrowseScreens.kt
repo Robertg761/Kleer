@@ -425,7 +425,12 @@ private fun Modifier.topFade(height: Dp): Modifier = drawWithContent {
     var ctaFocused by remember { mutableStateOf(false) }
     // Back on Home, the billboard is on the title it was showing: that of the card last focused, as it is now.
     var spotlight by remember { mutableStateOf(heroForCard(env.spotlitKey(), env.state)) }
-    LaunchedEffect(heroFocus) { snapshotFlow { heroFocus.pending }.filterNotNull().distinctUntilChanged().collectLatest { delay(350); spotlight = it } }
+    // A card's title takes the billboard after a moment's rest on the card. If the remote is already back on the
+    // billboard's buttons by then (Down and a quick Up), the billboard keeps the title those buttons are showing.
+    val onButtons = rememberUpdatedState(ctaFocused)
+    LaunchedEffect(heroFocus) {
+        snapshotFlow { heroFocus.pending }.filterNotNull().distinctUntilChanged().collectLatest { delay(350); if (!onButtons.value) spotlight = it }
+    }
     val rotate = featured.size > 1 && spotlight == null && !ctaFocused && !reduced && resumed && !exploring
     LaunchedEffect(rotate, featured.size) { if (rotate) while (true) { delay(9_000); index = (index + 1) % featured.size } }
     val hero = spotlight ?: featured.getOrNull(index.mod(featured.size.coerceAtLeast(1)))
@@ -479,24 +484,23 @@ private fun Modifier.topFade(height: Dp): Modifier = drawWithContent {
     val toCard = Modifier.focusProperties { down = cards?.get(env.spotlitKey()) ?: FocusRequester.Default }
     val primary = toCard.then(restoreFocus(FeaturedFocusKey, env.focusKey, env.onFocusKey))
     val secondary = toCard.then(restoreFocus(FeaturedSecondaryFocusKey, env.focusKey, env.onFocusKey))
-    if (resume != null) {
-        CinemaButton("Resume", { env.onResume?.invoke(resume) ?: env.onOpen(resume.type, resume.id) },
-            modifier.then(primary).semantics { contentDescription = SafeDiagnostics.displayText("Resume ${hero.name}") }, variant = ButtonVariant.Primary,
-            size = size, icon = Icons.Default.PlayArrow)
-        CinemaButton("More info", { env.onOpen(hero.type, hero.id) }, modifier.then(secondary), variant = ButtonVariant.Glass, size = size, icon = Icons.Default.Info)
-    } else {
-        // Not Play: it opens the details page, where the source is chosen.
-        CinemaButton("More info", { env.onOpen(hero.type, hero.id) },
-            modifier.then(primary).semantics { contentDescription = SafeDiagnostics.displayText("More info about ${hero.name}") },
-            variant = ButtonVariant.Primary, size = size, icon = Icons.Default.Info)
-        val saved = remember(env.state.library, hero.key) { env.state.library.any { it.type == hero.type && it.id == hero.id && it.inLibrary } }
-        val description = SafeDiagnostics.displayText(if (saved) "Remove ${hero.name} from my list" else "Add ${hero.name} to my list")
-        if (compactSecondary) CinemaIconButton(if (saved) Icons.Default.Check else Icons.Default.Add, description,
-            { env.model.setLibrary(hero.type, hero.id, !saved) }, modifier.then(secondary), variant = ButtonVariant.Glass, size = size)
-        else CinemaButton(if (saved) "In my list" else "My list", { env.model.setLibrary(hero.type, hero.id, !saved) },
-            modifier.then(secondary).semantics { contentDescription = description }, variant = ButtonVariant.Glass, size = size,
-            icon = if (saved) Icons.Default.Check else Icons.Default.Add)
-    }
+    val saved = remember(env.state.library, hero.key) { env.state.library.any { it.type == hero.type && it.id == hero.id && it.inLibrary } }
+    // One primary and one secondary button for both kinds of title, so the buttons stay the same two controls when the
+    // billboard changes title under a focused one. As separate branches the focused button was thrown away with its
+    // branch, and focus fell to the rail.
+    CinemaButton(if (resume != null) "Resume" else "More info",
+        { if (resume != null) env.onResume?.invoke(resume) ?: env.onOpen(resume.type, resume.id) else env.onOpen(hero.type, hero.id) },
+        modifier.then(primary).semantics {
+            contentDescription = SafeDiagnostics.displayText(if (resume != null) "Resume ${hero.name}" else "More info about ${hero.name}")
+        }, variant = ButtonVariant.Primary, size = size, icon = if (resume != null) Icons.Default.PlayArrow else Icons.Default.Info)
+    val listed = SafeDiagnostics.displayText(if (saved) "Remove ${hero.name} from my list" else "Add ${hero.name} to my list")
+    // Not Play on a fresh title: "More info" opens the details page, where the source is chosen.
+    if (resume == null && compactSecondary) CinemaIconButton(if (saved) Icons.Default.Check else Icons.Default.Add, listed,
+        { env.model.setLibrary(hero.type, hero.id, !saved) }, modifier.then(secondary), variant = ButtonVariant.Glass, size = size)
+    else CinemaButton(if (resume != null) "More info" else if (saved) "In my list" else "My list",
+        { if (resume != null) env.onOpen(hero.type, hero.id) else env.model.setLibrary(hero.type, hero.id, !saved) },
+        modifier.then(secondary).semantics { contentDescription = if (resume != null) "More info" else listed }, variant = ButtonVariant.Glass, size = size,
+        icon = if (resume != null) Icons.Default.Info else if (saved) Icons.Default.Check else Icons.Default.Add)
 }
 
 // ----- Phone ---------------------------------------------------------------------------------
@@ -705,7 +709,7 @@ internal enum class ShelfPhase { Loading, Content, Error, Empty }
     val bleed = cinemaMetrics().focusBleed
     var focused by remember { mutableStateOf(false) }
     val interaction = remember { MutableInteractionSource() }
-    Column(modifier.width(width + bleed * 2).onFocusChanged { focused = it.isFocused }
+    Column(modifier.width(width + bleed * 2).focusTrail().onFocusChanged { focused = it.isFocused }
         .semantics(mergeDescendants = true) { contentDescription = SafeDiagnostics.displayText(description) }
         .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
         .padding(bleed)) {
@@ -754,10 +758,21 @@ internal enum class ShelfPhase { Loading, Content, Error, Empty }
     val seeAll = onMore != null && row.items.isNotEmpty()
     val exploreDescription = "Explore $heading from $provider"
     val items = remember(row.items) { row.items.distinctBy { it.type + it.id } }
+    // Retry keeps the message and its button where they are ("Retrying…") until posters arrive or it fails again.
+    // The button used to be replaced by the loading row at once, so on a TV focus was thrown elsewhere.
+    var retrying by remember { mutableStateOf(false) }
+    val retryFocused = remember { booleanArrayOf(false) }
+    val shown = if (retrying && phase == ShelfPhase.Loading) ShelfPhase.Error else phase
+    // Read while composing, before the button is taken away: was the remote on Retry when the posters came?
+    val landOnFirst = remember(phase) { television && phase == ShelfPhase.Content && retrying && retryFocused[0] }
+    LaunchedEffect(phase) {
+        if (phase != ShelfPhase.Loading) retrying = false
+        if (landOnFirst) items.firstOrNull()?.let { onFocus("${row.key}:${it.id}") }
+    }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(metrics.headerGap)) {
         SectionHeader(heading, Modifier.padding(start = gutter, end = gutterEnd), supporting = provider.takeIf { showProvider },
             actionLabel = "See all".takeIf { seeAll && !television }, actionDescription = SafeDiagnostics.displayText(exploreDescription), onAction = onMore.takeIf { !television })
-        AnimatedContent(phase, Modifier.fillMaxWidth().heightIn(min = shelfMinHeight(phase, minHeight)), label = "shelf", transitionSpec = {
+        AnimatedContent(shown, Modifier.fillMaxWidth().heightIn(min = shelfMinHeight(shown, minHeight)), label = "shelf", transitionSpec = {
             fadeIn(motion.tween(Motion.Medium, Motion.Micro, Motion.Decelerate)) togetherWith fadeOut(motion.tween(Motion.Short, easing = Motion.Linear)) using
                 SizeTransform(clip = false) { _, _ -> snap() }
         }) { current ->
@@ -782,7 +797,9 @@ internal enum class ShelfPhase { Loading, Content, Error, Empty }
                         }
                         row.error?.let { ShelfError(heading, provider, retryLabel, onRetry, Modifier.padding(start = gutter, end = gutterEnd)) }
                     }
-                    ShelfPhase.Error -> ShelfError(heading, provider, retryLabel, onRetry, Modifier.padding(start = gutter, end = gutterEnd))
+                    ShelfPhase.Error -> ShelfError(heading, provider, retryLabel, { retrying = true; onRetry() },
+                        Modifier.padding(start = gutter, end = gutterEnd), busy = retrying && phase == ShelfPhase.Loading,
+                        onRetryFocus = { retryFocused[0] = it })
                     ShelfPhase.Empty -> CinemaText("No results in this catalog.", Modifier.padding(start = gutter, end = gutterEnd), muted = true)
                 }
             }
@@ -791,14 +808,19 @@ internal enum class ShelfPhase { Loading, Content, Error, Empty }
 }
 
 /**
- * A shelf holds a poster row's height while it loads or shows posters (and while a load failed, so Retry does not
- * jump the page), but an empty catalog collapses to its one line instead of a poster-tall gap.
+ * A shelf holds a poster row's height while it loads or shows posters. An empty catalog collapses to its one line,
+ * and a failed one to its message, instead of a poster-tall gap. (Retry keeps that message in place while it runs,
+ * so pressing it does not jump the page.)
  */
-internal fun shelfMinHeight(phase: ShelfPhase, posterRowHeight: Dp): Dp = if (phase == ShelfPhase.Empty) 0.dp else posterRowHeight
+internal fun shelfMinHeight(phase: ShelfPhase, posterRowHeight: Dp): Dp =
+    if (phase == ShelfPhase.Empty || phase == ShelfPhase.Error) 0.dp else posterRowHeight
 
-@Composable private fun ShelfError(heading: String, provider: String, retryLabel: String, onRetry: () -> Unit, modifier: Modifier = Modifier) {
+@Composable private fun ShelfError(heading: String, provider: String, retryLabel: String, onRetry: () -> Unit, modifier: Modifier = Modifier,
+    busy: Boolean = false, onRetryFocus: (Boolean) -> Unit = {}) {
     InlineBanner("Couldn't load $heading from $provider.", modifier, tone = FeedbackTone.Warning) {
-        CinemaButton(retryLabel, onRetry, Modifier.semantics { contentDescription = SafeDiagnostics.displayText("$retryLabel for $heading from $provider") }, size = ButtonSize.Compact)
+        CinemaButton(if (busy) "Retrying…" else retryLabel, onRetry, Modifier.onFocusChanged { onRetryFocus(it.isFocused) }
+            .semantics { contentDescription = SafeDiagnostics.displayText(if (busy) "Retrying $heading from $provider" else "$retryLabel for $heading from $provider") },
+            size = ButtonSize.Compact, enabled = !busy)
     }
 }
 

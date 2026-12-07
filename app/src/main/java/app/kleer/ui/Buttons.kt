@@ -126,6 +126,7 @@ private fun ButtonSize.icon(tv: Boolean): Dp = when (this) {
     val click = if (enabled) onClick else NoPress
     val longClick = if (enabled) onLongClick else onLongClick?.let { NoPress }
     return this
+        .focusTrail()
         .onFocusChanged { state.focused = it.isFocused }
         .graphicsLayer { scaleX = scale; scaleY = scale }
         .then(if (state.shownFocused && tv && glow) Modifier.shadow(12.dp, shape, clip = false, ambientColor = Color.Black, spotColor = Color.Black) else Modifier)

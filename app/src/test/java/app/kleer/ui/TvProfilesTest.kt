@@ -301,10 +301,10 @@ class TvProfilesTest {
         back(row)
         // Picking the profile in use returns to the row as well, not to Home.
         ok("Robert"); ok(row)
-        // And the row does not pull focus later, on the next visit to Settings from the rail.
+        // And on the next visit to Settings from the rail, OK enters the page where the remote left it.
         left("Settings"); up("Addons"); down("Settings")
         driver.press(KEYCODE_DPAD_CENTER); driver.settle(1_200)
-        assertEquals("Settings", driver.focused())
+        assertTrue("still on the rail: ${driver.focused()}", driver.focused() !in setOf("Home", "Search", "Library", "Addons", "Settings"))
     }
 
     @Test fun aProfileDeletedElsewhereMustChooseAndBackLeavesTheApp() {

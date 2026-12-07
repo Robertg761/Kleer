@@ -44,6 +44,11 @@ private val PreparingScrim = Brush.verticalGradient(
     /** A stand-in copy drawn over the real screen while it takes over: Cancel looks as the focused one beneath does. */
     cancelLooksFocused: Boolean = false) {
     val tv = LocalTelevision.current
+    // A television's Cancel holds focus from the screen's first frame, so an impatient second OK on Resume or Play
+    // landed on it and threw the playback away. OK is ignored for the screen's first moments; Back cancels at any time.
+    var armed by remember { mutableStateOf(!tv) }
+    val loading = status != null
+    LaunchedEffect(loading) { if (tv) { armed = false; if (loading) { kotlinx.coroutines.delay(CancelGuardMs); armed = true } } }
     Box(modifier.fillMaxSize().background(Color.Black)) {
         if (!backdrop.isNullOrBlank()) CinemaArtwork(backdrop, title, Modifier.fillMaxSize(), shape = RectangleShape,
             alignment = Alignment.Center, showName = false)
@@ -70,7 +75,7 @@ private val PreparingScrim = Brush.verticalGradient(
                 if (status != null) {
                     Spacer(Modifier.height(if (compact) 0.dp else 6.dp))
                     PlayerBusyChip(status)
-                    PlayerPill("Cancel", null, onCancel, Modifier.focusRequester(cancelFocus)
+                    PlayerPill("Cancel", null, { if (armed) onCancel() }, Modifier.focusRequester(cancelFocus)
                         .focusProperties { canFocus = interactive },
                         size = if (compact) ButtonSize.Compact else ButtonSize.Regular, looksFocused = cancelLooksFocused)
                 }
@@ -92,6 +97,9 @@ private val PreparingScrim = Brush.verticalGradient(
             alignment = Alignment.Center, onError = { failed = true })
     }
 }
+
+/** How long the loading screen's Cancel ignores OK on a television after it appears. */
+internal const val CancelGuardMs = 900L
 
 /** The loading screen's line while the shell is still choosing a source, before the player has one. */
 internal const val FINDING_SOURCE_STATUS = "Finding the best source…"
