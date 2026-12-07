@@ -7,7 +7,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -57,12 +59,12 @@ private val AccountPaneWidth = 640.dp
                 when (step) {
                     AccountStep.Start -> StartStep(controller, tv, state.busy, primaryFocus)
                     AccountStep.Email -> EmailStep(controller, state.busy, primaryFocus)
-                    is AccountStep.Code -> CodeStep(controller, step, state.busy, primaryFocus)
+                    is AccountStep.Code -> CodeStep(controller, step, state.busy, state.doing, primaryFocus)
                     is AccountStep.TvCode -> TvCodeStep(controller, step, primaryFocus)
-                    AccountStep.SignedIn -> SignedInStep(controller, state.busy, primaryFocus)
+                    AccountStep.SignedIn -> SignedInStep(controller, state.busy, state.doing, primaryFocus)
                     is AccountStep.ApproveTv -> ApproveStep(controller, step, state.busy, primaryFocus)
                     AccountStep.Stremio -> StremioStep(controller, state.busy, primaryFocus)
-                    is AccountStep.UnsentWarning -> UnsentStep(controller, step, state.busy, primaryFocus)
+                    is AccountStep.UnsentWarning -> UnsentStep(controller, step, state.busy, state.doing, primaryFocus)
                 }
                 state.message?.let {
                     // InlineBanner announces itself, so no live region of its own here.
@@ -109,15 +111,16 @@ private fun AccountMessage.Tone.feedback() = when (this) {
         variant = ButtonVariant.Primary, enabled = !busy && email.isNotBlank())
 }
 
-@Composable private fun CodeStep(c: AccountController, step: AccountStep.Code, busy: Boolean, focus: FocusRequester) {
+@Composable private fun CodeStep(c: AccountController, step: AccountStep.Code, busy: Boolean, doing: String?, focus: FocusRequester) {
     var code by remember { mutableStateOf("") }
     Title("Check your email")
     Body("Type the 6-digit code we sent to ${step.email}.")
     TvSafeTextField(code, { code = it.filter(Char::isDigit).take(6) }, "Code", fieldModifier = Modifier.testTag("account-code"),
         focusRequester = focus, placeholder = "123456", enabled = !busy, imeAction = ImeAction.Done, input = FieldInput.OneTimeCode, onImeAction = { c.verify(code) })
-    CinemaButton(if (busy) "Signing in…" else "Sign in", { c.verify(code) }, Modifier.fillMaxWidth(),
+    CinemaButton(if (doing == AccountController.Doing.VERIFY) "Signing in…" else "Sign in", { c.verify(code) }, Modifier.fillMaxWidth(),
         variant = ButtonVariant.Primary, enabled = !busy && code.length == 6)
-    CinemaButton("Send a new code", { c.sendCode(step.email) }, Modifier.fillMaxWidth(), enabled = !busy)
+    CinemaButton(if (doing == AccountController.Doing.CODE) "Sending…" else "Send a new code", { c.sendCode(step.email) },
+        Modifier.fillMaxWidth(), enabled = !busy)
 }
 
 @Composable private fun TvCodeStep(c: AccountController, step: AccountStep.TvCode, focus: FocusRequester) {
@@ -134,27 +137,44 @@ private fun AccountMessage.Tone.feedback() = when (this) {
     CinemaButton("Use email on this TV instead", { c.useEmail() }, Modifier.focusRequester(focus).fillMaxWidth())
 }
 
-@Composable private fun SignedInStep(c: AccountController, busy: Boolean, focus: FocusRequester) {
-    Title("Sync is on")
-    Body("Your place in each episode, what you've watched, your Library and your addons are kept the same on every device signed in to this account.")
-    CinemaButton(if (busy) "Syncing…" else "Sync now", { c.syncNow() }, Modifier.focusRequester(focus).fillMaxWidth(),
-        variant = ButtonVariant.Primary, enabled = !busy)
-    CinemaButton("Import from Stremio", { c.openStremioImport() }, Modifier.fillMaxWidth(), enabled = !busy)
+@Composable private fun SignedInStep(c: AccountController, busy: Boolean, doing: String?, focus: FocusRequester) {
+    val tv = LocalTelevision.current
     // Signing out takes the account's Library, places and addons off this device, so it asks first, like removing an addon.
-    var confirming by remember { mutableStateOf(false) }
-    if (!confirming) CinemaButton("Sign out", { confirming = true }, Modifier.fillMaxWidth(), variant = ButtonVariant.Danger,
-        enabled = !busy)
-    else Column(Modifier.fillMaxWidth().clip(CinemaShapes.M).background(CinemaColors.Surface3)
-        .border(1.dp, CinemaColors.Error.copy(alpha = .35f), CinemaShapes.M).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        CinemaText("Sign out of this device?", style = CinemaStyle.TitleS, semanticHeading = true)
-        CinemaText("Your Library, your place in each title and your addons leave this device. They stay in your account for when you sign in again.",
-            muted = true, style = CinemaStyle.BodyM)
-        val keep = remember { FocusRequester() }
-        LaunchedEffect(Unit) { withFrameNanos { }; runCatching { keep.requestFocus() } }
-        CinemaButton("Stay signed in", { confirming = false }, Modifier.focusRequester(keep).fillMaxWidth())
-        CinemaButton("Sign out", { confirming = false; c.signOut() }, Modifier.fillMaxWidth(), variant = ButtonVariant.Danger,
-            enabled = !busy)
+    var confirming by rememberSaveable { mutableStateOf(false) }
+    var backToSignOut by remember { mutableStateOf(false) }
+    val signOutFocus = remember { FocusRequester() }
+    val keep = remember { FocusRequester() }
+    fun stay() { backToSignOut = true; confirming = false }
+    // The question opens on the safe answer; "Stay signed in" (or Back) hands focus back to the button that asked.
+    LaunchedEffect(confirming) {
+        withFrameNanos { }
+        if (confirming) runCatching { keep.requestFocus() }
+        else if (backToSignOut) { backToSignOut = false; if (tv) runCatching { signOutFocus.requestFocus() } }
+    }
+    BackHandler(enabled = confirming && !LocalPaneExiting.current) { stay() }
+    Title("Sync is on")
+    if (!confirming) {
+        Body("Your place in each episode, what you've watched, your Library and your addons are kept the same on every device signed in to this account.")
+        CinemaButton(if (doing == AccountController.Doing.SYNC) "Syncing…" else "Sync now", { c.syncNow() }, Modifier.focusRequester(focus).fillMaxWidth(),
+            variant = ButtonVariant.Primary, enabled = !busy)
+        CinemaButton("Import from Stremio", { c.openStremioImport() }, Modifier.fillMaxWidth(), enabled = !busy)
+        CinemaButton("Sign out", { confirming = true },
+            Modifier.focusRequester(signOutFocus).fillMaxWidth(), variant = ButtonVariant.Danger, enabled = !busy)
+    } else {
+        // The question takes the buttons' place, so all of it is on a television's screen with nothing to scroll to.
+        Column(Modifier.fillMaxWidth().clip(CinemaShapes.M).background(CinemaColors.Surface3)
+            .border(1.dp, CinemaColors.Error.copy(alpha = .35f), CinemaShapes.M).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            CinemaText("Sign out of this device?", style = CinemaStyle.TitleS, semanticHeading = true)
+            CinemaText("Your Library, your place in each title and your addons leave this device. They stay in your account for when you sign in again.",
+                muted = true, style = CinemaStyle.BodyM)
+            Row(horizontalArrangement = Arrangement.spacedBy(if (tv) 20.dp else 12.dp)) {
+                // The question stays up while Kleer signs out, so the button that was pressed says so and keeps the remote.
+                CinemaButton("Stay signed in", { stay() }, Modifier.weight(1f).focusRequester(keep).focusRequester(focus), enabled = !busy)
+                CinemaButton(if (doing == AccountController.Doing.SIGN_OUT) "Signing out…" else "Sign out", { c.signOut() }, Modifier.weight(1f),
+                    variant = ButtonVariant.Danger, enabled = !busy)
+            }
+        }
     }
 }
 
@@ -180,15 +200,15 @@ private fun AccountMessage.Tone.feedback() = when (this) {
         variant = ButtonVariant.Primary, enabled = !busy && email.isNotBlank() && password.isNotEmpty())
 }
 
-@Composable private fun UnsentStep(c: AccountController, step: AccountStep.UnsentWarning, busy: Boolean, focus: FocusRequester) {
+@Composable private fun UnsentStep(c: AccountController, step: AccountStep.UnsentWarning, busy: Boolean, doing: String?, focus: FocusRequester) {
     Title("Some changes haven't synced yet")
     Body(when {
         step.titles > 0 -> "What you watched on this device for ${if (step.titles == 1) "1 title" else "${step.titles} titles"} hasn't reached your account. Signing out now loses it."
         step.addons -> "An addon change on this device hasn't reached your account. Signing out now loses it."
         else -> "Kleer can't reach your account to check. Anything watched here since the last sync would be lost."
     })
-    CinemaButton(if (busy) "Syncing…" else "Wait until it's synced", { c.syncThenSignOut() }, Modifier.focusRequester(focus).fillMaxWidth(),
-        variant = ButtonVariant.Primary, enabled = !busy)
-    CinemaButton("Sign out anyway", { c.signOut(force = true) }, Modifier.fillMaxWidth(), variant = ButtonVariant.Danger,
-        enabled = !busy)
+    CinemaButton(if (doing == AccountController.Doing.SYNC) "Syncing…" else "Wait until it's synced", { c.syncThenSignOut() },
+        Modifier.focusRequester(focus).fillMaxWidth(), variant = ButtonVariant.Primary, enabled = !busy)
+    CinemaButton(if (doing == AccountController.Doing.SIGN_OUT) "Signing out…" else "Sign out anyway", { c.signOut(force = true) },
+        Modifier.fillMaxWidth(), variant = ButtonVariant.Danger, enabled = !busy)
 }

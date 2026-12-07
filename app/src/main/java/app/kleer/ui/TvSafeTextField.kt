@@ -28,6 +28,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.VisualTransformation
@@ -72,6 +73,10 @@ import kotlinx.coroutines.delay
     var keyboardSeen by remember { mutableStateOf(false) }
     val imeVisible = WindowInsets.isImeVisible
     fun stopEditing() { editing = false; keyboardSeen = false; keyboard?.hide() }
+    // Switched off (a code being checked, a link being opened) the field cannot be typed in, but it stays a place the
+    // remote's focus can rest: a disabled text field drops focus, and the window then hands it to the first control
+    // on screen. So on a television the field itself is never disabled, only read-only and deaf to OK.
+    LaunchedEffect(enabled) { if (!enabled && editing) stopEditing() }
 
     // A read-only field starts no input session on focus. Re-focusing after it becomes editable starts one
     // (and opens the keyboard) exactly once, on explicit activation.
@@ -105,7 +110,7 @@ import kotlinx.coroutines.delay
                 BasicTextField(value, onValueChange,
                     fieldModifier.fillMaxWidth()
                         .focusRequester(requester)
-                        .semantics { contentDescription = label }
+                        .semantics { contentDescription = label; if (!enabled) disabled() }
                         .autofill(input, active = editing && enabled, onFill = onValueChange)
                         .onFocusChanged { focused = it.isFocused }
                         .onPreviewKeyEvent { event ->
@@ -132,8 +137,9 @@ import kotlinx.coroutines.delay
                                 else -> false
                             }
                         },
-                    enabled = enabled, readOnly = !editing, singleLine = singleLine, maxLines = if (singleLine) 1 else 3,
-                    textStyle = type.bodyL.copy(color = CinemaColors.TextPrimary), cursorBrush = SolidColor(CinemaColors.Accent),
+                    enabled = true, readOnly = !editing || !enabled, singleLine = singleLine, maxLines = if (singleLine) 1 else 3,
+                    textStyle = type.bodyL.copy(color = if (enabled) CinemaColors.TextPrimary else CinemaColors.TextDisabled),
+                    cursorBrush = SolidColor(CinemaColors.Accent),
                     visualTransformation = visualTransformation,
                     keyboardOptions = input.keyboardOptions(imeAction),
                     keyboardActions = KeyboardActions(onAny = { stopEditing(); onImeAction() }))

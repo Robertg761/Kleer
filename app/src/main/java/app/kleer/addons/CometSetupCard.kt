@@ -70,6 +70,17 @@ internal fun CometSetupCard(core: CoreFacade, television: Boolean, cometInstalle
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<HandoffReply?>(null) }
 
+    // With a remote, the button that was pressed is replaced by the field: focus goes into the field, and comes back to
+    // the button when the field closes. It used to fall to "Back" at the top of the screen both times.
+    val typeFocus = remember { FocusRequester() }
+    val tokenFocus = remember { FocusRequester() }
+    var typingSeen by remember { mutableStateOf(false) }
+    if (television) LaunchedEffect(typing) {
+        if (typing == typingSeen) return@LaunchedEffect
+        typingSeen = typing
+        repeat(6) { withFrameNanos { }; if (runCatching { (if (typing) tokenFocus else typeFocus).requestFocus() }.isSuccess) return@LaunchedEffect }
+    }
+
     fun closePhone() { server?.stop(); server = null; phone = null; status = null; result = null; finished = false }
     DisposableEffect(Unit) { onDispose { server?.stop() } }
     LaunchedEffect(typing && token.isNotEmpty()) { onPrivateInput(typing && token.isNotEmpty()) }
@@ -114,15 +125,15 @@ internal fun CometSetupCard(core: CoreFacade, television: Boolean, cometInstalle
         if (television) {
             AddonAction(if (cometInstalled) "Reconnect with phone" else "Connect with phone", television,
                 enabled = !busy, primary = !cometInstalled) { openPhone() }
-            if (!typing) AddonAction("Type token on this screen", television, enabled = !busy) { typing = true }
+            if (!typing) AddonAction("Type token on this screen", television, enabled = !busy, modifier = Modifier.focusRequester(typeFocus)) { typing = true }
         } else if (!typing) {
             AddonAction(if (cometInstalled) "Reconnect with token" else "Paste API token", television,
-                enabled = !busy, primary = !cometInstalled) { typing = true }
+                enabled = !busy, primary = !cometInstalled, modifier = Modifier.focusRequester(typeFocus)) { typing = true }
             AddonAction("Set up from another device", television, enabled = !busy) { openPhone() }
         }
         if (typing) {
             AddonManifestInput(token, { token = it; message = null }, television, enabled = !busy,
-                label = "Real-Debrid API token", tag = "comet-token-input", placeholder = "Paste or type your token")
+                label = "Real-Debrid API token", tag = "comet-token-input", placeholder = "Paste or type your token", focusRequester = tokenFocus)
             AddonAction(if (busy) "Connecting…" else "Connect", television, enabled = !busy && token.isNotBlank(), primary = true) {
                 busy = true; message = null
                 scope.launch {
@@ -162,7 +173,7 @@ private fun CometPhoneDialog(link: PhoneLink, status: String?, result: HandoffRe
                         // Shown in full so it can be typed if the camera can't read the code. It works once, only on this network.
                         CinemaText(link.url, style = CinemaStyle.BodyM)
                         if (result != null) InlineBanner(safeAddonText(result.message), tone = result.feedbackTone())
-                        else AddonText(status ?: "Waiting for your phone…", television,
+                        else AddonText(status ?: if (television) "Waiting for your phone…" else "Waiting for the other device…", television,
                             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                     }
                     PhoneLink.NoNetwork -> AddonText(if (television) "This TV isn't on a home network Kleer can share. Use Type token on this screen instead."

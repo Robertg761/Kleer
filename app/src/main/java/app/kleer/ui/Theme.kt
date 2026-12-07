@@ -1,5 +1,6 @@
 package app.kleer.ui
 
+import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -104,10 +105,40 @@ val LocalContentFocusMemory = staticCompositionLocalOf<ContentFocusMemory?> { nu
     }
     val latest by rememberUpdatedState(onFocused)
     return remember(key, requester, memory) {
-        Modifier.focusRequester(requester).onPlaced { if (!placed) placed = true }
+        Modifier.focusRequester(requester).forgetOnDetach(memory, requester).onPlaced { if (!placed) placed = true }
             .onFocusChanged { if (it.isFocused) { latest(key); memory?.last = requester } }
     }
 }
 
+/**
+ * Forgets a remembered control the moment its node leaves the tree. An effect's onDispose is too late for this: when
+ * the focused card is removed (a title taken out of the Library, a section replaced), Android asks Compose to take
+ * focus again at the end of the same frame's changes, before effects are disposed, and a focus group's `enter` that
+ * still handed out the removed control's requester crashed with "FocusRequester is not initialized".
+ */
+/** See [ForgetOnDetach]. */
+fun Modifier.forgetOnDetach(memory: ContentFocusMemory?, requester: FocusRequester): Modifier =
+    if (memory == null) this else this.then(ForgetOnDetach(memory, requester))
+
+private data class ForgetOnDetach(val memory: ContentFocusMemory?, val requester: FocusRequester) : ModifierNodeElement<ForgetOnDetachNode>() {
+    override fun create() = ForgetOnDetachNode(memory, requester)
+    override fun update(node: ForgetOnDetachNode) { node.memory = memory; node.requester = requester }
+}
+private class ForgetOnDetachNode(var memory: ContentFocusMemory?, var requester: FocusRequester) : Modifier.Node() {
+    override fun onDetach() { if (memory?.last === requester) memory?.last = null }
+}
+
 /** True for the leaving copy of a pane while it animates out; its back handlers and effects must stand down. */
 val LocalPaneExiting = staticCompositionLocalOf { false }
+
+/**
+ * On a television, a control that takes focus in a scrolling page comes to rest clear of the screen's top and bottom
+ * edges. The default scroll moves the least it can, which leaves a focused button flush against the edge of the
+ * glass, where its focus ring is cut and overscan can hide it.
+ */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable fun TvEdgeMargins(top: androidx.compose.ui.unit.Dp = androidx.compose.ui.unit.Dp(24f), bottom: androidx.compose.ui.unit.Dp = androidx.compose.ui.unit.Dp(40f), content: @Composable () -> Unit) {
+    if (!LocalTelevision.current) content()
+    else androidx.compose.runtime.CompositionLocalProvider(
+        androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides app.kleer.browse.rememberRowScroll(top, bottom), content = content)
+}

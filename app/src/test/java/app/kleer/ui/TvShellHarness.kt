@@ -8,6 +8,8 @@ import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.isFocused
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.junit4.AndroidComposeTestRule
 import androidx.test.ext.junit.rules.ActivityScenarioRule
 import app.kleer.core.CoreFacade
@@ -62,6 +64,27 @@ internal class TvShellDriver(private val compose: AndroidComposeTestRule<Activit
             compose.activity.dispatchKeyEvent(KeyEvent(at, at, KeyEvent.ACTION_DOWN, key, 0))
             compose.activity.dispatchKeyEvent(KeyEvent(at, at, KeyEvent.ACTION_UP, key, 0))
         }
+        settle(settleAfter)
+    }
+
+    /** A real hold: one down, repeats flagged as a long press, one up. */
+    fun hold(key: Int, repeats: Int = 6, settleAfter: Long = 1_200) {
+        fun send(action: Int, repeat: Int = 0, flags: Int = 0) {
+            val at = android.os.SystemClock.uptimeMillis()
+            compose.runOnUiThread { compose.activity.dispatchKeyEvent(KeyEvent(at, at, action, key, repeat, 0, -1, 0, flags)) }
+        }
+        send(KeyEvent.ACTION_DOWN); settle(60)
+        for (i in 1..repeats) { send(KeyEvent.ACTION_DOWN, i, if (i == 1) KeyEvent.FLAG_LONG_PRESS else 0); settle(50) }
+        send(KeyEvent.ACTION_UP); settle(settleAfter)
+    }
+
+    /**
+     * Presses a control by its spoken name through its click action. For a sheet's rows: a sheet is a dialog, and
+     * Robolectric gives a dialog's window no focus, so no key reaches it here.
+     */
+    fun click(description: String, settleAfter: Long = 1_500) {
+        compose.onAllNodes(androidx.compose.ui.test.hasContentDescription(description) or androidx.compose.ui.test.hasText(description))
+            .onFirst().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
         settle(settleAfter)
     }
 

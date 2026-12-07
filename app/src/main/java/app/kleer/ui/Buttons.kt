@@ -39,6 +39,7 @@ import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -51,6 +52,8 @@ enum class ButtonSize { Compact, Regular, Large }
 private class ButtonColors(val container: Color, val content: Color, val border: Color?)
 
 private fun buttonColors(variant: ButtonVariant, selected: Boolean, focusedTv: Boolean, pressed: Boolean, enabled: Boolean): ButtonColors {
+    // Switched off while it holds a remote's focus (see cinemaControl): still the focused control, drawn dimmed.
+    if (!enabled && focusedTv) return ButtonColors(CinemaColors.FocusFill.copy(alpha = .45f), CinemaColors.OnLight.copy(alpha = .7f), null)
     if (!enabled) return when (variant) {
         ButtonVariant.Ghost -> ButtonColors(Color.Transparent, CinemaColors.TextDisabled, null)
         else -> ButtonColors(CinemaColors.Surface2.copy(alpha = .7f), CinemaColors.TextDisabled, null)
@@ -114,6 +117,14 @@ private fun ButtonSize.icon(tv: Boolean): Dp = when (this) {
     val fill by animateColorAsState(container, if (tv) snap() else motion.tween(Motion.Short), label = "control fill")
     val scale by animateFloatAsState(if (state.shownFocused && tv) (if (pressed) focusScale - .03f else focusScale) else 1f,
         motion.spring(if (state.focused) Motion.FocusIn else Motion.FocusOut), label = "control scale")
+    // A television control that is switched off while it holds focus (a button gone busy, an arrow at the end of its
+    // list) keeps the focus and ignores OK until focus moves on. A disabled clickable cannot hold focus: it used to
+    // drop it, the window handed focus to the first control on screen (usually Back), and an impatient second OK
+    // left the screen.
+    val keepsFocus = tv && !enabled && state.focused
+    val live = enabled || keepsFocus
+    val click = if (enabled) onClick else NoPress
+    val longClick = if (enabled) onLongClick else onLongClick?.let { NoPress }
     return this
         .onFocusChanged { state.focused = it.isFocused }
         .graphicsLayer { scaleX = scale; scaleY = scale }
@@ -122,14 +133,16 @@ private fun ButtonSize.icon(tv: Boolean): Dp = when (this) {
         .clip(shape)
         .drawBehind { drawRect(fill) }
         .then(border?.let { Modifier.border(1.dp, it, shape) } ?: Modifier)
-        .semantics { if (selected != null) this.selected = selected }
+        .semantics { if (selected != null) this.selected = selected; if (keepsFocus) disabled() }
         .okPressBeganHere()
-        .then(if (onLongClick == null) Modifier.clickable(interactionSource = state.interaction,
-            indication = if (tv) null else LocalIndication.current, enabled = enabled, role = role, onClick = onClick)
-        else Modifier.holdToAct(enabled, onClick, onLongClick).combinedClickable(interactionSource = state.interaction,
-            indication = if (tv) null else LocalIndication.current, enabled = enabled, role = role,
-            onLongClickLabel = onLongClickLabel, onLongClick = onLongClick, onClick = onClick))
+        .then(if (longClick == null) Modifier.clickable(interactionSource = state.interaction,
+            indication = if (tv) null else LocalIndication.current, enabled = live, role = role, onClick = click)
+        else Modifier.holdToAct(enabled, click, longClick).combinedClickable(interactionSource = state.interaction,
+            indication = if (tv) null else LocalIndication.current, enabled = live, role = role,
+            onLongClickLabel = onLongClickLabel, onLongClick = longClick, onClick = click))
 }
+
+private val NoPress: () -> Unit = {}
 
 /**
  * OK acts only for a press that began on this control. A key that went down somewhere else can move focus here before it

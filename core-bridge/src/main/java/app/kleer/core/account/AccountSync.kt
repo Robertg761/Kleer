@@ -39,7 +39,8 @@ class AccountSync(private val core: CoreFacade, private val client: AccountClien
 
     // ---- signing in ----
 
-    fun requestCode(email: String) = client.requestCode(email)
+    /** Emails a sign-in code. A network call like the rest: never on the caller's (main) thread. */
+    suspend fun requestCode(email: String) = io { client.requestCode(email) }
 
     /** Phone (or desktop) sign-in with the emailed code. */
     suspend fun signInWithCode(email: String, code: String) = io {
@@ -112,7 +113,9 @@ class AccountSync(private val core: CoreFacade, private val client: AccountClien
             if (!force && authKey != null) {
                 val unsent = try {
                     client.unsentLibraryIds(authKey, core.libraryMtimes()).size
-                } catch (_: AccountException.Offline) {
+                } catch (_: AccountException) {
+                    // Offline, or the service not answering: what is unsent is unknown, which must not make signing
+                    // out impossible. The viewer is told and can sign out anyway.
                     -1
                 }
                 val addons = core.hasUnsentAddonChanges()

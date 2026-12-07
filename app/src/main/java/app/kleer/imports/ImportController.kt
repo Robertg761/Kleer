@@ -145,6 +145,16 @@ class ImportController(private val scope: CoroutineScope, private val services: 
         source = null; resolution = null
         mutableState.value = ImportState(input = state.value.input, entries = state.value.entries)
     }
+    /**
+     * Back, one level at a time: an open question closes, then anything under way (finding files, the file list)
+     * returns to the input. False when there is nothing to step out of, and the screen itself is left.
+     */
+    fun back(): Boolean = when {
+        state.value.phase == ImportPhase.REMOVING -> true
+        state.value.removalCandidate != null -> { cancelRemoval(); true }
+        state.value.phase == ImportPhase.INPUT || state.value.phase == ImportPhase.FAILED -> false
+        else -> { cancel(); true }
+    }
     fun choose(index: Int) {
         if (state.value.phase == ImportPhase.CHOOSING && state.value.files.any { it.index == index })
             mutableState.value = state.value.copy(selectedIndex = index, message = null)

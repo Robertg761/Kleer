@@ -333,7 +333,7 @@ private fun LibraryEntry.toHero(catalog: MediaItem?): HeroTitle {
     LaunchedEffect(placed) {
         if (placed) snapshotFlow { read() == key }.distinctUntilChanged().collect { if (it) runCatching { requester.requestFocus() } }
     }
-    return Modifier.focusRequester(requester).onPlaced {
+    return Modifier.focusRequester(requester).forgetOnDetach(memory, requester).onPlaced {
         if (!placed) {
             placed = true
             cards?.put(key, requester)

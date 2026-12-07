@@ -317,7 +317,7 @@ import app.kleer.imports.*
                     throughBlack { try { if (pane == "player") { player.stop(); pane = target } } finally { leavingPlayer = false } }
                 }
             }
-            "imports" -> { imports.cancel(); pane = "root" }
+            "imports" -> if (!imports.back()) { imports.cancel(); pane = "root" }
             "addons" -> leaveAddons()
             "streams" -> { player.stop(); pane = "details" }
             "details" -> {

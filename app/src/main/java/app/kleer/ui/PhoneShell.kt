@@ -378,7 +378,7 @@ import app.kleer.imports.*
                     throughBlack { try { if (pane == "player") { player.stop(); pane = target } } finally { leavingPlayer = false } }
                 }
             }
-            "imports" -> { imports.cancel(); pane = "root" }
+            "imports" -> if (!imports.back()) { imports.cancel(); pane = "root" }
             "profiles" -> if (!profiles.back()) leaveProfiles()
             "account" -> {
                 val step = account.state.value.step

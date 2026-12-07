@@ -44,6 +44,8 @@ data class AccountMessage(val text: String, val tone: Tone) {
 
 data class AccountUiState(val email: String? = null, val step: AccountStep = AccountStep.Start, val busy: Boolean = false,
     val message: AccountMessage? = null,
+    /** What it is busy with ([AccountController.Doing]), so only the button that was pressed says so. */
+    val doing: String? = null,
     /** Just signed in to an account with several profiles: the shell shows "Who's watching?" and clears this. */
     val askWhoIsWatching: Boolean = false)
 
@@ -72,13 +74,17 @@ class AccountController(private val scope: CoroutineScope, private val sync: Acc
         }
     }
 
-    private fun run(block: suspend () -> Unit) {
+    /** The names [AccountUiState.doing] takes. */
+    object Doing { const val CODE = "code"; const val VERIFY = "verify"; const val SYNC = "sync"; const val SIGN_OUT = "sign out"
+        const val APPROVE = "approve"; const val IMPORT = "import" }
+
+    private fun run(doing: String? = null, block: suspend () -> Unit) {
         if (mutable.value.busy) return
-        mutable.update { it.copy(busy = true, message = null) }
+        mutable.update { it.copy(busy = true, doing = doing, message = null) }
         scope.launch {
             val message = try { block(); null } catch (cancelled: CancellationException) { throw cancelled }
                 catch (e: Exception) { AccountMessage.failure(e) }
-            mutable.update { it.copy(busy = false, message = message ?: it.message) }
+            mutable.update { it.copy(busy = false, doing = null, message = message ?: it.message) }
         }
     }
 
@@ -91,12 +97,17 @@ class AccountController(private val scope: CoroutineScope, private val sync: Acc
     fun sendCode(email: String) {
         val trimmed = email.trim()
         if (!trimmed.contains('@') || trimmed.length < 5) { mutable.update { it.copy(message = AccountMessage.error("Enter the email you want to use.")) }; return }
-        run { sync.requestCode(trimmed); go(AccountStep.Code(trimmed)) }
+        // Asked again from the code step: nothing on screen changes, so say that it was sent.
+        val again = mutable.value.step is AccountStep.Code
+        run(Doing.CODE) {
+            sync.requestCode(trimmed)
+            go(AccountStep.Code(trimmed), if (again) AccountMessage.success("A new code is on its way to $trimmed.") else null)
+        }
     }
 
     fun verify(code: String) {
         val email = (mutable.value.step as? AccountStep.Code)?.email ?: return
-        run {
+        run(Doing.VERIFY) {
             sync.signInWithCode(email, code)
             go(if (pendingTvCode != null) AccountStep.ApproveTv(pendingTvCode!!) else AccountStep.SignedIn)
             if (pendingTvCode == null) askIfShared()
@@ -157,7 +168,7 @@ class AccountController(private val scope: CoroutineScope, private val sync: Acc
         else go(AccountStep.ApproveTv(clean))
     }
 
-    fun approveTv(code: String) = run {
+    fun approveTv(code: String) = run(Doing.APPROVE) {
         sync.approveTv(code)
         pendingTvCode = null
         go(AccountStep.SignedIn, AccountMessage.success("Your TV is signing in now."))
@@ -165,9 +176,9 @@ class AccountController(private val scope: CoroutineScope, private val sync: Acc
 
     // ---- signed in ----
 
-    fun syncNow() = run { sync.syncNow(); go(AccountStep.SignedIn, AccountMessage.success("Up to date.")) }
+    fun syncNow() = run(Doing.SYNC) { sync.syncNow(); go(AccountStep.SignedIn, AccountMessage.success("Up to date.")) }
 
-    fun signOut(force: Boolean = false) = run {
+    fun signOut(force: Boolean = false) = run(Doing.SIGN_OUT) {
         when (val result = sync.signOut(force)) {
             AccountSync.SignOutResult.SignedOut -> go(AccountStep.Start)
             is AccountSync.SignOutResult.Unsent -> go(AccountStep.UnsentWarning(result.titles, result.addons))
@@ -175,7 +186,7 @@ class AccountController(private val scope: CoroutineScope, private val sync: Acc
     }
 
     /** "Wait until it's synced": try to send, then sign out if nothing is left. */
-    fun syncThenSignOut() = run {
+    fun syncThenSignOut() = run(Doing.SYNC) {
         sync.syncNow()
         when (val result = sync.signOut(force = false)) {
             AccountSync.SignOutResult.SignedOut -> go(AccountStep.Start)
@@ -188,7 +199,7 @@ class AccountController(private val scope: CoroutineScope, private val sync: Acc
 
     fun openStremioImport() = go(AccountStep.Stremio)
 
-    fun importFromStremio(email: String, password: String) = run {
+    fun importFromStremio(email: String, password: String) = run(Doing.IMPORT) {
         val (titles, addons) = sync.importFromStremio(email, password)
         go(AccountStep.SignedIn, AccountMessage.success(importSummary(titles, addons)))
     }

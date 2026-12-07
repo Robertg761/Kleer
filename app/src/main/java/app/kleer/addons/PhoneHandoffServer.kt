@@ -77,7 +77,7 @@ class PhoneHandoffServer(
                 length = header.substring(colon + 1).trim().toIntOrNull() ?: return respond(output, 400, "Bad request")
         }
         val path = parts[1].substringBefore('?')
-        if (path != "/$secret") return respond(output, 404, page("Not found", "<p>This setup link has expired. Scan the QR code on your TV again.</p>"))
+        if (path != "/$secret") return respond(output, 404, page("Not found", "<p>This setup link has expired. Scan the QR code in Kleer again.</p>"))
         when (parts[0]) {
             "GET" -> respond(output, 200, form(null))
             "POST" -> {
@@ -120,7 +120,7 @@ class PhoneHandoffServer(
     }
 
     private fun form(message: String?) = page("Connect Real-Debrid", """
-        <p>Kleer will add Comet with your Real-Debrid account on your TV.</p>
+        <p>Kleer will add Comet with your Real-Debrid account.</p>
         <ol><li><a href="${CometSetup.TOKEN_PAGE}" target="_blank" rel="noopener noreferrer">Open real-debrid.com/apitoken</a> and sign in.</li>
         <li>Copy your API token and paste it below.</li></ol>
         ${message?.let { "<p class=err>${escape(it)}</p>" } ?: ""}
