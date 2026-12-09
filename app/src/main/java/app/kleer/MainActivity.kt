@@ -188,6 +188,7 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         main.removeCallbacks(parkWhenHidden)
         playback?.setForeground(true)
+        app.kleer.playback.PlaybackRuntime.ensureService(this)
         app.kleer.update.AppUpdater.get(applicationContext).foreground()
         app.kleer.account.AccountRuntime.syncSoon()
     }

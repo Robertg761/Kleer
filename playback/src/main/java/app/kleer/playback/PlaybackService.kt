@@ -38,7 +38,7 @@ object PlaybackRuntime {
                     val controls = if (next != null) created.sessionPlayer else null
                     player = controls
                     service?.replaceSession(controls)
-                    if (controls != null) application.startService(Intent(application, PlaybackService::class.java))
+                    if (controls != null) startService(application)
                 }
             }
             created
@@ -65,6 +65,20 @@ object PlaybackRuntime {
                 }
             }
         }
+    }
+    /**
+     * Starts the media session's service. Android refuses (IllegalStateException; on 12+ a subclass of it) a service
+     * start from an app in the background, and a refusal thrown here would end the app. That happens when Kleer
+     * starts a source again by itself while nobody is looking: audio playing on with a phone's screen off, through a
+     * network drop, stops the old player (and with it the service) and starts the new one a moment later. Playback
+     * goes on; the notification comes back with the next start while Kleer is in front ([ensureService]).
+     */
+    private fun startService(context: Context) {
+        try { context.startService(Intent(context, PlaybackService::class.java)) } catch (_: IllegalStateException) {}
+    }
+    /** Kleer came to the front: a player that could not get its service while in the background gets it now. */
+    fun ensureService(context: Context) {
+        if (player != null && service == null) startService(context.applicationContext)
     }
     /** Android stops an idle background service: keep the video's place (parked) instead of ending it. */
     internal fun serviceDestroyed(previous: PlaybackService) {
