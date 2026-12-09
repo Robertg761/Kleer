@@ -162,10 +162,14 @@ class AccountSync(private val core: CoreFacade, private val client: AccountClien
                 runCatching { client.logout(next) }
                 throw AccountException.Service()
             }
-            core.applyAccountAddons(client.syncAddons(next, emptyList()), emptyList())
-            runCatching { client.logout(old) }
+            // From here the device watches as [id], whatever fails next. A lost connection must not leave the app
+            // saying the old profile is in use (and refusing to switch back to it as "already chosen"); the account's
+            // addons come again with the next sync.
             val known = mutableProfiles.value
-            remember(runCatching { client.profiles(next) }.getOrElse { known.copy(current = id) })
+            remember(known.copy(current = id))
+            runCatching { core.applyAccountAddons(client.syncAddons(next, emptyList()), emptyList()) }
+            runCatching { client.logout(old) }
+            runCatching { client.profiles(next) }.getOrNull()?.let(::remember)
         }
     }
 

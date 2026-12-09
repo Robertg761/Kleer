@@ -58,7 +58,8 @@ class AccountSyncIntegrationTest {
     }
 
     /** Runs [block] with the device's core open, then closes it (flushing its storage) as an app would. */
-    private suspend fun Env.on(device: Device, block: suspend (CoreFacade, AccountSync) -> Unit) {
+    private suspend fun Env.on(device: Device, http: app.kleer.core.account.HttpTransport = app.kleer.core.account.UrlConnectionTransport,
+        block: suspend (CoreFacade, AccountSync) -> Unit) {
         if (device.values.isEmpty()) {
             val profile = NativeCoreHost.start(device.storage).use { Json.parseToJsonElement(it.snapshot()).jsonObject.obj("ctx").obj("profile") }
             device.values["profile"] = JsonObject(profile + ("addons" to JsonArray(emptyList()))).toString()
@@ -66,11 +67,12 @@ class AccountSyncIntegrationTest {
         val host = NativeCoreHost.start(device.storage)
         val facade = CoreFacade(object : CoreDriver {
             override fun snapshot() = host.snapshot()
+            override fun revision() = host.revision()
             override fun dispatch(field: String, action: JsonObject) = host.dispatch(field, action.toString())
             override fun close() = host.close()
         }, storage = device.storage)
         try {
-            block(facade, AccountSync(facade, AccountClient(config), "test device"))
+            block(facade, AccountSync(facade, AccountClient(config, http), "test device"))
         } finally {
             facade.close()
         }
@@ -219,6 +221,28 @@ class AccountSyncIntegrationTest {
             assertNull(account.profiles.value.current)
             account.switchProfile(account.profiles.value.profiles.single().id)
             until("TV on the main place") { core.place()?.positionMs == 120_000L }
+        }
+    }
+
+    @Test fun aConnectionLostRightAfterTheSwitchStillShowsTheNewProfileInUse() = scenario {
+        val tv = Device()
+        // Once the service has handed over the new profile's session, the next calls fail as if the Wi-Fi dropped.
+        var switched = false
+        val flaky = app.kleer.core.account.HttpTransport { url, headers, body ->
+            if (switched && !url.endsWith("profiles/list")) throw java.io.IOException("offline")
+            app.kleer.core.account.UrlConnectionTransport.post(url, headers, body).also { if (url.endsWith("profiles/switch")) switched = true }
+        }
+        on(tv, flaky) { core, account ->
+            account.signInWithAccessToken("jwt:flaky@example.com")
+            val main = account.profiles.value.current
+            val kids = account.saveProfile(null, "Kids", 3).profiles.first { it.name == "Kids" }.id
+            account.switchProfile(kids)
+            // The core already watches as Kids; the app must say so, so that choosing the main profile switches back.
+            assertEquals(kids, account.profiles.value.current)
+            switched = false
+            account.switchProfile(requireNotNull(main))
+            assertEquals(main, account.profiles.value.current)
+            assertEquals("flaky@example.com", core.accountEmail.value)
         }
     }
 }

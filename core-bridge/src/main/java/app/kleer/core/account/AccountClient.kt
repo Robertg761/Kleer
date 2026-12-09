@@ -95,8 +95,10 @@ class AccountClient(private val config: AccountConfig = AccountConfig.Default,
         val (status, _) = call("${config.supabaseUrl}/auth/v1/otp", buildJsonObject {
             put("email", email.trim()); put("create_user", true)
         }, authHeaders)
-        if (status == 429) throw AccountException.Service()
-        if (status !in 200..299) throw AccountException.WrongCode()
+        // No code exists yet, so "That code didn't work" is never the answer here: a busy or failing service says so,
+        // and anything else it turned down is about the address.
+        if (status == 429 || status >= 500) throw AccountException.Service()
+        if (status !in 200..299) throw AccountException.Refused("Kleer couldn't send a code to that address. Check the email and try again.")
     }
 
     /** Returns a short-lived Supabase access token, used once to open a Kleer session. */
