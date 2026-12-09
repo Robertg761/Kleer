@@ -1,25 +1,33 @@
-Kleer 0.1.7 keeps your TV and phone in step with a free Kleer account, fixes Play after a long pause, brings the new logo, and polishes screens across the app.
+Kleer 0.1.8 adds profiles with "Who's watching?", fixes email sign-in, and makes the whole app easier to drive with a TV remote.
 
-## Sync between TV and phone
-- Sign in to a Kleer account in Settings, Account, and your watch progress, watched marks, Library and installed addons follow you between devices. Playback and subtitle settings stay per device.
-- Sign in with your email and a 6-digit code; there are no passwords. On a TV, scan the QR code with your phone and approve it there.
-- The first sign-in keeps what is already on the device and merges it into the account. After that, the latest change to each title wins.
-- Coming from Stremio? Import your Stremio library and addons once while signing in.
-- An account is optional. Without one, Kleer works on its own as before.
+## Profiles
+- One Kleer account can now hold up to six profiles. Each profile has its own watch progress, watched marks and Library; installed addons are shared, and playback settings stay per device.
+- "Who's watching?" shows when Kleer opens if the account has more than one profile. Switch at any time from the top of the TV menu, the avatar in the phone's top bar, or Settings, Account.
+- Add, rename, recolor and delete profiles from "Manage profiles". Your first profile keeps everything you have watched so far.
 
-## Play after a long pause
-- On TV, pressing Play on a video left paused for a long time now carries on from the same place instead of opening the source list.
+## Sign-in
+- Signing in with your email could fail with "Something went wrong. Try again." when asking for the 6-digit code. That is fixed.
+- Sign out now asks in place, starts on "Stay signed in", and no longer refuses when it cannot check for unsent changes.
 
-## New logo
-- Kleer has a new logo: a screen as a pane of clean glass. It shows on the launcher icon, the TV banner, the startup screen, the TV menu and the phone top bar.
+## TV remote
+- Focus no longer falls back to "Back" or the menu when a button goes busy or disappears: signing in, installing, moving and removing addons, opening a torrent, dismissing a warning and retrying a failed shelf all keep the remote where you were or move it to the next thing to do.
+- "Undo" after removing something can now be reached: it shows at the top of the screen with focus on it, and Up or Down carries on from where you were.
+- OK on any item in the menu enters its page. Right from the menu returns to the control you left, on every page.
+- Back closes a catalog or genre page first and returns to the tile that opened it. Back from a related title returns to its card instead of the top of the page.
+- Library keeps its column on Up and Down, and after removing a title focus goes to its neighbor. Short rows stop at their ends instead of jumping to another row.
+- Search: the "Some sources aren't responding" warning can be reached, picking a catalog closes the chooser and lands on its posters, and "Search titles" goes to the search field.
+- A second OK right after Play no longer cancels loading. "Cancel autoplay" on Up next no longer leaves the remote with nothing in focus.
+- Title pages: "Read more" keeps its button on screen, and a page that failed to load opens on "Try again".
 
-## Polish
-- Title pages on phones: Play and Resume get a full-width button so the label is never cut off, Save and Watched look different when they are on, and the details line no longer wraps onto a stray dot. Episodes have a visible watched tick, and ticking one episode can be undone like marking a whole title.
-- Addons and account: messages show as clear banners, so errors no longer look like successes. Addon actions carry words on phones, a "setup link" can be shown to check a paste, and every QR code sits on a white plate.
-- Browse, Library and Search: on TV, Down reaches the end of Settings and a title's About. Library's Continue watching runs to the screen edges, empty shelves collapse, and the Library tab shows when it is selected. The focus ring follows the artwork's shape. Phone search runs as you type.
-- Settings: Check for updates works in place, the update sheet keeps its buttons on screen while the notes scroll, and save warnings share one banner with Retry.
-- Removing things: Sign out asks first, remove actions are shown in red, and removing a title from Continue Watching can be undone.
-- Player: settings use one switch style, the sleep timer shows the length you chose and its time left, controls have their own icons, choice sheets open at the current choice, and times are written one way ("45m", "1h 5m", "38m left").
-- Phones: text fields open the right keyboard and offer autofill, small controls are easier to tap, and the picture runs under the system bars on Android 9 to 14 too.
+## Clearer messages
+- When Play or Resume finds nothing to start, the sources page says so once, and Back returns to the card you pressed.
+- Add an addon: a link that is refused or fails says so right under the field, and on a phone the "Ready to review" card with Install scrolls into view.
+- A shelf that failed to load is one line with Retry instead of a blank band.
+- Messages on a phone no longer call it "this TV".
+
+## Phones
+- Tapping anywhere in the search box starts typing.
+- A title put back with Undo in Continue watching is scrolled into view.
+- In the player menu, actions that happen at once (Stop, Lock controls, Picture in picture) no longer look like they open another page.
 
 Kleer offers this update itself; you can also check in Settings, App updates.
