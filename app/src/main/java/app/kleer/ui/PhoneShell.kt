@@ -128,6 +128,8 @@ import app.kleer.imports.*
     val railFocus = remember { (RailItems.map { it.name } + "Profile").associateWith { FocusRequester() } }
     // Home opens on its content (the rail stays collapsed); every other section opens on the rail.
     var railHasFocus by remember { mutableStateOf(!television || section != "Home") }
+    // The rail entry the remote is on (an item's name, or "Profile").
+    var railItem by remember { mutableStateOf<String?>(null) }
     var contentHasFocus by remember { mutableStateOf(false) }
     var userKeyed by remember { mutableStateOf(false) }
     var shellHasFocus by remember { mutableStateOf(false) }
@@ -143,9 +145,14 @@ import app.kleer.imports.*
     var searchEntryRequested by remember { mutableStateOf(false) }
     // Counts presses of Search on the rail or tab bar: each one opens a fresh search page (empty field at the top).
     var searchVisit by remember { mutableIntStateOf(0) }
-    // A person's search opened from a cast name: the title to go back to ("type\nid"), and the query whose first
+    // A person's search opened from a cast name: where to go back to ("section\nquery\ntype\nid": the section the
+    // title page was opened in, the title, and that section's search), the titles behind it, and the query whose first
     // result a remote lands on.
     var personReturn by rememberSaveable { mutableStateOf<String?>(null) }
+    var personTrail by rememberSaveable { mutableStateOf(listOf<String>()) }
+    // Set while the title pages a cast search returned to are showing: the section (and its search) they were opened
+    // from, which Back from the last of them goes back to ("section\nquery").
+    var titleOrigin by rememberSaveable { mutableStateOf<String?>(null) }
     var personLanding by remember { mutableStateOf<String?>(null) }
     // The Settings row that opened a full screen (Manage addons, Open torrent), focused again when Back returns there.
     var settingsReturn by rememberSaveable { mutableStateOf<String?>(null) }
@@ -401,7 +408,18 @@ import app.kleer.imports.*
             "streams" -> { player.stop(); pane = streamsBack; streamsBack = "details" }
             "details" -> {
                 val previous = titleTrail.lastOrNull()?.split('\n')?.takeIf { it.size >= 2 }
-                if (previous == null) { titleTrail = emptyList(); pane = "root" }
+                if (previous == null) {
+                    titleTrail = emptyList()
+                    titleOrigin?.split('\n')?.takeIf { it.size == 2 }?.let { (from, query) ->
+                        when (from) {
+                            "Home" -> { section = "Home"; model.openHome() }
+                            "Search" -> model.search(query, remember = false)
+                            else -> section = from
+                        }
+                    }
+                    titleOrigin = null
+                    pane = "root"
+                }
                 else {
                     titleTrail = titleTrail.dropLast(1)
                     if (television) {
@@ -424,11 +442,21 @@ import app.kleer.imports.*
     // memory picks the tile or the card), and OK on a rail item enters its page.
     var catalogReturn by remember { mutableIntStateOf(0) }
     val backLeavesProfiles = pane == "profiles" && profilesState.backLeavesApp
-    BackHandler(!backLeavesProfiles && (pane != "root" || (television && (section != "Home" || !railHasFocus)) || (!television && section != "Home"))) {
+    // Television: on Home's rail, Back leaves the app only from Home's own entry. On another entry (Addons or the profile
+    // after Back from their screens, or one the remote moved to) it goes to Home's entry first.
+    val homeRailElsewhere = television && section == "Home" && railHasFocus && railItem != null && railItem != "Home"
+    BackHandler(!backLeavesProfiles && (pane != "root" || (television && (section != "Home" || !railHasFocus)) || homeRailElsewhere ||
+        (!television && section != "Home"))) {
         if (pane != "root") back()
         else if (section == "Search" && personReturn != null && state.query.isNotBlank() && (!television || !railHasFocus)) {
-            personReturn?.split('\n')?.takeIf { it.size == 2 }?.let { (type, id) -> model.openDetails(type, id); pane = "details" }
-            personReturn = null
+            // Back to the title page, in the section it was opened in, with the titles behind it: Back from that page
+            // used to land on the person's results again instead of where the title came from.
+            personReturn?.split('\n')?.takeIf { it.size == 4 }?.let { (from, query, type, id) ->
+                titleOrigin = "$from\n$query"
+                titleTrail = personTrail
+                model.openDetails(type, id); pane = "details"
+            }
+            personReturn = null; personTrail = emptyList()
         }
         else if (!television) { section = "Home"; model.openHome() }
         // Television: Back on a catalog or genre page closes that page first, and returns to where it was opened.
@@ -437,6 +465,7 @@ import app.kleer.imports.*
             if (catalogFrom == "Home") { section = "Home"; model.openHome() } else model.search("")
             catalogReturn++
         }
+        else if (homeRailElsewhere) runCatching { railFocus.getValue("Home").requestFocus() }
         // Back in a section's content goes to that section on the rail; Back on the rail goes Home.
         else if (section != "Home" && !railHasFocus) runCatching { railFocus.getValue(section).requestFocus() }
         else {
@@ -507,6 +536,7 @@ import app.kleer.imports.*
             val from = current.details?.takeIf { pane == "details" && it.id == current.metaId && it.id != id }
             // A title left for a related one keeps its visit, so Back finds the page as it was (see back()).
             titleTrail = if (from == null) emptyList() else (titleTrail + "${from.type}\n${from.id}\n$visit").takeLast(12)
+            if (from == null) titleOrigin = null
             if (television) {
                 // The previous visit is not composed any more (or is fading out under its own key).
                 holder.removeState("details:$id#$visit")
@@ -541,7 +571,11 @@ import app.kleer.imports.*
     fun searchPerson(name: String) {
         quick.cancel()
         val current = model.state.value
-        personReturn = current.details?.let { "${it.type}\n${it.id}" }
+        // A catalog page under Search is not restored: Back from the title then lands on Search itself.
+        // A title already reached back through a cast search keeps the place it first came from.
+        val origin = titleOrigin ?: "$section\n${if (section == "Search" && !current.discovering) current.query else ""}"
+        personReturn = current.details?.let { "$origin\n${it.type}\n${it.id}" }?.takeIf { it.split('\n').size == 4 }
+        personTrail = titleTrail
         section = "Search"
         model.search(name)
         if (television) { personLanding = name.trim(); contentMemory.last = null }
@@ -549,7 +583,7 @@ import app.kleer.imports.*
     }
     fun navigate(name: String) {
         quick.cancel()
-        personReturn = null
+        personReturn = null; titleOrigin = null
         if (name == "Addons") openAddons(fromRail = true)
         else {
             section = name
@@ -717,7 +751,7 @@ import app.kleer.imports.*
                                         true
                                     } else false
                                 }, onFocusWithin = { railHasFocus = it }, contentFocus = contentFocus, modifier = Modifier.zIndex(1f),
-                                    onItemFocused = { name -> if (name != "Home") userKeyed = true })
+                                    onItemFocused = { name -> railItem = name; if (name != "Home" && name != "Profile") userKeyed = true })
                                 LaunchedEffect(Unit) {
                                     // Focus state left over from the previous visit to this pane says nothing about this one.
                                     contentHasFocus = false

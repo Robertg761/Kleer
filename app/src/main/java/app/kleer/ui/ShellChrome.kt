@@ -197,7 +197,8 @@ internal val RailItems = listOf(
             Spacer(Modifier.height(20.dp))
             if (profile != null) {
                 RailProfileEntry(profile, progress, (if (profileFocus != null) Modifier.focusRequester(profileFocus) else Modifier)
-                    .then(if (contentFocus != null) Modifier.focusProperties { right = contentFocus } else Modifier), onProfile)
+                    .then(if (contentFocus != null) Modifier.focusProperties { right = contentFocus } else Modifier)
+                    .onFocusChanged { if (it.isFocused) onItemFocused("Profile") }, onProfile)
                 Spacer(Modifier.height(4.dp))
             }
             RailItems.forEach { item ->
