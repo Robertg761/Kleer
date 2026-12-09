@@ -107,7 +107,11 @@ import app.kleer.imports.*
         @Suppress("UNCHECKED_CAST") override fun <T : ViewModel> create(modelClass: kotlin.reflect.KClass<T>, extras: CreationExtras): T = AddonController(core) as T
     } })
     var section by rememberSaveable { mutableStateOf("Home") }
-    var pane by rememberSaveable { mutableStateOf("root") }
+    // Account sign-in, sync and profiles, as on Android (issue #77).
+    val accountSync = remember(core) { app.kleer.account.AccountRuntime.sync(core) }
+    LaunchedEffect(accountSync) { app.kleer.account.AccountRuntime.syncSoon() }
+    // An account with several profiles asks who's watching when the app starts.
+    var pane by rememberSaveable { mutableStateOf(if (accountSync.profiles.value.profiles.size > 1) "profiles" else "root") }
     var preparationBack by rememberSaveable { mutableStateOf("root") }
     // Where the current playback was started from, so Back returns there instead of walking through screens never opened.
     var playbackOrigin by rememberSaveable { mutableStateOf("streams") }
@@ -138,6 +142,31 @@ import app.kleer.imports.*
     var settingsReturn by rememberSaveable { mutableStateOf<String?>(null) }
     // The rail item that opened a full screen (Addons), focused again when Back returns there.
     var railReturn by rememberSaveable { mutableStateOf<String?>(null) }
+    val accountScope = rememberCoroutineScope()
+    val account = remember(core) { app.kleer.account.AccountController(accountScope, accountSync, television) }
+    val accountEmail by core.accountEmail.collectAsState()
+    val profilesScope = rememberCoroutineScope()
+    val profiles = remember(core) { app.kleer.account.ProfilesController(profilesScope, accountSync) }
+    val profilesState by profiles.state.collectAsState()
+    val currentProfile = profilesState.list.currentProfile
+    val accountState by account.state.collectAsState()
+    // "Who's watching?" asked before anything else, when the app starts: there is nothing behind it.
+    var profilesGate by rememberSaveable { mutableStateOf(pane == "profiles") }
+    var profilesOpener by rememberSaveable { mutableStateOf<String?>(null) }
+    fun openProfiles(opener: String? = null) {
+        if (pane == "player" || pane == "preparing") return
+        profilesGate = false
+        profilesOpener = opener
+        profiles.open()
+        pane = "profiles"
+    }
+    LaunchedEffect(Unit) { if (pane == "profiles") profiles.open(gate = profilesGate) }
+    LaunchedEffect(accountState.askWhoIsWatching) {
+        if (accountState.askWhoIsWatching) { account.whoIsWatchingShown(); openProfiles() }
+    }
+    LaunchedEffect(profilesState.mustChoose, pane) {
+        if (profilesState.mustChoose && pane != "profiles" && pane != "player" && pane != "preparing") openProfiles()
+    }
     var homeScrolled by remember { mutableStateOf(false) }
     var preparingId by remember { mutableStateOf<String?>(null) }
     var preparingVideo by remember { mutableStateOf<String?>(null) }
@@ -304,6 +333,20 @@ import app.kleer.imports.*
         railReturn = if (television && fromRail && returnPane == "root") "Addons" else null
         pane = "addons"
     }
+    /** Leaves "Who's watching?" with nothing switched: back to what opened it. */
+    fun leaveProfiles() {
+        if (pane != "profiles") return
+        if (profilesOpener != "settings") settingsReturn = null
+        profilesOpener = null
+        pane = "root"
+    }
+    fun profileChosen(switched: Boolean) {
+        if (pane != "profiles") return
+        if (!switched && !profilesGate) { leaveProfiles(); return }
+        // Someone else's Home (or the first screen of this run): nothing of the last place in the app carries over.
+        profilesGate = false; profilesOpener = null; settingsReturn = null; railReturn = null
+        section = "Home"; model.openHome(); pane = "root"
+    }
     fun back() {
         quick.cancel()
         when (pane) {
@@ -318,6 +361,12 @@ import app.kleer.imports.*
                 }
             }
             "imports" -> if (!imports.back()) { imports.cancel(); pane = "root" }
+            "profiles" -> if (!profiles.back()) leaveProfiles()
+            "account" -> {
+                val step = account.state.value.step
+                if (step == app.kleer.account.AccountStep.Start || step == app.kleer.account.AccountStep.SignedIn) pane = "root"
+                else account.back()
+            }
             "addons" -> leaveAddons()
             "streams" -> { player.stop(); pane = "details" }
             "details" -> {
@@ -444,7 +493,10 @@ import app.kleer.imports.*
                 onBrowseHome = { navigate("Home"); if (television) homeRailRequested = true })
             else -> SettingsScreen(onAddons = { openAddons(); settingsReturn = if (television) "addons" else null },
                 onImports = { imports.refresh(); settingsReturn = if (television) "imports" else null; pane = "imports" },
-                restoreRow = settingsReturn, onFocusRestored = { settingsReturn = null }, playback = player)
+                restoreRow = settingsReturn, onFocusRestored = { settingsReturn = null }, playback = player,
+                onAccount = { pane = "account" }, accountEmail = accountEmail,
+                onProfiles = { openProfiles("settings") },
+                profile = currentProfile?.let { RailProfile(it.name, it.color, profilesState.list.profiles.size > 1) })
         }
     }
     // Side and bottom insets belong to the shell. The top inset is per destination, so Home can bleed art under the status bar.
@@ -472,6 +524,7 @@ import app.kleer.imports.*
                         onStopPlayback = {
                             if (imports.hasPlayback) { returnImport(); pane = "imports" }
                             else { player.stop(); pane = if (state.details != null) "details" else "root" }
+                            app.kleer.account.AccountRuntime.syncSoon(1_500)
                         },
                         television = television, title = if (imports.hasPlayback) "" else state.details?.name.orEmpty(),
                         episodeLabel = if (imports.hasPlayback) null else state.details?.videos?.firstOrNull { it.id == state.videoId }?.let(::episodeLabel),
@@ -482,6 +535,7 @@ import app.kleer.imports.*
                             state.details?.let { beginQuick(it.type, it.id, video.id, startOver = true, bingeGroup = player.currentBingeGroup) }
                         } }, pictureInPicture = pictureInPicture, onPictureInPicture = onPictureInPicture,
                         episodes = if (imports.hasPlayback) emptyList() else seasonEpisodes(state.details, state.videoId),
+                        seasons = if (imports.hasPlayback) emptyList() else playerSeasons(state.details, state.videoId),
                         seasonLabel = if (imports.hasPlayback) null
                             else state.details?.videos?.firstOrNull { it.id == state.videoId }?.season?.let(::seasonLabel),
                         previousEpisodeLabel = if (imports.hasPlayback) null else previousEpisode(state.details, state.videoId)?.let(::episodeLabel),
@@ -513,6 +567,10 @@ import app.kleer.imports.*
                                     cancelLooksFocused = television)
                             }
                             "imports" -> ImportsScreen(imports, ::back)
+                            "profiles" -> app.kleer.account.ProfilesScreen(profiles, onChosen = ::profileChosen,
+                                beforeSwitch = { quick.cancel(); player.stop() },
+                                onLeave = if (profilesGate || profilesState.mustChoose) null else ::leaveProfiles)
+                            "account" -> app.kleer.account.AccountScreen(account) { pane = "root" }
                             "addons" -> AddonScreen(core, addonController, television, incomingLink, onLinkConsumed, ::leaveAddons)
                             "details" -> {
                                 val shown = frozenWhileExiting(state)
@@ -596,11 +654,15 @@ import app.kleer.imports.*
                                 }
                             } else BoxWithConstraints(Modifier.fillMaxSize()) {
                                 val compactHeight = maxHeight < 480.dp && maxWidth > 540.dp
-                                val barHeight = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + PhoneTopBarContent
+                                // Landscape has no logo bar: Addons and the profile are in the side rail instead.
+                                val barHeight = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + if (compactHeight) 0.dp else PhoneTopBarContent
                                 // The toast must clear the bar, which is gone as soon as another pane replaces the tabs.
                                 DisposableEffect(Unit) { onDispose { phoneNavPx = 0 } }
                                 Row(Modifier.fillMaxSize()) {
-                                    if (compactHeight) Box(Modifier.fillMaxHeight().then(topInset)) { PhoneNavigation(section, ::navigate, rail = true) }
+                                    if (compactHeight) Box(Modifier.fillMaxHeight().then(topInset)) {
+                                        PhoneNavigation(section, ::navigate, rail = true, onAddons = { navigate("Addons") },
+                                            profile = currentProfile?.let { RailProfile(it.name, it.color) }, onProfile = { openProfiles("topbar") })
+                                    }
                                     Column(Modifier.weight(1f).fillMaxHeight()) {
                                         Box(Modifier.weight(1f).fillMaxWidth()) {
                                             SectionHost(section) { s ->
@@ -609,7 +671,8 @@ import app.kleer.imports.*
                                                     holder.SaveableStateProvider(s) { sectionContent(s, shown) }
                                                 }
                                             }
-                                            CinemaTopBar(scrolled = section != "Home" || homeScrolled, onAddons = { navigate("Addons") },
+                                            if (!compactHeight) CinemaTopBar(scrolled = section != "Home" || homeScrolled, onAddons = { navigate("Addons") },
+                                                profile = currentProfile?.let { RailProfile(it.name, it.color) }, onProfile = { openProfiles("topbar") },
                                                 modifier = Modifier.align(Alignment.TopCenter))
                                         }
                                         if (!compactHeight) Box(Modifier.onSizeChanged { phoneNavPx = it.height }) { PhoneNavigation(section, ::navigate) }

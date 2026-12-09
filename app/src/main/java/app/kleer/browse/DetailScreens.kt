@@ -285,6 +285,12 @@ private val TvDetailPeek = 64.dp
                             } else Column {
                                 Spacer(Modifier.height(56.dp))
                                 HeroSkeleton("Loading details…")
+                                // A long wait says so and offers to ask again (issue #41).
+                                if (rememberLongWait(true)) Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    LongWaitNote("This is taking longer than usual. The addon for this title may be slow.")
+                                    CinemaButton("Try again", { model.retryDetails() }, variant = ButtonVariant.Glass,
+                                        size = ButtonSize.Compact, icon = Icons.Default.Refresh)
+                                }
                             }
                         }
                         if (television) BackPill("Back", onBack, Modifier.align(Alignment.TopStart).then(restorationFocus("back", { focus }) { focus = it }))
@@ -653,6 +659,14 @@ internal fun watchedIcon(watched: Boolean) = if (watched) Icons.Default.Check el
                 ranked.size == 1 -> "1 source available"
                 else -> "${ranked.size} sources available"
             }, Modifier.browseStatus(), style = CinemaStyle.BodyS, color = CinemaColors.TextTertiary)
+        }
+        // A long search names the addons still being waited on; what has arrived is already listed.
+        if (rememberLongWait(state.streamsLoading)) {
+            val slow = state.streams.filter { it.loading }.map { provider(it) }.filter { it != "Unknown addon" }.distinct()
+            LongWaitNote(buildString {
+                append(if (slow.isEmpty()) "This is taking longer than usual." else "Still waiting on ${slow.take(3).joinToString(", ")}.")
+                append(if (ranked.isEmpty()) " Some addons take a while to answer." else " Sources that answered are listed.")
+            })
         }
     }
     // The way on from an empty list: try again, or add an addon. "Add a source addon" is only offered once loading has

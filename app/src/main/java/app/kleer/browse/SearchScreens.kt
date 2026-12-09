@@ -472,8 +472,16 @@ internal fun typedSearch(typed: String, current: String): String? {
                 }
 
                 if (loading) full("loading") {
-                    CinemaText(if (discovering) "Loading catalog…" else "Searching…", Modifier.statusRegion(),
-                        style = CinemaStyle.BodyM, color = CinemaColors.TextSecondary)
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CinemaText(if (discovering) "Loading catalog…" else "Searching…", Modifier.statusRegion(),
+                            style = CinemaStyle.BodyM, color = CinemaColors.TextSecondary)
+                        // A long wait says so; a search can be asked again (issue #41).
+                        if (rememberLongWait(true)) {
+                            LongWaitNote("This is taking longer than usual. Your addons may be slow to answer.")
+                            if (!discovering) CinemaButton("Try again", { model.retrySearch() }, variant = ButtonVariant.Glass,
+                                size = ButtonSize.Compact, icon = Icons.Default.Refresh)
+                        }
+                    }
                 }
                 val warned = failedRows.isNotEmpty() && count > 0 && dismissedWarningFor != state.query + "|" + discovering
                 if (warned) full("provider-errors") {

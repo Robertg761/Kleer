@@ -607,3 +607,19 @@ fun androidx.compose.foundation.lazy.LazyListScope.pinnedHeader(television: Bool
         Box(Modifier.fillMaxWidth().background(CinemaColors.Canvas).padding(vertical = 6.dp), contentAlignment = Alignment.Center) { content() }
     }
 }
+
+/**
+ * True once [waiting] has stayed true for [afterMs]. A wait that long gets a second line saying so, and where it makes
+ * sense a way on, so a slow addon never looks the same at 8 seconds as at one (issue #41).
+ */
+@Composable fun rememberLongWait(waiting: Boolean, afterMs: Long = LongWaitMs): Boolean {
+    var long by remember { mutableStateOf(false) }
+    LaunchedEffect(waiting) { long = false; if (waiting) { delay(afterMs); long = true } }
+    return long && waiting
+}
+
+const val LongWaitMs = 8_000L
+
+/** The second line of a long wait: quiet, announced politely. */
+@Composable fun LongWaitNote(text: String, modifier: Modifier = Modifier) =
+    CinemaText(text, modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = CinemaStyle.BodyS, color = CinemaColors.TextTertiary)

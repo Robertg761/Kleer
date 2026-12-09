@@ -630,6 +630,8 @@ private fun LazyListScope.homeRows(env: HomeEnv) {
 @Composable private fun LoadingShelves(env: HomeEnv) {
     Column(Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite; contentDescription = SafeDiagnostics.displayText("Loading catalogs…") },
         verticalArrangement = Arrangement.spacedBy(cinemaMetrics().shelfGap)) {
+        if (rememberLongWait(true)) LongWaitNote("Your addons are taking longer than usual. Shelves appear as they answer.",
+            Modifier.padding(start = env.gutterStart, end = env.gutterEnd))
         repeat(2) {
             Column(verticalArrangement = Arrangement.spacedBy(cinemaMetrics().headerGap)) {
                 Box(Modifier.padding(start = env.gutterStart).size(160.dp, 20.dp).shimmer(CinemaShapes.Xs))
@@ -810,7 +812,12 @@ internal enum class ShelfPhase { Loading, Content, Error, Empty }
         }) { current ->
             Box(Modifier.fillMaxWidth().inert(isExiting())) {
                 when (current) {
-                    ShelfPhase.Loading -> Box { PosterRowSkeleton(gutter, posterWidth, showTitle) }
+                    ShelfPhase.Loading -> Box(contentAlignment = Alignment.CenterStart) {
+                        PosterRowSkeleton(gutter, posterWidth, showTitle)
+                        // A shelf still loading after a while names its addon (issue #41).
+                        if (rememberLongWait(true)) LongWaitNote(if (provider == "Addon") "Still waiting on this addon…" else "Still waiting on $provider…",
+                            Modifier.padding(start = gutter).clip(CinemaShapes.Pill).background(CinemaColors.Surface2).padding(horizontal = 14.dp, vertical = 8.dp))
+                    }
                     ShelfPhase.Content -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         val padStart = (gutter - bleed).coerceAtLeast(0.dp)
                         val padEnd = (gutterEnd - bleed).coerceAtLeast(0.dp)

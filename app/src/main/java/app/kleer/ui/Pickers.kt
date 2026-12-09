@@ -27,7 +27,6 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import app.kleer.core.SafeDiagnostics
@@ -53,6 +52,8 @@ import kotlinx.coroutines.launch
             // that press began before the sheet existed and must not press its first row. OK counts only from a
             // fresh press.
             val armed = remember { booleanArrayOf(false) }
+            BoxWithConstraints {
+            val sheetMax = maxHeight * .9f
             Column(Modifier.onPreviewKeyEvent { event ->
                 if (event.key != Key.DirectionCenter && event.key != Key.Enter && event.key != Key.NumPadEnter) false
                 else {
@@ -61,13 +62,14 @@ import kotlinx.coroutines.launch
                 }
             // Kept inside the TV's safe area (5% at top and bottom): a sheet with long content, such as release notes,
             // otherwise ran from the screen's top edge to its bottom edge.
-            }.widthIn(max = 480.dp).fillMaxWidth(.92f).heightIn(max = (LocalConfiguration.current.screenHeightDp * .9f).dp).shadow(CinemaElevation.Overlay, CinemaShapes.Xl)
+            }.widthIn(max = 480.dp).fillMaxWidth(.92f).heightIn(max = sheetMax).shadow(CinemaElevation.Overlay, CinemaShapes.Xl)
                 .clip(CinemaShapes.Xl).background(CinemaColors.Surface3).border(1.dp, CinemaColors.Outline, CinemaShapes.Xl)
                 .padding(16.dp).then(if (scrolls) Modifier.verticalScroll(rememberScrollState()) else Modifier),
                 verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 if (title != null) CinemaText(title, Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 10.dp),
                     style = CinemaStyle.TitleL, maxLines = 2, semanticHeading = true)
                 content(onDismiss)
+            }
             }
         }
     } else {

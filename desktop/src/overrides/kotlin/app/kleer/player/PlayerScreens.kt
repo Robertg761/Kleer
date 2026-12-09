@@ -93,7 +93,9 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
     episodeLabel: String? = null, backdrop: String? = null, logo: String? = null, autoLandscape: Boolean = true,
     onRefreshSources: (() -> Unit)? = null, onStopPlayback: (() -> Unit)? = null,
     episodes: List<app.kleer.browse.PlayerEpisode> = emptyList(), seasonLabel: String? = null,
-    previousEpisodeLabel: String? = null, onPlayEpisode: (String) -> Unit = {}, onPreviousEpisode: () -> Unit = {}) {
+    previousEpisodeLabel: String? = null, onPlayEpisode: (String) -> Unit = {}, onPreviousEpisode: () -> Unit = {},
+    /** Every season of the series, for the episode picker (E while the video plays, or Episodes at the end; issue #77). */
+    seasons: List<app.kleer.browse.PlayerSeason> = emptyList()) {
     val state by controller.state.collectAsState()
     val leave: () -> Unit = { onStopPlayback?.invoke() ?: onChooseSource() }
     val currentLeave by rememberUpdatedState(leave)
@@ -112,7 +114,15 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
             PlaybackPhase.BUFFERING -> {}
         }
     }
-    val videoVisible = pictureShown && state.failure == null && state.phase != PlaybackPhase.ENDED
+    // The episode picker is Kleer's own: the video pauses and steps aside while it is open, then carries on.
+    var picking by remember { mutableStateOf(false) }
+    val canPick = seasons.isNotEmpty()
+    fun openPicker() { if (canPick && !picking) { if (controller.state.value.phase != PlaybackPhase.ENDED) controller.pause(); picking = true } }
+    fun closePicker(resume: Boolean) {
+        picking = false
+        if (resume && controller.state.value.phase == PlaybackPhase.PAUSED) controller.resume()
+    }
+    val videoVisible = pictureShown && state.failure == null && state.phase != PlaybackPhase.ENDED && !picking
     LaunchedEffect(Unit) {
         DesktopVideo.commands.collect { command ->
             when (command) {
@@ -131,6 +141,7 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                 KeyEvent.VK_ESCAPE, KeyEvent.VK_BACK_SPACE ->
                     if (DesktopWindow.fullscreen.value) DesktopWindow.setFullscreen(false) else currentLeave()
                 KeyEvent.VK_F11 -> DesktopWindow.setFullscreen(!DesktopWindow.fullscreen.value)
+                KeyEvent.VK_E -> if (canPick) openPicker() else MpvKeys.forward(event)
                 else -> MpvKeys.forward(event)
             }
             true
@@ -138,13 +149,19 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
         KeyboardFocusManager.getCurrentKeyboardFocusManager().addKeyEventDispatcher(dispatcher)
         onDispose { KeyboardFocusManager.getCurrentKeyboardFocusManager().removeKeyEventDispatcher(dispatcher) }
     }
-    BackHandler { if (DesktopWindow.fullscreen.value) DesktopWindow.setFullscreen(false) else leave() }
+    BackHandler { if (picking) closePicker(true) else if (DesktopWindow.fullscreen.value) DesktopWindow.setFullscreen(false) else leave() }
 
     Box(modifier.fillMaxSize().background(Color.Black)) {
         when {
+            picking -> Box(Modifier.fillMaxSize().background(CinemaColors.Canvas), contentAlignment = Alignment.Center) {
+                EpisodePicker(seasons, title, playing = false, progress = { null },
+                    onPlay = { id -> closePicker(false); onPlayEpisode(id) }, onClose = { closePicker(true) },
+                    modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth().fillMaxHeight(.9f).padding(24.dp), roomy = true)
+            }
             state.failure != null -> FailureCard(state, title, onRetry = controller::retry, onChooseSource = onRefreshSources ?: onChooseSource,
                 onBack = leave)
-            state.phase == PlaybackPhase.ENDED -> EndedCard(controller, title, episodeLabel, nextEpisodeLabel, onNextEpisode, leave)
+            state.phase == PlaybackPhase.ENDED -> EndedCard(controller, title, episodeLabel, nextEpisodeLabel, onNextEpisode, leave,
+                onEpisodes = if (canPick) ::openPicker else null)
             !videoVisible -> PlayerPreparingLayer(backdrop, logo, title, episodeLabel,
                 state.busyStatus() ?: state.recoveryStatus() ?: LOADING_STATUS, leave, remember { FocusRequester() },
                 interactive = true, pictureInPicture = false, cancelLooksFocused = false)
@@ -173,7 +190,7 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
 }
 
 @Composable private fun EndedCard(controller: PlaybackController, title: String, episodeLabel: String?, nextEpisodeLabel: String?,
-    onNextEpisode: () -> Unit, onBack: () -> Unit) {
+    onNextEpisode: () -> Unit, onBack: () -> Unit, onEpisodes: (() -> Unit)? = null) {
     var remaining by remember(nextEpisodeLabel) { mutableIntStateOf(NEXT_EPISODE_COUNTDOWN_S) }
     var counting by remember(nextEpisodeLabel) { mutableStateOf(nextEpisodeLabel != null) }
     LaunchedEffect(nextEpisodeLabel, counting) {
@@ -198,6 +215,7 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                 CinemaButton("Play now", onNextEpisode, Modifier.focusRequester(primary), variant = ButtonVariant.Primary)
                 if (counting) CinemaButton("Cancel", { counting = false })
             } else CinemaButton("Watch again", controller::replay, Modifier.focusRequester(primary), variant = ButtonVariant.Primary)
+            if (onEpisodes != null) CinemaButton("Episodes", { counting = false; onEpisodes() })
             CinemaButton("Back", onBack)
         }
     }
