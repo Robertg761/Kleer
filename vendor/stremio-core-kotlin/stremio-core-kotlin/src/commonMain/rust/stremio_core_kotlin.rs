@@ -1,7 +1,7 @@
 // TODO: Add safety docs and remove suppression of linter!
 #![allow(clippy::missing_safety_doc)]
 
-use std::{io::Cursor, os::raw::c_void, sync::RwLock};
+use std::{io::Cursor, os::raw::c_void, sync::{atomic::{AtomicI64, Ordering}, RwLock}};
 
 use futures::{future, StreamExt};
 use jni::{
@@ -39,6 +39,12 @@ use crate::{
 };
 
 pub mod subscriber;
+
+/// Rises after every change the snapshot can show: a synchronous dispatch, and every runtime event (new model state
+/// from an effect, a recorded runtime error). Kotlin polls this before asking for a whole snapshot, so a settled model
+/// costs one JNI call instead of a full JSON string per poll. Raised only after the change is in place.
+static REVISION: AtomicI64 = AtomicI64::new(0);
+fn bump_revision() { REVISION.fetch_add(1, Ordering::SeqCst); }
 
 #[allow(clippy::type_complexity)]
 static RUNTIME: Lazy<RwLock<Option<Loadable<Runtime<AndroidEnv, AndroidModel>, EnvError>>>> =
@@ -130,6 +136,7 @@ pub unsafe extern "C" fn Java_com_stremio_core_Core_initializeNative(
                         if let stremio_core::runtime::RuntimeEvent::CoreEvent(event) = event {
                             crate::env::runtime_errors::record(&event);
                         }
+                        bump_revision();
                         future::ready(())
                     }));
                     *RUNTIME.write().expect("RUNTIME write failed") =
@@ -248,6 +255,12 @@ pub unsafe extern "C" fn Java_com_stremio_core_Core_decodeStreamDataNative(
         .to_jni_byte_array(&env)
 }
 
+/// The current [REVISION]: equal values bracket an unchanged snapshot.
+#[no_mangle]
+pub unsafe extern "C" fn Java_com_stremio_core_Core_revisionNative(_env: JNIEnv, _class: JClass) -> i64 {
+    REVISION.load(Ordering::SeqCst)
+}
+
 /// A JSON view of the actual upstream model. No Kotlin state is synthesized.
 #[no_mangle]
 pub unsafe extern "C" fn Java_com_stremio_core_Core_snapshotNative(env: JNIEnv, _class: JClass) -> jobject {
@@ -344,6 +357,8 @@ pub unsafe extern "C" fn Java_com_stremio_core_Core_dispatchJsonNative(
         runtime.dispatch(RuntimeAction { field: Some(field), action });
         Ok(())
     })();
+    // The update above already happened; its NewState event raises the revision again later, which is harmless.
+    bump_revision();
     if result.is_err() { let _ = env.throw_new("java/lang/IllegalArgumentException", "Invalid core command"); }
 }
 

@@ -56,6 +56,7 @@ class CoreFinalReviewIntegrationTest {
             host = NativeCoreHost.start(storage)
             core = CoreFacade(object : CoreDriver {
                 override fun snapshot() = host.snapshot()
+                override fun revision() = host.revision()
                 override fun dispatch(field: String, action: JsonObject) = host.dispatch(field, action.toString())
                 override fun close() = host.close()
             }, storage = storage)

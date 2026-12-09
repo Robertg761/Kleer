@@ -16,6 +16,12 @@ class NativeCoreHost private constructor() : Closeable {
         Core.snapshotNative()
     }
 
+    /** See [Core.revisionNative]. */
+    fun revision(): Long = synchronized(lock) {
+        check(!closed) { "Core host is closed" }
+        Core.revisionNative()
+    }
+
     fun dispatch(field: String, action: String) = synchronized(lock) {
         check(!closed) { "Core host is closed" }
         Core.dispatchJsonNative(field, action)

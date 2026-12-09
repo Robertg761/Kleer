@@ -1,5 +1,6 @@
 package app.kleer.core
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
@@ -66,6 +67,118 @@ class CoreFacadeTest {
             // A change that arrives without a command (an addon answering late) still lands within the idle interval.
             source.set("""{"ctx":{"profile":{"addons":[]}},"search":{"selected":{"extra":[["search","late"]]}}}""")
             kotlinx.coroutines.withTimeout(1_500) { core.state.first { it.searchQuery == "late" } }
+        } finally { core.close() }
+    }
+
+    @Test fun unchangedNativeRevisionSkipsWholeSnapshotsUntilTheModelChanges() = kotlinx.coroutines.runBlocking<Unit> {
+        val snapshots = java.util.concurrent.atomic.AtomicInteger()
+        val revision = java.util.concurrent.atomic.AtomicLong(1)
+        val source = java.util.concurrent.atomic.AtomicReference("""{"ctx":{"profile":{"addons":[]}}}""")
+        val core = CoreFacade(object : CoreDriver {
+            override fun snapshot(): String { snapshots.incrementAndGet(); return source.get() }
+            override fun revision() = revision.get()
+            override fun dispatch(field: String, action: JsonObject) { revision.incrementAndGet() }
+            override fun close() {}
+        })
+        try {
+            kotlinx.coroutines.delay(300)
+            snapshots.set(0)
+            // Commands keep the poll fast, but a model whose revision does not move is never serialized again.
+            core.dispatch(CoreCommand.Search("first"))
+            val afterCommand = snapshots.get()
+            assertTrue("a command takes one fresh snapshot: $afterCommand", afterCommand in 1..2)
+            kotlinx.coroutines.delay(1_500)
+            assertEquals("no snapshot while the revision stands still", afterCommand, snapshots.get())
+            // A change from the core's own effects (an addon answering late) raises the revision and is picked up.
+            source.set("""{"ctx":{"profile":{"addons":[]}},"search":{"selected":{"extra":[["search","late"]]}}}""")
+            revision.incrementAndGet()
+            kotlinx.coroutines.withTimeout(1_500) { core.state.first { it.searchQuery == "late" } }
+            // A model changed without a new revision is not looked at: the revision alone decides.
+            source.set("""{"ctx":{"profile":{"addons":[]}},"search":{"selected":{"extra":[["search","unseen"]]}}}""")
+            kotlinx.coroutines.delay(1_000)
+            assertEquals("late", core.state.value.searchQuery)
+        } finally { core.close() }
+    }
+
+    @Test fun driverWithoutRevisionsStillSnapshotsEveryPoll() = kotlinx.coroutines.runBlocking<Unit> {
+        val source = java.util.concurrent.atomic.AtomicReference("""{"ctx":{"profile":{"addons":[]}}}""")
+        val core = CoreFacade(object : CoreDriver {
+            override fun snapshot() = source.get()
+            override fun revision(): Long = throw UnsatisfiedLinkError("older native library")
+            override fun dispatch(field: String, action: JsonObject) {}
+            override fun close() {}
+        })
+        try {
+            source.set("""{"ctx":{"profile":{"addons":[]}},"search":{"selected":{"extra":[["search","late"]]}}}""")
+            kotlinx.coroutines.withTimeout(1_500) { core.state.first { it.searchQuery == "late" } }
+        } finally { core.close() }
+    }
+
+    private fun cinemetaFixture(remote: String) = """{"ctx":{"profile":{"addons":[{"transportUrl":"https://cinemeta.test/manifest.json",
+        "manifest":{"id":"com.linvo.cinemeta","version":"1.0.0","name":"Cinemeta","resources":[],"types":[],"catalogs":[]},"flags":{}}]}},
+        "addonDetails":{"remoteAddon":{"transportUrl":"https://cinemeta.test/manifest.json","content":$remote}}}"""
+
+    @Test fun startupCinemetaRefreshDoesNotHoldBackOtherCommandsWhileTheManifestLoads() = kotlinx.coroutines.runBlocking<Unit> {
+        val actions = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val core = CoreFacade(object : CoreDriver {
+            override fun snapshot() = cinemetaFixture("""{"type":"Loading"}""")
+            override fun dispatch(field: String, action: JsonObject) { actions += field }
+            override fun close() {}
+        })
+        try {
+            val refresh = launch(kotlinx.coroutines.Dispatchers.IO) { core.refreshBundledCinemeta(timeoutMs = 3_000) }
+            kotlinx.coroutines.withTimeout(1_000) { while ("AddonDetails" !in actions) kotlinx.coroutines.delay(10) }
+            val started = System.nanoTime()
+            core.dispatch(CoreCommand.LoadCatalog(null, "movie"))
+            val waitedMs = (System.nanoTime() - started) / 1_000_000
+            assertTrue("Home's catalogs waited ${waitedMs} ms behind the manifest fetch", waitedMs < 1_000)
+            assertTrue(refresh.isActive)
+            refresh.join()
+            assertFalse("a manifest that never arrived installs nothing", actions.contains("Ctx"))
+        } finally { core.close() }
+    }
+
+    @Test fun startupCinemetaRefreshInstallsTheNewManifestOnceItArrives() = kotlinx.coroutines.runBlocking<Unit> {
+        val installs = java.util.concurrent.atomic.AtomicInteger()
+        val ready = """{"type":"Ready","content":{"transportUrl":"https://cinemeta.test/manifest.json",
+            "manifest":{"id":"com.linvo.cinemeta","version":"2.0.0","name":"Cinemeta","resources":[],"types":[],"catalogs":[]},"flags":{}}}"""
+        val core = CoreFacade(object : CoreDriver {
+            override fun snapshot() = cinemetaFixture(ready)
+            override fun dispatch(field: String, action: JsonObject) {
+                if (action.toString().contains("InstallAddon") && action.toString().contains("2.0.0")) installs.incrementAndGet()
+            }
+            override fun close() {}
+        })
+        try {
+            core.refreshBundledCinemeta(timeoutMs = 2_000)
+            assertEquals(1, installs.get())
+        } finally { core.close() }
+    }
+
+    @Test fun steadyPlaybackReportsWriteThePlaceThroughOnlyNowAndThen() = kotlinx.coroutines.runBlocking<Unit> {
+        val flushes = java.util.concurrent.atomic.AtomicInteger()
+        val core = CoreFacade(object : CoreDriver {
+            override fun snapshot() = "{}"
+            override fun dispatch(field: String, action: JsonObject) { if (action.toString().contains("PausedChanged")) flushes.incrementAndGet() }
+            override fun close() {}
+        }, progressFlushMs = 600)
+        try {
+            suspend fun report(position: Long, paused: Boolean = false, seek: Boolean = false, ended: Boolean = false) =
+                assertEquals(CoreCommandResult.Success, core.dispatchWithResult(CoreCommand.ReportPlayback(position, 600_000, paused, seek, ended)))
+            report(1_000, seek = true)
+            assertEquals("the first report writes the place", 1, flushes.get())
+            report(6_000); report(11_000)
+            assertEquals("playing on within the interval writes nothing more", 1, flushes.get())
+            kotlinx.coroutines.delay(700)
+            report(16_000)
+            assertEquals("once the interval has passed, the next report writes", 2, flushes.get())
+            report(17_000, paused = true)
+            report(90_000, seek = true)
+            report(600_000, paused = true, ended = true)
+            assertEquals("a pause, a seek and the end always write", 5, flushes.get())
+            assertEquals(CoreCommandResult.Success, core.dispatchWithResult(CoreCommand.StopPlayback))
+            report(2_000)
+            assertEquals("the next playback's first report writes again", 6, flushes.get())
         } finally { core.close() }
     }
 

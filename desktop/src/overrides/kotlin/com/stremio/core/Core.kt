@@ -6,6 +6,8 @@ internal object Core {
     init { app.kleer.desktop.DesktopNative.load("stremio_core_kotlin") }
     external fun initializeNative(storage: Storage): ByteArray?
     external fun snapshotNative(): String
+    /** Rises after every change a snapshot would show; an equal value means the snapshot is unchanged. */
+    external fun revisionNative(): Long
     external fun dispatchJsonNative(field: String, action: String)
     external fun closeNative()
     // The foundation exposes polling; runtime-event subscriptions follow in the facade.

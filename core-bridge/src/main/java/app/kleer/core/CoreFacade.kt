@@ -14,12 +14,19 @@ import app.kleer.core.account.AddonChange
 
 internal interface CoreDriver : Closeable {
     fun snapshot(): String
+    /**
+     * A number that rises whenever [snapshot] could return something new, read before the snapshot it vouches for.
+     * Negative when the driver cannot tell: every poll then takes a whole snapshot.
+     */
+    fun revision(): Long = -1L
     fun dispatch(field: String, action: JsonObject)
 }
 
 /** Own once from Application; Activities collect state but do not close this owner on rotation. */
 class CoreFacade internal constructor(nativeDriver: CoreDriver,
-    private val diagnostics: SafeDiagnostics = SafeDiagnostics(), private val storage: Storage? = null) : Closeable {
+    private val diagnostics: SafeDiagnostics = SafeDiagnostics(), private val storage: Storage? = null,
+    /** How often a playing video's place is written through while nothing else asks for it; see ReportPlayback. */
+    private val progressFlushMs: Long = PROGRESS_FLUSH_MS) : Closeable {
     /**
      * Each poll serializes the whole native model (library, catalogs, sources) into one JSON string. Doing that ten
      * times a second while nothing changes fed the garbage collector megabytes per second and stole frames from
@@ -30,7 +37,11 @@ class CoreFacade internal constructor(nativeDriver: CoreDriver,
     private val wake = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
     private fun markActive() { activeUntilMs = nowMs() + ACTIVE_WINDOW_MS; wake.trySend(Unit) }
     private val driver: CoreDriver = object : CoreDriver {
+        // An older native library without the revision call: fall back to whole snapshots instead of failing.
+        @Volatile private var revisions = true
         override fun snapshot() = nativeDriver.snapshot()
+        override fun revision(): Long = if (!revisions) -1L else try { nativeDriver.revision() }
+            catch (_: UnsatisfiedLinkError) { revisions = false; -1L }
         override fun dispatch(field: String, action: JsonObject) { try { nativeDriver.dispatch(field, action) } finally { markActive() } }
         override fun close() = nativeDriver.close()
     }
@@ -39,6 +50,8 @@ class CoreFacade internal constructor(nativeDriver: CoreDriver,
     private val mutableState = MutableStateFlow(CoreSnapshot())
     val state: StateFlow<CoreSnapshot> = mutableState.asStateFlow()
     @Volatile private var raw = JsonObject(emptyMap())
+    /** The native revision [lastSource] was read at; see [CoreDriver.revision]. */
+    private var lastRevision = -1L
     /** Where the title was before the loaded video replaced it, until something of that video is reported. */
     private var placeBeforePlayback: LibraryEntry? = null
     @Volatile private var closed = false
@@ -47,6 +60,8 @@ class CoreFacade internal constructor(nativeDriver: CoreDriver,
     private var importPersistenceError: CoreError? = null
     private val imports = storage?.let(::ImportedMediaRegistry)
     private var lastSource: String? = null
+    /** When this playback's place was last written through (PausedChanged); null before its first report. */
+    private var progressFlushedAt: Long? = null
     private val projector = CoreProjector()
     private var lastError: CoreError? = null
     private var managementRevision = 0L
@@ -100,9 +115,18 @@ class CoreFacade internal constructor(nativeDriver: CoreDriver,
     /** True when the projected state was rebuilt. */
     private fun refresh(): Boolean {
         if (closed) return false
-        val source = driver.snapshot()
-        if (source == lastSource && lastError == commandError && projectedManagementRevision == managementRevision) return false
-        raw = Json.parseToJsonElement(source).jsonObject
+        // Each snapshot is the whole model as one string (catalog rows, library, sources: often a megabyte). Polled
+        // several times a second, that string alone kept the garbage collector busy during playback and on Home
+        // (issue #71). The native revision says when nothing changed, so a settled model is not serialized at all.
+        val revision = driver.revision()
+        val nativeUnchanged = revision >= 0 && revision == lastRevision && lastSource != null
+        val kotlinUnchanged = lastError == commandError && projectedManagementRevision == managementRevision
+        if (nativeUnchanged && kotlinUnchanged) return false
+        val source = if (nativeUnchanged) requireNotNull(lastSource) else driver.snapshot()
+        if (source == lastSource && kotlinUnchanged) { lastRevision = revision; return false }
+        if (source != lastSource) raw = Json.parseToJsonElement(source).jsonObject
+        // Only once the snapshot is in [raw]: a failed parse must not mark this revision as seen.
+        lastRevision = revision
         mutableAccountEmail.value = raw.obj("ctx").obj("profile").obj("auth").obj("user").str("email")
         lastSource = source; lastError = commandError; projectedManagementRevision = managementRevision
         val active = raw.obj("ctx").obj("profile").arr("addons")
@@ -221,6 +245,7 @@ class CoreFacade internal constructor(nativeDriver: CoreDriver,
                         }
                     }
                     is CoreCommand.StartPlayback -> {
+                        progressFlushedAt = null
                         val s = command.selection
                         val imported = s.importedMedia
                         if (imported == null) {
@@ -257,13 +282,26 @@ class CoreFacade internal constructor(nativeDriver: CoreDriver,
                         adoptPlayingVideo()
                         send("Player", "Player", if (command.seek) "Seek" else "TimeChanged",
                             obj("time" to command.positionMs, "duration" to command.durationMs, "device" to "Kleer"))
-                        // Core flushes current progress on PausedChanged, including final short sessions.
-                        send("Player", "Player", "PausedChanged", obj("paused" to command.paused))
+                        // Core flushes current progress on PausedChanged, including final short sessions. Each flush
+                        // writes the encrypted library to storage and, when signed in, sends the title to the account
+                        // service. The player reports every five seconds; flushing each one meant a storage write and a
+                        // network call every five seconds of playback. A pause, a seek, the end, the first report and a
+                        // stop (Unload) always flush; while it simply plays on, the place is written every
+                        // [progressFlushMs] (the core's own TimeChanged also pushes every 90 s).
+                        val now = nowMs()
+                        val flushedAt = progressFlushedAt
+                        if (command.paused || command.seek || command.ended || flushedAt == null || now - flushedAt >= progressFlushMs) {
+                            send("Player", "Player", "PausedChanged", obj("paused" to command.paused))
+                            progressFlushedAt = now
+                        }
                         if (command.ended) send("Player", "Player", "Ended")
                     }
                     CoreCommand.RetryLibraryPersistence -> send("Ctx", "Ctx", "RetryLibraryPersistence")
                     CoreCommand.RetryProfilePersistence -> { saveManagement(); send("Ctx", "Ctx", "RetryProfilePersistence") }
-                    CoreCommand.StopPlayback -> { leaveUnplayedVideo(); driver.dispatch("Player", obj("action" to "Unload")) }
+                    CoreCommand.StopPlayback -> {
+                        progressFlushedAt = null
+                        leaveUnplayedVideo(); driver.dispatch("Player", obj("action" to "Unload"))
+                    }
                 }
                 refresh()
             } catch (cancelled: CancellationException) {
@@ -401,6 +439,49 @@ class CoreFacade internal constructor(nativeDriver: CoreDriver,
         return AddonPreview(projected.manifestId, projected.name, SafeDiagnostics.displayText(manifest.str("description").orEmpty()),
             projected.catalogs, projected.supportsConfiguration, manifest.obj("behaviorHints").bool("configurationRequired"), projected.types,
             manifest.arr("resources").mapNotNull { (it as? JsonPrimitive)?.contentOrNull ?: (it as? JsonObject)?.str("name") }, loaded)
+    }
+    /**
+     * At start, fetches the bundled Cinemeta's manifest again so a newer one replaces the stored copy. Only an installed
+     * Cinemeta is refreshed; a removed or disabled one is never brought back. The command lock is held only to start the
+     * request, to look at it and to install, never while the network answers: Home's first catalogs, asked for at the
+     * same moment, used to queue behind this fetch for up to [timeoutMs] on every cold start.
+     */
+    internal suspend fun refreshBundledCinemeta(timeoutMs: Long = 2_500) {
+        fun bundled() = raw.obj("ctx").obj("profile").arr("addons").mapNotNull { it as? JsonObject }
+            .firstOrNull { it.obj("manifest").str("id") == "com.linvo.cinemeta" }?.str("transportUrl")
+        try {
+            val url = commands.withLock {
+                if (closed) return
+                val url = bundled() ?: return
+                driver.dispatch("AddonDetails", obj("action" to "Unload"))
+                load("AddonDetails", "AddonDetails", obj("transportUrl" to url))
+                url
+            }
+            val loaded = withTimeoutOrNull(timeoutMs) {
+                while (true) {
+                    val outcome = commands.withLock {
+                        if (closed) return@withTimeoutOrNull null
+                        refresh()
+                        val remote = raw.obj("addonDetails").obj("remoteAddon")
+                        // Someone else's preview replaced this request: leave it to them.
+                        if (remote.str("transportUrl") != url) return@withTimeoutOrNull null
+                        remote.obj("content")
+                    }
+                    when (outcome.str("type")) {
+                        "Ready" -> return@withTimeoutOrNull outcome.obj("content")
+                        "Err" -> return@withTimeoutOrNull null
+                    }
+                    delay(40)
+                }
+                @Suppress("UNREACHABLE_CODE") null
+            } ?: return
+            commands.withLock {
+                if (closed || bundled() != url) return
+                installDescriptor(loaded)
+                refresh()
+            }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { commands.withLock { fail(CoreOperation.INSTALL, CoreErrorCategory.NETWORK) } }
     }
     private fun details(type: String, id: String, videoId: String?) = load("MetaDetails", "MetaDetails", obj(
         "metaPath" to path("meta", type, id), "streamPath" to videoId?.let { path("stream", type, it) }, "guessStream" to false))
@@ -657,28 +738,18 @@ class CoreFacade internal constructor(nativeDriver: CoreDriver,
         private const val BUSY_POLL_MS = 250L
         private const val IDLE_POLL_MS = 750L
         private const val ACTIVE_WINDOW_MS = 1_500L
+        private const val PROGRESS_FLUSH_MS = 30_000L
         private fun nowMs() = System.nanoTime() / 1_000_000L
         suspend fun open(context: Context): CoreFacade = withContext(Dispatchers.IO) {
             val storage = CoreStorage(context.applicationContext)
             val host = NativeCoreHost.start(storage)
             try { CoreFacade(object : CoreDriver {
                 override fun snapshot() = host.snapshot()
+                override fun revision() = host.revision()
                 override fun dispatch(field: String, action: JsonObject) = host.dispatch(field, action.toString())
                 override fun close() = host.close()
-            }, storage = storage).also { facade ->
-                facade.scope.launch {
-                    facade.commands.withLock {
-                        // Refresh only an installed bundled Cinemeta; never reinstall a removed/disabled one.
-                        val bundled = facade.raw.obj("ctx").obj("profile").arr("addons").mapNotNull { it as? JsonObject }
-                            .firstOrNull { it.obj("manifest").str("id") == "com.linvo.cinemeta" }
-                        bundled?.str("transportUrl")?.let { url ->
-                            try { withTimeoutOrNull(2500) { facade.preview(url) }?.let { facade.installDescriptor(it.descriptor); facade.refresh() } }
-                            catch (cancelled: CancellationException) { throw cancelled }
-                            catch (_: Exception) { facade.fail(CoreOperation.INSTALL, CoreErrorCategory.NETWORK) }
-                        }
-                    }
-                }
-            } } catch (_: Exception) { host.close(); throw IllegalStateException("Core initialization failed") }
+            }, storage = storage).also { facade -> facade.scope.launch { facade.refreshBundledCinemeta() } }
+            } catch (_: Exception) { host.close(); throw IllegalStateException("Core initialization failed") }
         }
     }
 }

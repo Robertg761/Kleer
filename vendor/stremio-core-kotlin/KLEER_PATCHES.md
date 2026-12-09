@@ -38,3 +38,7 @@ The foundation exposes initialization, snapshots and actions. Shutdown cancels u
 
 - JSON Player loads validate the maintained core's strict local metadata/source/request identity before runtime dispatch. A bounded raw single-video list check precedes legacy metadata deserialization, so duplicate video normalization cannot conceal ambiguous input. Rejection uses the existing sanitized IllegalArgumentException boundary.
 - Existing protobuf Player selection conversion supplies `local_meta: None`; no protobuf schema or legacy client behavior changes. App imports use the existing JSON JNI path. Player/library snapshots remain native state, not synthesized Kotlin progress.
+
+## Snapshot revision (2026-12-09)
+
+- `Core_revisionNative` returns a counter raised after every synchronous JSON dispatch and every runtime event (new model state from an effect, a recorded runtime error), always after the change is in place. Kotlin reads it before a snapshot and skips the snapshot while it stands still, so a settled model costs one JNI call per poll instead of a whole-model JSON string (about half a megabyte with Home's catalogs loaded). A Kotlin build running against an older library without the symbol falls back to whole snapshots.

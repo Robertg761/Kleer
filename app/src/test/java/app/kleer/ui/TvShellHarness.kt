@@ -282,13 +282,18 @@ internal class TvShellDriver(private val compose: AndroidComposeTestRule<Activit
             val driver = Proxy.newProxyInstance(driverType.classLoader, arrayOf(driverType)) { _, method, arguments ->
                 when (method.name) {
                     "snapshot" -> synchronized(this) { model }.toString()
+                    // No native revision here: every poll looks at the model, which this stand-in changes in place.
+                    "revision" -> -1L
                     "dispatch" -> { dispatch(arguments[0] as String, arguments[1] as JsonObject); null }
                     else -> null
                 }
             }
-            val constructor = CoreFacade::class.java.declaredConstructors.first { it.parameterTypes.size == 3 && it.parameterTypes[0] == driverType }
+            // The full constructor (driver, diagnostics, storage, then any tuning values, left at their defaults).
+            val constructor = CoreFacade::class.java.declaredConstructors
+                .filter { !it.isSynthetic && it.parameterTypes.firstOrNull() == driverType }.maxBy { it.parameterCount }
             constructor.isAccessible = true
-            return constructor.newInstance(driver, SafeDiagnostics(), null) as CoreFacade
+            val tuning = constructor.parameterTypes.drop(3).map { type -> if (type == java.lang.Long.TYPE) 30_000L else error("unknown $type") }
+            return constructor.newInstance(driver, SafeDiagnostics(), null, *tuning.toTypedArray()) as CoreFacade
         }
     }
 }
