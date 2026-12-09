@@ -509,7 +509,9 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
             (length - at <= maxOf(30_000L, length / 40) || creditsStart != null && at >= creditsStart) && length > 5 * 60_000L
     } }
     val creditsFocus = remember { FocusRequester() }
-    BackHandler(creditsNext && !controlsVisible && !pictureInPicture && selector == null) { creditsDismissedFor = state.sourceGeneration }
+    // Television: Back puts the Next episode chip away (the remote has no other way). A phone's Back leaves the player
+    // at once, as everywhere else in it (issue #65).
+    BackHandler(television && creditsNext && !controlsVisible && !pictureInPicture && selector == null) { creditsDismissedFor = state.sourceGeneration }
     /** Jump past [segment]; playback carries on from where it ends. */
     fun skip(segment: SkipSegment) {
         if (!controller.state.value.canSeekRelative()) return

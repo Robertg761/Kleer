@@ -55,7 +55,10 @@ class TvHomeFocusTest {
     @Test fun aContinueWatchingCardOpenedWithMenuTakesFocusBack() = withShell {
         press(KeyEvent.KEYCODE_DPAD_DOWN); press(KeyEvent.KEYCODE_DPAD_RIGHT)
         assertEquals("Resume Dexter", focused())
-        press(KeyEvent.KEYCODE_MENU); awaitFocus("Resume The title's page")
+        // Menu opens the card's actions (issue #73); their Details row opens the title page.
+        press(KeyEvent.KEYCODE_MENU)
+        compose.onNode(hasText("Details") and hasClickAction()).performClick()
+        awaitFocus("Resume The title's page")
         press(KeyEvent.KEYCODE_BACK)
         assertEquals("Resume Dexter", focused())
         settle(2_500)

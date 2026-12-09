@@ -89,10 +89,13 @@ class TelevisionDetailsLayoutTest {
         } }
 
         assertFullyVisible("Resume $title")
-        assertFullyVisible("Start $title over")
-        assertFullyVisible("Choose source for $title")
+        assertFullyVisible("More actions for $title")
         compose.onNodeWithContentDescription("Resume $title").assertIsFocused()
         compose.onNodeWithText("Back").assertIsDisplayed()
+        // Start over and Choose source are under More on a TV (issue #34).
+        compose.onNodeWithContentDescription("More actions for $title").performClick()
+        compose.onNodeWithContentDescription("Start $title over").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Choose source for $title").assertIsDisplayed()
     }
 
     @Test fun metadataArrivalFocusesTheNewPrimaryAction() {
@@ -146,14 +149,16 @@ class TelevisionDetailsLayoutTest {
             }
         }
 
-        compose.onNodeWithContentDescription("Start The Film over")
+        // Start over is under More on a TV (issue #34); Back from the sources returns to More, not to Resume.
+        compose.onNodeWithContentDescription("More actions for The Film")
             .performSemanticsAction(SemanticsActions.RequestFocus)
-        compose.onNodeWithContentDescription("Start The Film over").performKeyInput { pressKey(Key.DirectionCenter) }
+        compose.onNodeWithContentDescription("More actions for The Film").performKeyInput { pressKey(Key.DirectionCenter) }
+        compose.onNodeWithContentDescription("Start The Film over").performClick()
         compose.runOnIdle { assertEquals("sources", pane) }
         compose.onNodeWithText("Back to details").performKeyInput { pressKey(Key.DirectionCenter) }
         compose.runOnIdle { assertEquals("details", pane) }
-        assertFullyVisible("Start The Film over")
-        compose.onNodeWithContentDescription("Start The Film over").assertIsFocused()
+        assertFullyVisible("More actions for The Film")
+        compose.onNodeWithContentDescription("More actions for The Film").assertIsFocused()
     }
 
     @Test fun changingSeasonKeepsChosenChipAndItsEpisodesVisible() {
@@ -291,11 +296,10 @@ class TelevisionDetailsLayoutTest {
         compose.onNodeWithText("Season 2").performSemanticsAction(SemanticsActions.RequestFocus)
         compose.onNodeWithText("Season 2").performKeyInput { pressKey(Key.DirectionCenter) }
         compose.onNodeWithText("Season 2").assertIsFocused().assertIsDisplayed()
-        scrollDetailsTo(hasContentDescription("Remove The Film from Continue Watching"))
-        compose.onNodeWithContentDescription("Remove The Film from Continue Watching")
-            .performSemanticsAction(SemanticsActions.RequestFocus)
-        compose.onNodeWithContentDescription("Remove The Film from Continue Watching")
-            .performKeyInput { pressKey(Key.DirectionCenter) }
+        // Remove from Continue Watching is under More on a TV (issue #34).
+        scrollDetailsTo(hasContentDescription("More actions for The Film"))
+        compose.onNodeWithContentDescription("More actions for The Film").performClick()
+        compose.onNodeWithContentDescription("Remove The Film from Continue Watching").performClick()
 
         compose.onNodeWithContentDescription("Choose an episode of The Film").assertIsFocused().assertIsDisplayed()
         assertFullyVisible("Choose an episode of The Film")

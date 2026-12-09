@@ -95,4 +95,12 @@ class LanguageNamesTest {
             PlaybackTrack("c", "German", language = "de")), en)
         assertEquals(listOf("English · 5.1", "French", "German"), rows.map { it.title })
     }
+
+    /** Issue #52: the second English track is the SDH one, and says so. */
+    @Test fun aPlainTrackAndItsSdhTwinAreToldApartByTheMark() {
+        val rows = LanguageNames.rows(listOf(
+            PlaybackTrack("s1", "English", language = "en"),
+            PlaybackTrack("s2", "English · SDH", language = "en")), en)
+        assertEquals(listOf("English", "English · SDH"), rows.map { it.title })
+    }
 }

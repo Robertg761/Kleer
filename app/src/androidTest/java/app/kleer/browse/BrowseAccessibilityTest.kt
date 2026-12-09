@@ -237,16 +237,26 @@ class BrowseAccessibilityTest {
             }
         }
         for (label in listOf("Resume The Film", "Start The Film over", "Choose source for The Film", "Play The Film, Finale")) {
-            compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasContentDescription(label))
-            compose.onNodeWithContentDescription(label).performSemanticsAction(SemanticsActions.RequestFocus)
-            compose.onNodeWithContentDescription(label).performKeyInput { pressKey(Key.DirectionCenter) }
+            // Start over and Choose source are rows of the TV's More sheet (issue #34).
+            val inMore = label.startsWith("Start ") || label.startsWith("Choose source")
+            if (inMore) {
+                compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasContentDescription("More actions for The Film"))
+                compose.onNodeWithContentDescription("More actions for The Film").performClick()
+                compose.onNodeWithContentDescription(label).performClick()
+            } else {
+                compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasContentDescription(label))
+                compose.onNodeWithContentDescription(label).performSemanticsAction(SemanticsActions.RequestFocus)
+                compose.onNodeWithContentDescription(label).performKeyInput { pressKey(Key.DirectionCenter) }
+            }
             compose.runOnIdle { assertEquals("sources", pane) }
             compose.onNodeWithText("Back to details").performSemanticsAction(SemanticsActions.RequestFocus)
             compose.onNodeWithText("Back to details").assertIsFocused()
             compose.onNodeWithText("Back to details").performKeyInput { pressKey(Key.DirectionCenter) }
             compose.runOnIdle { assertEquals("details", pane) }
+            // A row of the More sheet hands its return to the More button.
+            val returnsTo = if (inMore) "More actions for The Film" else label
             try {
-                compose.onNodeWithContentDescription(label).assertIsDisplayed().assertIsFocused()
+                compose.onNodeWithContentDescription(returnsTo).assertIsDisplayed().assertIsFocused()
             } catch (failure: AssertionError) {
                 throw AssertionError("Return focus failed for $label\n${compose.onRoot().printToString()}", failure)
             }

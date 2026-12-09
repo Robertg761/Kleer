@@ -43,10 +43,11 @@ class PhoneDetailTest {
         shot("resume")
     }
 
-    @Test fun theEpisodesHintIsNotCutShort() {
+    /** Issue #63: the remote's "hold OK to mark watched" hint is for a TV; a phone's episodes carry their own tick. */
+    @Test fun thePhoneShowsNoRemoteHintOverTheEpisodes() {
         openShow()
         scrollTo(hasText("Episodes"))
-        assertNotCutShort(hasText("mark watched", substring = true))
+        compose.onAllNodes(hasText("mark watched", substring = true)).assertCountEquals(0)
         shot("episodes")
     }
 

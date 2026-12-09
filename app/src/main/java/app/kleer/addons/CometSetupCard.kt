@@ -132,9 +132,8 @@ internal fun CometSetupCard(core: CoreFacade, television: Boolean, cometInstalle
             AddonAction("Set up from another device", television, enabled = !busy) { openPhone() }
         }
         if (typing) {
-            AddonManifestInput(token, { token = it; message = null }, television, enabled = !busy,
-                label = "Real-Debrid API token", tag = "comet-token-input", placeholder = "Paste or type your token", focusRequester = tokenFocus)
-            AddonAction(if (busy) "Connecting…" else "Connect", television, enabled = !busy && token.isNotBlank(), primary = true) {
+            fun connect() {
+                if (busy || token.isBlank()) return
                 busy = true; message = null
                 scope.launch {
                     val reply = try { flow.connectToken(token) } catch (cancelled: CancellationException) { throw cancelled }
@@ -143,6 +142,11 @@ internal fun CometSetupCard(core: CoreFacade, television: Boolean, cometInstalle
                     if (reply.done) { token = ""; typing = false }
                 }
             }
+            // The keyboard's action key connects too (issue #64); it used to do nothing.
+            AddonManifestInput(token, { token = it; message = null }, television, enabled = !busy,
+                label = "Real-Debrid API token", tag = "comet-token-input", placeholder = "Paste or type your token", focusRequester = tokenFocus,
+                onSubmit = ::connect)
+            AddonAction(if (busy) "Connecting…" else "Connect", television, enabled = !busy && token.isNotBlank(), primary = true) { connect() }
             AddonAction("Cancel", television, enabled = !busy) { token = ""; typing = false; message = null }
         }
         message?.let { InlineBanner(safeAddonText(it.message), tone = it.feedbackTone()) }

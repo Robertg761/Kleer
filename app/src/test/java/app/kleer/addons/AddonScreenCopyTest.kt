@@ -50,14 +50,18 @@ class AddonScreenCopyTest {
         return compose.onNode(matcher)
     }
 
+    /** Issue #61: a phone row keeps one "More" button; its actions are a sheet of worded rows with full spoken names. */
     @Test fun phoneRowActionsShowTheirWordsAndKeepFullSpokenNames() {
         render()
-        listOf("Edit label", "Configure", "Show QR", "Move up", "Move down", "Remove").forEach { label ->
-            scrollTo(hasText(label)).assertIsDisplayed()
-        }
-        scrollTo(hasContentDescription("Remove Living room")).assertIsDisplayed().assertTextEquals("Remove")
-        scrollTo(hasContentDescription("Show configuration QR for Living room")).assertTextEquals("Show QR")
         shot("phone-installed-row")
+        compose.onAllNodesWithText("Remove").assertCountEquals(0)
+        scrollTo(hasContentDescription("More actions for Living room")).performClick()
+        compose.waitForIdle()
+        listOf("Edit label", "Configure", "Show QR", "Remove").forEach { label -> compose.onNodeWithText(label).assertExists() }
+        // One addon: nothing to move it past.
+        listOf("Move up", "Move down").forEach { label -> compose.onAllNodesWithText(label).assertCountEquals(0) }
+        compose.onNode(hasContentDescription("Remove Living room")).assertExists()
+        compose.onNode(hasContentDescription("Show configuration QR for Living room")).assertExists()
     }
 
     @Test fun televisionRowActionsStayCompactIcons() {
@@ -86,13 +90,14 @@ class AddonScreenCopyTest {
         render(addons = emptyList())
         val field = compose.onNodeWithTag("addon-manifest-input")
         compose.onNodeWithText("Setup link").assertExists()
-        compose.onNodeWithText("Paste an addon's setup link above to add one.").assertExists()
+        compose.onNodeWithText("Nothing installed yet. Paste an addon's setup link above to add one.").assertExists()
+        // Issue #66 (Robert's choice): shown while it is typed or pasted, so a paste can be checked; Hide masks it.
         field.performTextReplacement("https://provider.test/manifest.json")
-        field.assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Password))
-        compose.onNodeWithContentDescription("Show Setup link").performClick()
         field.assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Password))
         compose.onNodeWithContentDescription("Hide Setup link").performClick()
         field.assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Password))
+        compose.onNodeWithContentDescription("Show Setup link").performClick()
+        field.assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Password))
     }
 
     @Test fun aLinkThatIsNotASetupLinkSaysSo() {

@@ -272,8 +272,7 @@ class TvNavigationTest {
         repeat(3) { tv.press(KEYCODE_DPAD_DOWN, 500) }
         assertEquals("Show 1", tv.focused())
         press(KEYCODE_DPAD_CENTER, "Resume The title's page", 3_000)
-        press(KEYCODE_DPAD_DOWN, "Mark The title's page watched")
-        // Down enters the seasons on the one chosen (it went to "All seasons").
+        // The actions are one row (issue #34): Down enters the seasons on the one chosen (it went to "All seasons").
         press(KEYCODE_DPAD_DOWN, "Season 9")
         press(KEYCODE_DPAD_DOWN, "Play The title's page, S9 · E1 · Chapter 9.1")
         // Far enough down that the chips' row leaves the page.

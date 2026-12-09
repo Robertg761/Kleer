@@ -32,6 +32,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.ime
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.createSavedStateHandle
@@ -777,7 +778,9 @@ import app.kleer.imports.*
                                 val compactHeight = maxHeight < 480.dp && maxWidth > 540.dp
                                 // While the keyboard is up the tab bar and the logo bar make way for what is being typed
                                 // into (Search kept about 70dp of results on a small phone, none in landscape).
-                                val typing = WindowInsets.isImeVisible
+                                // isImeVisible alone reads true until the window first reports its insets, so the keyboard must
+                                // also take up room.
+                                val typing = WindowInsets.isImeVisible && WindowInsets.ime.getBottom(LocalDensity.current) > 0
                                 // Landscape has no logo bar: Addons and the profile are in the side rail instead.
                                 val showTopBar = !compactHeight && !typing
                                 val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()

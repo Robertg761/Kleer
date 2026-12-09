@@ -110,6 +110,36 @@ class TvIssueFixesTest {
         compose.onNode(androidx.compose.ui.test.hasText("The title's page")).assertDoesNotExist()
     }
 
+    /** #38: holding Left along a shelf stops at its first card; the repeats never spill into the rail. */
+    @Test fun heldLeftAlongAShelfStaysInTheContent() {
+        tv.start()
+        step(KEYCODE_DPAD_DOWN); expect("Film 1", step(KEYCODE_DPAD_DOWN))
+        repeat(3) { step(KEYCODE_DPAD_RIGHT, 500) }
+        expect("Film 4", tv.focused())
+        tv.hold(KEYCODE_DPAD_LEFT, repeats = 12)
+        val landed = tv.focused()
+        trail += "held Left -> $landed"
+        assertTrue("trail: $trail", landed.startsWith("Film"))
+    }
+
+    /** #35: a cast name on a title page is a stop, and OK on it searches for that actor. */
+    @Test fun okOnACastNameSearchesForThatActor() {
+        tv.start(TvShellDriver.standInCore(cast = listOf("Ada Lovelace", "Alan Turing")))
+        step(KEYCODE_DPAD_DOWN); expect("Film 1", step(KEYCODE_DPAD_DOWN))
+        step(KEYCODE_DPAD_CENTER, 2_500)
+        var tries = 0
+        while (!tv.focused().contains("Ada Lovelace") && tries++ < 12) step(KEYCODE_DPAD_DOWN, 500)
+        assertTrue("trail: $trail", tv.focused().contains("Ada Lovelace"))
+        step(KEYCODE_DPAD_CENTER, 2_500)
+        val shown = compose.onAllNodes(androidx.compose.ui.test.hasText("Ada Lovelace", substring = true), useUnmergedTree = true)
+            .fetchSemanticsNodes().map { it.config.toString() }
+        println("after OK: focus ${tv.focused()} ; nodes $shown ; trail $trail")
+        assertTrue("trail: $trail ; $shown", shown.isNotEmpty() && !tv.focused().contains("Movies and series with"))
+        // Back returns to the title page, on the name that was pressed.
+        val back = step(KEYCODE_BACK, 3_000)
+        assertTrue("trail: $trail", back.contains("Ada Lovelace") && !back.endsWith(" 1"))
+    }
+
     private fun androidx.compose.ui.test.SemanticsNodeInteraction.performTextInputSafe(text: String) {
         performTextInput(text)
         performImeAction()

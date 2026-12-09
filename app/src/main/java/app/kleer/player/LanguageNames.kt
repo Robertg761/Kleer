@@ -92,8 +92,8 @@ internal object LanguageNames {
     }
 
     /**
-     * Rows for a track list. Tracks that resolve to the same name are told apart by channel/codec text from
-     * their label when that text differs, and otherwise numbered ("German", "German 2").
+     * Rows for a track list. Tracks that resolve to the same name are told apart by channel/codec/role text from
+     * their label when that text differs (one of them may have none), and otherwise numbered ("German", "German 2").
      */
     fun rows(tracks: List<PlaybackTrack>, display: Locale = Locale.getDefault()): List<TrackRow> {
         val names = tracks.mapIndexed { index, track -> baseName(track, index, display) }
@@ -103,7 +103,9 @@ internal object LanguageNames {
             val group = names.indices.filter { names[it] == name }
             val title = if (group.size < 2) extra(track, name)?.let { "$name · $it" } ?: name else {
                 val extras = group.map { extra(tracks[it], name) }
-                if (extras.all { it != null } && extras.toSet().size == extras.size) "$name · ${extras[group.indexOf(index)]}"
+                // One plain track beside one marked "SDH" (or "Forced") is told apart by that mark alone: "English" and
+                // "English · SDH", not "English" and "English 2" (issue #52).
+                if (extras.toSet().size == extras.size) extras[group.indexOf(index)]?.let { "$name · $it" } ?: name
                 else {
                     val ordinal = (seen[name] ?: 0) + 1
                     seen[name] = ordinal
