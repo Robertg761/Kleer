@@ -65,10 +65,11 @@ class SkipSegmentsTest {
         assertNull(segments.at(118_600))
     }
 
-    @Test fun onlySeriesEpisodesWithAnImdbIdAreLookedUp() {
+    @Test fun onlySeriesEpisodesWithAnImdbOrKitsuIdAreLookedUp() {
         assertEquals(SkipLookup("tt1586680", 3, 2), SkipLookup.of("series", "tt1586680", 3, 2))
         assertNull(SkipLookup.of("movie", "tt0111161", null, null))
-        assertNull(SkipLookup.of("series", "kitsu:1376", 1, 2))
+        assertEquals(SkipLookup(null, 1, 2, kitsuId = "1376"), SkipLookup.of("series", "kitsu:1376", 1, 2))
+        assertNull(SkipLookup.of("series", "anilist:1376", 1, 2))
         assertNull(SkipLookup.of("series", "tt1586680", null, 2))
     }
 
@@ -76,5 +77,29 @@ class SkipSegmentsTest {
         assertEquals(emptyList<Candidate>(), SkipSegmentParsers.skipDb("""{"imdb_id":"tt1"}"""))
         assertEquals(emptyList<Candidate>(), SkipSegmentParsers.introDb("""{"intro":null,"recap":null,"outro":null}"""))
         assertEquals(emptyList<Candidate>(), SkipSegmentParsers.theIntroDb("<html>oops</html>", null))
+    }
+
+    /** Issue #74: anime from Kitsu catalogs is looked up in AniSkip (answer recorded 2026-12-09 for MAL 1, episode 1). */
+    @Test fun aniSkipGivesTheOpeningAndTheCreditsOfAnAnimeEpisode() {
+        val body = """{"found":true,"results":[{"interval":{"startTime":57.397,"endTime":145.737},"skipType":"op","skipId":"7bc18974","episodeLength":1491.506},""" +
+            """{"interval":{"startTime":1357.923,"endTime":1480},"skipType":"ed","skipId":"8aecea30","episodeLength":1480.155}],"message":"Successfully found skip times","statusCode":200}"""
+        val result = SkipSegmentMerge.merge(SkipSegmentParsers.aniSkip(body, 1_491_000), 1_491_000)
+        assertEquals(listOf(SkipSegment(SkipKind.INTRO, 57_397, 145_737)), result.segments)
+        assertEquals(1_357_923L, result.creditsStartMs)
+        assertEquals(emptyList<Candidate>(), SkipSegmentParsers.aniSkip("""{"found":false,"results":[]}""", null))
+    }
+
+    @Test fun kitsuMappingsGiveTheMyAnimeListId() {
+        val body = """{"data":[{"id":"64108","type":"mappings","attributes":{"externalSite":"myanimelist/anime","externalId":"1"}}],"meta":{"count":1}}"""
+        assertEquals("1", SkipSegmentParsers.kitsuMalId(body))
+        assertNull(SkipSegmentParsers.kitsuMalId("""{"data":[{"attributes":{"externalSite":"anidb","externalId":"23"}}]}"""))
+    }
+
+    @Test fun kitsuEpisodesHaveSomethingToLookUp() {
+        assertEquals(SkipLookup(null, 1, 7, kitsuId = "123"), SkipLookup.of("series", "kitsu:123", null, 7))
+        assertEquals(SkipLookup("tt0903747", 1, 5), SkipLookup.of("series", "tt0903747", 1, 5))
+        assertNull(SkipLookup.of("movie", "kitsu:123", null, 1))
+        assertNull(SkipLookup.of("series", "kitsu:abc", null, 1))
+        assertNull(SkipLookup.of("series", "tt0903747", null, 5))
     }
 }

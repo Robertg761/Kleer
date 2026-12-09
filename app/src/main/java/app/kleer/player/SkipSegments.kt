@@ -27,16 +27,26 @@ import kotlinx.serialization.json.longOrNull
  * studio logo up front, another a longer recap), so the answers are compared: where two databases agree, that is the
  * window; where they do not, the one that says its timing was measured on a file of this file's length wins.
  */
-data class SkipLookup(val imdbId: String, val season: Int, val episode: Int) {
-    init { require(IMDB_ID.matches(imdbId) && season >= 0 && episode >= 0) }
+data class SkipLookup(val imdbId: String?, val season: Int, val episode: Int,
+    /** Anime from Kitsu catalogs has no IMDb id: its Kitsu id is mapped to MyAnimeList's and asked of AniSkip (issue #74). */
+    val kitsuId: String? = null) {
+    init { require((imdbId != null && IMDB_ID.matches(imdbId) || kitsuId != null && KITSU_ID.matches(kitsuId)) && season >= 0 && episode >= 0) }
     override fun toString() = "SkipLookup([private])"
 
     companion object {
         private val IMDB_ID = Regex("tt\\d{5,10}")
-        /** A series episode with an IMDb id; anything else (movies, imports, other id schemes) has nothing to look up. */
-        fun of(type: String?, id: String?, season: Int?, episode: Int?): SkipLookup? =
-            if (type == "series" && id != null && IMDB_ID.matches(id) && season != null && episode != null && season >= 0 && episode > 0)
-                SkipLookup(id, season, episode) else null
+        private val KITSU_ID = Regex("\\d{1,9}")
+        /**
+         * A series episode with an IMDb id, or an anime episode with a Kitsu id ("kitsu:<n>", where a missing season
+         * means the first); anything else (movies, imports, other id schemes) has nothing to look up.
+         */
+        fun of(type: String?, id: String?, season: Int?, episode: Int?): SkipLookup? = when {
+            type != "series" || id == null || episode == null || episode <= 0 -> null
+            IMDB_ID.matches(id) -> if (season != null && season >= 0) SkipLookup(id, season, episode) else null
+            id.startsWith("kitsu:") -> id.removePrefix("kitsu:").takeIf { KITSU_ID.matches(it) }
+                ?.let { SkipLookup(null, season?.coerceAtLeast(0) ?: 1, episode, kitsuId = it) }
+            else -> null
+        }
     }
 }
 
@@ -164,7 +174,46 @@ internal object SkipSegmentParsers {
         return listOfNotNull(read("intro", SkipKind.INTRO), read("recap", SkipKind.RECAP), read("outro", null))
     }
 
+    /**
+     * AniSkip v2: results of {interval: {startTime, endTime} in seconds, skipType, episodeLength}. "op" is the
+     * opening, "recap" the recap, "ed" the ending (credits); "mixed-op"/"mixed-ed" are the same over other footage.
+     */
+    fun aniSkip(body: String, durationMs: Long?): List<Candidate> {
+        val json = parse(body) ?: return emptyList()
+        return (json["results"] as? JsonArray).orEmpty().mapNotNull { item ->
+            val result = item as? JsonObject ?: return@mapNotNull null
+            val interval = result["interval"] as? JsonObject ?: return@mapNotNull null
+            val kind = when ((result["skipType"] as? JsonPrimitive)?.takeIf { it.isString }?.content) {
+                "op", "mixed-op" -> SkipKind.INTRO
+                "recap" -> SkipKind.RECAP
+                "ed", "mixed-ed" -> null
+                else -> return@mapNotNull null
+            }
+            val start = interval.seconds("startTime") ?: return@mapNotNull null
+            val length = result.seconds("episodeLength")?.takeIf { it > 0 }
+            val trust = when {
+                length == null || durationMs == null -> Trust.PLAIN
+                sameLength(length, durationMs) -> Trust.MATCHED
+                else -> Trust.MISMATCHED
+            }
+            Candidate("aniskip", kind, start, interval.seconds("endTime"), trust)
+        }
+    }
+
+    /** Kitsu's mappings: the MyAnimeList id of a Kitsu anime, if Kitsu knows it. */
+    fun kitsuMalId(body: String): String? = (parse(body)?.get("data") as? JsonArray).orEmpty().firstNotNullOfOrNull { item ->
+        val attributes = (item as? JsonObject)?.get("attributes") as? JsonObject ?: return@firstNotNullOfOrNull null
+        val site = (attributes["externalSite"] as? JsonPrimitive)?.content
+        (attributes["externalId"] as? JsonPrimitive)?.content?.takeIf { site == "myanimelist/anime" && it.matches(Regex("\\d{1,9}")) }
+    }
+
     private fun parse(body: String): JsonObject? = runCatching { Json.parseToJsonElement(body) as? JsonObject }.getOrNull()
+
+    private fun JsonObject.seconds(name: String): Long? {
+        val value = this[name] as? JsonPrimitive ?: return null
+        if (value is JsonNull || value.isString) return null
+        return value.doubleOrNull?.takeIf { it.isFinite() && it >= 0 }?.let { (it * 1000).toLong() }
+    }
 
     private fun JsonObject.ms(name: String): Long? {
         val value = this[name] as? JsonPrimitive ?: return null
@@ -180,15 +229,32 @@ object SkipSegmentRepository {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, SkipSegments>) = size > 64
     }
 
+    /** Kitsu id to MyAnimeList id, for the session ("" when Kitsu has none). */
+    private val malIds = HashMap<String, String>()
+
     suspend fun lookup(key: SkipLookup, durationMs: Long?): SkipSegments {
         // Lengths are rounded to the minute for the cache, so a source switch to the same release reuses the answer.
-        val cacheKey = "${key.imdbId}:${key.season}:${key.episode}:${durationMs?.div(60_000)}"
+        val cacheKey = "${key.imdbId ?: "kitsu:" + key.kitsuId}:${key.season}:${key.episode}:${durationMs?.div(60_000)}"
         synchronized(cache) { cache[cacheKey] }?.let { return it }
+        val kitsu = key.kitsuId
         val result = withContext(Dispatchers.IO) {
             withTimeoutOrNull(TIMEOUT_MS) {
+                if (kitsu != null) {
+                    // Anime: AniSkip, which knows episodes by their MyAnimeList id.
+                    val mal = synchronized(malIds) { malIds[kitsu] } ?: (fetch("https://kitsu.app/api/edge/anime/$kitsu/mappings" +
+                        "?filter%5BexternalSite%5D=myanimelist%2Fanime", accept = "application/vnd.api+json")?.let { body ->
+                            runCatching { SkipSegmentParsers.kitsuMalId(body) }.getOrNull() ?: "" })
+                        ?.also { found -> synchronized(malIds) { malIds[kitsu] = found } }
+                    if (mal.isNullOrEmpty()) return@withTimeoutOrNull SkipSegments.NONE
+                    val answer = fetch("https://api.aniskip.com/v2/skip-times/$mal/${key.episode}" +
+                        "?types%5B%5D=op&types%5B%5D=ed&types%5B%5D=recap&types%5B%5D=mixed-op&types%5B%5D=mixed-ed&episodeLength=0")
+                    return@withTimeoutOrNull SkipSegmentMerge.merge(answer?.let { body ->
+                        runCatching { SkipSegmentParsers.aniSkip(body, durationMs) }.getOrNull() }.orEmpty(), durationMs)
+                }
+                val imdb = requireNotNull(key.imdbId)
                 coroutineScope {
                     val query = "season=${key.season}&episode=${key.episode}"
-                    val id = URLEncoder.encode(key.imdbId, "UTF-8")
+                    val id = URLEncoder.encode(imdb, "UTF-8")
                     val theIntroDb = async { fetch("https://api.theintrodb.org/v4/media?imdb_id=$id&$query&details=true" +
                         (durationMs?.let { "&duration_ms=$it" } ?: ""))?.let { body ->
                         runCatching { SkipSegmentParsers.theIntroDb(body, durationMs) }.getOrNull() } }
@@ -207,12 +273,13 @@ object SkipSegmentRepository {
     }
 
     /** One GET; any failure (offline, not found, malformed) is simply no answer from that database. */
-    private fun fetch(url: String): String? = runCatching {
+    private fun fetch(url: String, accept: String = "application/json"): String? = runCatching {
         val connection = URL(url).openConnection() as HttpURLConnection
         try {
             connection.connectTimeout = 4_000
             connection.readTimeout = 4_000
-            connection.setRequestProperty("Accept", "application/json")
+            // Kitsu answers only its JSON:API type and refuses plain JSON with 406.
+            connection.setRequestProperty("Accept", accept)
             connection.setRequestProperty("User-Agent", "Kleer")
             if (connection.responseCode != 200) return@runCatching null
             connection.inputStream.bufferedReader().use { reader ->

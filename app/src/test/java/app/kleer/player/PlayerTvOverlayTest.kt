@@ -620,7 +620,7 @@ class PlayerTvOverlayTest {
             compose.setContent {
                 inputMode = LocalInputModeManager.current
                 KleerTheme(true) {
-                    PlayerScreen(controller, onLeave, television = true, title = "Dexter: Resurrection",
+                    PlayerScreen(controller, onLeave, television = true, stripOnStart = true, title = "Dexter: Resurrection",
                         episodeLabel = "S1 · E3 · Backseat Driver", nextEpisodeLabel = nextEpisodeLabel, onNextEpisode = onNext,
                         autoLandscape = false,
                         seasons = seasons, previousEpisodeLabel = "S1 · E2 · Camera Shy", onPlayEpisode = onPlayEpisode,
@@ -690,7 +690,9 @@ class PlayerTvOverlayTest {
             compose.mainClock.advanceTimeBy(1_500)
             compose.onNodeWithText("Loading…").assertDoesNotExist()
             compose.onNodeWithText("Cancel").assertDoesNotExist()
-            seek().assertIsDisplayed()
+            // A fresh start: the picture comes in clear, without the strip over it (issue #72); any key brings it.
+            seek().assertDoesNotExist()
+            compose.onNodeWithContentDescription("Show controls").assertExists()
         } finally {
             compose.runOnUiThread { controller.stop(); scope.cancel() }
         }

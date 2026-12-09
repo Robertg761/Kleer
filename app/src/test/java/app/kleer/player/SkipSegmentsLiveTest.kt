@@ -19,5 +19,8 @@ class SkipSegmentsLiveTest {
             val result = runBlocking { SkipSegmentRepository.lookup(SkipLookup(imdb, season, episode), duration) }
             println("LIVE $imdb S${season}E$episode (${(System.nanoTime() - started) / 1_000_000} ms): $result")
         }
+        // Anime through Kitsu's mapping to MyAnimeList and AniSkip: Cowboy Bebop episode 1.
+        val anime = runBlocking { SkipSegmentRepository.lookup(SkipLookup(null, 1, 1, kitsuId = "1"), 1_491_000L) }
+        println("LIVE kitsu:1 E1: ${anime.segments} credits ${anime.creditsStartMs}")
     }
 }

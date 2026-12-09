@@ -166,6 +166,8 @@ private val LocalPlaybackDetails = androidx.compose.runtime.compositionLocalOf<a
 fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, modifier: Modifier = Modifier,
     /** The phone top bar's back arrow: the same as system Back (issue #54). Choosing another source stays in the menu. */
     onBack: (() -> Unit)? = null,
+    /** Keeps the TV strip up when a fresh start's picture arrives (tests of the strip itself start with it showing). */
+    stripOnStart: Boolean = false,
     television: Boolean = false, wallClockMs: () -> Long = System::currentTimeMillis, title: String = "",
     nextEpisodeLabel: String? = null, onNextEpisode: () -> Unit = {},
     pictureInPicture: Boolean = false, onPictureInPicture: (() -> Unit)? = null,
@@ -220,6 +222,12 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
         if (frameRendered && state.phase != PlaybackPhase.RESOLVING && state.phase != PlaybackPhase.BUFFERING) started = true
     }
     val preparing = !started && (state.phase == PlaybackPhase.RESOLVING || state.phase == PlaybackPhase.BUFFERING)
+    // Television: a fresh start fades from the loading screen straight into a clear picture; the strip used to sit over
+    // its first seconds (issue #72). A resumed start keeps it, since it carries "Resumed from … · Start over".
+    LaunchedEffect(started) {
+        if (television && started && !stripOnStart && controller.state.value.startedFromMs <= 0 && selector == null && !controlsLocked)
+            controlsVisible = false
+    }
     val seekFocus = remember { FocusRequester() }
     var focusSeekOnReveal by remember { mutableStateOf(false) }
     var revealFocused by remember { mutableStateOf(false) }
