@@ -12,6 +12,7 @@ import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.test.*
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.media3.ui.PlayerView
 import app.kleer.core.*
@@ -157,10 +158,10 @@ class PlayerTvOverlayTest {
         press(KeyEvent.KEYCODE_DPAD_UP); press(KeyEvent.KEYCODE_DPAD_RIGHT)
         compose.onNodeWithText("Playback settings").assertIsFocused()
         press(KeyEvent.KEYCODE_DPAD_CENTER)
-        compose.onNodeWithText("Speed · 1×").assertIsDisplayed().assertIsFocused()
+        compose.onNodeWithText("Playback speed · 1×").assertIsDisplayed().assertIsFocused()
         // A television menu has no closing buttons: Back does that.
         compose.onNodeWithText("Close").assertDoesNotExist()
-        val row = compose.onNodeWithText("Speed · 1×").fetchSemanticsNode().boundsInRoot
+        val row = compose.onNodeWithText("Playback speed · 1×").fetchSemanticsNode().boundsInRoot
         assertTrue("The menu starts at ${row.left / DENSITY}dp of 960dp", row.left >= 960 * .6f * DENSITY)
         // The longest menu a series has fits the screen: nothing is cut off at either end. (Episodes have their own
         // button in the strip, not a row in here.)
@@ -178,7 +179,7 @@ class PlayerTvOverlayTest {
         press(KeyEvent.KEYCODE_BACK)
         compose.onNodeWithText("Picture · Fit").assertIsFocused()
         press(KeyEvent.KEYCODE_BACK)
-        compose.onNodeWithText("Speed · 1×").assertDoesNotExist()
+        compose.onNodeWithText("Playback speed · 1×").assertDoesNotExist()
         compose.waitUntil(5_000) { runCatching { compose.onNode(hasText("Playback settings") and hasClickAction()).assertIsFocused() }.isSuccess }
         assertEquals(PlaybackPhase.PLAYING, f.controller.state.value.phase)
     }
@@ -194,6 +195,35 @@ class PlayerTvOverlayTest {
         shot("07-audio-subtitles")
         press(KeyEvent.KEYCODE_BACK)
         compose.waitUntil(5_000) { runCatching { compose.onNode(hasText("Audio & subtitles") and hasClickAction()).assertIsFocused() }.isSuccess }
+    }
+
+    /**
+     * Issue #44: subtitle timing, size and style sit above the subtitle tracks; Down at the end of the audio column
+     * stays in it; a chip row is entered on its selected chip.
+     */
+    @Test fun audioAndSubtitlesKeepsEachColumnAndPutsTheSubtitleLookFirst() = withPlayer { f ->
+        compose.runOnIdle { f.engine.emit(EngineEvent.Tracks(
+            listOf(PlaybackTrack("a1", "English · 5.1", true, "en"), PlaybackTrack("a2", "Spanish · Stereo", false, "es")),
+            (1..16).map { PlaybackTrack("s$it", "Track $it", it == 1, if (it % 2 == 0) "en" else "fr") })) }
+        press(KeyEvent.KEYCODE_DPAD_UP)
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        fun focused() = compose.onAllNodes(isFocused()).fetchSemanticsNodes().firstOrNull()?.let { node ->
+            node.config.getOrNull(SemanticsProperties.Text)?.joinToString { it.text }
+                ?: node.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString() }
+        val trail = mutableListOf(focused())
+        repeat(8) { press(KeyEvent.KEYCODE_DPAD_DOWN); trail += focused() }
+        println("audio column trail: $trail")
+        val sizeTop = compose.onNodeWithText("Subtitle size").fetchSemanticsNode().boundsInRoot.top
+        val tracksTop = compose.onNodeWithText("Subtitle tracks").fetchSemanticsNode().boundsInRoot.top
+        assertTrue("size above the tracks", sizeTop < tracksTop)
+        val last = trail.last()
+        assertTrue("Down stays in the audio column: $trail", trail.takeLast(3).all { it == last } && last?.contains("Track") != true)
+        // Into the subtitles column, then down to the size chips: the selected one (Device default) takes focus.
+        press(KeyEvent.KEYCODE_DPAD_RIGHT)
+        val right = mutableListOf(focused())
+        repeat(6) { press(KeyEvent.KEYCODE_DPAD_DOWN); right += focused() }
+        println("subtitles column trail: $right")
+        assertTrue("entered the size row on its selected chip: $right", "Device default" in right)
     }
 
     @Test fun openingAndClosingAMenuFromAHiddenOverlayNeverPauses() = withPlayer { f ->
@@ -467,6 +497,19 @@ class PlayerTvOverlayTest {
         skips = SkipSegments(emptyList(), creditsStartMs = 17 * 60_000L)) { _ ->
         press(KeyEvent.KEYCODE_DPAD_DOWN)
         compose.onNodeWithText("Next episode").assertIsDisplayed()
+    }
+
+    /** Issue #46 (Robert's choice): during the credits OK presses Next episode, like Skip intro; it does not pause. */
+    @Test fun okDuringTheCreditsPlaysTheNextEpisode() {
+        var next = 0
+        withPlayer(onNext = { next++ }, skips = SkipSegments(emptyList(), creditsStartMs = 17 * 60_000L)) { f ->
+            press(KeyEvent.KEYCODE_DPAD_DOWN) // Down on the timeline puts the overlay away; the chip stays over the picture.
+            compose.onNodeWithContentDescription("Show controls").assertExists()
+            compose.onNodeWithText("Next episode").assertIsDisplayed()
+            press(KeyEvent.KEYCODE_DPAD_CENTER)
+            assertEquals(1, next)
+            assertEquals(0, f.engine.pauses)
+        }
     }
 
     /**

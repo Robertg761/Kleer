@@ -569,7 +569,7 @@ import app.kleer.imports.*
     val topInset = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
     val sectionContent: @Composable (String, BrowseUiState) -> Unit = { s, state ->
         when (s) {
-            "Home" -> HomeScreen(state, model, ::open, onResume = ::resume,
+            "Home" -> HomeScreen(state, model, ::open, onResume = ::resume, onClearProgress = ::clearProgress,
                 resetFocus = homeRailRequested || railReturn != null, onScrolled = { homeScrolled = it }) { openAddons() }
             "Search" -> SearchScreen(state, model, ::open, onAddons = { openAddons() },
                 entryFocusRequest = searchEntryRequested, onEntryFocusHandled = { searchEntryRequested = false }, freshVisit = searchVisit,
@@ -627,7 +627,7 @@ import app.kleer.imports.*
                     if (imports.hasPlayback) emptyList() else playerSeasons(state.details, state.videoId)
                 }
                 if (pane == "player") Box(Modifier.fillMaxSize().then(if (television) Modifier else topInset)) {
-                    PlayerScreen(player, onChooseSource = ::leavePlayerThroughBlack,
+                    PlayerScreen(player, onChooseSource = ::leavePlayerThroughBlack, onBack = ::back,
                         onRefreshSources = if (imports.hasPlayback || state.details == null || state.videoId == null) null else {
                             { stopPlaybackForSourcePicker(player, model); model.retryStreams(); throughBlack { pane = "streams" } }
                         },

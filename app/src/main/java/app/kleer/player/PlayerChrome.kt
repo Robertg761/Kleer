@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.CircularProgressIndicator
@@ -336,10 +337,17 @@ private val RotateIcon: ImageVector by lazy {
     Column(modifier) {
         if (tv) CinemaText(title, Modifier.padding(horizontal = 12.dp, vertical = 4.dp), style = CinemaStyle.TitleM,
             semanticHeading = true, maxLines = 2)
-        else CinemaText(title, Modifier.padding(horizontal = 8.dp, vertical = 6.dp), heading = true, maxLines = 2)
-        Column(Modifier.weight(1f, fill = fill).verticalScroll(rememberScrollState()).padding(vertical = if (tv) 0.dp else 8.dp),
-            verticalArrangement = Arrangement.spacedBy(if (tv) 2.dp else 4.dp), content = content)
-        if (!tv) PlayerPill(footerLabel, null, onFooter, Modifier.fillMaxWidth().padding(top = 8.dp))
+        // Phone: the way out sits in the header (an X, or a back arrow on a sub-page), like the Episodes panel. A Close
+        // bar at the bottom took the room of two rows, and landscape showed 4 of 11 (issue #56).
+        else Row(Modifier.fillMaxWidth().padding(bottom = 2.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            val closes = footerLabel == "Close"
+            if (!closes) PlayerIconButton(Icons.AutoMirrored.Filled.ArrowBack, footerLabel, onFooter, size = 40.dp, iconSize = 20.dp)
+            CinemaText(title, Modifier.weight(1f).padding(horizontal = if (closes) 8.dp else 0.dp, vertical = 6.dp), heading = true, maxLines = 2)
+            if (closes) PlayerIconButton(Icons.Default.Close, footerLabel, onFooter, size = 40.dp, iconSize = 20.dp)
+        }
+        Column(Modifier.weight(1f, fill = fill).verticalScroll(rememberScrollState()).padding(vertical = if (tv) 0.dp else 4.dp),
+            verticalArrangement = Arrangement.spacedBy(if (tv) 2.dp else 0.dp), content = content)
     }
 }
 
@@ -365,6 +373,8 @@ private val RotateIcon: ImageVector by lazy {
     role: Role = if (selected != null) Role.RadioButton else Role.Button,
     /** False for a row that acts at once (Stop, Lock controls): a chevron promises another page. */
     opens: Boolean = true) {
-    CinemaListRow(title, modifier, supporting = supporting, icon = icon, trailing = trailing, selected = selected,
-        enabled = enabled, role = role, chevron = opens && selected == null, dense = LocalTelevision.current, onClick = onClick)
+    // Dense everywhere: over video every row covers picture. On a phone a row keeps a 48dp touch target.
+    val tv = LocalTelevision.current
+    CinemaListRow(title, if (tv) modifier else modifier.heightIn(min = 48.dp), supporting = supporting, icon = icon, trailing = trailing,
+        selected = selected, enabled = enabled, role = role, chevron = opens && selected == null, dense = true, onClick = onClick)
 }

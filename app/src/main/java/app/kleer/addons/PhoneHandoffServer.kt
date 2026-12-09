@@ -18,6 +18,17 @@ data class PhoneSubmission(val token: String, val link: String) {
     override fun toString() = "PhoneSubmission([private])"
 }
 
+/** The page the phone is shown. */
+sealed interface HandoffForm {
+    val empty: String
+    /** Real-Debrid token, or a configured Comet link. */
+    data object Comet : HandoffForm { override val empty = "Paste your Real-Debrid API token first." }
+    /** One link (an addon's setup link, a magnet link) typed on the phone instead of with the remote. */
+    data class Link(val title: String, val intro: String, val label: String) : HandoffForm {
+        override val empty = "Paste the link first."
+    }
+}
+
 /** The TV's answer, shown on the phone. [done] closes the page and the server. */
 data class HandoffReply(val done: Boolean, val message: String)
 
@@ -30,6 +41,8 @@ class PhoneHandoffServer(
     private val scope: CoroutineScope,
     private val onSubmit: suspend (PhoneSubmission) -> HandoffReply,
     private val bindAddress: InetAddress? = null,
+    /** What the phone page asks for: the Real-Debrid token (Comet setup) or a single link. */
+    private val form: HandoffForm = HandoffForm.Comet,
 ) {
     private val secret = ByteArray(16).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
     private var socket: ServerSocket? = null
@@ -88,7 +101,7 @@ class PhoneHandoffServer(
                 val fields = parseForm(String(body, 0, read, Charsets.UTF_8))
                 val submission = PhoneSubmission(fields["token"].orEmpty().trim(), fields["link"].orEmpty().trim())
                 if (submission.token.isEmpty() && submission.link.isEmpty())
-                    return respond(output, 200, form("Paste your Real-Debrid API token first."))
+                    return respond(output, 200, form(form.empty))
                 val reply = try { onSubmit(submission) } catch (cancelled: CancellationException) { throw cancelled }
                     catch (_: Exception) { HandoffReply(false, "Something went wrong on the TV. Try again.") }
                 if (reply.done) {
@@ -119,7 +132,18 @@ class PhoneHandoffServer(
         output.write(head.toByteArray(Charsets.US_ASCII)); output.write(body); output.flush()
     }
 
-    private fun form(message: String?) = page("Connect Real-Debrid", """
+    private fun form(message: String?) = when (val shown = form) {
+        HandoffForm.Comet -> cometForm(message)
+        is HandoffForm.Link -> page(shown.title, """
+        <p>${escape(shown.intro)}</p>
+        ${message?.let { "<p class=err>${escape(it)}</p>" } ?: ""}
+        <form method=post>
+          <label>${escape(shown.label)}<input name=link type=text autocomplete=off autocapitalize=off autocorrect=off spellcheck=false></label>
+          <button type=submit>Send to TV</button>
+        </form>""")
+    }
+
+    private fun cometForm(message: String?) = page("Connect Real-Debrid", """
         <p>Kleer will add Comet with your Real-Debrid account.</p>
         <ol><li><a href="${CometSetup.TOKEN_PAGE}" target="_blank" rel="noopener noreferrer">Open real-debrid.com/apitoken</a> and sign in.</li>
         <li>Copy your API token and paste it below.</li></ol>

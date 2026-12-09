@@ -207,7 +207,8 @@ class CoreFacade internal constructor(nativeDriver: CoreDriver,
                         send("Ctx", "Ctx", "RewindLibraryItem", JsonPrimitive(command.id))
                     }
                     is CoreCommand.SetWatched -> {
-                        if (command.videoId == null && state.value.library.any { it.id == command.id })
+                        if (command.videoId == null && command.type == "series") markSeries(command.id, command.watched)
+                        else if (command.videoId == null && state.value.library.any { it.id == command.id })
                             send("Ctx", "Ctx", "LibraryItemMarkAsWatched", obj("id" to command.id, "is_watched" to command.watched))
                         else {
                             ensureDetails(command.type, command.id)
@@ -403,6 +404,27 @@ class CoreFacade internal constructor(nativeDriver: CoreDriver,
     }
     private fun details(type: String, id: String, videoId: String?) = load("MetaDetails", "MetaDetails", obj(
         "metaPath" to path("meta", type, id), "streamPath" to videoId?.let { path("stream", type, it) }, "guessStream" to false))
+    /**
+     * Marks a whole series (issue #69): watched ticks every episode already released (specials
+     * aside), unwatched clears every episode. The core applies each action before the next.
+     */
+    private suspend fun markSeries(id: String, watched: Boolean) {
+        ensureDetails("series", id)
+        val videos = findMedia("series", id).arr("videos").mapNotNull { it as? JsonObject }
+        val now = System.currentTimeMillis()
+        fun released(video: JsonObject) = video.str("released")
+            ?.let { runCatching { java.time.Instant.parse(it).toEpochMilli() <= now }.getOrNull() } ?: false
+        send("MetaDetails", "MetaDetails", "MarkAsWatched", JsonPrimitive(watched))
+        videos.groupBy { (it["season"] as? JsonPrimitive)?.intOrNull }.forEach { (season, episodes) ->
+            if (season == null || (watched && season == 0)) return@forEach
+            val due = if (watched) episodes.filter(::released) else episodes
+            when {
+                due.isEmpty() -> Unit
+                due.size == episodes.size -> send("MetaDetails", "MetaDetails", "MarkSeasonAsWatched", JsonArray(listOf(JsonPrimitive(season), JsonPrimitive(watched))))
+                else -> due.forEach { send("MetaDetails", "MetaDetails", "MarkVideoAsWatched", JsonArray(listOf(it, JsonPrimitive(watched)))) }
+            }
+        }
+    }
     private suspend fun ensureDetails(type: String, id: String) {
         if (state.value.details?.let { it.type == type && it.id == id } == true) return
         details(type, id, null)

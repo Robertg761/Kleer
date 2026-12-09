@@ -179,6 +179,12 @@ private val ImportPaneWidth = 760.dp
                     try { document.launch(arrayOf(ImportIntentInput.MIME, "application/octet-stream")) }
                     catch (_: ActivityNotFoundException) { pickerUnavailable = true }
                 }
+                // A magnet link is long: on a TV a phone can paste it instead of the remote typing it (issue #67).
+                if (tv) app.kleer.addons.SendFromPhoneAction(true,
+                    app.kleer.addons.HandoffForm.Link("Open a torrent in Kleer", "Paste a magnet link and send it to the TV.", "Magnet link"),
+                    title = "Send a magnet link from your phone",
+                    noNetwork = "This TV isn't on a home network Kleer can share. Type the link with the remote instead.",
+                    enabled = !busy) { link -> controller.pending(ImportInput.Magnet(link)); controller.open() }
                 if (pickerUnavailable) InlineBanner("This device has no file picker. Paste a magnet link above to open a torrent.")
                 if (state.input is ImportInput.Document) Row(verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {

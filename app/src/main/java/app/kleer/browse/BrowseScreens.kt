@@ -105,13 +105,16 @@ private val TvPosterSlot = TvPosterWidth * 1.5f + 28.dp
     val state: BrowseUiState, val model: BrowseViewModel, val television: Boolean, val gutterStart: Dp, val gutterEnd: Dp,
     val focusKey: () -> String, val onFocusKey: (String) -> Unit, val showProvider: Boolean,
     val onOpen: (String, String) -> Unit, val onResume: ((LibraryEntry) -> Unit)?, val onHeroFocus: (HeroTitle) -> Unit,
-    val onAddons: () -> Unit, val spotlitKey: () -> String = { "" }, val onUserKey: () -> Unit = {}) {
+    val onAddons: () -> Unit, val spotlitKey: () -> String = { "" }, val onUserKey: () -> Unit = {},
+    val onClearProgress: ((LibraryEntry) -> Unit)? = null) {
     fun withHeroFocus(onHeroFocus: (HeroTitle) -> Unit) = HomeEnv(state, model, television, gutterStart, gutterEnd, focusKey,
-        onFocusKey, showProvider, onOpen, onResume, onHeroFocus, onAddons, spotlitKey, onUserKey)
+        onFocusKey, showProvider, onOpen, onResume, onHeroFocus, onAddons, spotlitKey, onUserKey, onClearProgress)
 }
 
 @Composable fun HomeScreen(incoming: BrowseUiState, model: BrowseViewModel, onOpen: (String, String) -> Unit, onResume: ((LibraryEntry) -> Unit)? = null,
-    resetFocus: Boolean = false, onScrolled: (Boolean) -> Unit = {}, onAddons: () -> Unit) {
+    resetFocus: Boolean = false, onScrolled: (Boolean) -> Unit = {},
+    /** Removes a title's place from Continue watching (the shell stops its playback first); the core's own call when absent. */
+    onClearProgress: ((LibraryEntry) -> Unit)? = null, onAddons: () -> Unit) {
     // Opening a catalog (a shelf's "See all") swaps the shelves for that catalog a frame before Home goes: Home keeps
     // showing its own shelves, so the card that was pressed (and its row's place) is still there for Back to return to.
     val held = remember { arrayOfNulls<BrowseUiState>(1) }
@@ -170,11 +173,13 @@ private val TvPosterSlot = TvPosterWidth * 1.5f + 28.dp
     val open = remember { { type: String, id: String -> latestOpen(type, id) } }
     val resume: ((LibraryEntry) -> Unit)? = if (onResume == null) null else remember { { entry: LibraryEntry -> latestResume?.invoke(entry); Unit } }
     val addons = remember { { latestAddons() } }
+    val latestClear by rememberUpdatedState(onClearProgress)
+    val clearProgress: (LibraryEntry) -> Unit = remember { { entry -> latestClear?.invoke(entry) ?: model.clearProgress(entry) } }
     val env = remember(state, model, television, railInset, gutter, showProvider, resume == null) {
         HomeEnv(state, model, television,
             gutterStart = if (television) railInset + 20.dp else gutter, gutterEnd = if (television) 48.dp else gutter,
             focusKey = focusKey, onFocusKey = onFocusKey, showProvider = showProvider, onOpen = open, onResume = resume,
-            onHeroFocus = {}, onAddons = addons, spotlitKey = spotlitKey, onUserKey = endRestore)
+            onHeroFocus = {}, onAddons = addons, spotlitKey = spotlitKey, onUserKey = endRestore, onClearProgress = clearProgress)
     }
     val cards = remember { mutableMapOf<String, FocusRequester>() }
     CompositionLocalProvider(LocalHomeCards provides cards, LocalHomeLastFocus provides lastFocus) {
@@ -643,6 +648,15 @@ private fun LazyListScope.homeRows(env: HomeEnv) {
         val padStart = (env.gutterStart - bleed).coerceAtLeast(0.dp)
         val padEnd = (env.gutterEnd - bleed).coerceAtLeast(0.dp)
         val cards = remember(entries) { entries.distinctBy { it.type + it.id } }
+        var actionsFor by rememberSaveable { mutableStateOf<String?>(null) }
+        cards.firstOrNull { it.type + ":" + it.id == actionsFor }?.let { entry ->
+            LibraryActions(entry, onDismiss = { actionsFor = null },
+                onPrimary = { env.onResume?.invoke(entry) ?: env.onOpen(entry.type, entry.id) },
+                onDetails = { env.onOpen(entry.type, entry.id) },
+                onToggleWatched = { env.model.setWatched(entry.type, entry.id, !entry.watched) },
+                onClearProgress = { env.onClearProgress?.invoke(entry) ?: env.model.clearProgress(entry) },
+                onRemove = { env.model.setLibrary(entry.type, entry.id, false) })
+        } ?: run { if (actionsFor != null) actionsFor = null }
         val rowState = rememberLazyListState()
         // The title just watched moves to the front of this row. The card that holds (or is owed) focus has to be
         // on screen to keep or take it, so the row follows it: on the way back from a film started from a card
@@ -662,7 +676,11 @@ private fun LazyListScope.homeRows(env: HomeEnv) {
                 contentPadding = PaddingValues(start = padStart, end = padEnd)) {
                 items(cards, key = { it.type + it.id }) { entry ->
                     val open = { env.onOpen(entry.type, entry.id) }
-                    val card = Modifier.detailsShortcut("View details", open)
+                    // TV: Menu or a held OK opens the title's actions, as in Library (issue #73); it used to open the
+                    // title page. Also offered as an accessibility action.
+                    val card = (if (television) Modifier.holdForActions { actionsFor = entry.type + ":" + entry.id }
+                        .semantics { customActions = listOf(CustomAccessibilityAction("More actions") { actionsFor = entry.type + ":" + entry.id; true }) }
+                        else Modifier.detailsShortcut("View details", open))
                         .then(restoreFocus(resumeFocusKey(entry), env.focusKey, env.onFocusKey))
                     Box(Modifier.animateItem()) {
                         BackdropCard(entry.name.trim().ifEmpty { "Untitled" }, entry.poster, { env.onResume?.invoke(entry) ?: open() }, card,

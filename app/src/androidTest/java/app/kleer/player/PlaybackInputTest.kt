@@ -299,7 +299,7 @@ class PlaybackInputTest {
     }
 
     @Test fun selectorsExposeChoicesRetainCustomSpeedAndRestoreLaunchingFocus() = withPlayer(keyboard = true) { f ->
-        choose("Speed · 1×", "1.5×", "Speed · 1.5×") {
+        choose("Playback speed · 1×", "1.5×", "Playback speed · 1.5×") {
             for (label in listOf("0.5×", "0.75×", "1×", "1.25×", "1.5×", "1.75×", "2×")) {
                 compose.onNodeWithText(label).assertExists()
             }
@@ -307,16 +307,16 @@ class PlaybackInputTest {
         choose("Picture · Fit", "Crop", "Picture · Crop") {
             for (label in listOf("Fit", "Crop", "Stretch")) compose.onNodeWithText(label).assertExists()
         }
-        choose("Seek · 10s", "30s", "Seek · 30s") {
-            for (label in listOf("5s", "10s", "20s", "30s", "60s")) compose.onNodeWithText(label).assertExists()
+        choose("Skip step · 10 seconds", "30 seconds", "Skip step · 30 seconds") {
+            for (label in listOf("5 seconds", "10 seconds", "20 seconds", "30 seconds", "1 minute")) compose.onNodeWithText(label).assertExists()
             reveal(compose.onNodeWithText("Progressive seeking")).performClick()
             compose.runOnIdle { assertFalse(f.controller.state.value.preferences.progressiveSeeking) }
         }
-        choose("Time · Elapsed/total", "Remaining", "Time · Remaining") {
-            for (label in listOf("Elapsed/total", "Remaining", "Finish time")) compose.onNodeWithText(label).assertExists()
+        choose("Time display · Elapsed and total", "Time remaining", "Time display · Time remaining") {
+            for (label in listOf("Elapsed and total", "Time remaining", "Finish time")) compose.onNodeWithText(label).assertExists()
         }
         compose.runOnIdle { f.engine.listener(EngineEvent.Parameters(1.1f)) }
-        choose("Speed · 1.1×", "1.1× (current)", "Speed · 1.1×")
+        choose("Playback speed · 1.1×", "1.1× (current)", "Playback speed · 1.1×")
         compose.runOnIdle {
             val p = f.controller.state.value.preferences
             assertEquals(1.1f, p.options.speed, 0f)
@@ -339,10 +339,10 @@ class PlaybackInputTest {
             repeat(2) { InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK); compose.waitForIdle() }
             compose.onNodeWithText(launcher).assertDoesNotExist()
         }
-        current("Speed · 1×", "1×")
+        current("Playback speed · 1×", "1×")
         current("Picture · Fit", "Fit")
-        current("Seek · 10s", "10s")
-        current("Time · Elapsed/total", "Elapsed/total")
+        current("Skip step · 10 seconds", "10 seconds")
+        current("Time display · Elapsed and total", "Elapsed and total")
     }
 
     @Test fun audioSubtitleChoicesExposeSelectionAndPlaybackFailureIsAnnounced() = withPlayer(keyboard = true) { f ->
@@ -478,7 +478,7 @@ class PlaybackInputTest {
     @Test fun speedCanBeChosenBeforePlayerCreationButKnownUnavailableCapabilitiesAreDisabled() = withPlayer(gated = true, playing = false, keyboard = true) { f ->
         assertEquals(PlaybackPhase.RESOLVING, f.controller.state.value.phase)
         assertTrue(f.engines.isEmpty())
-        choose("Speed · 1×", "1.75×", "Speed · 1.75×")
+        choose("Playback speed · 1×", "1.75×", "Playback speed · 1.75×")
         compose.runOnIdle { f.start.complete(CoreCommandResult.Success) }
         compose.waitUntil(5_000) { f.engines.size == 1 }
         assertEquals(1.75f, f.engine.request.options.speed, 0f)
@@ -487,7 +487,7 @@ class PlaybackInputTest {
             assertEquals(PlaybackPhase.RESOLVING, f.controller.state.value.phase)
         }
         settings().performScrollTo().performClick()
-        compose.onNodeWithText("Speed · 1.75×").assertIsNotEnabled()
+        compose.onNodeWithText("Playback speed · 1.75×").assertIsNotEnabled()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Unavailable for this source"))
         reveal(compose.onNodeWithText("Close")).performClick()
         // Unknown seekability permits remote relative seeking, independent of speed refusal.
@@ -507,10 +507,10 @@ class PlaybackInputTest {
         // Elapsed sits left of the seek bar and the total right of it, so they are separate labels.
         compose.onNode(hasText("0:50")).assertExists()
         compose.onNode(hasText("10:00")).assertExists()
-        choose("Time · Elapsed/total", "Remaining", "Time · Remaining")
+        choose("Time display · Elapsed and total", "Time remaining", "Time display · Time remaining")
         compose.onNode(hasText("9:10", substring = true)).assertExists()
         compose.runOnIdle { f.engine.listener(EngineEvent.Parameters(2f)) }
-        choose("Time · Remaining", "Finish time", "Time · Finish time")
+        choose("Time display · Time remaining", "Finish time", "Time display · Finish time")
         fun finishLabel() = DateFormat.getTimeFormat(compose.activity).format(Date(f.now + 275_000))
         compose.onNode(hasText(finishLabel(), substring = true)).assertExists()
         compose.runOnIdle { f.now += 120_000 }
@@ -590,7 +590,7 @@ class PlaybackInputTest {
     }
 
     @Test fun timerAndTouchLockKeepSecondaryControlsOutOfTheVideo() = withPlayer { f ->
-        compose.onNodeWithText("Speed · 1×").assertDoesNotExist()
+        compose.onNodeWithText("Playback speed · 1×").assertDoesNotExist()
         settings().performScrollTo().performClick()
         reveal(compose.onNodeWithText("Sleep timer · Off")).performClick()
         reveal(compose.onNodeWithText("30 minutes")).performClick()

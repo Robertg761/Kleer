@@ -99,6 +99,17 @@ class TvIssueFixesTest {
         expect(chip, step(KEYCODE_DPAD_UP, 600))
     }
 
+    /** #73: OK held on a Home Continue watching card opens its actions, as in Library, not the title page. */
+    @Test fun heldOkOnAContinueWatchingCardOpensItsActions() {
+        tv.start()
+        val card = step(KEYCODE_DPAD_DOWN)
+        assertTrue("trail: $trail", card.startsWith("Resume "))
+        tv.hold(KEYCODE_DPAD_CENTER)
+        compose.onNode(androidx.compose.ui.test.hasText("Remove from Continue Watching")).assertExists()
+        compose.onNode(androidx.compose.ui.test.hasText("Mark watched")).assertExists()
+        compose.onNode(androidx.compose.ui.test.hasText("The title's page")).assertDoesNotExist()
+    }
+
     private fun androidx.compose.ui.test.SemanticsNodeInteraction.performTextInputSafe(text: String) {
         performTextInput(text)
         performImeAction()

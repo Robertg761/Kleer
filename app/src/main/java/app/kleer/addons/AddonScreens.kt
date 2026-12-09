@@ -364,6 +364,11 @@ internal fun AddonContent(snapshot: CoreSnapshot, controller: AddonController, t
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         AddonAction("Preview addon", television, input.isNotBlank(), primary = true, modifier = previewFocus,
                             icon = KleerIcons.Visibility) { preview(input) }
+                        // Typing a long setup link with a remote is slow: a phone can paste it instead (issue #67).
+                        if (television) SendFromPhoneAction(television,
+                            HandoffForm.Link("Add an addon to Kleer", "Paste the addon's setup link and send it to the TV.", "Setup link"),
+                            title = "Send a setup link from your phone",
+                            noNetwork = "This TV isn't on a home network Kleer can share. Type the link with the remote instead.") { preview(it) }
                         CinemaButton("Setup guide", { guideOpen = !guideOpen }, variant = ButtonVariant.Ghost,
                             trailingIcon = if (guideOpen) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown)
                     }

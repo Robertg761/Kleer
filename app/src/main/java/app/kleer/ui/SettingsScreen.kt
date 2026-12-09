@@ -31,32 +31,6 @@ import app.kleer.playback.VideoFit
 import app.kleer.update.AppUpdater
 import app.kleer.update.UpdatePhase
 
-private val SeekSteps = listOf(5_000L, 10_000L, 20_000L, 30_000L, 60_000L)
-
-/** "30 seconds", "1 minute": whole minutes read as minutes. */
-internal fun skipStepLabel(ms: Long): String {
-    val seconds = ms / 1000
-    return if (seconds >= 60 && seconds % 60 == 0L) (seconds / 60).let { if (it == 1L) "1 minute" else "$it minutes" }
-    else if (seconds == 1L) "1 second" else "$seconds seconds"
-}
-private val Speeds = listOf(0.75f, 1f, 1.25f, 1.5f, 2f)
-
-private fun speedLabel(speed: Float): String {
-    val text = if (speed % 1f == 0f) speed.toInt().toString() else speed.toString().trimEnd('0')
-    return "$text×"
-}
-
-private fun SubtitleSize.label() = when (this) {
-    SubtitleSize.SYSTEM -> "Device default"; SubtitleSize.SMALL -> "Small"; SubtitleSize.MEDIUM -> "Medium"; SubtitleSize.LARGE -> "Large"
-}
-private fun SubtitleStyle.label() = when (this) {
-    SubtitleStyle.SYSTEM -> "Device default"; SubtitleStyle.OUTLINED -> "Outlined"; SubtitleStyle.HIGH_CONTRAST -> "High contrast"
-}
-private fun TimeDisplay.label() = when (this) {
-    TimeDisplay.ELAPSED_TOTAL -> "Elapsed and total"; TimeDisplay.REMAINING -> "Time remaining"; TimeDisplay.FINISH_TIME -> "Finish time"
-}
-private fun VideoFit.label() = when (this) { VideoFit.FIT -> "Fit"; VideoFit.CROP -> "Crop"; VideoFit.STRETCH -> "Stretch" }
-
 /** Release builds show the plain version; the "-dev" suffix is for debuggable builds only. */
 @Composable private fun appVersion(): String {
     val context = LocalContext.current
@@ -208,23 +182,23 @@ private fun VideoFit.label() = when (this) { VideoFit.FIT -> "Fit"; VideoFit.CRO
         CinemaListRow("Subtitles", supporting = if (prefs.options.subtitlesEnabled) "On when available" else "Off",
             icon = KleerIcons.Subtitles, role = Role.Switch, trailing = { Switch(prefs.options.subtitlesEnabled, null) },
             onClick = { update { it.copy(options = it.options.copy(subtitlesEnabled = !it.options.subtitlesEnabled)) } })
-        ChoiceRow("Subtitle size", prefs.options.subtitleSize, SubtitleSize.entries.map { it.label() to it }, KleerIcons.Subtitles) { value ->
+        ChoiceRow(PlaybackSettingNames.SUBTITLE_SIZE, prefs.options.subtitleSize, SubtitleSize.entries.map { it.label() to it }, KleerIcons.Subtitles) { value ->
             update { it.copy(options = it.options.copy(subtitleSize = value)) }
         }
-        ChoiceRow("Subtitle style", prefs.options.subtitleStyle, SubtitleStyle.entries.map { it.label() to it }, KleerIcons.Tune) { value ->
+        ChoiceRow(PlaybackSettingNames.SUBTITLE_STYLE, prefs.options.subtitleStyle, SubtitleStyle.entries.map { it.label() to it }, KleerIcons.Tune) { value ->
             update { it.copy(options = it.options.copy(subtitleStyle = value)) }
         }
         CinemaListRow("Skip intro button", supporting = if (prefs.skipIntros) "In series, when the intro or recap is known"
             else "Off · nothing is looked up", icon = KleerIcons.FastForward, role = Role.Switch,
             trailing = { Switch(prefs.skipIntros, null) }, onClick = { update { it.copy(skipIntros = !it.skipIntros) } })
-        ChoiceRow("Skip step", prefs.seekStepMs, (SeekSteps + prefs.seekStepMs).distinct().sorted().map { skipStepLabel(it) to it },
+        ChoiceRow(PlaybackSettingNames.SKIP_STEP, prefs.seekStepMs, (SkipSteps + prefs.seekStepMs).distinct().sorted().map { skipStepLabel(it) to it },
             KleerIcons.Forward) { value -> update { it.copy(seekStepMs = value) } }
-        ChoiceRow("Time display", prefs.timeDisplay, TimeDisplay.entries.map { it.label() to it }, KleerIcons.Timer) { value ->
+        ChoiceRow(PlaybackSettingNames.TIME, prefs.timeDisplay, TimeDisplay.entries.map { it.label() to it }, KleerIcons.Timer) { value ->
             update { it.copy(timeDisplay = value) }
         }
-        ChoiceRow("Playback speed", prefs.options.speed, (Speeds + prefs.options.speed).distinct().sorted().map { speedLabel(it) to it },
+        ChoiceRow(PlaybackSettingNames.SPEED, prefs.options.speed, (PlaybackSpeeds + prefs.options.speed).distinct().sorted().map { speedLabel(it) to it },
             KleerIcons.Speed) { value -> update { it.copy(options = it.options.copy(speed = value)) } }
-        ChoiceRow("Picture", prefs.options.videoFit, VideoFit.entries.map { it.label() to it }, KleerIcons.AspectRatio) { value ->
+        ChoiceRow(PlaybackSettingNames.PICTURE, prefs.options.videoFit, VideoFit.entries.map { it.label() to it }, KleerIcons.AspectRatio) { value ->
             update { it.copy(options = it.options.copy(videoFit = value)) }
         }
     }

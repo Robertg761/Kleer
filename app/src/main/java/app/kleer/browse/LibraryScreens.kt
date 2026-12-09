@@ -275,7 +275,7 @@ private class LibraryAction(val title: String, val description: String, val icon
     val danger: Boolean = false)
 
 /** Every per-title action, one row each: a bottom sheet on phones, a centred card on TV. */
-@Composable private fun LibraryActions(entry: LibraryEntry, onDismiss: () -> Unit, onPrimary: () -> Unit, onDetails: () -> Unit,
+@Composable internal fun LibraryActions(entry: LibraryEntry, onDismiss: () -> Unit, onPrimary: () -> Unit, onDetails: () -> Unit,
     onToggleWatched: () -> Unit, onClearProgress: () -> Unit, onRemove: () -> Unit) {
     val name = entry.name.trim().ifEmpty { "Untitled" }
     val actions = buildList {
@@ -288,7 +288,7 @@ private class LibraryAction(val title: String, val description: String, val icon
             if (entry.watched) Icons.Default.Refresh else Icons.Default.CheckCircle, onToggleWatched))
         if (entry.canResume) add(LibraryAction("Remove from Continue Watching", "Remove $name from Continue Watching",
             Icons.Default.Close, onClearProgress, danger = true))
-        add(LibraryAction("Remove from library", "Remove $name from library", Icons.Default.Delete, onRemove, danger = true))
+        if (entry.inLibrary) add(LibraryAction("Remove from library", "Remove $name from library", Icons.Default.Delete, onRemove, danger = true))
     }
     val first = remember { FocusRequester() }
     CinemaSheet(name, onDismiss, first) { dismiss ->
@@ -303,7 +303,7 @@ private class LibraryAction(val title: String, val description: String, val icon
  * Menu, or OK held down, opens a title's actions. Once a hold has opened them the rest of that press (its repeats and
  * its release) is taken here, so letting go never also presses the poster; the sheet ignores it too.
  */
-@Composable private fun Modifier.holdForActions(onActions: () -> Unit): Modifier {
+@Composable internal fun Modifier.holdForActions(onActions: () -> Unit): Modifier {
     val latest by rememberUpdatedState(onActions)
     val holding = remember { booleanArrayOf(false) }
     return onPreviewKeyEvent { event ->

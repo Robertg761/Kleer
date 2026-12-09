@@ -200,6 +200,12 @@ class Handler(BaseHTTPRequestHandler):
             meta["videos"] = [{"id": "%s:1:%d" % (media_id, episode), "title": "Synthetic episode %d" % episode,
                 "season": 1, "episode": episode, "released": "2026-01-0%dT00:00:00.000Z" % episode}
                 for episode in (1, 2, 3)]
+        elif media_type == "series" and media_id == "tt0000404":
+            # Two seasons, a special and an episode not out yet, for marking a whole series.
+            meta["videos"] = [{"id": "%s:%d:%d" % (media_id, season, episode), "title": "Synthetic %dx%d" % (season, episode),
+                "season": season, "episode": episode, "released": released}
+                for season, episode, released in ((0, 1, "2025-12-01T00:00:00.000Z"), (1, 1, "2026-01-01T00:00:00.000Z"),
+                    (1, 2, "2026-01-08T00:00:00.000Z"), (2, 1, "2026-02-01T00:00:00.000Z"), (2, 2, "2099-01-01T00:00:00.000Z"))]
         elif media_type == "series":
             kitsu = media_id.startswith("kitsu:")
             meta["videos"] = [{"id": media_id + (":7" if kitsu else ":1:1"),

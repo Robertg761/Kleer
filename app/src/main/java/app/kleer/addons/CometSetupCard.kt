@@ -46,7 +46,7 @@ internal fun cometSetupFlow(core: CoreFacade) = CometSetupFlow(
     enable = { key -> core.dispatchWithResult(CoreCommand.SetAddonEnabled(key, true)) },
 )
 
-private sealed interface PhoneLink {
+internal sealed interface PhoneLink {
     data class Ready(val url: String, val qr: Bitmap) : PhoneLink { override fun toString() = "Ready([private])" }
     data object NoNetwork : PhoneLink
 }
@@ -148,14 +148,24 @@ internal fun CometSetupCard(core: CoreFacade, television: Boolean, cometInstalle
         message?.let { InlineBanner(safeAddonText(it.message), tone = it.feedbackTone()) }
     }
 
-    phone?.let { link -> CometPhoneDialog(link, status, result, television, ::closePhone) }
+    phone?.let { link ->
+        PhoneHandoffDialog(link, status, result, television,
+            title = if (television) "Connect Real-Debrid from your phone" else "Connect Real-Debrid from another device",
+            instructions = if (television) "Scan with a phone on the same Wi-Fi. Then open real-debrid.com/apitoken, copy your token and paste it on that page."
+                else "Scan with another phone, or type the address below on a computer, on the same Wi-Fi. Then open real-debrid.com/apitoken, copy your token and paste it on that page.",
+            noNetwork = if (television) "This TV isn't on a home network Kleer can share. Use Type token on this screen instead."
+                else "This phone isn't on a Wi-Fi network Kleer can share. Use Paste API token instead.",
+            onDismiss = ::closePhone)
+    }
 }
 
 /** A finished setup reads as a success, anything else as an error, so the two never look alike. */
 internal fun HandoffReply.feedbackTone() = if (done) FeedbackTone.Success else FeedbackTone.Error
 
+/** The QR code for a [PhoneHandoffServer] page, its address, and what the TV heard from the phone. */
 @Composable
-private fun CometPhoneDialog(link: PhoneLink, status: String?, result: HandoffReply?, television: Boolean, onDismiss: () -> Unit) {
+internal fun PhoneHandoffDialog(link: PhoneLink, status: String?, result: HandoffReply?, television: Boolean,
+    title: String, instructions: String, noNetwork: String, onDismiss: () -> Unit) {
     val closeFocus = remember { FocusRequester() }
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn)) {
         Column(Modifier.fillMaxWidth().clip(CinemaShapes.Xl).background(CinemaColors.Surface3)
@@ -163,12 +173,10 @@ private fun CometPhoneDialog(link: PhoneLink, status: String?, result: HandoffRe
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                AddonText(if (television) "Connect Real-Debrid from your phone" else "Connect Real-Debrid from another device", television, heading = true)
+                AddonText(title, television, heading = true)
                 when (link) {
                     is PhoneLink.Ready -> {
-                        AddonText(if (television) "Scan with a phone on the same Wi-Fi. Then open real-debrid.com/apitoken, copy your token and paste it on that page."
-                            else "Scan with another phone, or type the address below on a computer, on the same Wi-Fi. Then open real-debrid.com/apitoken, copy your token and paste it on that page.",
-                            television, muted = true)
+                        AddonText(instructions, television, muted = true)
                         QrCode(link.qr, "Setup QR code", Modifier.widthIn(max = 260.dp).fillMaxWidth())
                         // Shown in full so it can be typed if the camera can't read the code. It works once, only on this network.
                         CinemaText(link.url, style = CinemaStyle.BodyM)
@@ -176,8 +184,7 @@ private fun CometPhoneDialog(link: PhoneLink, status: String?, result: HandoffRe
                         else AddonText(status ?: if (television) "Waiting for your phone…" else "Waiting for the other device…", television,
                             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                     }
-                    PhoneLink.NoNetwork -> AddonText(if (television) "This TV isn't on a home network Kleer can share. Use Type token on this screen instead."
-                        else "This phone isn't on a Wi-Fi network Kleer can share. Use Paste API token instead.", television)
+                    PhoneLink.NoNetwork -> AddonText(noNetwork, television)
                 }
             }
             AddonAction("Close", television, primary = true, modifier = Modifier.fillMaxWidth().focusRequester(closeFocus), action = onDismiss)
