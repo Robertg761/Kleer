@@ -29,7 +29,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.decode.DataSource
-import coil.request.CachePolicy
 import coil.request.ImageRequest
 import kotlin.math.absoluteValue
 import kotlinx.coroutines.flow.collectLatest
@@ -118,7 +117,7 @@ private fun fallbackBrush(name: String): Brush {
             }
         }
         if (!url.isNullOrBlank()) AsyncImage(ImageRequest.Builder(LocalContext.current).data(url)
-            .diskCachePolicy(CachePolicy.DISABLED).build(), null,
+            .artworkDiskCache(url).build(), null,
             Modifier.matchParentSize().graphicsLayer { alpha = if (instant) 1f else reveal.value }, contentScale = if (fit) ContentScale.Fit else contentScale,
             alignment = alignment,
             onSuccess = { result ->

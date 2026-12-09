@@ -21,7 +21,6 @@ import app.kleer.playback.PlaybackPhase
 import app.kleer.playback.TorrentPlaybackStatus
 import app.kleer.ui.*
 import coil.compose.AsyncImage
-import coil.request.CachePolicy
 import coil.request.ImageRequest
 
 private val PreparingScrim = Brush.verticalGradient(
@@ -92,7 +91,7 @@ private val PreparingScrim = Brush.verticalGradient(
         if (textOnly) {
             if (title.isNotBlank()) CinemaText(title, style = if (compact) CinemaStyle.TitleL else CinemaStyle.Headline,
                 textAlign = TextAlign.Center, maxLines = 2, heading = true)
-        } else AsyncImage(ImageRequest.Builder(LocalContext.current).data(logo).diskCachePolicy(CachePolicy.DISABLED).build(),
+        } else AsyncImage(ImageRequest.Builder(LocalContext.current).data(logo).artworkDiskCache(logo).build(),
             title, Modifier.size(width = if (tv) 420.dp else 280.dp, height = height), contentScale = ContentScale.Fit,
             alignment = Alignment.Center, onError = { failed = true })
     }

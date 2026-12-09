@@ -39,7 +39,6 @@ import android.graphics.drawable.Drawable
 import androidx.compose.foundation.layout.Arrangement
 import coil.compose.AsyncImage
 import coil.imageLoader
-import coil.request.CachePolicy
 import coil.request.ImageRequest
 import coil.request.SuccessResult
 import coil.size.Size
@@ -66,7 +65,7 @@ internal fun MediaItem.toHero(eyebrow: String?): HeroTitle = HeroTitle(
 
 /** Big-screen artwork request. A fixed size makes a preloaded bitmap the exact one the visible image asks for. */
 private fun heroRequest(context: android.content.Context, url: String, size: Size): ImageRequest =
-    ImageRequest.Builder(context).data(url).size(size).diskCachePolicy(CachePolicy.DISABLED).build()
+    ImageRequest.Builder(context).data(url).size(size).artworkDiskCache(url).build()
 
 /**
  * Backdrop that changes only once the next image is decoded, so a rotation or a focus change crossfades two
@@ -147,7 +146,7 @@ private fun isDarkLogo(drawable: Drawable): Boolean {
 @Composable private fun HeroLogo(url: String, modifier: Modifier, alignment: Alignment, onReady: () -> Unit, onFailed: () -> Unit) {
     var dark by remember(url) { mutableStateOf(false) }
     val context = LocalContext.current
-    val request = remember(url) { ImageRequest.Builder(context).data(url).diskCachePolicy(CachePolicy.DISABLED).allowHardware(false).build() }
+    val request = remember(url) { ImageRequest.Builder(context).data(url).artworkDiskCache(url).allowHardware(false).build() }
     AsyncImage(request, null, modifier, contentScale = ContentScale.Fit, alignment = alignment,
         colorFilter = if (dark) ColorFilter.tint(Color.White, BlendMode.SrcIn) else null,
         onSuccess = { result -> dark = isDarkLogo(result.result.drawable); onReady() }, onError = { onFailed() })
