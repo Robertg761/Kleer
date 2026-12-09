@@ -54,6 +54,12 @@ _Avoid_: plugins, sources
 A one-time copy of a person's Stremio library, watch history and addons into their Kleer account, for people switching from Stremio. It never keeps the two in step afterwards.
 _Avoid_: Stremio sync, migration
 
+## Playback
+
+**Sound timing**
+A correction the viewer makes during one video to move its sound earlier or later against the picture, for a file whose sound is out of step. It belongs to that video's file: a restart of the same file keeps it, another video or another source starts in sync.
+_Avoid_: audio delay, A/V offset, lip sync
+
 ## Relationships
 
 - A **Kleer account** can be signed in on many devices; a device is signed in to at most one **Kleer account**, or is a **Guest**.

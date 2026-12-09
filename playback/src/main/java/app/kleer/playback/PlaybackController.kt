@@ -82,6 +82,11 @@ data class PlaybackState(val phase: PlaybackPhase = PlaybackPhase.IDLE, val posi
     val warnings: List<PlaybackWarning> = emptyList(), val reconnecting: Boolean = false,
     /** Applies to addon/source subtitles, which Kleer renders itself. Positive values show text later. */
     val subtitleDelayMs: Long = 0, val subtitleLoading: Boolean = false, val subtitlesSearching: Boolean = false,
+    /**
+     * Sound timing for this video (positive plays the sound later), and whether the sound is passed through undecoded,
+     * which the timing cannot move.
+     */
+    val soundDelayMs: Long = 0, val soundPassthrough: Boolean = false,
     /** Saved position this source started from; zero when it started from the beginning or live edge. */
     val startedFromMs: Long = 0,
     /** Torrent swarm: connected peers and payload download rate; null for other sources. */
@@ -104,7 +109,9 @@ data class PlaybackState(val phase: PlaybackPhase = PlaybackPhase.IDLE, val posi
 sealed interface EngineEvent {
     /** [persist] is false when the output forced this speed (bitstream audio); the user's choice stays saved. */
     data class Parameters(val speed: Float, val persist: Boolean = true) : EngineEvent
-    data class Capabilities(val canSetSpeed: Boolean, val seekability: Seekability, val live: Boolean = false) : EngineEvent
+    data class Capabilities(val canSetSpeed: Boolean, val seekability: Seekability, val live: Boolean = false,
+        /** The sound goes out undecoded (passthrough), so sound timing cannot apply. */
+        val bitstreamAudio: Boolean = false) : EngineEvent
     data object PositionDiscontinuity : EngineEvent
     data object Buffering : EngineEvent
     data object Playing : EngineEvent
@@ -176,6 +183,8 @@ interface PlaybackEngine {
     /** Null restores automatic (adaptive) quality. */
     fun selectVideo(trackId: String?) {}
     fun setSubtitleDelay(delayMs: Long) {}
+    /** Sound timing; positive plays the sound later. Set before [prepare] and at any time during playback. */
+    fun setSoundDelay(delayMs: Long) {}
     fun seekToLiveEdge() {}
     /** The user is choosing subtitles now; preference changes must not trigger automatic choices. */
     fun noteManualSubtitleChoice() {}
@@ -236,6 +245,7 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
     /** Where the title was left when this source was first started; restarts of the same source keep it. */
     private var titleResumeMs = 0L
     private var subtitleInsetPx = 0
+    private var soundDelayMs = 0L
     /** What the core holds as this video's resume offset; null until this playback has synced it. */
     private var coreOffsetMs: Long? = null
     private var lastPeriodicReport: Pair<Long, PlaybackPhase>? = null
@@ -395,6 +405,8 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         // A retry of the same stream keeps its one automatic audio-output restart spent.
         val sameStream = activeSelection?.stream === selection.stream
         if (!sameStream) { audioRestarted = false; storageRestartedAtMs = null; titleResumeMs = selection.resumeMs.coerceAtLeast(0) }
+        // Sound timing belongs to the file: a restart of it (retry, healing, parked resume) keeps it, another file starts in sync.
+        if (!sameStream) soundDelayMs = 0
         // Restarting the same source (retry, automatic restart, parked resume) keeps the sleep timer, and so does a
         // source Kleer started in place of one that failed.
         clear(endService = false, keepSleepTimer = sameStream || keepSleepTimer)
@@ -420,7 +432,8 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         backgroundHold = false
         mutableState.value = withProgressStatus(PlaybackState(if (startPlaying) PlaybackPhase.RESOLVING else PlaybackPhase.PAUSED,
             selection.resumeMs, playWhenReady = startPlaying, preferences = mutableState.value.preferences, effectiveSpeed = mutableState.value.effectiveSpeed, sourceGeneration = generation,
-            startedFromMs = selection.resumeMs.coerceAtLeast(0), recovery = recovery, sourceSwitches = chain?.switches ?: 0))
+            startedFromMs = selection.resumeMs.coerceAtLeast(0), recovery = recovery, sourceSwitches = chain?.switches ?: 0,
+            soundDelayMs = soundDelayMs))
         resolving = scope.launch {
             val started = send(CoreCommand.StartPlayback(selection, selection.metaId ?: selection.videoId), token).await()
             if (generation != token) return@launch
@@ -445,6 +458,8 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
                 videoView?.let { (created as? Media3Engine)?.attachVideo(it) }
                 if (generation != token || engine !== created) return@launch
                 created.setSubtitleInset(subtitleInsetPx)
+                if (generation != token || engine !== created) return@launch
+                created.setSoundDelay(soundDelayMs)
                 if (generation != token || engine !== created) return@launch
                 val request = PlaybackRequest(selection, streamSubtitles(selection.stream), mutableState.value.positionMs,
                     desiredPlaying, mutableState.value.preferences.options, metadata, keepLoading = backgroundHold, exactStart = exact)
@@ -582,7 +597,8 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
                     preferences = mutableState.value.preferences.copy(options = mutableState.value.preferences.options.copy(speed = event.speed)))
             } else mutableState.value
             is EngineEvent.Capabilities -> mutableState.value.copy(canSetSpeed = event.canSetSpeed, seekability = event.seekability,
-                capabilitiesKnown = true, live = event.live, liveOffsetMs = if (event.live) mutableState.value.liveOffsetMs else null)
+                capabilitiesKnown = true, live = event.live, liveOffsetMs = if (event.live) mutableState.value.liveOffsetMs else null,
+                soundPassthrough = event.bitstreamAudio)
             EngineEvent.PositionDiscontinuity -> mutableState.value
             EngineEvent.Buffering -> mutableState.value.copy(phase = if (desiredPlaying) PlaybackPhase.BUFFERING else PlaybackPhase.PAUSED)
             EngineEvent.Playing -> mutableState.value.copy(phase = PlaybackPhase.PLAYING, playWhenReady = true, reconnecting = false,
@@ -966,6 +982,14 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         engine?.setSubtitleDelay(delayMs.coerceIn(-MAX_SUBTITLE_DELAY_MS, MAX_SUBTITLE_DELAY_MS))
     }
     fun adjustSubtitleDelay(deltaMs: Long) = setSubtitleDelay(mutableState.value.subtitleDelayMs + deltaMs)
+    /** Moves the sound against the picture for this video; positive plays it later. Kept across restarts of the same file. */
+    fun setSoundDelay(delayMs: Long) {
+        if (mutableState.value.phase in setOf(PlaybackPhase.IDLE, PlaybackPhase.FAILED, PlaybackPhase.ENDED)) return
+        soundDelayMs = clampSoundDelayMs(delayMs)
+        mutableState.value = mutableState.value.copy(soundDelayMs = soundDelayMs)
+        engine?.setSoundDelay(soundDelayMs)
+    }
+    fun adjustSoundDelay(deltaMs: Long) = setSoundDelay(soundDelayMs + deltaMs)
     fun setSubtitleInset(px: Int) {
         subtitleInsetPx = px.coerceAtLeast(0)
         engine?.setSubtitleInset(subtitleInsetPx)

@@ -40,6 +40,7 @@ val androidOnly = listOf(
     "app/kleer/playback/PlaybackService.kt", "app/kleer/playback/PlaybackSessionPlayer.kt",
     "app/kleer/playback/PrivateTorrentDataSource.kt",
     "app/kleer/playback/torrent/TorrentDataSource.kt", "app/kleer/playback/RangeSupport.kt", "app/kleer/playback/SecureHttp.kt",
+    "app/kleer/playback/SoundDelaySink.kt",
     // app
     "app/kleer/MainActivity.kt", "app/kleer/SystemBars.kt", "app/kleer/home/WatchNext.kt", "app/kleer/imports/ImportIntentInput.kt",
     "app/kleer/addons/AddonIntentInput.kt", "app/kleer/player/SeekControl.kt",
