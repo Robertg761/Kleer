@@ -18,6 +18,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import app.kleer.core.SafeDiagnostics
 import app.kleer.core.CatalogRow
 import app.kleer.core.MediaItem
 import app.kleer.ui.*
@@ -59,18 +62,27 @@ internal fun aboutIsLastStop(rows: List<DetailRow>) = rows.lastOrNull() == Detai
 
 internal fun hasAboutContent(media: MediaItem) = media.cast.isNotEmpty() || detailFacts(media).isNotEmpty()
 
-/** Cast as quiet text chips plus a facts grid. Not focusable: it exists to fill the page with real information. */
+internal fun castFocusKey(name: String) = "cast:$name"
+
+/**
+ * Cast chips plus a facts grid. With [onPerson] each name is a control that searches for that person (their movies
+ * and series); without it the names are quiet text.
+ */
 @OptIn(ExperimentalLayoutApi::class)
-@Composable internal fun AboutSection(media: MediaItem, modifier: Modifier = Modifier) {
+@Composable internal fun AboutSection(media: MediaItem, modifier: Modifier = Modifier, onPerson: ((String) -> Unit)? = null,
+    focus: () -> String = { "" }, onFocused: (String) -> Unit = {}) {
     val tv = LocalTelevision.current
     val cast = media.cast.take(if (tv) 10 else 8)
     val facts = remember(media) { detailFacts(media) }
     Column(modifier.fillMaxWidth(if (tv) .8f else 1f), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         if (cast.isNotEmpty()) Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            SectionHeader("Cast")
+            SectionHeader("Cast", supporting = if (onPerson != null) (if (tv) "Select a name to see their movies and series" else "Tap a name to see their movies and series") else null)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 cast.forEach { name ->
-                    CinemaText(name, Modifier.background(CinemaColors.Surface2, CinemaShapes.Pill).padding(horizontal = 14.dp, vertical = 7.dp),
+                    if (onPerson != null) CinemaChip(name, false, { onPerson(name) },
+                        (if (tv) restorationFocus(castFocusKey(name), focus, onFocused) else Modifier)
+                            .semantics { contentDescription = SafeDiagnostics.displayText("Movies and series with $name") })
+                    else CinemaText(name, Modifier.background(CinemaColors.Surface2, CinemaShapes.Pill).padding(horizontal = 14.dp, vertical = 7.dp),
                         style = CinemaStyle.BodyS, color = CinemaColors.TextSecondary, maxLines = 1)
                 }
             }

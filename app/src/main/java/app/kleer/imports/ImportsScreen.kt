@@ -143,7 +143,7 @@ private val ImportPaneWidth = 760.dp
         contentPadding = PaddingValues(start = if (tv) 48.dp else 20.dp, end = if (tv) 48.dp else 20.dp, top = if (tv) 27.dp else 16.dp,
             bottom = if (tv) 54.dp else 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        item(key = "header") {
+        pinnedHeader(tv) {
             Row(pane, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 CinemaButton("Back", onBack, Modifier.focusRequester(focus).onGloballyPositioned {
                     // Lazy items attach during layout, after the screen's initial effects can run.

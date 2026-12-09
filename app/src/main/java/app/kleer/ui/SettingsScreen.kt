@@ -118,6 +118,13 @@ private fun VideoFit.label() = when (this) { VideoFit.FIT -> "Fit"; VideoFit.CRO
         if (!rowFocused) runCatching { requester.requestFocus() }
         onFocusRestored()
     }
+    val tv = LocalTelevision.current
+    var updatesFocused by remember { mutableStateOf(false) }
+    LaunchedEffect(updatesFocused) {
+        if (!updatesFocused) return@LaunchedEffect
+        withFrameNanos { }
+        runCatching { listState.animateScrollToItem(sections.lastIndex) }
+    }
     val gutter = cinemaMetrics().gutter
     LazyColumn(Modifier.fillMaxSize(), state = listState,
         contentPadding = PaddingValues(start = gutter, end = gutter, top = 20.dp, bottom = 32.dp),
@@ -146,7 +153,9 @@ private fun VideoFit.label() = when (this) { VideoFit.FIT -> "Fit"; VideoFit.CRO
                     CinemaListRow("Manage addons", Modifier.focusRequester(addonsFocus).onFocusChanged { if (restoreRow == "addons") rowFocused = it.isFocused },
                         supporting = "Catalogs and sources, their order and setup", icon = KleerIcons.Extension, onClick = onAddons)
                 }
-                "updates" -> UpdatesGroup()
+                // On a television the updates rows are the page's last controls: focus there scrolls the page to its
+                // end, so the privacy note and the version line under them come into view without being focus stops.
+                "updates" -> Box(if (tv) Modifier.onFocusChanged { updatesFocused = it.hasFocus } else Modifier) { UpdatesGroup() }
                 "privacy" -> SettingsCard("Privacy") {
                     // Information, not a control: not focusable, no chevron.
                     CinemaListRow(if (accountEmail == null) "Private on this device" else "Synced with your account",
@@ -154,10 +163,10 @@ private fun VideoFit.label() = when (this) { VideoFit.FIT -> "Fit"; VideoFit.CRO
                             else "Your addons, saved titles and playback progress are kept in your Kleer account. Addon settings are stored encrypted.",
                         icon = KleerIcons.Shield)
                 }
-                // The page's last block; on a TV a focus stop so Down scrolls the privacy note and this line into view.
+                // Plain text: nothing to press here (the installed version is also under "Check for updates").
                 else -> Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    CinemaText("Kleer · ${appVersion()}", Modifier.tvReadingStop(CinemaShapes.Pill),
-                        style = CinemaStyle.Caption, color = CinemaColors.TextTertiary, textAlign = TextAlign.Center)
+                    CinemaText("Kleer · ${appVersion()}", style = CinemaStyle.Caption, color = CinemaColors.TextTertiary,
+                        textAlign = TextAlign.Center)
                 }
             }
         }

@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -309,7 +310,7 @@ internal fun AddonContent(snapshot: CoreSnapshot, controller: AddonController, t
         // Slack under the last row on a television, so a focused control never sits on the screen's edge.
         contentPadding = PaddingValues(start = if (television) 48.dp else 20.dp, end = if (television) 48.dp else 20.dp,
             top = if (television) 27.dp else 16.dp, bottom = if (television) 54.dp else 16.dp)) {
-        item(key = "header") {
+        pinnedHeader(television) {
             Row(pane, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 CinemaButton("Back", ::back, if (television) Modifier.focusRequester(backFocus)
                     .onGloballyPositioned {
@@ -322,7 +323,7 @@ internal fun AddonContent(snapshot: CoreSnapshot, controller: AddonController, t
                     } else Modifier, variant = ButtonVariant.Glass, size = ButtonSize.Compact, icon = Icons.AutoMirrored.Filled.ArrowBack)
                 Column(Modifier.weight(1f)) {
                     AddonText("Addons", television, heading = true, style = CinemaStyle.Headline)
-                    AddonText("Browse catalogs, play from sources.", television, muted = true, style = CinemaStyle.BodyM)
+                    AddonText("Addons give Kleer its catalogs and sources.", television, muted = true, style = CinemaStyle.BodyM)
                 }
             }
         }
@@ -341,6 +342,7 @@ internal fun AddonContent(snapshot: CoreSnapshot, controller: AddonController, t
                     }
                 }
                 AddonManifestInput(input, controller::updateInput, television, enabled = !installer.loading,
+                    sent = installer.loading || installer.preview != null || installer.installed,
                     onSubmit = { if (input.isNotBlank() && !installer.loading) preview(input) })
                 // A refused link, a preview that didn't open or an install that failed: said here, under the field it
                 // is about. As an item of its own after the card it was below the screen's edge, so nothing seemed to happen.
@@ -432,12 +434,14 @@ internal fun AddonContent(snapshot: CoreSnapshot, controller: AddonController, t
                 }
             }
         }
-        if (snapshot.addons.isNotEmpty()) item(key = "installed") {
+        // Always headed, so it is clear where installed addons will appear even before there are any.
+        item(key = "installed") {
             val count = snapshot.addons.size
-            SectionHeader("Installed", pane, supporting = "$count ${if (count == 1) "addon" else "addons"}")
+            SectionHeader("Installed", pane, supporting = if (count == 0) "None yet" else "$count ${if (count == 1) "addon" else "addons"}")
         }
         if (snapshot.addons.isEmpty()) item(key = "empty") {
-            EmptyState("No addons installed", "Paste an addon's setup link above to add one.", pane, icon = KleerIcons.Extension)
+            AddonText("Nothing installed yet. Paste an addon's setup link above to add one.", television, muted = true,
+                style = CinemaStyle.BodyM, modifier = pane.fillMaxWidth())
         }
         itemsIndexed(snapshot.addons, key = { _, addon -> addon.key }) { index, addon ->
             val name = safeAddonText(addon.displayName).ifBlank { "addon" }.take(60)
@@ -586,6 +590,7 @@ private fun InstalledAddonRow(addon: AddonInfo, name: String, television: Boolea
     onConfigure: () -> Unit, onQr: () -> Unit, onMoveUp: () -> Unit, onMoveDown: () -> Unit, onRemove: () -> Unit,
     firstAction: FocusRequester = remember { FocusRequester() }, index: Int = 0, onMoved: () -> Unit = {}) {
     var hint by remember { mutableStateOf<String?>(null) }
+    var moreOpen by remember { mutableStateOf(false) }
     // A remote follows the addon it is moving: the row is scrolled back under the focused arrow, and at either end of
     // the list, where that arrow has nothing left to do, focus steps to the other one.
     val upFocus = remember { FocusRequester() }
@@ -600,8 +605,23 @@ private fun InstalledAddonRow(addon: AddonInfo, name: String, television: Boolea
     }
     val focusHint: (String, Boolean) -> Unit = { text, focused -> if (focused) hint = text else if (hint == text) hint = null }
     val motion = LocalMotion.current
+    val actions = buildList {
+        add(RowActionSpec(Icons.Default.Edit, "Edit label for $name", "Edit label", onClick = onEdit))
+        if (addon.supportsConfiguration) {
+            add(RowActionSpec(Icons.Default.Settings, "Configure $name in browser", "Configure", enabled = !configurationBusy, onClick = onConfigure))
+            add(RowActionSpec(KleerIcons.QrCode, "Show configuration QR for $name", "Show QR", enabled = !configurationBusy, onClick = onQr))
+        }
+        // With one addon there is no order to change: the arrows are left out rather than shown dead.
+        if (canMoveUp || canMoveDown) {
+            add(RowActionSpec(KleerIcons.ArrowUpward, "Move $name up", "Move up", enabled = canMoveUp, onClick = onMoveUp,
+                modifier = Modifier.focusRequester(upFocus).onFocusChanged { if (it.hasFocus) arrow = "up" else if (arrow == "up") arrow = null }))
+            add(RowActionSpec(KleerIcons.ArrowDownward, "Move $name down", "Move down", enabled = canMoveDown, onClick = onMoveDown,
+                modifier = Modifier.focusRequester(downFocus).onFocusChanged { if (it.hasFocus) arrow = "down" else if (arrow == "down") arrow = null }))
+        }
+        if (addon.manifestId != "com.linvo.cinemeta") add(RowActionSpec(Icons.Default.Delete, "Remove $name", "Remove", dangerous = true, onClick = onRemove))
+    }
     Column(modifier.clip(CinemaShapes.L).background(CinemaColors.Surface1).border(1.dp, CinemaColors.Outline, CinemaShapes.L)
-        .padding(start = 16.dp, end = 12.dp, top = 14.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        .padding(start = 16.dp, end = 12.dp, top = 14.dp, bottom = if (television) 8.dp else 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             AddonTile(addon.name, 52.dp, dimmed = !addon.enabled, logo = addon.logo)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -616,18 +636,10 @@ private fun InstalledAddonRow(addon: AddonInfo, name: String, television: Boolea
             // Down from the switch goes to the row's first action: by distance alone it landed on "Remove".
             AddonSwitch(addon.enabled, "${if (addon.enabled) "Disable" else "Enable"} $name", onToggle,
                 if (television) Modifier.focusRequester(switchFocus).focusProperties { down = firstAction } else Modifier)
-        }
-        val actions = buildList {
-            add(RowActionSpec(Icons.Default.Edit, "Edit label for $name", "Edit label", onClick = onEdit))
-            if (addon.supportsConfiguration) {
-                add(RowActionSpec(Icons.Default.Settings, "Configure $name in browser", "Configure", enabled = !configurationBusy, onClick = onConfigure))
-                add(RowActionSpec(KleerIcons.QrCode, "Show configuration QR for $name", "Show QR", enabled = !configurationBusy, onClick = onQr))
-            }
-            add(RowActionSpec(KleerIcons.ArrowUpward, "Move $name up", "Move up", enabled = canMoveUp, onClick = onMoveUp,
-                modifier = Modifier.focusRequester(upFocus).onFocusChanged { if (it.hasFocus) arrow = "up" else if (arrow == "up") arrow = null }))
-            add(RowActionSpec(KleerIcons.ArrowDownward, "Move $name down", "Move down", enabled = canMoveDown, onClick = onMoveDown,
-                modifier = Modifier.focusRequester(downFocus).onFocusChanged { if (it.hasFocus) arrow = "down" else if (arrow == "down") arrow = null }))
-            if (addon.manifestId != "com.linvo.cinemeta") add(RowActionSpec(Icons.Default.Delete, "Remove $name", "Remove", dangerous = true, onClick = onRemove))
+            // Touch: the switch and one "More" button; every other action is a row in its sheet, so a row never
+            // wraps six buttons raggedly across two lines.
+            if (!television) CinemaIconButton(Icons.Default.MoreVert, "More actions for $name", { moreOpen = true },
+                variant = ButtonVariant.Ghost)
         }
         // And Up from the actions returns to the row's own switch, so the two are a pair in both directions.
         if (television) Row(Modifier.focusProperties { up = switchFocus }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -639,14 +651,12 @@ private fun InstalledAddonRow(addon: AddonInfo, name: String, television: Boolea
             Crossfade(hint, Modifier.weight(1f).padding(start = 12.dp), animationSpec = motion.tween(Motion.Short), label = "action hint") { text ->
                 if (text != null) CinemaText(text, style = CinemaStyle.Caption, color = CinemaColors.TextTertiary, maxLines = 1)
             }
-        } else FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            // Touch has no focus to name an icon, so every action carries its word.
-            actions.forEach {
-                // Remove sits apart from the reorder actions so a thumb aiming for Move down can't land on it.
-                if (it.dangerous) Spacer(Modifier.width(16.dp))
-                AddonAction(it.label, television, it.enabled, variant = if (it.dangerous) ButtonVariant.Danger else ButtonVariant.Ghost,
-                    icon = it.icon, spokenName = it.description, size = ButtonSize.Compact, action = it.onClick)
-            }
+        }
+    }
+    // Touch: every action as a worded row; ones that can't run now (a reorder at the list's end) are left out.
+    if (!television && moreOpen) CinemaSheet(name, { moreOpen = false }) { dismiss ->
+        actions.filter { it.enabled }.forEach {
+            SheetRow(it.label, { it.onClick(); dismiss() }, description = it.description, icon = it.icon, danger = it.dangerous)
         }
     }
 }
@@ -748,23 +758,27 @@ internal fun safeAddonText(text: String): String = text.replace(Regex("(?i)(?:ht
 private tailrec fun Context.activity(): Activity? = when (this) { is Activity -> this; is ContextWrapper -> baseContext.activity(); else -> null }
 
 /**
- * The raw value remains transient and masked until the viewer asks to see it, so a paste can be checked. On a remote the
- * field waits for OK before opening the keyboard.
+ * The raw value remains transient. It shows while it is typed or pasted, so it can be checked (on a TV it was typed
+ * blind), and is masked once it has been sent (it may hold a debrid key); Show and Hide switch it by hand. On a remote
+ * the field waits for OK before opening the keyboard.
  */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 internal fun AddonManifestInput(value: String, onValueChange: (String) -> Unit, television: Boolean, enabled: Boolean = true,
     label: String = "Setup link", tag: String = "addon-manifest-input", autoFocus: Boolean = true,
-    placeholder: String = "Paste or type a link", focusRequester: FocusRequester? = null, onSubmit: () -> Unit = {}) {
-    var revealed by remember { mutableStateOf(false) }
+    placeholder: String = "Paste or type a link", focusRequester: FocusRequester? = null, onSubmit: () -> Unit = {},
+    /** True once the value has been sent on (previewed, installed): it is masked from then on. */
+    sent: Boolean = false) {
+    var revealed by remember { mutableStateOf(true) }
+    LaunchedEffect(sent) { if (sent) revealed = false }
     val show = remember { FocusRequester() }
     CompositionLocalProvider(LocalTelevision provides television) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             // Down from the field is the control under it: by distance alone a remote skipped "Show" and the main button.
-            TvSafeTextField(value, onValueChange, label, Modifier, Modifier.testTag(tag).focusProperties { if (television && value.isNotEmpty()) down = show },
+            TvSafeTextField(value, { typed -> if (typed != value) revealed = true; onValueChange(typed) }, label, Modifier, Modifier.testTag(tag).focusProperties { if (television && value.isNotEmpty()) down = show },
                 placeholder = placeholder, leadingIcon = KleerIcons.Link, onClear = { onValueChange("") },
                 focusRequester = focusRequester,
-                enabled = enabled, imeAction = ImeAction.Go, onImeAction = onSubmit,
+                enabled = enabled, imeAction = ImeAction.Go, onImeAction = { revealed = false; onSubmit() },
                 visualTransformation = if (revealed) VisualTransformation.None else PasswordVisualTransformation(),
                 input = FieldInput.Link)
             if (value.isNotEmpty()) CinemaButton(if (revealed) "Hide" else "Show", { revealed = !revealed },

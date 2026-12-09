@@ -27,6 +27,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import app.kleer.core.SafeDiagnostics
@@ -58,7 +59,9 @@ import kotlinx.coroutines.launch
                     if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) armed[0] = true
                     !armed[0]
                 }
-            }.widthIn(max = 480.dp).fillMaxWidth(.92f).shadow(CinemaElevation.Overlay, CinemaShapes.Xl)
+            // Kept inside the TV's safe area (5% at top and bottom): a sheet with long content, such as release notes,
+            // otherwise ran from the screen's top edge to its bottom edge.
+            }.widthIn(max = 480.dp).fillMaxWidth(.92f).heightIn(max = (LocalConfiguration.current.screenHeightDp * .9f).dp).shadow(CinemaElevation.Overlay, CinemaShapes.Xl)
                 .clip(CinemaShapes.Xl).background(CinemaColors.Surface3).border(1.dp, CinemaColors.Outline, CinemaShapes.Xl)
                 .padding(16.dp).then(if (scrolls) Modifier.verticalScroll(rememberScrollState()) else Modifier),
                 verticalArrangement = Arrangement.spacedBy(2.dp)) {

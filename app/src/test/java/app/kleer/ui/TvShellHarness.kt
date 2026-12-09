@@ -99,7 +99,8 @@ internal class TvShellDriver(private val compose: AndroidComposeTestRule<Activit
     /** Closes the stand-in core [start] was given. */
     fun close() { core?.close(); core = null; forgetSharedPlayer() }
 
-    fun start(core: CoreFacade = standInCore(), initialFocus: String = "More info about Film 1") {
+    /** [initialFocus] null: any first focus will do. */
+    fun start(core: CoreFacade = standInCore(), initialFocus: String? = "More info about Film 1") {
         this.core = core
         compose.mainClock.autoAdvance = false
         lateinit var inputMode: InputModeManager
@@ -111,7 +112,7 @@ internal class TvShellDriver(private val compose: AndroidComposeTestRule<Activit
         // A television is never in touch mode; Robolectric's window starts in it.
         compose.runOnUiThread { assertTrue(inputMode.requestInputMode(InputMode.Keyboard)) }
         settle(1_000)
-        awaitFocus(initialFocus)
+        if (initialFocus != null) awaitFocus(initialFocus) else { awaitFocusWhere { it != "(nothing)" }; settle(1_000) }
     }
 
     companion object {
@@ -167,7 +168,11 @@ internal class TvShellDriver(private val compose: AndroidComposeTestRule<Activit
          * Every action the app sends is added to [dispatched], when given, as "<field> <action JSON>".
          */
         fun standInCore(withEpisodes: Boolean = false, seasons: Int = 2, perSeason: Int = 8, showAt: String? = null,
-            dispatched: MutableList<String>? = null, signedInAs: String? = null): CoreFacade {
+            dispatched: MutableList<String>? = null, signedInAs: String? = null,
+            /** Every addon answers with no sources at all. */
+            noSources: Boolean = false,
+            /** The addon has no catalogs: Home has no shelves and offers "Manage addons". */
+            noCatalogs: Boolean = false): CoreFacade {
             var model = buildJsonObject {
                 put("ctx", buildJsonObject { put("profile", buildJsonObject {
                     signedInAs?.let { email -> put("auth", buildJsonObject {
@@ -178,7 +183,7 @@ internal class TvShellDriver(private val compose: AndroidComposeTestRule<Activit
                     put("manifest", buildJsonObject {
                         put("id", "provider"); put("name", "Provider"); put("types", buildJsonArray { add("movie"); add("series") })
                         put("resources", buildJsonArray { add("catalog"); add("meta"); add("stream") })
-                        put("catalogs", buildJsonArray {
+                        put("catalogs", if (noCatalogs) buildJsonArray { } else buildJsonArray {
                             add(buildJsonObject { put("type", "movie"); put("id", "top"); put("name", "Popular") })
                             add(buildJsonObject { put("type", "series"); put("id", "top"); put("name", "Popular") })
                             add(buildJsonObject { put("type", "movie"); put("id", "new"); put("name", "New") })
@@ -186,7 +191,7 @@ internal class TvShellDriver(private val compose: AndroidComposeTestRule<Activit
                         })
                     })
                 }) }) }) })
-                put("board", buildJsonObject { put("catalogs", buildJsonArray {
+                put("board", buildJsonObject { put("catalogs", if (noCatalogs) buildJsonArray { } else buildJsonArray {
                     add(shelf("movie", "top", "Film", 14)); add(shelf("series", "top", "Show", 14))
                     add(shelf("movie", "new", "Premiere", 14)); add(shelf("series", "new", "Pilot", 14))
                 }) })
@@ -208,7 +213,7 @@ internal class TvShellDriver(private val compose: AndroidComposeTestRule<Activit
             fun streams(path: JsonObject) = buildJsonArray { add(buildJsonObject {
                 put("request", buildJsonObject { put("base", BASE); put("path", path) })
                 put("content", buildJsonObject { put("type", "Ready"); put("content", buildJsonArray {
-                    for (quality in listOf("2160p", "1080p", "720p")) add(buildJsonObject {
+                    if (!noSources) for (quality in listOf("2160p", "1080p", "720p")) add(buildJsonObject {
                         put("name", "Provider $quality"); put("title", "Source $quality")
                         put("url", "https://media.test/${path["id"]!!.jsonPrimitive.content}/$quality.mkv")
                     })
@@ -243,6 +248,19 @@ internal class TvShellDriver(private val compose: AndroidComposeTestRule<Activit
                             if (streamPath != null) put("streams", streams(streamPath))
                         } else JsonObject(emptyMap())
                         synchronized(this) { model = JsonObject(model + ("metaDetails" to details)) }
+                    }
+                    // A catalog page (Home's "See all", a genre): twenty titles of the catalog asked for.
+                    "Discover" -> {
+                        val request = args?.get("request") as? JsonObject
+                        val discover = if (action["action"]?.jsonPrimitive?.content == "Load" && request != null) buildJsonObject {
+                            put("selected", buildJsonObject { put("request", request) })
+                            put("catalog", buildJsonArray { add(buildJsonObject {
+                                put("request", request)
+                                put("content", buildJsonObject { put("type", "Ready"); put("content", buildJsonArray {
+                                    repeat(20) { add(title("catalog-$it", "movie", "Catalog title ${it + 1}")) } }) })
+                            }) })
+                        } else JsonObject(emptyMap())
+                        synchronized(this) { model = JsonObject(model + ("discover" to discover)) }
                     }
                     "Search" -> if (action["action"]?.jsonPrimitive?.content == "Load") {
                         val query = (args?.get("extra") as? JsonArray)?.firstNotNullOfOrNull { (it as? JsonArray)?.getOrNull(1)?.jsonPrimitive?.content }.orEmpty()

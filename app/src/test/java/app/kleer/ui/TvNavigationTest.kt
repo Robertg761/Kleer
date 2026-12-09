@@ -126,21 +126,23 @@ class TvNavigationTest {
         press(KEYCODE_BACK, "Settings", 1_500)
     }
 
-    /** Issue #13: the privacy note and version line sit under the last control; Down has to bring them on screen. */
+    /**
+     * Issue #13: the privacy note and version line sit under the last control; Down has to bring them on screen.
+     * Issue #47: the version line is plain text, not a focus stop: reaching the last control scrolls them into view.
+     */
     @Test fun downPastSettingsLastControlShowsThePrivacyNoteAndVersion() {
         tv.start()
         press(KEYCODE_DPAD_LEFT, "Home")
         repeat(4) { tv.press(KEYCODE_DPAD_DOWN, 500) }
         press(KEYCODE_DPAD_CENTER, SIGN_IN_ROW, 2_000)
+        var last = ""
         var presses = 0
-        while (!tv.focused().startsWith("Kleer ·") && presses++ < 30) tv.press(KEYCODE_DPAD_DOWN, 500)
-        assertTrue("focus stopped at ${tv.focused()}", tv.focused().startsWith("Kleer ·"))
+        while (tv.focused() != last && presses++ < 30) { last = tv.focused(); tv.press(KEYCODE_DPAD_DOWN, 500) }
+        assertTrue("focus went to the version line", !tv.focused().startsWith("Kleer ·"))
+        assertTrue("focus stopped at ${tv.focused()}", tv.focused().startsWith("Check"))
         tv.settle(1_000)
         compose.onNodeWithText("Kleer ·", substring = true).assertIsDisplayed()
         compose.onNodeWithText("Private on this device").assertIsDisplayed()
-        // And back up to the controls.
-        tv.press(KEYCODE_DPAD_UP, 600)
-        assertTrue(tv.focused(), !tv.focused().startsWith("Kleer ·"))
     }
 
     @Test fun accountOpensOnItsMainActionAndBackReturnsToItsRow() {

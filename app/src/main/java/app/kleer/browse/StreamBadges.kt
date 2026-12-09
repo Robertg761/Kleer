@@ -10,6 +10,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -338,9 +339,20 @@ internal fun sourceDescription(display: StreamDisplay, provider: String, context
         .lookupText("Select ${display.title}")
         .cinemaControl(state, CinemaShapes.L, if (focusedTv) CinemaColors.FocusFill else CinemaColors.Surface1.copy(alpha = .86f),
             null, true, Role.Button, null, onClick, focusScale = 1.02f, glow = false)
-        .padding(horizontal = 16.dp, vertical = 12.dp),
+        .padding(horizontal = 16.dp, vertical = if (tv) 10.dp else 12.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (tv) Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            // A television row is three single lines (about 80dp), so five or six fit on the screen: the headline with
+            // its addon, the file's own name (what tells rows from one addon apart) and any note, then the badges.
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                CinemaText(display.headline, Modifier.weight(1f, fill = false), style = CinemaStyle.TitleS, color = primary, maxLines = 1)
+                CinemaText(provider, style = CinemaStyle.Caption, color = secondary, maxLines = 1)
+            }
+            listOfNotNull(display.release, compatibilityNote(source)).takeIf { it.isNotEmpty() }?.let {
+                CinemaText(it.joinToString("  ·  "), style = CinemaStyle.Caption, color = secondary, maxLines = 1)
+            }
+            SourceBadges(display, Modifier.heightIn(max = 22.dp).clipToBounds(), onLight = focusedTv, foreign = source.foreign)
+        } else Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             CinemaText(display.headline, style = CinemaStyle.TitleS, color = primary, maxLines = 2)
             // The file's own name: with one addon every row carries the same headline, and this is what tells them apart.
             display.release?.let { CinemaText(it, style = CinemaStyle.Caption, color = secondary, maxLines = 2) }
@@ -356,19 +368,27 @@ internal fun sourceDescription(display: StreamDisplay, provider: String, context
 @Composable internal fun BestMatchCard(source: RankedSource, provider: String, contextTitle: String, onClick: () -> Unit,
     modifier: Modifier = Modifier, buttonModifier: Modifier = Modifier) {
     val display = source.display
+    val tv = LocalTelevision.current
     Column(modifier.fillMaxWidth().clip(CinemaShapes.L).background(CinemaColors.Surface2.copy(alpha = .92f))
-        .border(1.dp, CinemaColors.Accent.copy(alpha = .45f), CinemaShapes.L).padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        CinemaBadge("Best match", tone = BadgeTone.Accent)
-        CinemaText(display.headline, style = CinemaStyle.TitleM, maxLines = 2)
-        display.release?.let { CinemaText(it, style = CinemaStyle.BodyS, color = CinemaColors.TextTertiary, maxLines = 2) }
-        SourceBadges(display, foreign = source.foreign)
-        compatibilityNote(source)?.let { CinemaText(it, style = CinemaStyle.BodyS, color = CinemaColors.TextTertiary, maxLines = 2) }
-        CinemaText(provider, style = CinemaStyle.Caption, color = CinemaColors.TextTertiary, maxLines = 1)
+        .border(1.dp, CinemaColors.Accent.copy(alpha = .45f), CinemaShapes.L).padding(if (tv) 16.dp else 20.dp),
+        verticalArrangement = Arrangement.spacedBy(if (tv) 6.dp else 10.dp)) {
+        if (tv) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            CinemaBadge("Best match", tone = BadgeTone.Accent)
+            CinemaText(provider, style = CinemaStyle.Caption, color = CinemaColors.TextTertiary, maxLines = 1)
+        } else CinemaBadge("Best match", tone = BadgeTone.Accent)
+        CinemaText(display.headline, style = CinemaStyle.TitleM, maxLines = if (tv) 1 else 2)
+        if (tv) listOfNotNull(display.release, compatibilityNote(source)).takeIf { it.isNotEmpty() }?.let {
+            CinemaText(it.joinToString("  ·  "), style = CinemaStyle.BodyS, color = CinemaColors.TextTertiary, maxLines = 1)
+        } else display.release?.let { CinemaText(it, style = CinemaStyle.BodyS, color = CinemaColors.TextTertiary, maxLines = 2) }
+        SourceBadges(display, if (tv) Modifier.heightIn(max = 22.dp).clipToBounds() else Modifier, foreign = source.foreign)
+        if (!tv) {
+            compatibilityNote(source)?.let { CinemaText(it, style = CinemaStyle.BodyS, color = CinemaColors.TextTertiary, maxLines = 2) }
+            CinemaText(provider, style = CinemaStyle.Caption, color = CinemaColors.TextTertiary, maxLines = 1)
+        }
         CinemaButton("Play best match", onClick,
             buttonModifier.padding(top = 4.dp).actionDescription(sourceDescription(display, provider, contextTitle, best = true))
                 .lookupText("Select ${display.title}"),
-            variant = ButtonVariant.Primary, size = ButtonSize.Large, icon = Icons.Default.PlayArrow)
+            variant = ButtonVariant.Primary, size = if (tv) ButtonSize.Regular else ButtonSize.Large, icon = Icons.Default.PlayArrow)
     }
 }
 

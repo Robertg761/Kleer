@@ -4,6 +4,7 @@ import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.findNearestAncestor
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.fillMaxWidth
 import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.ui.focus.*
 import androidx.compose.ui.layout.onPlaced
@@ -67,7 +68,10 @@ val LocalTelevision = staticCompositionLocalOf { false }
     var resolved = type.of(style ?: if (heading) CinemaStyle.TitleL else CinemaStyle.BodyL)
     if (weight != null) resolved = resolved.copy(fontWeight = weight)
     if (tabular) resolved = resolved.copy(fontFeatureSettings = "tnum")
-    val treatment = if (semanticHeading) modifier.semantics { heading() } else modifier
+    // Centred text that can be cut short is laid out across the full width it is given: sized to its own longest line,
+    // the last line's "…" was drawn past the text's edge and lost a dot.
+    val sized = if (textAlign == TextAlign.Center && maxLines != Int.MAX_VALUE) modifier.fillMaxWidth() else modifier
+    val treatment = if (semanticHeading) sized.semantics { heading() } else sized
     androidx.compose.material3.Text(safe, treatment, color = color ?: if (muted) CinemaColors.TextSecondary else CinemaColors.TextPrimary,
         style = resolved, textAlign = textAlign, minLines = minLines, maxLines = maxLines, overflow = TextOverflow.Ellipsis)
 }

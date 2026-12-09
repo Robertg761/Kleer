@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+
 package app.kleer.browse
 
 import androidx.compose.foundation.lazy.grid.itemsIndexed
@@ -28,6 +30,8 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
@@ -148,6 +152,7 @@ internal fun LibraryEntry.caption(): String = when {
             }
             return true
         }
+        val chipFocus = remember { LibraryFilters.associateWith { FocusRequester() } }
         LazyVerticalGrid(GridCells.Fixed(spec.columns), Modifier.fillMaxSize(), state = gridState,
             contentPadding = PaddingValues(start = spec.padding, end = spec.padding, top = 20.dp, bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(spec.rowGap), horizontalArrangement = Arrangement.spacedBy(spec.columnGap)) {
@@ -164,9 +169,12 @@ internal fun LibraryEntry.caption(): String = when {
                                 if (tv) "  ·  hold OK for more" else "",
                             Modifier.padding(bottom = 3.dp), style = CinemaStyle.Caption, color = CinemaColors.TextTertiary, tabular = true)
                     }
-                    if (saved.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    // TV: Up into the chips lands on the one that is selected, not the one nearest by position.
+                    if (saved.isNotEmpty()) FlowRow((if (tv) Modifier.focusProperties { enter = { chipFocus[filter] ?: FocusRequester.Default } }
+                        .focusGroup() else Modifier), horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        LibraryFilters.forEach { label -> CinemaChip(label, filter == label, { filter = label }) }
+                        LibraryFilters.forEach { label -> CinemaChip(label, filter == label, { filter = label },
+                            if (tv) Modifier.focusRequester(chipFocus.getValue(label)) else Modifier) }
                         // TV: the row ends here. Right used to drop to a poster in the grid below.
                         CinemaButton("Sort: $sort", { sortOpen = true }, if (tv) Modifier.rowEnd() else Modifier,
                             variant = ButtonVariant.Ghost, size = ButtonSize.Compact, icon = KleerIcons.Tune)

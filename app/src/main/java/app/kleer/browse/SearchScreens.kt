@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
+
 package app.kleer.browse
 
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -31,6 +33,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -99,7 +103,9 @@ internal fun typedSearch(typed: String, current: String): String? {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable fun SearchScreen(state: BrowseUiState, model: BrowseViewModel, onOpen: (String, String) -> Unit,
-    onAddons: () -> Unit, entryFocusRequest: Boolean = false, onEntryFocusHandled: () -> Unit = {}, freshVisit: Int = 0) {
+    onAddons: () -> Unit, entryFocusRequest: Boolean = false, onEntryFocusHandled: () -> Unit = {}, freshVisit: Int = 0,
+    /** TV: a search run from elsewhere (a cast name) whose first result takes focus when it arrives. */
+    landOnResultsFor: String? = null, onLanded: () -> Unit = {}) {
     val tv = LocalTelevision.current
     val metrics = cinemaMetrics()
     var query by rememberSaveable { mutableStateOf(state.query) }
@@ -205,6 +211,15 @@ internal fun typedSearch(typed: String, current: String): String? {
     val cellFocus = remember { HashMap<String, FocusRequester>() }
     val loading = if (discovering) state.catalogLoading else state.searchLoading
     val count = items.size
+    // "Refresh search results" pressed in the failed state: that state stays (its button busy) until the search ends,
+    // then a remote goes to the first result, or stays on the button if it failed again.
+    var refreshing by remember { mutableStateOf(false) }
+    LaunchedEffect(loading) {
+        if (!loading && refreshing) {
+            refreshing = false
+            if (tv && count > 0) { withFrameNanos { }; runCatching { firstResultFocus.requestFocus() } }
+        }
+    }
     val providers = state.addons.any { it.enabled && it.catalogs.any { catalog ->
         "search" in catalog.extraNames || catalog.extra.any { extra -> extra.name == "search" }
     } }
@@ -215,6 +230,7 @@ internal fun typedSearch(typed: String, current: String): String? {
     val trending = if (!discovering && !hasQuery) state.catalogRows.firstOrNull { it.items.isNotEmpty() } else null
     val chooserVisible = showCatalogs && (discovering || !hasQuery)
 
+    LaunchedEffect(landOnResultsFor) { if (tv && landOnResultsFor != null) { pendingResultFocus = landOnResultsFor; onLanded() } }
     LaunchedEffect(pendingResultFocus, state.query, count, loading) {
         val pending = pendingResultFocus ?: return@LaunchedEffect
         if (state.query != pending) return@LaunchedEffect
@@ -316,9 +332,12 @@ internal fun typedSearch(typed: String, current: String): String? {
                             }
                             true
                         } else false
-                    }, horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ResultTypes.forEachIndexed { index, type ->
-                        CinemaChip(type, resultType == type, { resultType = type }, if (index == 0) Modifier.focusRequester(underField) else Modifier)
+                    }.then(if (tv) Modifier.focusProperties { enter = { underField } }.focusGroup() else Modifier),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // The selected chip is the way into the row, from the field above and from the results below (Up
+                    // from any first-row result went to "All").
+                    ResultTypes.forEach { type ->
+                        key(type) { CinemaChip(type, resultType == type, { resultType = type }, if (resultType == type) Modifier.focusRequester(underField) else Modifier) }
                     }
                     if (!loading && count > 0) CinemaText(if (count == 1) "1 result" else "$count results",
                         Modifier.align(Alignment.CenterVertically).padding(start = 4.dp).statusRegion(),
@@ -392,10 +411,16 @@ internal fun typedSearch(typed: String, current: String): String? {
                                     }
                                 }
                             }
-                            CinemaButton("Open catalog", {
-                                model.openCatalog(selectedAddon, selectedType, selectedCatalog, extraValues.filterValues { it.isNotBlank() }, extraSelections)
-                                pickCatalog()
-                            }, variant = ButtonVariant.Primary)
+                            // Brought into view with room under it: scrolled the least it could, the button sat cut by the
+                            // bottom edge of the television's screen.
+                            val roomUnder = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
+                            Box(Modifier.bringIntoViewRequester(roomUnder).padding(bottom = if (tv) 48.dp else 0.dp)) {
+                                CinemaButton("Open catalog", {
+                                    model.openCatalog(selectedAddon, selectedType, selectedCatalog, extraValues.filterValues { it.isNotBlank() }, extraSelections)
+                                    pickCatalog()
+                                }, Modifier.onFocusChanged { if (it.isFocused && tv) scope.launch { withFrameNanos { }; runCatching { roomUnder.bringIntoView() } } },
+                                    variant = ButtonVariant.Primary)
+                            }
                         }
                     }
                 }
@@ -460,7 +485,7 @@ internal fun typedSearch(typed: String, current: String): String? {
                         onDismiss = { toPosters(); dismissedWarningFor = state.query + "|" + discovering },
                         retryFocus = warningFocus, up = underField.takeIf { tv && !discovering }, down = firstResultFocus.takeIf { tv })
                 }
-                if (!loading && (hasQuery || discovering) && count == 0) full("empty") {
+                if ((!loading || refreshing) && (hasQuery || discovering) && count == 0) full("empty") {
                     val filtered = !discovering && resultType != "All" && allRows.any { it.items.isNotEmpty() }
                     when {
                         discovering -> EmptyState("Nothing here yet",
@@ -483,16 +508,19 @@ internal fun typedSearch(typed: String, current: String): String? {
                             icon = Icons.Default.Search) {
                             CinemaButton("Clear result filter", { resultType = "All" }, variant = ButtonVariant.Primary)
                         }
-                        failedRows.isNotEmpty() -> EmptyState("Couldn’t load results",
+                        // While a refresh runs the button stays, busy, and keeps the remote; it used to vanish with the
+                        // message and leave focus on the "All" chip.
+                        refreshing || failedRows.isNotEmpty() -> EmptyState("Couldn’t load results",
                             "Some sources aren’t responding. Refresh to try again.", icon = Icons.Default.Search) {
-                            CinemaButton("Refresh search results", { model.retrySearch() }, variant = ButtonVariant.Primary,
-                                icon = Icons.Default.Refresh)
+                            CinemaButton(if (refreshing) "Refreshing…" else "Refresh search results", { refreshing = true; model.retrySearch() },
+                                Modifier.describedAs("Refresh search results"), variant = ButtonVariant.Primary,
+                                icon = Icons.Default.Refresh, enabled = !refreshing)
                         }
                         else -> EmptyState("No results for “${state.query}”", "Try another title or a different spelling.",
                             icon = Icons.Default.Search)
                     }
                 }
-                if (loading && count == 0 && (hasQuery || discovering)) {
+                if (loading && !refreshing && count == 0 && (hasQuery || discovering)) {
                     items(spec.columns * 2, key = { "skeleton-$it" }) { PosterSkeleton(Modifier.padding(spec.bleed).width(spec.posterWidth)) }
                 }
 

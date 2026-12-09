@@ -132,7 +132,8 @@ internal fun Modifier.lookahead(extra: androidx.compose.ui.unit.Dp): Modifier = 
     Box(modifier.fillMaxWidth()) {
         CinemaText(name, Modifier.graphicsLayer { alpha = if (logoReady) 0f else 1f }, style = CinemaStyle.Headline,
             maxLines = 2, semanticHeading = true)
-        if (logo != null) CinemaArtwork(logo, name, Modifier.fillMaxWidth(if (tv) .8f else 1f).height(if (tv) 104.dp else 64.dp)
+        // A TV logo is capped at 72dp: taller, it pushed the hero's actions off the bottom of the screen.
+        if (logo != null) CinemaArtwork(logo, name, Modifier.fillMaxWidth(if (tv) .8f else 1f).height(if (tv) 72.dp else 64.dp)
             .graphicsLayer { alpha = if (logoReady) 1f else 0f }, shape = RectangleShape, showName = false,
             alignment = Alignment.CenterStart, fit = true, onReady = { logoReady = true })
     }

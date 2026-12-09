@@ -40,7 +40,7 @@ private val AccountPaneWidth = 640.dp
     LazyColumn(Modifier.fillMaxSize(), state = rememberLazyListState(), horizontalAlignment = Alignment.CenterHorizontally,
         contentPadding = PaddingValues(horizontal = if (tv) 48.dp else 20.dp, vertical = if (tv) 27.dp else 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        item(key = "header") {
+        pinnedHeader(tv) {
             Row(pane, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 CinemaButton("Back", {
                     if (step == AccountStep.Start || step == AccountStep.SignedIn) onBack() else controller.back()

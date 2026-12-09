@@ -44,6 +44,8 @@ private class WarningLine(val key: String, val message: String, val retryLabel: 
     playbackSettings: PlaybackSettingsState = PlaybackSettingsState(),
     retrySettingsRead: () -> Unit = {},
     retrySettingsSave: () -> Unit = {},
+    /** Told whether the warnings are showing, so a shell that overlays them can still route the remote to them. */
+    onShown: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier) {
     val storage = errors.filter { it.operation == CoreOperation.STORAGE }
     val profile = storage.any { it.requestKey == "runtime-profile" || it.requestKey == "addon-preferences" }
@@ -62,6 +64,8 @@ private class WarningLine(val key: String, val message: String, val retryLabel: 
         canRetryProgress = playback.canRetryProgress, other = shows("other", other),
         libraryAction = if (libraryActionDismissed) null else libraryAction?.message)
     val visible = current.any
+    val shownNow by rememberUpdatedState(onShown)
+    LaunchedEffect(visible) { shownNow(visible) }
     // While the stack leaves, keep drawing what it last said.
     val shown = rememberHeld(current.takeIf { visible }) ?: current
     val lines = buildList {
@@ -93,18 +97,16 @@ private class WarningLine(val key: String, val message: String, val retryLabel: 
                     variant = ButtonVariant.Ghost, size = ButtonSize.Compact)
             }
             lines.singleOrNull()?.let { line ->
-                InlineBanner(line.message, tone = FeedbackTone.Warning) {
+                InlineBanner(line.message, tone = FeedbackTone.Warning, dismiss = dismiss) {
                     if (line.retry != null) CinemaButton(line.retryLabel.orEmpty(), line.retry, size = ButtonSize.Compact)
-                    dismiss()
                 }
             }
             if (lines.size > 1) {
                 val retries = lines.mapNotNull { it.retry }
-                InlineBanner("${lines.size} problems saving your changes.", tone = FeedbackTone.Warning) {
+                InlineBanner("${lines.size} problems saving your changes.", tone = FeedbackTone.Warning, dismiss = dismiss) {
                     if (retries.isNotEmpty()) CinemaButton("Retry all", { retries.forEach { it() } }, size = ButtonSize.Compact)
                     CinemaButton(if (details) "Hide details" else "Details", { details = !details }, variant = ButtonVariant.Ghost,
                         size = ButtonSize.Compact)
-                    dismiss()
                 }
                 if (details) Column(Modifier.padding(start = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     lines.forEach { line ->

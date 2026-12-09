@@ -403,19 +403,30 @@ private fun FeedbackTone.colors(): Triple<Color, Color, ImageVector> = when (thi
     FeedbackTone.Info -> Triple(CinemaColors.InfoContainer, CinemaColors.Info, Icons.Default.Info)
 }
 
-/** Persistent inline notice: tinted container, tone icon, message and trailing actions. */
+/**
+ * Persistent inline notice: tinted container, tone icon, message and trailing actions. A [dismiss] control (an X) sits
+ * apart at the banner's far end, not in among the actions after the text.
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable fun InlineBanner(message: String, modifier: Modifier = Modifier, tone: FeedbackTone = FeedbackTone.Warning,
-    actions: @Composable RowScope.() -> Unit = {}) {
+    dismiss: (@Composable () -> Unit)? = null, actions: @Composable RowScope.() -> Unit = {}) {
     val (fill, accent, icon) = tone.colors()
-    FlowRow(modifier.fillMaxWidth().clip(CinemaShapes.L).background(fill).padding(horizontal = 16.dp, vertical = 10.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(Modifier.align(Alignment.CenterVertically).widthIn(max = 640.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Icon(icon, null, Modifier.size(20.dp), tint = accent)
-            CinemaText(message, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = CinemaStyle.BodyM)
+    val body: @Composable (Modifier) -> Unit = { flowModifier ->
+        FlowRow(flowModifier, horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.align(Alignment.CenterVertically).widthIn(max = 640.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Icon(icon, null, Modifier.size(20.dp), tint = accent)
+                CinemaText(message, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = CinemaStyle.BodyM)
+            }
+            Row(Modifier.align(Alignment.CenterVertically), horizontalArrangement = Arrangement.spacedBy(8.dp), content = actions)
         }
-        Row(Modifier.align(Alignment.CenterVertically), horizontalArrangement = Arrangement.spacedBy(8.dp), content = actions)
+    }
+    val box = modifier.fillMaxWidth().clip(CinemaShapes.L).background(fill)
+    if (dismiss == null) body(box.padding(horizontal = 16.dp, vertical = 10.dp))
+    else Row(box.padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        body(Modifier.weight(1f))
+        dismiss()
     }
 }
 
@@ -580,5 +591,19 @@ val LocalRowFocused = staticCompositionLocalOf { false }
             if (onClear != null && value.isNotEmpty()) CinemaIconButton(Icons.Default.Close, "Clear $label", onClear,
                 variant = ButtonVariant.Ghost, size = ButtonSize.Compact)
         }
+    }
+}
+
+/**
+ * A screen's header (its Back control and title). On a phone it stays pinned at the top while the page scrolls under
+ * it, so the way back never scrolls away; on a television, where Back is a key and the header a focus stop, it is an
+ * ordinary first item.
+ */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+fun androidx.compose.foundation.lazy.LazyListScope.pinnedHeader(television: Boolean, key: String = "header",
+    content: @Composable () -> Unit) {
+    if (television) item(key = key) { content() }
+    else stickyHeader(key = key) {
+        Box(Modifier.fillMaxWidth().background(CinemaColors.Canvas).padding(vertical = 6.dp), contentAlignment = Alignment.Center) { content() }
     }
 }

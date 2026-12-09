@@ -1,6 +1,12 @@
 package app.kleer.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -32,12 +38,26 @@ internal val Destinations = listOf(
     unselectedIconColor = CinemaColors.TextSecondary, unselectedTextColor = CinemaColors.TextSecondary)
 
 /** Four stable destinations; addon management also has a direct header shortcut. */
-@Composable internal fun PhoneNavigation(current: String, onSelect: (String) -> Unit, rail: Boolean = false) {
+/**
+ * The phone's tab bar, or in landscape ([rail]) its side rail. The rail also carries what the portrait logo bar does
+ * ([onAddons], the [profile] avatar), so landscape needs no bar across the top of its short screen.
+ */
+@Composable internal fun PhoneNavigation(current: String, onSelect: (String) -> Unit, rail: Boolean = false,
+    onAddons: (() -> Unit)? = null, profile: RailProfile? = null, onProfile: () -> Unit = {}) {
+    val avatar: @Composable () -> Unit = {
+        if (profile != null) Box(Modifier.size(48.dp).clip(CinemaShapes.Circle)
+            .clickable(role = Role.Button, onClickLabel = "Switch profile", onClick = onProfile)
+            .semantics { contentDescription = "Profile: ${profile.name}" }, contentAlignment = Alignment.Center) {
+            app.kleer.account.ProfileAvatar(profile.name, profile.color, 32.dp)
+        }
+    }
     if (LocalDensity.current.fontScale >= 1.5f) {
         // At large text sizes four labels cannot fit across a narrow phone without clipping.
         if (rail) Column(Modifier.width(168.dp).fillMaxHeight().background(CinemaColors.Surface1).verticalScroll(rememberScrollState()).padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            avatar()
             Destinations.forEach { CinemaAction(it.name, Modifier.fillMaxWidth(), selected = current == it.name) { onSelect(it.name) } }
+            if (onAddons != null) CinemaAction("Addons", Modifier.fillMaxWidth(), selected = false) { onAddons() }
         } else Column(Modifier.fillMaxWidth().background(CinemaColors.Surface1).padding(horizontal = 12.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Destinations.chunked(2).forEach { pair ->
@@ -48,7 +68,8 @@ internal val Destinations = listOf(
         }
         return
     }
-    if (rail) NavigationRail(containerColor = CinemaColors.Surface1, modifier = Modifier.width(88.dp).fillMaxHeight().verticalScroll(rememberScrollState())) {
+    if (rail) NavigationRail(containerColor = CinemaColors.Surface1, modifier = Modifier.width(88.dp).fillMaxHeight().verticalScroll(rememberScrollState()),
+        header = if (profile != null) ({ avatar() }) else null) {
         Destinations.forEach { destination ->
             val selected = current == destination.name
             NavigationRailItem(modifier = Modifier.height(64.dp), selected = selected, onClick = { onSelect(destination.name) },
@@ -58,6 +79,9 @@ internal val Destinations = listOf(
                     unselectedIconColor = CinemaColors.TextSecondary, selectedTextColor = CinemaColors.TextPrimary,
                     unselectedTextColor = CinemaColors.TextSecondary))
         }
+        if (onAddons != null) NavigationRailItem(modifier = Modifier.height(64.dp), selected = false, onClick = onAddons,
+            icon = { Icon(KleerIcons.Extension, contentDescription = null) }, label = { Text("Addons") },
+            colors = NavigationRailItemDefaults.colors(unselectedIconColor = CinemaColors.TextSecondary, unselectedTextColor = CinemaColors.TextSecondary))
     } else Column {
         Box(Modifier.fillMaxWidth().height(1.dp).background(CinemaColors.Outline))
         NavigationBar(containerColor = CinemaColors.Surface1, tonalElevation = 0.dp, windowInsets = WindowInsets(0, 0, 0, 0),

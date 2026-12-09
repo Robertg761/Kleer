@@ -31,6 +31,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.createSavedStateHandle
@@ -141,6 +142,10 @@ import app.kleer.imports.*
     var searchEntryRequested by remember { mutableStateOf(false) }
     // Counts presses of Search on the rail or tab bar: each one opens a fresh search page (empty field at the top).
     var searchVisit by remember { mutableIntStateOf(0) }
+    // A person's search opened from a cast name: the title to go back to ("type\nid"), and the query whose first
+    // result a remote lands on.
+    var personReturn by rememberSaveable { mutableStateOf<String?>(null) }
+    var personLanding by remember { mutableStateOf<String?>(null) }
     // The Settings row that opened a full screen (Manage addons, Open torrent), focused again when Back returns there.
     var settingsReturn by rememberSaveable { mutableStateOf<String?>(null) }
     val accountScope = rememberCoroutineScope()
@@ -420,6 +425,10 @@ import app.kleer.imports.*
     val backLeavesProfiles = pane == "profiles" && profilesState.backLeavesApp
     BackHandler(!backLeavesProfiles && (pane != "root" || (television && (section != "Home" || !railHasFocus)) || (!television && section != "Home"))) {
         if (pane != "root") back()
+        else if (section == "Search" && personReturn != null && state.query.isNotBlank() && (!television || !railHasFocus)) {
+            personReturn?.split('\n')?.takeIf { it.size == 2 }?.let { (type, id) -> model.openDetails(type, id); pane = "details" }
+            personReturn = null
+        }
         else if (!television) { section = "Home"; model.openHome() }
         // Television: Back on a catalog or genre page closes that page first, and returns to where it was opened.
         // It used to go to the rail with the page still showing, one level short.
@@ -524,8 +533,22 @@ import app.kleer.imports.*
             else -> open(type, id)
         }
     }
+    /**
+     * A cast name pressed on a title's page: Search for that person (their movies, then series). Back from those
+     * results returns to the title's page, on the name that was pressed.
+     */
+    fun searchPerson(name: String) {
+        quick.cancel()
+        val current = model.state.value
+        personReturn = current.details?.let { "${it.type}\n${it.id}" }
+        section = "Search"
+        model.search(name)
+        if (television) { personLanding = name.trim(); contentMemory.last = null }
+        pane = "root"
+    }
     fun navigate(name: String) {
         quick.cancel()
+        personReturn = null
         if (name == "Addons") openAddons(fromRail = true)
         else {
             section = name
@@ -549,7 +572,8 @@ import app.kleer.imports.*
             "Home" -> HomeScreen(state, model, ::open, onResume = ::resume,
                 resetFocus = homeRailRequested || railReturn != null, onScrolled = { homeScrolled = it }) { openAddons() }
             "Search" -> SearchScreen(state, model, ::open, onAddons = { openAddons() },
-                entryFocusRequest = searchEntryRequested, onEntryFocusHandled = { searchEntryRequested = false }, freshVisit = searchVisit)
+                entryFocusRequest = searchEntryRequested, onEntryFocusHandled = { searchEntryRequested = false }, freshVisit = searchVisit,
+                landOnResultsFor = personLanding, onLanded = { personLanding = null })
             "Library" -> LibraryScreen(state, model, ::open, onResume = ::resume, onClearProgress = ::clearProgress,
                 onBrowseHome = { navigate("Home"); if (television) catalogReturn++ })
             else -> SettingsScreen(onAddons = { openAddons(); settingsReturn = if (television) "addons" else null },
@@ -560,21 +584,41 @@ import app.kleer.imports.*
                 restoreRow = settingsReturn, onFocusRestored = { settingsReturn = null }, playback = player)
         }
     }
+    var warningsShown by remember { mutableStateOf(false) }
+    // TV: whether the arrow being pressed is held down (repeating), and when the last one was let through.
+    val heldArrow = remember { booleanArrayOf(false) }
+    val lastArrowAt = remember { longArrayOf(0L) }
+    val warningsFocus = remember { FocusRequester() }
     // Side and bottom insets belong to the shell. The top inset is per destination, so Home can bleed art under the status bar.
     Box(Modifier.fillMaxSize().background(CinemaBackground)
-        .then(if (television) Modifier.onFocusChanged { screenHasFocus = it.hasFocus } else Modifier).then(if (pictureInPicture) Modifier
+        .then(if (television) Modifier.onFocusChanged { screenHasFocus = it.hasFocus }.onPreviewKeyEvent { event ->
+            // A held arrow repeats about twenty times a second, faster than a page can scroll to each new place, so
+            // focus drifted to the screen's edges. Repeats are let through at a pace the scrolling keeps up with.
+            val arrow = event.key == Key.DirectionUp || event.key == Key.DirectionDown || event.key == Key.DirectionLeft || event.key == Key.DirectionRight
+            // The player's own seeking wants every repeat.
+            if (!arrow || event.type != KeyEventType.KeyDown || pane == "player") false
+            else {
+                val repeat = event.nativeKeyEvent.repeatCount > 0
+                heldArrow[0] = repeat
+                val now = event.nativeKeyEvent.eventTime
+                if (repeat && now - lastArrowAt[0] < HeldArrowStepMs) true else { lastArrowAt[0] = now; false }
+            }
+        } else Modifier).then(if (pictureInPicture) Modifier
         else Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)))) {
         Column(Modifier.fillMaxSize()) {
-            if (!pictureInPicture) PersistenceWarnings(state.errors, playbackWarnings,
+            if (!pictureInPicture && !television) PersistenceWarnings(state.errors, playbackWarnings,
                 retryProfile = { scope.launch { core.dispatch(CoreCommand.RetryProfilePersistence) } },
                 retryLibrary = { scope.launch { core.dispatch(CoreCommand.RetryLibraryPersistence) } },
                 retryProgress = player::retryProgress,
                 playbackSettings = playbackSettingsState,
                 retrySettingsRead = { playbackSettings.retryRead() },
                 retrySettingsSave = playbackSettings::retrySave,
-                modifier = if (television) Modifier.padding(top = 12.dp) else topInset)
+                modifier = topInset)
             Box(Modifier.weight(1f).fillMaxWidth()
-                .then(if (television) Modifier.onFocusChanged { shellHasFocus = it.hasFocus }.focusGroup() else Modifier)) {
+                .then(if (television) Modifier.onFocusChanged { shellHasFocus = it.hasFocus }
+                    // The save warnings float over the top of the page: Up off the page's top reaches them.
+                    .focusProperties { exit = { if (it == FocusDirection.Up && warningsShown) warningsFocus else FocusRequester.Default } }
+                    .focusGroup() else Modifier)) {
                 // Video owns its composition independently of navigation fades. A route change must
                 // never retain another PlayerScreen or recreate its surface for an animation.
                 // Every season of the series that is playing, for the player's episode picker. Kept between recompositions:
@@ -647,7 +691,7 @@ import app.kleer.imports.*
                                 // saved page (focus, scroll, season) for Back to return to; one key for the whole pane
                                 // started the first title over at the top.
                                 val key = remember(shown.metaId) { "details:${model.state.value.metaId}#$visit" }
-                                key(key) { holder.SaveableStateProvider(key) { DetailScreen(shown, model, ::back, onClearProgress = ::clearProgress, onQuickPlay = { type, video, over -> state.metaId?.let { beginQuick(type, it, video, over) } }, onStreams = ::streams, onOpenTitle = ::open) } }
+                                key(key) { holder.SaveableStateProvider(key) { DetailScreen(shown, model, ::back, onClearProgress = ::clearProgress, onQuickPlay = { type, video, over -> state.metaId?.let { beginQuick(type, it, video, over) } }, onStreams = ::streams, onOpenTitle = ::open, onPerson = ::searchPerson) } }
                             }
                             "streams" -> {
                                 val shown = frozenWhileExiting(state)
@@ -706,7 +750,9 @@ import app.kleer.imports.*
                                 }
                                 Box(Modifier.fillMaxSize().focusProperties {
                                     exit = { direction ->
-                                        if (direction == FocusDirection.Left) railFocus.getValue(section) else FocusRequester.Default
+                                        // A held Left stops at the page's first column; a fresh press opens the rail.
+                                        if (direction == FocusDirection.Left) { if (heldArrow[0]) FocusRequester.Cancel else railFocus.getValue(section) }
+                                        else FocusRequester.Default
                                     }
                                 }.focusGroup()) {
                                     // The inner group remembers where focus was, so Right from the rail re-enters there (or at the
@@ -729,11 +775,20 @@ import app.kleer.imports.*
                                 }
                             } else BoxWithConstraints(Modifier.fillMaxSize()) {
                                 val compactHeight = maxHeight < 480.dp && maxWidth > 540.dp
-                                val barHeight = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + PhoneTopBarContent
+                                // While the keyboard is up the tab bar and the logo bar make way for what is being typed
+                                // into (Search kept about 70dp of results on a small phone, none in landscape).
+                                val typing = WindowInsets.isImeVisible
+                                // Landscape has no logo bar: Addons and the profile are in the side rail instead.
+                                val showTopBar = !compactHeight && !typing
+                                val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+                                val barHeight = if (showTopBar) statusTop + PhoneTopBarContent else statusTop
                                 // The toast must clear the bar, which is gone as soon as another pane replaces the tabs.
                                 DisposableEffect(Unit) { onDispose { phoneNavPx = 0 } }
                                 Row(Modifier.fillMaxSize()) {
-                                    if (compactHeight) Box(Modifier.fillMaxHeight().then(topInset)) { PhoneNavigation(section, ::navigate, rail = true) }
+                                    if (compactHeight && !typing) Box(Modifier.fillMaxHeight().then(topInset)) {
+                                        PhoneNavigation(section, ::navigate, rail = true, onAddons = { navigate("Addons") },
+                                            profile = currentProfile?.let { RailProfile(it.name, it.color) }, onProfile = { openProfiles("topbar") })
+                                    }
                                     Column(Modifier.weight(1f).fillMaxHeight()) {
                                         Box(Modifier.weight(1f).fillMaxWidth()) {
                                             SectionHost(section) { s ->
@@ -742,11 +797,11 @@ import app.kleer.imports.*
                                                     holder.SaveableStateProvider(s) { sectionContent(s, shown) }
                                                 }
                                             }
-                                            CinemaTopBar(scrolled = section != "Home" || homeScrolled, onAddons = { navigate("Addons") },
+                                            if (showTopBar) CinemaTopBar(scrolled = section != "Home" || homeScrolled, onAddons = { navigate("Addons") },
                                                 profile = currentProfile?.let { RailProfile(it.name, it.color) }, onProfile = { openProfiles("topbar") },
                                                 modifier = Modifier.align(Alignment.TopCenter))
                                         }
-                                        if (!compactHeight) Box(Modifier.onSizeChanged { phoneNavPx = it.height }) { PhoneNavigation(section, ::navigate) }
+                                        if (!compactHeight && !typing) Box(Modifier.onSizeChanged { phoneNavPx = it.height }) { PhoneNavigation(section, ::navigate) }
                                         else SideEffect { phoneNavPx = 0 }
                                     }
                                 }
@@ -783,8 +838,21 @@ import app.kleer.imports.*
                 Box(Modifier.matchParentSize().drawBehind { if (scrim.value > 0f) drawRect(Color.Black, alpha = scrim.value) })
             }
         }
+        // TV: the warnings float over the top of the screen instead of pushing the whole shell down.
+        if (!pictureInPicture && television) PersistenceWarnings(state.errors, playbackWarnings,
+            retryProfile = { scope.launch { core.dispatch(CoreCommand.RetryProfilePersistence) } },
+            retryLibrary = { scope.launch { core.dispatch(CoreCommand.RetryLibraryPersistence) } },
+            retryProgress = player::retryProgress,
+            playbackSettings = playbackSettingsState,
+            retrySettingsRead = { playbackSettings.retryRead() },
+            retrySettingsSave = playbackSettings::retrySave,
+            onShown = { warningsShown = it },
+            modifier = Modifier.align(Alignment.TopCenter).padding(top = 12.dp).zIndex(2f).focusRequester(warningsFocus).focusGroup())
     }
 }
+
+/** The shortest gap between two repeats of a held arrow key that the TV shell acts on. */
+private const val HeldArrowStepMs = 110L
 
 /**
  * Title, episode and artwork for the notification, lock screen and TV Now Playing card, and the length the video

@@ -101,13 +101,19 @@ private fun fallbackBrush(name: String): Brush {
                 val room = with(LocalDensity.current) { (maxWidth - 24.dp).toPx() }
                 val type = LocalCinemaType.current
                 val measurer = rememberTextMeasurer()
-                val style = remember(label, room, type) {
-                    val longest = label.split(Regex("\\s+")).maxByOrNull { it.length }.orEmpty()
-                    listOf(CinemaStyle.TitleS, CinemaStyle.BodyM, CinemaStyle.LabelS).firstOrNull {
-                        measurer.measure(longest, type.of(it), maxLines = 1, softWrap = false).size.width <= room
-                    } ?: CinemaStyle.LabelS
+                val (style, shown) = remember(label, room, type) {
+                    val words = label.split(Regex("\\s+"))
+                    fun fits(word: String, at: CinemaStyle) = measurer.measure(word, type.of(at), maxLines = 1, softWrap = false).size.width <= room
+                    val longest = words.maxByOrNull { it.length }.orEmpty()
+                    val chosen = listOf(CinemaStyle.TitleS, CinemaStyle.BodyM, CinemaStyle.LabelS).firstOrNull { fits(longest, it) } ?: CinemaStyle.LabelS
+                    // Even the smallest size can't fit a long word in a narrow (three-column) poster: that word ends in
+                    // "…" on its own line rather than being split in the middle.
+                    chosen to words.joinToString(" ") { word ->
+                        if (fits(word, chosen)) word
+                        else (word.length - 1 downTo 1).firstNotNullOfOrNull { n -> (word.take(n) + "…").takeIf { fits(it, chosen) } } ?: word.take(1)
+                    }
                 }
-                CinemaText(label, Modifier.padding(12.dp), style = style,
+                CinemaText(shown, Modifier.padding(12.dp), style = style,
                     color = CinemaColors.TextPrimary.copy(alpha = .86f), textAlign = TextAlign.Center, maxLines = 4)
             }
         }

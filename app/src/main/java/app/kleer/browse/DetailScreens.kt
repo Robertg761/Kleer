@@ -45,6 +45,8 @@ import app.kleer.playback.classifyStream
 import app.kleer.ui.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import kotlinx.serialization.json.*
 
 internal sealed interface DetailRow {
@@ -87,6 +89,7 @@ private fun rowKeyFor(focusKey: String): String = when {
     focusKey.startsWith("season:") -> DetailRow.Seasons.key
     focusKey.startsWith("episode:") -> focusKey
     focusKey.startsWith("more:") -> DetailRow.More.key
+    focusKey.startsWith("cast:") -> DetailRow.About.key
     else -> DetailRow.Hero.key
 }
 
@@ -125,7 +128,7 @@ private val TvDetailPeek = 64.dp
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable fun DetailScreen(state: BrowseUiState, model: BrowseViewModel, onBack: () -> Unit,
     onClearProgress: ((LibraryEntry) -> Unit)? = null, onQuickPlay: ((String, String, Boolean) -> Unit)? = null,
-    onOpenTitle: (String, String) -> Unit = { _, _ -> }, onStreams: (String, String) -> Unit) {
+    onOpenTitle: (String, String) -> Unit = { _, _ -> }, onPerson: ((String) -> Unit)? = null, onStreams: (String, String) -> Unit) {
     val media = state.details
     val television = LocalTelevision.current
     val entry = media?.let { item -> state.library.firstOrNull { it.id == item.id && it.type == item.type } }
@@ -187,7 +190,7 @@ private val TvDetailPeek = 64.dp
             val seasons = orderedSeasons(media.videos)
             val valid = buildSet {
                 add("back")
-                if (entry?.canResume == true) addAll(listOf("resume", "start-over", "choose-source"))
+                if (entry?.canResume == true) addAll(listOf("resume", "start-over", "choose-source", "more"))
                 else if (media.videos.isEmpty()) addAll(listOf("play", "choose-source"))
                 else if (television) addAll(listOf("episodes", "play-first"))
                 if (television) {
@@ -200,6 +203,7 @@ private val TvDetailPeek = 64.dp
                 }
                 addAll(visibleVideos.map { "episode:${it.id}" })
                 if (television) addAll(similarNow.map(::similarFocusKey))
+                if (television && onPerson != null) addAll(media.cast.map(::castFocusKey))
             }
             val target = if (!initializedFocus) primaryFocus else focusToRestore.takeIf { it in valid } ?: primaryFocus
             val current = detailRows(media, season, about, similarNow.isNotEmpty())
@@ -251,7 +255,8 @@ private val TvDetailPeek = 64.dp
                     DetailRow.Hero -> Box(Modifier.fillMaxWidth().then(if (television) Modifier.heightIn(min = maxHeight - 27.dp - TvDetailPeek)
                         else Modifier.heightIn(min = maxHeight * heroFraction))) {
                         val phase = when { media != null -> 0; failed -> 2; else -> 1 }
-                        Crossfade(phase, Modifier.align(Alignment.BottomStart).fillMaxWidth(),
+                        // TV: the copy never rises into the Back pill's band at the top of the screen.
+                        Crossfade(phase, Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(top = if (television) 52.dp else 0.dp),
                             animationSpec = LocalMotion.current.tween(Motion.Medium), label = "details reveal") { current ->
                             val item = shown
                             if (current == 0 && item != null) HeroContent(item, entry, model, { focus }, { focus = it }, onClearProgress, onQuickPlay,
@@ -282,11 +287,12 @@ private val TvDetailPeek = 64.dp
                                 HeroSkeleton("Loading details…")
                             }
                         }
-                        if (!landscape) BackPill("Back", onBack, Modifier.align(Alignment.TopStart).then(restorationFocus("back", { focus }) { focus = it }))
+                        if (television) BackPill("Back", onBack, Modifier.align(Alignment.TopStart).then(restorationFocus("back", { focus }) { focus = it }))
                     }
                     DetailRow.EpisodesHeader -> SectionHeader("Episodes", Modifier.padding(top = 8.dp).animateItem(),
                         supporting = media?.videos?.size?.let { (if (it == 1) "1 episode" else "$it episodes") +
-                            if (television) "  ·  hold OK to mark watched" else "  ·  long-press to mark watched" })
+                            // Touch has a tick button on every episode, so only the remote needs telling about the hold.
+                            if (television) "  ·  hold OK to mark watched" else "" })
                     DetailRow.Seasons -> {
                         val seasons = media?.let { orderedSeasons(it.videos) }.orEmpty()
                         // Down from the actions above enters on the chosen season, like Up from the episodes below.
@@ -362,15 +368,18 @@ private val TvDetailPeek = 64.dp
                             })
                     }
                     // With nothing focusable under it, About is a TV focus stop, or a remote could never scroll down to it.
+                    // With cast names to press, About is reached through them; facts alone are a reading stop.
                     DetailRow.About -> media?.let { AboutSection(it, Modifier.padding(top = 12.dp).animateItem()
-                        .tvReadingStop(enabled = aboutIsLastStop(rows))) }
+                        .tvReadingStop(enabled = aboutIsLastStop(rows) && (onPerson == null || it.cast.isEmpty())),
+                        onPerson = onPerson, focus = { focus }, onFocused = { focus = it }) }
                     DetailRow.More -> MoreLikeThis(similar, { focus }, { focus = it }, onOpenTitle, hPad,
                         Modifier.padding(top = 12.dp).animateItem())
                 }
             }
         }
         }
-        if (landscape) BackPill("Back", onBack, Modifier.align(Alignment.TopStart).padding(start = hPad, top = 12.dp)
+        // Phones: Back floats over the page, so it never scrolls away with the hero.
+        if (!television) BackPill("Back", onBack, Modifier.align(Alignment.TopStart).padding(start = hPad, top = 12.dp)
             .then(restorationFocus("back", { focus }) { focus = it }))
         val change = rememberHeld(watchedChange)
         CinemaToast(watchedChange != null, change?.message.orEmpty(), toastPlace(phonePadding = PaddingValues(start = hPad, end = hPad, bottom = 24.dp))
@@ -406,7 +415,8 @@ private val TvDetailPeek = 64.dp
         }
         if (television) {
             synopsis?.let { Synopsis(it, media.name, expanded, onToggleExpanded, readable) }
-            CreditsLine(media, readable)
+            // With a synopsis the hero has no room for credits as well; the cast is in About further down.
+            if (synopsis == null) CreditsLine(media, readable)
         }
         DetailActions(media, entry, model, focus, onFocused, onClearProgress, onQuickPlay, onStreams, onChooseEpisodes, onMarkedWatched)
         if (!television) synopsis?.let { Synopsis(it, media.name, expanded, onToggleExpanded, readable) }
@@ -443,6 +453,7 @@ private val TvDetailPeek = 64.dp
     /** Starts [video] on the best source without showing the list ([QuickPlayController]). */
     val play = { video: String -> if (onQuickPlay != null) onQuickPlay(media.type, video, false) else onStreams(media.type, video) }
     val clearProgress = { entry?.let { (onClearProgress ?: model::clearProgress)(it) }; Unit }
+    var moreOpen by remember { mutableStateOf(false) }
 
     if (television) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -451,10 +462,8 @@ private val TvDetailPeek = 64.dp
                 CinemaButton(resumeLabel(entry), resumeAction,
                     center.then(restorationFocus("resume", focus, onFocused)).actionDescription("Resume ${media.name}"),
                     variant = ButtonVariant.Primary, size = ButtonSize.Large, icon = Icons.Default.PlayArrow)
-                CinemaButton("Start over", startOver, center.then(restorationFocus("start-over", focus, onFocused))
-                    .actionDescription("Start ${media.name} over"), variant = glass, icon = KleerIcons.Replay)
-                CinemaButton("Choose source", chooseSource, center.then(restorationFocus("choose-source", focus, onFocused))
-                    .actionDescription("Choose source for ${media.name}"), variant = glass, icon = KleerIcons.Tune)
+                // Start over, Choose source and Remove from Continue Watching are under "More" (after Save and Watched):
+                // six pills wrapped to a second row that the 540dp screen cut in half.
             } else if (media.videos.isEmpty()) {
                 // Play starts the best source straight away; Choose source opens the full list.
                 CinemaButton("Play", { play(media.id) },
@@ -479,15 +488,23 @@ private val TvDetailPeek = 64.dp
                 center.then(restorationFocus("watched", focus, onFocused)).width(196.dp)
                     .actionDescription(if (watched) "Mark ${media.name} unwatched" else "Mark ${media.name} watched"),
                 variant = glass, icon = watchedIcon(watched))
-            if (resuming) CinemaButton("Remove from Continue Watching", clearProgress,
-                center.then(restorationFocus("clear-progress", focus, onFocused))
-                    .actionDescription("Remove ${media.name} from Continue Watching"),
-                variant = ButtonVariant.Danger, icon = Icons.Default.Delete)
+            if (resuming) CinemaButton("More", { moreOpen = true },
+                center.then(restorationFocus("more", focus, onFocused)).actionDescription("More actions for ${media.name}"),
+                variant = glass, icon = Icons.Default.MoreVert)
+        }
+        if (moreOpen && entry != null) {
+            val firstRow = remember { FocusRequester() }
+            CinemaSheet(media.name, { moreOpen = false }, firstRow) { dismiss ->
+                SheetRow("Start over", { dismiss(); startOver() }, Modifier.focusRequester(firstRow),
+                    description = "Start ${media.name} over", icon = KleerIcons.Replay)
+                SheetRow("Choose source", { dismiss(); chooseSource() }, description = "Choose source for ${media.name}", icon = KleerIcons.Tune)
+                SheetRow("Remove from Continue Watching", { dismiss(); clearProgress() },
+                    description = "Remove ${media.name} from Continue Watching", icon = Icons.Default.Delete, danger = true)
+            }
         }
         return
     }
 
-    var moreOpen by remember { mutableStateOf(false) }
     val needsMore = resuming
     val primaryLabel = when {
         resuming -> resumeLabel(entry)
@@ -509,16 +526,19 @@ private val TvDetailPeek = 64.dp
     Column(Modifier.widthIn(max = 460.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         CinemaButton(primaryLabel, primaryClick, Modifier.fillMaxWidth().actionDescription(primaryDescription),
             variant = ButtonVariant.Primary, size = ButtonSize.Large, icon = Icons.Default.PlayArrow)
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (!resuming && media.videos.isEmpty()) CinemaIconButton(KleerIcons.Tune, "Choose source for ${media.name}",
-                chooseSource, Modifier.lookupText("Choose a source"))
-            CinemaIconButton(libraryIcon(saved),
-                if (saved) "Remove ${media.name} from library" else "Save ${media.name} to library", toggleLibrary,
-                variant = if (saved) ButtonVariant.Secondary else glass)
-            CinemaIconButton(watchedIcon(watched),
-                if (watched) "Mark ${media.name} unwatched" else "Mark ${media.name} watched", toggleWatched,
-                variant = if (watched) ButtonVariant.Secondary else glass)
-            if (needsMore) CinemaIconButton(Icons.Default.MoreVert, "More actions for ${media.name}", { moreOpen = true })
+        // Every action carries its word: bare icons left the viewer guessing what a bookmark or an eye would do.
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (!resuming && media.videos.isEmpty()) CinemaButton("Source", chooseSource,
+                Modifier.lookupText("Choose a source").actionDescription("Choose source for ${media.name}"),
+                variant = glass, size = ButtonSize.Compact, icon = KleerIcons.Tune)
+            CinemaButton(if (saved) "Saved" else "Save", toggleLibrary,
+                Modifier.actionDescription(if (saved) "Remove ${media.name} from library" else "Save ${media.name} to library"),
+                variant = if (saved) ButtonVariant.Secondary else glass, size = ButtonSize.Compact, icon = libraryIcon(saved))
+            CinemaButton(if (watched) "Watched" else "Mark watched", toggleWatched,
+                Modifier.actionDescription(if (watched) "Mark ${media.name} unwatched" else "Mark ${media.name} watched"),
+                variant = if (watched) ButtonVariant.Secondary else glass, size = ButtonSize.Compact, icon = watchedIcon(watched))
+            if (needsMore) CinemaButton("More", { moreOpen = true }, Modifier.actionDescription("More actions for ${media.name}"),
+                variant = glass, size = ButtonSize.Compact, icon = Icons.Default.MoreVert)
         }
     }
     if (moreOpen && entry != null) DetailMoreSheet({ moreOpen = false }, media.name) { dismiss ->
@@ -541,6 +561,7 @@ internal fun watchedIcon(watched: Boolean) = if (watched) Icons.Default.Check el
     onSelect: (SelectedStream) -> Unit, onSetupProvider: () -> Unit, backLabel: String = "Back to details") {
     val television = LocalTelevision.current
     val ranked = remember(state.streams, state.details?.country) { rankedSources(state.streams, wantedLanguages(state.details?.country)) }
+    fun provider(group: StreamGroup) = state.addons.firstOrNull { it.key == group.addonKey }?.displayName ?: "Unknown addon"
     // The best match owns first focus on every visit, so one press of OK plays; Back is the fallback. Not saved
     // across visits: row keys are provider positions, which a refresh reorders, so a saved key lands mid-list.
     // Except on the way back from the player: then the row that was playing has it, and the list is where it was.
@@ -564,7 +585,11 @@ internal fun watchedIcon(watched: Boolean) = if (watched) Icons.Default.Check el
         Unit
     }
     val playedFocus = returning?.let { if (it.key == ranked.first().key) "best" else it.key }
-    var focus by remember(state.videoId) { mutableStateOf(playedFocus ?: if (ranked.isNotEmpty()) "best" else "back") }
+    // Back from the Addons screen "Add a source addon" opened returns to that button (or, if the new addon found
+    // something, to the best match), not to Back.
+    var addonOpened by rememberSaveable(state.videoId) { mutableStateOf(false) }
+    var focus by remember(state.videoId) { mutableStateOf(playedFocus ?: if (addonOpened) "addon" else if (ranked.isNotEmpty()) "best" else "back") }
+    LaunchedEffect(Unit) { addonOpened = false }
     // While the screen arrives, the window hands focus to the first control it finds, which is Back; that must not
     // count as the viewer choosing Back, or the row that should have focus never gets it. [entering] ends with the
     // first key press or once the row has had its chance.
@@ -590,24 +615,30 @@ internal fun watchedIcon(watched: Boolean) = if (watched) Icons.Default.Check el
     val ready = remember(ranked) { ranked.drop(1).filter { sourceTier(it.display) > 0 } }
     val downloads = remember(ranked) { ranked.drop(1).filter { sourceTier(it.display) == 0 } }
     LaunchedEffect(ranked.isNotEmpty()) {
-        if (ranked.isNotEmpty() && !autoFocused) { autoFocused = true; if (focus == "back") focus = "best" }
+        if (ranked.isNotEmpty() && !autoFocused) { autoFocused = true; if (focus == "back" || focus == "addon" || focus == "retry") focus = "best" }
     }
-    // TV: a list that came back empty puts the remote on the way out of it, not on Back.
-    LaunchedEffect(state.streamsLoading, ranked.isEmpty()) {
-        if (television && !state.streamsLoading && ranked.isEmpty() && focus == "back") { delay(300); if (ranked.isEmpty() && focus == "back") focus = "add" }
+    // TV: a list that came back empty puts the remote on the way out of it, not on Back. That is also where the remote
+    // returns after "Add a source addon": the list reloads, and while it does focus has nowhere better than Back.
+    LaunchedEffect(state.streamsLoading, ranked.isEmpty(), state.details != null) {
+        if (television && !state.streamsLoading && ranked.isEmpty() && state.details != null && focus == "back") {
+            delay(300)
+            if (ranked.isEmpty() && focus == "back") emptySources(state.streams, ::provider).let { focus = if (it.canRetry) "retry" else "addon" }
+        }
     }
     var unavailableOpen by rememberSaveable(state.videoId) { mutableStateOf(false) }
+    var revealUnavailable by remember(state.videoId) { mutableIntStateOf(0) }
     val title = state.details?.name.orEmpty()
     val unavailable = remember(state.streams) {
         prioritizeStreamGroups(state.streams).filter { group -> !group.loading && group.streams.none { describeStream(it).playable } }
     }
-    fun provider(group: StreamGroup) = state.addons.firstOrNull { it.key == group.addonKey }?.displayName ?: "Unknown addon"
     val episode = state.details?.videos?.firstOrNull { it.id == state.videoId }
     val hPad = if (television) 48.dp else 20.dp
     val refresh: @Composable () -> Unit = {
         CinemaButton("Refresh sources", { model.reloadStreams() }, Modifier.actionDescription("Refresh sources for $title"),
             variant = ButtonVariant.Glass, size = ButtonSize.Compact, icon = Icons.Default.Refresh, enabled = !state.streamsLoading)
     }
+    // Loading finished with nothing playable: why (no addon, an addon that failed, nothing found) and what to do next.
+    val empty = if (!state.streamsLoading && ranked.isEmpty() && state.details != null) emptySources(state.streams, ::provider) else null
     val status: @Composable () -> Unit = {
         // One line says what happened: a message that nothing was found is not shown over "Finding sources…", and
         // the list's own "nothing returned" line is left out when a message already says so.
@@ -615,19 +646,24 @@ internal fun watchedIcon(watched: Boolean) = if (watched) Icons.Default.Check el
         note?.let { CinemaText(it, Modifier.browseStatus(), style = CinemaStyle.BodyS, color = CinemaColors.TextTertiary) }
         if (state.details == null && !state.detailsLoading) state.errors.filter { it.operation == CoreOperation.DETAILS }
             .forEach { CinemaText(it.message, Modifier.browseStatus(), style = CinemaStyle.BodyS, color = CinemaColors.TextTertiary) }
-        if (state.streamsLoading || ranked.isNotEmpty() || note == null) Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (state.streamsLoading || ranked.isNotEmpty()) Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (state.streamsLoading) CircularProgressIndicator(Modifier.size(16.dp), color = CinemaColors.Accent, strokeWidth = 2.dp)
             CinemaText(when {
                 state.streamsLoading -> "Finding sources…"
-                ranked.isEmpty() -> "No playable sources returned. Set up a compatible stream addon or refresh sources."
                 ranked.size == 1 -> "1 source available"
                 else -> "${ranked.size} sources available"
             }, Modifier.browseStatus(), style = CinemaStyle.BodyS, color = CinemaColors.TextTertiary)
         }
-        // Hidden once anything is playable; still the way out of an empty list.
-        if (ranked.isEmpty()) CinemaButton("Add a source addon", onSetupProvider,
-            Modifier.padding(top = 6.dp).then(if (television) restorationFocus("add", { focus }, onFocus) else Modifier),
-            variant = ButtonVariant.Glass, size = ButtonSize.Compact, icon = KleerIcons.Extension)
+    }
+    // The way on from an empty list: try again, or add an addon. "Add a source addon" is only offered once loading has
+    // finished with nothing, never while "Finding sources…" still runs.
+    val emptyActions: @Composable RowScope.(EmptySources) -> Unit = { why ->
+        if (why.canRetry) CinemaButton("Try again", { model.reloadStreams() },
+            (if (television) restorationFocus("retry", { focus }, onFocus) else Modifier).actionDescription("Try finding sources for $title again"),
+            variant = ButtonVariant.Primary, size = ButtonSize.Compact, icon = Icons.Default.Refresh)
+        if (why.offerAddon) CinemaButton("Add a source addon", { addonOpened = true; onSetupProvider() },
+            if (television) restorationFocus("addon", { focus }, onFocus) else Modifier,
+            variant = if (why.canRetry) ButtonVariant.Glass else ButtonVariant.Primary, size = ButtonSize.Compact, icon = KleerIcons.Extension)
     }
     fun LazyListScope.sources() {
         ranked.firstOrNull()?.let { best ->
@@ -637,7 +673,7 @@ internal fun watchedIcon(watched: Boolean) = if (watched) Icons.Default.Check el
             }
         }
         if (ready.isNotEmpty()) item(key = "others") {
-            SectionHeader("Other sources", Modifier.padding(top = 8.dp).animateItem(), supporting = "${ready.size}")
+            SectionHeader("Other sources", Modifier.padding(top = 12.dp).animateItem(), supporting = "${ready.size}")
         }
         items(ready, key = { it.key }) { source ->
             SourceRow(source, provider(source.group), title, { play(source) },
@@ -645,13 +681,18 @@ internal fun watchedIcon(watched: Boolean) = if (watched) Icons.Default.Check el
         }
         // Releases the debrid service still has to fetch sit apart, after everything that starts now.
         if (downloads.isNotEmpty()) item(key = "downloads") {
-            SectionHeader("Need downloading first", Modifier.padding(top = 8.dp).animateItem(), supporting = "${downloads.size}")
+            SectionHeader("Need downloading first", Modifier.padding(top = 12.dp).animateItem(), supporting = "${downloads.size}")
         }
         items(downloads, key = { it.key }) { source ->
             SourceRow(source, provider(source.group), title, { play(source) },
                 Modifier.animateItem().then(restorationFocus(source.key, { focus }, onFocus)))
         }
         if (state.streamsLoading) items(if (ranked.isEmpty()) 3 else 1, key = { "loading-$it" }) { SourceRowSkeleton(Modifier.animateItem()) }
+        // TV: the empty list's own column says why and holds the way on, centred, instead of a blank right half.
+        if (television && empty != null) item(key = "empty") {
+            EmptyState(empty.title, empty.message, Modifier.fillParentMaxHeight(.8f).wrapContentHeight().animateItem(),
+                icon = KleerIcons.Extension) { emptyActions(empty) }
+        }
         if (unavailable.isNotEmpty()) item(key = "unavailable") {
             val count = unavailable.size
             Row(Modifier.fillMaxWidth().padding(top = 8.dp).animateItem(), verticalAlignment = Alignment.CenterVertically,
@@ -660,13 +701,20 @@ internal fun watchedIcon(watched: Boolean) = if (watched) Icons.Default.Check el
                 CinemaText(if (count == 1) "1 addon unavailable" else "$count addons unavailable",
                     Modifier.weight(1f), style = CinemaStyle.BodyS, color = CinemaColors.TextTertiary)
                 CinemaButton(if (unavailableOpen) "Hide unavailable sources" else "Show unavailable sources",
-                    { unavailableOpen = !unavailableOpen },
+                    { unavailableOpen = !unavailableOpen; if (unavailableOpen) revealUnavailable++ },
                     Modifier.actionDescription(if (unavailableOpen) "Hide unavailable sources" else "Show unavailable sources"),
                     variant = ButtonVariant.Ghost, size = ButtonSize.Compact)
             }
         }
-        if (unavailableOpen) items(unavailable, key = { "unavailable:${it.key}" }) { group ->
-            UnavailableGroup(provider(group), group, Modifier.animateItem()
+        if (unavailableOpen) itemsIndexed(unavailable, key = { _, it -> "unavailable:${it.key}" }) { index, group ->
+            // What "Show" revealed comes into view at once: it opened below the screen's edge, so nothing seemed to happen.
+            val reveal = remember { BringIntoViewRequester() }
+            if (index == 0) LaunchedEffect(revealUnavailable) {
+                if (revealUnavailable == 0) return@LaunchedEffect
+                withFrameNanos { }
+                if (television) focus = "unavailable:${group.key}" else runCatching { reveal.bringIntoView() }
+            }
+            UnavailableGroup(provider(group), group, Modifier.animateItem().bringIntoViewRequester(reveal)
                 .then(restorationFocus("unavailable:${group.key}", { focus }, onFocus)))
         }
     }
@@ -709,7 +757,7 @@ internal fun watchedIcon(watched: Boolean) = if (watched) Icons.Default.Check el
                 Modifier.graphicsLayer { alpha = .5f })
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = hPad, end = hPad, top = 12.dp, bottom = 40.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                item(key = "toolbar") {
+                pinnedHeader(false, key = "toolbar") {
                     // Back and Refresh share one row; provider setup moves into the empty state.
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                         BackPill(backLabel, onBack, restorationFocus("back", { focus }, onFocus))
@@ -724,6 +772,9 @@ internal fun watchedIcon(watched: Boolean) = if (watched) Icons.Default.Check el
                         episode?.let { CinemaText(episodeLabel(it), style = CinemaStyle.BodyM, color = CinemaColors.TextTertiary, maxLines = 2) }
                         status()
                     }
+                }
+                if (empty != null) item(key = "empty") {
+                    EmptyState(empty.title, empty.message, Modifier.animateItem(), icon = KleerIcons.Extension) { emptyActions(empty) }
                 }
                 sources()
             }
@@ -754,6 +805,30 @@ internal fun watchedIcon(watched: Boolean) = if (watched) Icons.Default.Check el
                 CinemaText(display.kind, style = CinemaStyle.Caption, color = CinemaColors.TextTertiary)
             }
         }
+    }
+}
+
+/** Why a finished source list is empty, and which ways on make sense. */
+internal data class EmptySources(val title: String, val message: String, val canRetry: Boolean, val offerAddon: Boolean)
+
+internal fun emptySources(groups: List<StreamGroup>, provider: (StreamGroup) -> String): EmptySources {
+    fun names(of: List<StreamGroup>) = of.map(provider).distinct().let { list ->
+        if (list.size <= 2) list.joinToString(" and ") else list.dropLast(1).joinToString(", ") + " and " + list.last()
+    }
+    val failed = groups.filter { it.error != null }
+    val answered = groups.filter { it.error == null }
+    return when {
+        groups.isEmpty() -> EmptySources("No source addons for this title",
+            "None of your addons offers sources for it. Add a source addon to find some.", canRetry = false, offerAddon = true)
+        answered.isEmpty() -> EmptySources("Couldn't reach ${names(failed)}",
+            "${if (failed.size == 1) "It" else "They"} didn't answer in time or returned an error, so this says nothing about the title. Try again in a moment.",
+            canRetry = true, offerAddon = false)
+        failed.isNotEmpty() -> EmptySources("No playable sources yet",
+            "${names(answered)} found nothing playable, and ${names(failed)} couldn't be reached. Try again in a moment.",
+            canRetry = true, offerAddon = true)
+        else -> EmptySources("No playable sources",
+            "${names(answered)} found nothing playable for this title. Try again later, or add another source addon.",
+            canRetry = true, offerAddon = true)
     }
 }
 

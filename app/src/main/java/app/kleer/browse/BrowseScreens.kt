@@ -110,8 +110,12 @@ private val TvPosterSlot = TvPosterWidth * 1.5f + 28.dp
         onFocusKey, showProvider, onOpen, onResume, onHeroFocus, onAddons, spotlitKey, onUserKey)
 }
 
-@Composable fun HomeScreen(state: BrowseUiState, model: BrowseViewModel, onOpen: (String, String) -> Unit, onResume: ((LibraryEntry) -> Unit)? = null,
+@Composable fun HomeScreen(incoming: BrowseUiState, model: BrowseViewModel, onOpen: (String, String) -> Unit, onResume: ((LibraryEntry) -> Unit)? = null,
     resetFocus: Boolean = false, onScrolled: (Boolean) -> Unit = {}, onAddons: () -> Unit) {
+    // Opening a catalog (a shelf's "See all") swaps the shelves for that catalog a frame before Home goes: Home keeps
+    // showing its own shelves, so the card that was pressed (and its row's place) is still there for Back to return to.
+    val held = remember { arrayOfNulls<BrowseUiState>(1) }
+    val state = if (incoming.discovering) held[0] ?: incoming else incoming.also { held[0] = it }
     var focus by rememberSaveable { mutableStateOf("") }
     // The card whose title the billboard took up last. Kept with the focus, so a billboard action that opened that
     // title's page comes back to the same title and not to whichever one the rotation is on.
@@ -149,9 +153,12 @@ private val TvPosterSlot = TvPosterWidth * 1.5f + 28.dp
     // Read through lambdas so a focus move never recomposes the screen, only the item that gained it.
     val focusKey = remember { { if (resetting || parked) "" else focus } }
     val lastFocus = remember { { focus } }
+    // Opening a catalog (a shelf's "See all") swaps the shelves for that catalog a frame before the section changes:
+    // the focused card goes, focus falls to another card, and that is not where the viewer was either.
+    val discovering by rememberUpdatedState(state.discovering)
     val onFocusKey = remember { { key: String ->
         when {
-            leaving -> Unit
+            leaving || discovering -> Unit
             restoring && key != focus -> stray[0] = key
             else -> { focus = key; parked = false; restoring = false; if (!onBillboard(key)) spotlit = key }
         }
@@ -595,7 +602,9 @@ private fun LazyListScope.homeRows(env: HomeEnv) {
         if (state.catalogLoading) LoadingShelves(env)
         else EmptyState("No catalogs to show yet.", "Install a catalog addon to browse. Stream addons provide sources after you choose a title.",
             Modifier.padding(horizontal = env.gutterStart), icon = KleerIcons.Extension) {
-            CinemaButton("Manage addons", env.onAddons, variant = ButtonVariant.Primary)
+            // Remembered like a card, so Back from Addons lands on this button again rather than on the billboard.
+            CinemaButton("Manage addons", env.onAddons, restoreFocus("manage-addons", env.focusKey, env.onFocusKey),
+                variant = ButtonVariant.Primary)
         }
     }
     // The addon name is only worth showing when titles alone cannot tell two shelves apart.
@@ -796,7 +805,9 @@ internal enum class ShelfPhase { Loading, Content, Error, Empty }
                                         width = posterWidth, showTitle = showTitle, onFocus = { focused -> if (focused) onPosterFocus(media) })
                                 }
                                 if (onMore != null && television) item(key = "see-all") {
-                                    SeeAllCard(posterWidth, exploreDescription, onMore, Modifier.animateItem())
+                                    // Remembered like a poster, so Back from the catalog it opened lands here again.
+                                    SeeAllCard(posterWidth, exploreDescription, onMore,
+                                        Modifier.animateItem().then(restoreFocus("${row.key}:see-all", focusKey, onFocus)))
                                 }
                             }
                         }
