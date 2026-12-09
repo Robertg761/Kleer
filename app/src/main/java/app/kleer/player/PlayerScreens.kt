@@ -472,7 +472,7 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
     // Skip intro / Skip recap: where this episode's opening and recap are, from the community databases. One state for
     // the screen's life (not keyed), so the derived values below always read the current answer.
     val skips = remember { mutableStateOf(SkipSegments.NONE) }
-    val skipsWanted = state.preferences.skipIntros && skipLookup != null && !state.live
+    val skipsWanted = state.preferences.skipIntros != IntroSkipMode.OFF && skipLookup != null && !state.live
     val latestFindSkips by rememberUpdatedState(findSkips)
     LaunchedEffect(skipLookup, state.sourceGeneration, skipsWanted) {
         skips.value = SkipSegments.NONE
@@ -482,12 +482,17 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
         while (controller.state.value.knownDuration() == null && waited < 5_000) { delay(250); waited += 250 }
         skips.value = latestFindSkips(key, controller.state.value.knownDuration())
     }
+    val autoSkipping by rememberUpdatedState(state.preferences.skipIntros == IntroSkipMode.AUTOMATIC)
+    val currentAutoSkipper = remember(skipLookup) { AutoSkipper() }
+    val autoSkipper by rememberUpdatedState(currentAutoSkipper)
     // The part being played now, if it can be skipped. Derived, so the ticking position only reaches the screen when
     // the answer changes (into a segment, out of it).
     val skipNow by remember { derivedStateOf {
         val now = ticking.value
         if (now.live || now.phase !in setOf(PlaybackPhase.PLAYING, PlaybackPhase.PAUSED, PlaybackPhase.BUFFERING)) null
         else skips.value.at(input.gesture.previewMs ?: now.positionMs)
+            // Skipping by themselves: no button for a part that is about to be jumped past (AutoSkip.kt).
+            ?.takeIf { !autoSkipping || autoSkipper.offersButton(it) }
     } }
     // Back puts the floating button away for that segment; it is still offered in the controls.
     var skipDismissed by remember { mutableStateOf<SkipSegment?>(null) }
@@ -516,8 +521,15 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
     fun skip(segment: SkipSegment) {
         if (!controller.state.value.canSeekRelative()) return
         skipDismissed = segment
+        autoSkipper.skipped(segment)
         controller.seekTo(segment.endMs)
     }
+    var skippedNote by remember { mutableStateOf<SkipNote?>(null) }
+    AutoSkipEffect(autoSkipping, autoSkipper, ticking, { skips.value }, { input.gesture.previewMs != null }) { segment ->
+        skip(segment)
+        skippedNote = SkipNote(segment.kind)
+    }
+    LaunchedEffect(skippedNote) { if (skippedNote != null) { delay(AutoSkipper.NOTE_MS); skippedNote = null } }
     // The floating Skip button: over the picture while the part plays, until it is used or put away with Back. On a
     // television it is OK's job while it shows (as on other streaming apps); with the controls up it moves into them.
     val skipFloating = started && skipNow != null && skipNow != skipDismissed && !controlsLocked && !pictureInPicture && selector == null &&
@@ -1233,6 +1245,18 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                 }
             }
 
+            // "Skipped intro", where the button was: words only, never focused, gone in a few seconds.
+            val noteLift by androidx.compose.animation.core.animateDpAsState(
+                if (bottomShown && !controlsLocked) with(androidx.compose.ui.platform.LocalDensity.current) {
+                    controlsHeightPx.toDp() } else 0.dp, motion.tween(Motion.Medium), label = "note lift")
+            val heldNote = rememberHeld(skippedNote?.takeIf { !pictureInPicture && selector == null && !creditsNext })
+            AnimatedVisibility(skippedNote != null && !pictureInPicture && selector == null && !creditsNext && heldNote != null,
+                Modifier.align(Alignment.BottomEnd).padding(if (television) 48.dp else 20.dp).offset(y = -noteLift),
+                enter = fadeIn(motion.tween(Motion.Medium, easing = Motion.Decelerate)),
+                exit = fadeOut(motion.tween(Motion.Short, easing = Motion.Linear))) {
+                heldNote?.let { note -> SkippedNote(note.kind, television) }
+            }
+
             // Drawn before the panel but above the hidden-controls layer, so it can be tapped or focused.
             if (creditsNext && !controlsVisible && !controlsLocked && !pictureInPicture && selector == null) {
                 PlayerPill("Next episode", KleerIcons.SkipNext, onNextEpisode, Modifier.align(Alignment.BottomEnd).padding(24.dp)
@@ -1421,13 +1445,10 @@ private fun PlayerPanelBody(kind: PlayerSelector, controller: PlaybackController
                     Modifier.focusRequester(launcherFocus.getValue(PlayerSelector.SEEK)), icon = KleerIcons.Forward)
                 PanelRow("${PlaybackSettingNames.TIME} · ${state.preferences.timeDisplay.label()}", { onOpen(PlayerSelector.TIME) },
                     Modifier.focusRequester(launcherFocus.getValue(PlayerSelector.TIME)), icon = KleerIcons.Timer)
-                if (skipAvailable) {
-                    val skipping = state.preferences.skipIntros
-                    PanelSwitchRow("Skip intro button", skipping, {
-                        val current = controller.state.value.preferences
-                        controller.updatePreferences(current.copy(skipIntros = !current.skipIntros))
-                    }, icon = KleerIcons.FastForward)
-                }
+                if (skipAvailable) PanelRow("$INTROS_SETTING · ${state.preferences.skipIntros.label()}", {
+                    val current = controller.state.value.preferences
+                    controller.updatePreferences(current.copy(skipIntros = current.skipIntros.next()))
+                }, icon = KleerIcons.FastForward, opens = false)
                 PanelRow("Sleep timer · ${sleepRemaining?.let { "${sleepLeft(it)} left" } ?: "Off"}", { onOpen(PlayerSelector.SLEEP) },
                     Modifier.focusRequester(launcherFocus.getValue(PlayerSelector.SLEEP)), icon = KleerIcons.Bedtime, enabled = active)
                 if (!television && active) PanelRow("Lock controls", onLock, icon = Icons.Default.Lock, opens = false)
