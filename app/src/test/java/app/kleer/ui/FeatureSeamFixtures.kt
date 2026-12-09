@@ -1,0 +1,70 @@
+package app.kleer.ui
+
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import app.kleer.features.FeatureEnv
+import app.kleer.features.FeatureModule
+import app.kleer.features.FeaturePane
+import app.kleer.features.FeaturePaneEnv
+import app.kleer.features.FeaturePaneScaffold
+import app.kleer.features.SettingsSlot
+import app.kleer.features.SettingsSlotEnv
+import app.kleer.features.TitleAction
+import app.kleer.features.TitleButton
+import app.kleer.features.TitleTarget
+
+/** A test-only feature module with one of each seam: a Settings card, a page and a title page button. */
+internal class SeamTestModule : FeatureModule {
+    /** Whether the Settings card has anything to show. */
+    var cardShown by mutableStateOf(true)
+    /** What the page last saw: whether it is a television. */
+    var paneSawTelevision: Boolean? = null
+
+    override val settings = object : SettingsSlot {
+        override val id = "seam-test"
+        @Composable override fun shows(env: SettingsSlotEnv) = cardShown
+        @Composable override fun Content(env: SettingsSlotEnv) {
+            SettingsCard("Test feature") {
+                CinemaListRow(PAGE_ROW, env.opener(PAGE), supporting = PAGE_ROW_SUPPORTING, icon = KleerIcons.Folder,
+                    onClick = { env.openPane(PAGE) })
+            }
+        }
+    }
+
+    override val panes = listOf(object : FeaturePane {
+        override val id = PAGE
+        @Composable override fun Content(env: FeaturePaneEnv) {
+            paneSawTelevision = env.television
+            var focus by rememberSaveable { mutableStateOf("open-title") }
+            FeaturePaneScaffold("Test page", env, subtitle = "A page from a test module") {
+                item(key = "open-title") {
+                    CinemaButton(OPEN_TITLE, { env.openTitle("movie", "top-movie-0") },
+                        restorationFocus("open-title", { focus }) { focus = it })
+                }
+                item(key = "missing") {
+                    CinemaButton(OPEN_MISSING, { env.openPane("no-such-page") }, restorationFocus("missing", { focus }) { focus = it })
+                }
+            }
+        }
+    })
+
+    override val titleActions = listOf(object : TitleAction {
+        override val key = "seam-test"
+        @Composable override fun button(target: TitleTarget, env: FeatureEnv) =
+            TitleButton("Test action", Icons.Default.Star, "Test action for ${target.media.name}") { env.openPane(PAGE) }
+    })
+
+    companion object {
+        const val PAGE = "seam-test-page"
+        const val PAGE_ROW = "Test page"
+        const val PAGE_ROW_SUPPORTING = "Opens the test page"
+        const val ROW_FOCUS = "$PAGE_ROW, $PAGE_ROW_SUPPORTING"
+        const val OPEN_TITLE = "Open Film 1"
+        const val OPEN_MISSING = "Open a missing page"
+    }
+}

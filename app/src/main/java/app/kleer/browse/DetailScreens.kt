@@ -204,6 +204,8 @@ private val TvDetailPeek = 64.dp
                 addAll(visibleVideos.map { "episode:${it.id}" })
                 if (television) addAll(similarNow.map(::similarFocusKey))
                 if (television && onPerson != null) addAll(media.cast.map(::castFocusKey))
+                // A feature module's button (app.kleer.features.TitleAction) that opened a page Back returns from.
+                if (television && focusToRestore.startsWith(app.kleer.features.TitleActionFocusPrefix)) add(focusToRestore)
             }
             val target = if (!initializedFocus) primaryFocus else focusToRestore.takeIf { it in valid } ?: primaryFocus
             val current = detailRows(media, season, about, similarNow.isNotEmpty())
@@ -497,6 +499,7 @@ private val TvDetailPeek = 64.dp
             if (resuming) CinemaButton("More", { moreOpen = true },
                 center.then(restorationFocus("more", focus, onFocused)).actionDescription("More actions for ${media.name}"),
                 variant = glass, icon = Icons.Default.MoreVert)
+            app.kleer.features.FeatureTitleButtons(media, entry?.videoId, first, center, focus, onFocused)
         }
         if (moreOpen && entry != null) {
             val firstRow = remember { FocusRequester() }
@@ -545,6 +548,7 @@ private val TvDetailPeek = 64.dp
                 variant = if (watched) ButtonVariant.Secondary else glass, size = ButtonSize.Compact, icon = watchedIcon(watched))
             if (needsMore) CinemaButton("More", { moreOpen = true }, Modifier.actionDescription("More actions for ${media.name}"),
                 variant = glass, size = ButtonSize.Compact, icon = Icons.Default.MoreVert)
+            app.kleer.features.FeatureTitleButtons(media, entry?.videoId, first)
         }
     }
     if (moreOpen && entry != null) DetailMoreSheet({ moreOpen = false }, media.name) { dismiss ->
