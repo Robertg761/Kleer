@@ -64,6 +64,21 @@ internal class AutoSkipper {
     fun switchedOn() { lastMs = null; adopting = true }
     private var adopting = false
 
+    /**
+     * The viewer deliberately went to [positionMs] (for example by choosing a chapter). A part that starts there, a
+     * moment after it ([CHOSEN_LEAD_MS]), or that is playing there is theirs to watch: it gets the Skip button, never a
+     * jump. Call it next to the seek. Without this, a chapter landing just before an intro would be "played into" a
+     * tick later and skipped by itself.
+     *
+     * Not called yet in this branch: the Chapters list lives in another stack and calls it (through the player's
+     * `watchFrom`) once the stacks are joined (review finding 92-2).
+     */
+    fun choseToWatch(positionMs: Long, segments: SkipSegments) {
+        for (segment in segments.segments) {
+            if (positionMs in segment.startMs - CHOSEN_LEAD_MS..segment.endMs && segment.kind !in handled) handled += segment.kind
+        }
+    }
+
     /** A new viewing of the same episode (Replay after the end): every part may be skipped once more. */
     fun reset() { handled.clear(); lastMs = null; adopting = false }
 
@@ -95,6 +110,8 @@ internal class AutoSkipper {
          * room for double speed and a slow frame). A bigger move, or any move back, is a seek.
          */
         const val NATURAL_STEP_MS = 3_000L
+        /** A place chosen this close before a part counts as choosing the part ([choseToWatch]). */
+        const val CHOSEN_LEAD_MS = 10_000L
         /** How long "Skipped intro" stays. */
         const val NOTE_MS = 3_000L
     }
