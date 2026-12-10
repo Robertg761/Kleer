@@ -236,6 +236,11 @@ internal object HomeRowsSettings : SettingsSlot {
                 onClick = { env.openPane(HomeRowsPage.id) })
             CinemaListRow("Upcoming episodes", env.opener(UpcomingPage.id), supporting = "What airs next for the series you follow",
                 onClick = { env.openPane(UpcomingPage.id) })
+            val lists = env.settings.collectAsState(publicListsKey(env.rememberProfileId()), "").value
+            val count = remember(lists) { PublicLists.decodeSaved(lists).size }
+            CinemaListRow("Lists on Home", env.opener(PublicListsPage.id),
+                supporting = when (count) { 0 -> "Add a public MDBList or TMDB list as a row"; 1 -> "1 list"; else -> "$count lists" },
+                onClick = { env.openPane(PublicListsPage.id) })
         }
     }
 }
