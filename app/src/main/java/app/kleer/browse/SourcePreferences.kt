@@ -1,6 +1,10 @@
 package app.kleer.browse
 
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import app.kleer.settings.AppSettings
@@ -105,6 +109,12 @@ internal object SourcePreferencesRuntime {
     fun bind(settings: AppSettings?) { this.settings = settings }
     /** The preferences now: a read of memory. Defaults until bound. */
     fun live(): SourcePreferences = settings?.let(SourcePreferences::current) ?: SourcePreferences.Default
+    /** The preferences as they change, for a screen that shows them at work (the source list follows a change). */
+    @Composable fun observed(): SourcePreferences {
+        val bound = settings ?: return SourcePreferences.Default
+        val values by bound.values.collectAsState()
+        return remember(bound, values) { SourcePreferences.current(bound) }
+    }
 }
 
 /** True when [source] is inside [prefs]' quality ceiling and size limit for a title of [type]. */

@@ -589,7 +589,8 @@ internal fun watchedIcon(watched: Boolean) = if (watched) Icons.Default.Check el
 @Composable fun StreamPickerScreen(state: BrowseUiState, model: BrowseViewModel, onBack: () -> Unit,
     onSelect: (SelectedStream) -> Unit, onSetupProvider: () -> Unit, backLabel: String = "Back to details") {
     val television = LocalTelevision.current
-    val ranked = remember(state.streams, state.details?.country) { rankedSources(state.streams, wantedLanguages(state.details?.country)) }
+    val preferences = SourcePreferencesRuntime.observed()
+    val ranked = remember(state.streams, state.details?.country, preferences) { rankedSources(state.streams, wantedLanguages(state.details?.country), preferences) }
     fun provider(group: StreamGroup) = state.addons.firstOrNull { it.key == group.addonKey }?.displayName ?: "Unknown addon"
     // The best match owns first focus on every visit, so one press of OK plays; Back is the fallback. Not saved
     // across visits: row keys are provider positions, which a refresh reorders, so a saved key lands mid-list.

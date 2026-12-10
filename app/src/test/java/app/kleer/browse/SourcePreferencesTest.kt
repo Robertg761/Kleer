@@ -44,7 +44,10 @@ class SourcePreferencesTest {
         s("Direct", "Film"),
         s("Direct 480p", "Film.480p.DVDRip.mkv 700 MB"))
 
-    /** Today's order, as it stood before preferences: tier, then the picture score. */
+    /**
+     * Today's order, frozen: main's `sourceOrder` (29f0e3e, StreamBadges.kt) as it stood before preferences: how soon it
+     * starts, then the picture score. sourceTier and sourceScore themselves are not changed by this feature.
+     */
     private val today = compareByDescending<RankedSource> { sourceTier(it.display) }.thenByDescending { sourceScore(it.display, it.foreign) }
 
     @Test fun withEveryPreferenceAtItsDefaultTheOrderIsTodays() {
@@ -53,6 +56,8 @@ class SourcePreferencesTest {
             val expected = rankedSources(groups, wanted, SourcePreferences.Default).map { it.stream }
             val reference = rankedSourcesToday(groups, wanted)
             assertEquals(reference, expected)
+            // The fixtures do reorder something: the reference is not just the providers' own order.
+            assertNotEquals(groups.flatMap { it.streams }.filter { describeStream(it).playable }, reference)
             // Through the runtime too: unbound, and bound to settings that hold nothing or the defaults written out.
             assertEquals(reference, rankedSources(groups, wanted).map { it.stream })
             val settings = AppSettings.inMemory()
@@ -66,9 +71,22 @@ class SourcePreferencesTest {
             assertTrue(rankedSources(groups, wanted, SourcePreferences.Default).none { it.outsideLimits })
         }
     }
-    /** The reference: rank with nothing but today's comparator, the foreign marks worked out as rankedSources does. */
-    private fun rankedSourcesToday(groups: List<StreamGroup>, wanted: Set<String>): List<StreamDescriptor> =
-        rankedSources(groups, wanted, SourcePreferences.Default).sortedWith(today).map { it.stream }
+    /**
+     * The reference: a frozen copy of main's rankedSources (29f0e3e), none of the new code on its path: every playable
+     * source, marked foreign as main did, sorted with [today] alone.
+     */
+    private fun rankedSourcesToday(groups: List<StreamGroup>, wanted: Set<String>): List<StreamDescriptor> {
+        val playable = groups.flatMap { group ->
+            group.streams.mapIndexedNotNull { index, stream ->
+                describeStream(stream).takeIf { it.playable }?.let { RankedSource(group, index, stream, it) }
+            }
+        }
+        if (wanted.isEmpty() || playable.none { it.display.quality.languages.isNotEmpty() }) return playable.sortedWith(today).map { it.stream }
+        val accepted = wanted + commonLanguages(playable.map { it.display.quality })
+        return playable.map { source ->
+            if (foreignRelease(source.display.quality, accepted)) RankedSource(source.group, source.index, source.stream, source.display, true) else source
+        }.sortedWith(today).map { it.stream }
+    }
 
     @Test fun releaseKindsAreReadFromWellKnownTagsOnly() {
         assertEquals(ReleaseKind.REMUX, parseReleaseKind("Film.2160p.UHD.BluRay.REMUX.mkv"))
@@ -177,6 +195,10 @@ class SourcePreferencesTest {
         assertTrue("Above your limit" in sourceBadgeTexts(uhd, foreign = false, outside = true))
         assertFalse("Above your limit" in sourceBadgeTexts(uhd, foreign = false, outside = false))
         assertTrue(rankedSources(film(s("[RD⚡] 2160p", "Film.2160p")), english, SourcePreferences(kind = ReleaseKind.WEB)).none { it.outsideLimits })
+        // A screen reader says it too, on the row and on the best match, and only when the badge shows.
+        assertTrue(sourceDescription(uhd, "Comet", "The Film", outside = true).endsWith(", above your limit"))
+        assertTrue(sourceDescription(uhd, "Comet", "The Film", best = true, outside = true).contains("above your limit"))
+        assertFalse(sourceDescription(uhd, "Comet", "The Film").contains("limit"))
     }
 
     @Test fun rankingAFewHundredSourcesWithPreferencesStaysQuick() {

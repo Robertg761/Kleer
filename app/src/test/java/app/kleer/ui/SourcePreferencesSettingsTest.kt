@@ -52,6 +52,25 @@ class SourcePreferencesSettingsTest {
     }
     private fun showing(text: String) = compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
 
+    // The source list ranks with what it observes: a preference changed while it is open reorders it at once.
+    @Config(sdk = [34])
+    @Test fun whatTheSourceListRanksWithFollowsAChange() {
+        SourcePreferencesRuntime.bind(settings)
+        var seen: SourcePreferences? = null
+        var compositions = 0
+        compose.setContent { seen = SourcePreferencesRuntime.observed(); compositions++ }
+        compose.waitForIdle()
+        assertEquals(QualityCeiling.FHD, seen?.ceiling)
+        compose.runOnIdle { SourcePreferences.store(settings, SourcePreferences(ceiling = QualityCeiling.HD)) }
+        compose.waitForIdle()
+        assertEquals(QualityCeiling.HD, seen?.ceiling)
+        assertEquals(SourcePreferencesRuntime.live(), seen)
+        val before = compositions
+        compose.runOnIdle { SourcePreferences.store(settings, SourcePreferences(ceiling = QualityCeiling.HD)) }
+        compose.waitForIdle()
+        assertTrue("storing the same again changes nothing on screen", compositions - before <= 1)
+    }
+
     @Config(sdk = [34], qualifiers = "w960dp-h540dp-land-television-xhdpi")
     @Test fun theThreeRowsAreReachedWithTheRemoteAndShowWhatIsStored() {
         tv.start(TvShellDriver.standInCore())

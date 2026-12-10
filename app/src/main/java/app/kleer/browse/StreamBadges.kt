@@ -325,14 +325,17 @@ internal fun sourceBadgeTexts(display: StreamDisplay, foreign: Boolean, outside:
  * Spoken name of a source. It starts with the pinned "Select X from provider for title" and then adds what a
  * listener needs to tell identical names apart: the release headline, resolution, size, seeders and type.
  */
-internal fun sourceDescription(display: StreamDisplay, provider: String, contextTitle: String, best: Boolean = false): String {
+internal fun sourceDescription(display: StreamDisplay, provider: String, contextTitle: String, best: Boolean = false,
+    outside: Boolean = false): String {
     val q = display.quality
     val facts = listOfNotNull(
         if (best) "best match" else null,
         display.headline.takeIf { it.isNotBlank() && it != display.title },
         display.release, q.resolutionLabel, if (q.hdr) "HDR" else null, if (q.dolbyVision) "Dolby Vision" else null, q.audio, q.size,
         q.seeders?.let { if (it == 1) "1 seed" else "$it seeds" }, if (q.instant) "instant" else null,
-        if (q.needsDownload) "needs download before it plays" else null, display.kind.takeIf { display.playable })
+        if (q.needsDownload) "needs download before it plays" else null, display.kind.takeIf { display.playable },
+        // The "Above your limit" badge, said too ([SourcePreferences]).
+        if (outside) "above your limit" else null)
     return "Select ${display.title} from $provider for $contextTitle" + if (facts.isEmpty()) "" else ", " + facts.joinToString(", ")
 }
 
@@ -348,7 +351,7 @@ internal fun sourceDescription(display: StreamDisplay, provider: String, context
     val focusedTv = state.focused && tv
     val primary = if (focusedTv) CinemaColors.OnLight else CinemaColors.TextPrimary
     val secondary = if (focusedTv) CinemaColors.OnLight.copy(alpha = .7f) else CinemaColors.TextTertiary
-    Row(modifier.fillMaxWidth().actionDescription(sourceDescription(display, provider, contextTitle))
+    Row(modifier.fillMaxWidth().actionDescription(sourceDescription(display, provider, contextTitle, outside = source.outsideLimits))
         .lookupText("Select ${display.title}")
         .cinemaControl(state, CinemaShapes.L, if (focusedTv) CinemaColors.FocusFill else CinemaColors.Surface1.copy(alpha = .86f),
             null, true, Role.Button, null, onClick, focusScale = 1.02f, glow = false)
@@ -399,7 +402,7 @@ internal fun sourceDescription(display: StreamDisplay, provider: String, context
             CinemaText(provider, style = CinemaStyle.Caption, color = CinemaColors.TextTertiary, maxLines = 1)
         }
         CinemaButton("Play best match", onClick,
-            buttonModifier.padding(top = 4.dp).actionDescription(sourceDescription(display, provider, contextTitle, best = true))
+            buttonModifier.padding(top = 4.dp).actionDescription(sourceDescription(display, provider, contextTitle, best = true, outside = source.outsideLimits))
                 .lookupText("Select ${display.title}"),
             variant = ButtonVariant.Primary, size = if (tv) ButtonSize.Regular else ButtonSize.Large, icon = Icons.Default.PlayArrow)
     }
