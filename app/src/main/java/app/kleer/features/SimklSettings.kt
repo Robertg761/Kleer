@@ -58,7 +58,14 @@ internal object SimklSettings : SettingsSlot {
             job = scope.launch {
                 val api = accounts.api() ?: return@launch accounts.setStatus(profile, SimklStatus.NoClientId)
                 accounts.setStatus(profile, SimklStatus.Starting)
-                val result = SimklDeviceSignIn(api, System::currentTimeMillis, { delay(it) }).run { accounts.setStatus(profile, it) }
+                val result = try {
+                    SimklDeviceSignIn(api, System::currentTimeMillis, { delay(it) }).run { accounts.setStatus(profile, it) }
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    // Settings closed (or Cancel) while the code showed: nothing polls any more, so the card must not
+                    // keep showing a code that would never connect.
+                    accounts.abandonSignIn(profile)
+                    throw cancelled
+                }
                 accounts.setStatus(profile, when (result) {
                     is SimklDeviceSignIn.Result.Approved -> {
                         accounts.save(profile, result.grant)
