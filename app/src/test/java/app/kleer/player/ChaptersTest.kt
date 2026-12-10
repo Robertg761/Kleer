@@ -2,8 +2,7 @@ package app.kleer.player
 
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.toPixelMap
+import android.graphics.Bitmap
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.InputModeManager
 import androidx.compose.ui.platform.LocalInputModeManager
@@ -71,11 +70,25 @@ internal class ChapterEngine(private val chapters: List<Chapter>) : PlaybackEngi
 internal val filmChapters = listOf(Chapter(0, "Opening"), Chapter(10 * 60_000L, "The heist"), Chapter(30 * 60_000L, null),
     Chapter(45 * 60_000L, "Final act"))
 
-private fun ImageBitmap.samePixels(other: ImageBitmap): Boolean {
-    if (width != other.width || height != other.height) return false
-    val a = toPixelMap(); val b = other.toPixelMap()
-    for (x in 0 until width) for (y in 0 until height) if (a[x, y] != b[x, y]) return false
-    return true
+private fun androidx.compose.ui.test.junit4.AndroidComposeTestRule<*, ComponentActivity>.saveShot(name: String) {
+    val dir = System.getProperty("kleer.shots") ?: return
+    val shot = shotOf(onRoot())
+    java.io.File(dir).mkdirs()
+    java.io.File(dir, "$name.png").outputStream().use { shot.compress(Bitmap.CompressFormat.PNG, 100, it) }
+}
+
+/** The pixels of [node] as drawn in the window (PixelCopy, as the screenshot helper does). */
+internal fun androidx.compose.ui.test.junit4.AndroidComposeTestRule<*, ComponentActivity>.shotOf(node: SemanticsNodeInteraction): Bitmap {
+    waitForIdle()
+    val window = activity.window
+    val bitmap = Bitmap.createBitmap(window.decorView.width, window.decorView.height, Bitmap.Config.ARGB_8888)
+    var result = -1
+    runOnUiThread {
+        android.view.PixelCopy.request(window, bitmap, { result = it }, android.os.Handler(android.os.Looper.getMainLooper()))
+    }
+    waitUntil(5_000) { result != -1 }
+    val bounds = node.fetchSemanticsNode().boundsInWindow
+    return Bitmap.createBitmap(bitmap, bounds.left.toInt(), bounds.top.toInt(), bounds.width.toInt(), bounds.height.toInt())
 }
 
 /** Chapters on a television: marks on the timeline, and a Chapters action that jumps with the remote. */
@@ -120,7 +133,7 @@ class ChaptersTvTest {
 
     /** Lets the controller's background read happen (it waits a few seconds after playback started). */
     private fun letChaptersArrive() {
-        compose.runOnIdle { ShadowLooper.idleMainLooper(CHAPTER_READ_DELAY_MS + 200, TimeUnit.MILLISECONDS) }
+        compose.runOnIdle { ShadowLooper.idleMainLooper(3_200L, TimeUnit.MILLISECONDS) }
         compose.waitForIdle()
     }
 
@@ -130,13 +143,14 @@ class ChaptersTvTest {
         val controller = start(engine, scope)
         try {
             val bar = compose.onNodeWithContentDescription("Seek position")
-            val before = bar.captureToImage()
+            val before = compose.shotOf(bar)
             compose.onNodeWithContentDescription(CHAPTERS).assertDoesNotExist()
             letChaptersArrive()
             compose.waitUntil(5_000) { controller.state.value.chapters.isNotEmpty() }
             compose.waitForIdle()
-            assertFalse("chapter marks are drawn on the timeline", before.samePixels(bar.captureToImage()))
+            assertFalse("chapter marks are drawn on the timeline", before.sameAs(compose.shotOf(bar)))
             assertEquals("Seek position", focused())
+            compose.saveShot("tv-chapter-marks")
             // Up to the actions, then along them to Chapters.
             press(KeyEvent.KEYCODE_DPAD_UP)
             var steps = 0
@@ -148,6 +162,7 @@ class ChaptersTvTest {
             // The playing chapter is marked and focused first.
             compose.waitUntil(5_000) { focused()?.startsWith("The heist") == true }
             compose.onNodeWithText("Chapter 3").assertIsDisplayed()
+            compose.saveShot("tv-chapters-list")
             press(KeyEvent.KEYCODE_DPAD_DOWN)
             assertTrue(focused().orEmpty(), focused()?.startsWith("Chapter 3") == true)
             press(KeyEvent.KEYCODE_DPAD_CENTER)
@@ -164,9 +179,9 @@ class ChaptersTvTest {
         val controller = start(engine, scope)
         try {
             val bar = compose.onNodeWithContentDescription("Seek position")
-            val before = bar.captureToImage()
+            val before = compose.shotOf(bar)
             letChaptersArrive()
-            assertTrue(bar.captureToImage().samePixels(before))
+            assertTrue(compose.shotOf(bar).sameAs(before))
             press(KeyEvent.KEYCODE_DPAD_UP)
             repeat(4) { press(KeyEvent.KEYCODE_DPAD_RIGHT); assertNotEquals(CHAPTERS, focused()) }
             compose.onNodeWithContentDescription(CHAPTERS).assertDoesNotExist()
@@ -199,10 +214,12 @@ class ChaptersPhoneTest {
             }
             compose.waitForIdle()
             compose.onNodeWithText(CHAPTERS).assertDoesNotExist()
-            compose.runOnIdle { ShadowLooper.idleMainLooper(CHAPTER_READ_DELAY_MS + 200, TimeUnit.MILLISECONDS) }
+            compose.runOnIdle { ShadowLooper.idleMainLooper(3_200L, TimeUnit.MILLISECONDS) }
             compose.waitUntil(5_000) { controller.state.value.chapters.isNotEmpty() }
             compose.mainClock.advanceTimeBy(700)
             compose.onNodeWithText(CHAPTERS).performClick()
+            compose.waitForIdle()
+            compose.saveShot("phone-chapters-list")
             compose.onNode(hasText("Final act") and hasClickAction()).performScrollTo().performClick()
             assertEquals(listOf(45 * 60_000L), engine.seeks)
         } finally {
