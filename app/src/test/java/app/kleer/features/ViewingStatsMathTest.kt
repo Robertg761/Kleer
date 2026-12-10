@@ -71,6 +71,8 @@ class ViewingStatsMathTest {
 
     @Test fun withAFullLogTheYearIsComplete() {
         val log = listOf(
+            // Final review: a Real-Debrid file (no catalog title) watched first counts in the hours, but is never named.
+            ViewingLogEntry(day(LocalDate.of(2026, 1, 2)), "movie", app.kleer.playback.DIRECT_ID_PREFIX + "rd:1", h / 2),
             ViewingLogEntry(day(LocalDate.of(2026, 1, 3)), "movie", "tt2", h / 2),
             ViewingLogEntry(day(LocalDate.of(2026, 12, 2)), "series", "tt3", 3 * h),
             ViewingLogEntry(day(LocalDate.of(2026, 12, 9)), "movie", "tt1", 2 * h),
@@ -78,7 +80,7 @@ class ViewingStatsMathTest {
         )
         val t = totals(log, LocalDate.of(2025, 12, 1))
         assertEquals("This year", ViewingStatsMath.yearLabel(t))
-        assertEquals(5 * h + h / 2, t.thisYear)
+        assertEquals(6 * h, t.thisYear)
         val r = t.review
         assertEquals(12 to 5 * h, r.busiestMonth)
         assertEquals(LocalDate.of(2026, 12, 2) to 3 * h, r.longestDay)

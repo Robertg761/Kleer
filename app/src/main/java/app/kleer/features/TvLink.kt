@@ -342,7 +342,7 @@ internal class NsdLinkDiscovery(context: Context) : LinkDiscovery {
 /**
  * The TV's answer to each command: what to open, through the inbox, as if done with the remote.
  *
- * While the player is open (playing, paused, buffering or starting) every command but a ping is refused at once,
+ * While the player is open (playing, paused, buffering, starting, ended or failed) every command but a ping is refused at once,
  * from [playback], and nothing is queued: a search would type over the film, a play would replace it. Otherwise the
  * request goes to the inbox; if "Who's watching?" holds it, it waits at most [holdMs] and is dropped on a profile
  * switch ([TvLink.dropHeld]).
@@ -363,8 +363,13 @@ internal class TvLinkCommands(private val playback: StateFlow<PlaybackState>, pr
          */
         @Volatile var commandGate: (TvCommand) -> TvReply? = { null }
 
-        /** The phases in which the player is open on the TV. */
-        private val PlayerOpen = setOf(PlaybackPhase.RESOLVING, PlaybackPhase.BUFFERING, PlaybackPhase.PLAYING, PlaybackPhase.PAUSED)
+        /**
+         * The phases in which the player is open on the TV. An ended or failed video still shows the player (Up next,
+         * the failure and its choices) until the viewer leaves it, which stops the player (back to IDLE): a request held
+         * until then would start a minute later, over whatever the viewer chose next.
+         */
+        private val PlayerOpen = setOf(PlaybackPhase.RESOLVING, PlaybackPhase.BUFFERING, PlaybackPhase.PLAYING, PlaybackPhase.PAUSED,
+            PlaybackPhase.ENDED, PlaybackPhase.FAILED)
     }
 
     suspend fun handle(command: TvCommand): TvReply {
