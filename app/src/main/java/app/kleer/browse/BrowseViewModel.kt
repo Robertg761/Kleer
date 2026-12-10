@@ -81,7 +81,9 @@ class BrowseViewModel internal constructor(private val source: StateFlow<CoreSna
     init {
         scope.launch { source.collect(::project) }
         if (!filters.isEmpty) scope.launch { filters.changes.collect {
-            kotlinx.coroutines.yield() // lets a burst of changes merge into this one
+            // Lets changes that arrive meanwhile merge into this one (the newest state is worked).
+            if (filters.mergeWindowMillis > 0 && currentCoroutineContext()[kotlin.coroutines.ContinuationInterceptor] !== kotlinx.coroutines.Dispatchers.Unconfined)
+                kotlinx.coroutines.delay(filters.mergeWindowMillis) else kotlinx.coroutines.yield()
             filters.refilter()
             mutableState.value = state.value.copy(catalogRows = if (state.value.discovering) filters.catalog.again() else filters.home.again(),
                 searchRows = filters.search.again(), searchTrendingRows = if (state.value.discovering) null else filters.homeTrending())
