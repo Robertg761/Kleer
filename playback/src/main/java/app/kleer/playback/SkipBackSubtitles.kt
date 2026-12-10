@@ -15,6 +15,16 @@ class SkipBackSubtitles {
     val active: Boolean get() = untilMs != null
 
     /**
+     * Where the viewer's current run of short skips back started, until playback gets back there. Many short steps
+     * add up: once the run reaches more than [MAX_BACK_MS] behind this place, it counts as one long jump back (nothing
+     * shows) until playback passes it again.
+     */
+    private var originMs: Long? = null
+
+    /** Whether [position] needs to be told where playback is (a window is open, or a run of skips back is going on). */
+    val watching: Boolean get() = untilMs != null || originMs != null
+
+    /**
      * A seek from [fromMs] to [toMs]. [stepped] is true only for the viewer's own skip (key step, double tap, skip
      * control): scrubs, chapter or episode jumps, Start over, the rewind on resume and intro skips pass false.
      * [subtitlesOn] is the viewer's saved choice. Returns SHOW to start showing (or keep showing) and END to stop.
@@ -23,11 +33,18 @@ class SkipBackSubtitles {
         val until = untilMs
         val back = fromMs - toMs
         if (stepped && enabled && !subtitlesOn && !live && back > 0 && back <= MAX_BACK_MS) {
+            val origin = maxOf(originMs ?: fromMs, fromMs)
+            originMs = origin
+            // Short steps that add up to more than a minute back are a long jump back: no subtitles for it.
+            if (origin - toMs > MAX_BACK_MS) return if (until != null) end() else Action.NONE
             // Skipping back again while they show keeps them to the furthest point.
             val end = maxOf(fromMs + TAIL_MS, until ?: 0)
             untilMs = end
             return if (until == null) Action.SHOW else Action.NONE
         }
+        // A scrub or jump, a long step back, or a step forward past where the run started: the run is over.
+        val origin = originMs
+        if (!stepped || back > MAX_BACK_MS || origin == null || toMs >= origin) originMs = null
         if (until == null) return Action.NONE
         // A small step back inside the window (or a seek that stays inside it) keeps it; far away or past the end ends it.
         // A scrub or jump back (Start over, a chapter) ends it too.
@@ -37,15 +54,16 @@ class SkipBackSubtitles {
 
     /** Playback reached [positionMs]. */
     fun position(positionMs: Long): Action {
+        originMs?.let { if (positionMs >= it) originMs = null }
         val until = untilMs ?: return Action.NONE
         return if (positionMs >= until) end() else Action.NONE
     }
 
     /** The viewer turned subtitles on by hand: they stay on, the temporary state just ends. Nothing to undo. */
-    fun turnedOnByHand() { untilMs = null }
+    fun turnedOnByHand() { untilMs = null; originMs = null }
 
     /** The viewer chose Off by hand (their choice already hides them), a new source started, or the setting went Off. */
-    fun reset() { untilMs = null }
+    fun reset() { untilMs = null; originMs = null }
 
     private fun end(): Action { untilMs = null; return Action.END }
 
@@ -61,22 +79,36 @@ class SkipBackSubtitles {
 
 /**
  * The embedded subtitle the viewer would get by turning subtitles on now: a full (not forced) track in the remembered
- * subtitle language, else in a device language; plain before SDH. Null when there is none (then nothing is shown).
+ * subtitle language, else in a device language, else in the language being spoken ([audioLanguage]); plain before SDH.
+ * Picture-based tracks (PGS, VobSub, DVB) are left out: told apart by their mime type. Null when there is none (then
+ * nothing is shown).
  */
-internal fun skipBackEmbeddedChoice(tracks: List<TrackDescription>, preferred: String?, deviceLanguages: List<String>): Int? {
-    val languages = (listOfNotNull(preferred) + deviceLanguages).mapNotNull(::normalizePlaybackLanguage).distinct()
-    for (language in languages) {
-        val matches = tracks.indices.filter { !tracks[it].forced && sameLanguage(tracks[it].language, language) }
+internal fun skipBackEmbeddedChoice(tracks: List<TrackDescription>, preferred: String?, deviceLanguages: List<String>,
+    audioLanguage: String? = null): Int? {
+    for (language in skipBackLanguages(preferred, deviceLanguages, audioLanguage)) {
+        val matches = tracks.indices.filter { !tracks[it].forced && !tracks[it].pictureBased && sameLanguage(tracks[it].language, language) }
         matches.minByOrNull { if (tracks[it].hearingImpaired) 1 else 0 }?.let { return it }
     }
     return null
 }
 
 /** The source or addon subtitle to show for a moment, when no embedded one fits; torrent files read too slowly. */
-internal fun skipBackExternalChoice(subtitles: List<ExternalSubtitle>, preferred: String?, deviceLanguages: List<String>): ExternalSubtitle? {
-    val languages = (listOfNotNull(preferred) + deviceLanguages).mapNotNull(::normalizePlaybackLanguage).distinct()
+internal fun skipBackExternalChoice(subtitles: List<ExternalSubtitle>, preferred: String?, deviceLanguages: List<String>,
+    audioLanguage: String? = null): ExternalSubtitle? {
     val usable = subtitles.filter { it.tier != SubtitleTier.TORRENT }
-    return languages.firstNotNullOfOrNull { language ->
+    return skipBackLanguages(preferred, deviceLanguages, audioLanguage).firstNotNullOfOrNull { language ->
         automaticExternalCandidate(usable, language, emptySet())
     }
 }
+
+private fun skipBackLanguages(preferred: String?, deviceLanguages: List<String>, audioLanguage: String?): List<String> =
+    (listOfNotNull(preferred) + deviceLanguages + listOfNotNull(audioLanguage)).mapNotNull(::normalizePlaybackLanguage).distinct()
+
+private val PICTURE_SUBTITLES = setOf("application/pgs", "application/vobsub", "application/dvbsubs")
+
+/**
+ * Drawn as pictures rather than text. Media3 may report the parsed form ("application/x-media3-cues") as the sample
+ * type and keep the original type in codecs, so both are checked.
+ */
+private val TrackDescription.pictureBased: Boolean
+    get() = sampleMimeType in PICTURE_SUBTITLES || codecs in PICTURE_SUBTITLES

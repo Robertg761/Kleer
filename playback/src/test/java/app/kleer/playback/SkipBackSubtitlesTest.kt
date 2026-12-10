@@ -56,6 +56,23 @@ class SkipBackSubtitlesTest {
         assertEquals("Start over", end, rules.step(90_000, 0, stepped = false))
     }
 
+    /** Review 91-3: thirty skips of ten seconds are five minutes back, like one long jump: they end the window. */
+    @Test fun manyShortStepsDoNotAddUpToMoreThanAMinute() {
+        val rules = SkipBackSubtitles()
+        var at = 600_000L
+        val actions = (1..30).map { rules.step(at, at - 10_000).also { at -= 10_000 } }
+        assertEquals(show, actions.first())
+        assertEquals("six steps are a minute: still showing", listOf(none, none, none, none, none), actions.subList(1, 6))
+        assertEquals("the seventh goes past a minute", end, actions[6])
+        assertTrue("and the run does not start again", actions.drop(7).all { it == none })
+        assertFalse(rules.active)
+        assertEquals(300_000L, at)
+        assertEquals("still replaying on purpose", none, rules.step(320_000, 310_000))
+        assertEquals(none, rules.position(599_999))
+        assertEquals(none, rules.position(600_000))
+        assertEquals("back where it began: a new short step counts again", show, rules.step(610_000, 600_000))
+    }
+
     @Test fun manualChoicesEndTheTemporaryState() {
         val rules = SkipBackSubtitles()
         rules.step(100_000, 90_000)
@@ -81,6 +98,22 @@ class SkipBackSubtitlesTest {
             ExternalSubtitle("addon:a:1", "en", "https://subs.test/1.srt"))
         assertEquals("torrent files read too slowly", "addon:a:1", skipBackExternalChoice(external, null, listOf("en"))?.id)
         assertNull(skipBackExternalChoice(external, null, listOf("de")))
+    }
+
+    /** Review 91-6: the spoken language comes last, and picture subtitles are never chosen. */
+    @Test fun theSpokenLanguageIsTheLastFallbackAndPicturesAreLeftOut() {
+        val tracks = listOf(
+            TrackDescription(TrackKind.TEXT, language = "en", sampleMimeType = "application/pgs"),
+            TrackDescription(TrackKind.TEXT, language = "en", sampleMimeType = "application/x-media3-cues", codecs = "application/vobsub"),
+            TrackDescription(TrackKind.TEXT, language = "en", sampleMimeType = "application/x-subrip"),
+            TrackDescription(TrackKind.TEXT, language = "nl", sampleMimeType = "application/pgs"))
+        assertEquals("Dutch device, English film: English text", 2, skipBackEmbeddedChoice(tracks, null, listOf("nl"), audioLanguage = "en"))
+        assertNull("without the spoken language nothing fits", skipBackEmbeddedChoice(tracks, null, listOf("nl")))
+        assertNull("only pictures", skipBackEmbeddedChoice(tracks.take(2), null, listOf("en"), "en"))
+        val mixed = listOf(TrackDescription(TrackKind.TEXT, language = "en"), TrackDescription(TrackKind.TEXT, language = "de"))
+        assertEquals("device languages before the spoken one", 1, skipBackEmbeddedChoice(mixed, null, listOf("de"), "en"))
+        val external = listOf(ExternalSubtitle("addon:a:1", "en", "https://subs.test/1.srt"))
+        assertEquals("addon:a:1", skipBackExternalChoice(external, null, listOf("nl"), "en")?.id)
     }
 
     // In the controller.
@@ -179,6 +212,47 @@ class SkipBackSubtitlesTest {
         assertNull(other.state.value.subtitlesForAMomentUntilMs)
         assertEquals(listOf("show", "select:null"), second.calls)
         assertFalse(other.state.value.preferences.options.subtitlesEnabled)
+    }
+
+    /** Review 91-2 (the reviewer's probe): a player let go inside the window does not leave it published. */
+    @Test fun lettingThePlayerGoInsideTheWindowEndsIt() = runTest {
+        val (controller, _) = started()
+        controller.seekBy(-10_000)
+        assertEquals(602_000L, controller.state.value.subtitlesForAMomentUntilMs)
+        controller.park()
+        assertTrue(controller.state.value.parked)
+        assertNull(controller.state.value.subtitlesForAMomentUntilMs)
+        assertEquals("the menu shows the viewer's own Off", listOf("0:0"), controller.state.value.subtitles.filter { it.selected }.map { it.id })
+    }
+
+    @Test fun failureOrEndInsideTheWindowEndsIt() = runTest {
+        val (controller, engine) = started()
+        controller.seekBy(-10_000)
+        engine.listener(EngineEvent.Failed(PlaybackFailure.SOURCE))
+        runCurrent()
+        assertNull(controller.state.value.subtitlesForAMomentUntilMs)
+        val (other, second) = started()
+        other.seekBy(-10_000)
+        second.listener(EngineEvent.Ended)
+        runCurrent()
+        assertNull(other.state.value.subtitlesForAMomentUntilMs)
+    }
+
+    /** Review 91-3 in the controller: the reviewer's probe (30 steps of 10 s from 10:00). */
+    @Test fun thirtyDoubleTapsBackDoNotKeepThemOnForFiveMinutes() = runTest {
+        val (controller, engine) = started()
+        repeat(30) { controller.seekBy(-10_000) }
+        assertEquals(300_000L, engine.positionMs)
+        assertNull(controller.state.value.subtitlesForAMomentUntilMs)
+        assertEquals(listOf("show", "end"), engine.calls)
+    }
+
+    @Test fun ordinaryTicksPublishNothing() = runTest {
+        val (controller, engine) = started()
+        controller.seekBy(-10_000)
+        val before = controller.state.value
+        engine.playTo(591_000)
+        assertSame("the subtitle list is not rebuilt on a tick", before.subtitles, controller.state.value.subtitles)
     }
 
     @Test fun storedDefaultIsOn() {

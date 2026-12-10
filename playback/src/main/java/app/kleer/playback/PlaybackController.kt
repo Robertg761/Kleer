@@ -682,7 +682,8 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
                 short -> current.warnings + PlaybackWarning(PlaybackWarningKind.SHORT_SOURCE)
                 else -> current.warnings.filter { warning -> warning.kind != PlaybackWarningKind.SHORT_SOURCE }
             })
-        if (skipBack.active) momentAction(skipBack.position(mutableState.value.positionMs))
+        // Only a change reaches the engine and the published state: nothing is built on an ordinary tick.
+        if (skipBack.watching) skipBack.position(mutableState.value.positionMs).takeIf { it != SkipBackSubtitles.Action.NONE }?.let(::momentAction)
     } }
     /** Applies a [SkipBackSubtitles] decision to the engine and publishes it. */
     private fun momentAction(action: SkipBackSubtitles.Action) {
@@ -1221,10 +1222,12 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         ticker?.cancel(); ticker = null
         subtitleJob?.cancel(); subtitleJob = null
         identityJob?.cancel(); identityJob = null
+        // Whatever showed for a moment goes with the player. The kept list already shows the viewer's own choice (Off).
+        val kept = retained?.let { if (it.subtitlesForAMomentUntilMs != null) it.copy(subtitlesForAMomentUntilMs = null) else it }
         skipBack.reset(); subtitlesBeforeMoment = emptySet()
         val outcomeToken = if (endService) generation else priorToken
         val previous = mutableState.value
-        mutableState.value = withProgressStatus((retained ?: PlaybackState(
+        mutableState.value = withProgressStatus((kept ?: PlaybackState(
             preferences = previous.preferences, effectiveSpeed = previous.effectiveSpeed)).copy(sourceGeneration = generation))
         report(paused = true, ended = ended, token = outcomeToken, live = previous.live)?.let { finalReportAcknowledgment = it }
         engine?.release(); engine = null
