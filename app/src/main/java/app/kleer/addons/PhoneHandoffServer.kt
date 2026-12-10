@@ -66,7 +66,7 @@ class PhoneHandoffServer(
         return server.localPort
     }
 
-    fun url(host: String, port: Int) = "http://$host:$port/$secret"
+    fun url(host: String, port: Int) = "http://$host:$port/$secret".also { if (addressForTests != null) urlForTests = it }
 
     fun stop() {
         runCatching { socket?.close() }
@@ -175,8 +175,13 @@ class PhoneHandoffServer(
 
         internal fun escape(text: String) = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
 
+        /** Tests only: the address [localAddress] answers, so the page can be served on a machine with no home network. */
+        @androidx.annotation.VisibleForTesting @Volatile internal var addressForTests: String? = null
+        /** Tests only, while [addressForTests] is set: the last page's address (the screen shows it redacted). */
+        @androidx.annotation.VisibleForTesting @Volatile internal var urlForTests: String? = null
+
         /** The TV's private IPv4 address on the home network (Wi-Fi or Ethernet), if it has one. */
-        fun localAddress(): String? = try {
+        fun localAddress(): String? = addressForTests ?: try {
             NetworkInterface.getNetworkInterfaces().toList()
                 .filter { it.isUp && !it.isLoopback && !it.isVirtual }
                 .sortedBy { if (it.name.startsWith("wlan") || it.name.startsWith("eth")) 0 else 1 }
