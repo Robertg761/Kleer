@@ -143,7 +143,8 @@ internal class SeekInputOwner(
                 current.preferences == before.preferences &&
                 current.seekability == before.seekability &&
                 (key || current.durationMs != null)) {
-                controller.seekTo(seekTarget(commit.targetMs, 0, current.durationMs))
+                // A key press is the viewer's own skip; a drag is a scrub ([app.kleer.playback.SkipBackSubtitles]).
+                controller.seekTo(seekTarget(commit.targetMs, 0, current.durationMs), stepped = key)
             }
         }
     }

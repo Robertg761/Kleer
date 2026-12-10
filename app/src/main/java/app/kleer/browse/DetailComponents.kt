@@ -225,14 +225,14 @@ internal fun metaFacts(media: MediaItem): MetaFacts = MetaFacts(
 
 @Composable internal fun EpisodeCard(title: String, lookupLabel: String, art: String?, airDate: String?, overview: String?,
     progress: Float?, resumeText: String?, onClick: () -> Unit, modifier: Modifier = Modifier, runtime: String? = null,
-    watched: Boolean = false, onToggleWatched: (() -> Unit)? = null) {
+    watched: Boolean = false, onToggleWatched: (() -> Unit)? = null, onHold: (() -> Unit)? = onToggleWatched) {
     val tv = LocalTelevision.current
     val state = rememberControlState()
     val focusedTv = state.focused && tv
     val thumbWidth: Dp = if (tv) 208.dp else 124.dp
     Row(modifier.fillMaxWidth().lookupText(lookupLabel)
         .cinemaControl(state, CinemaShapes.L, if (focusedTv) CinemaColors.Surface3 else CinemaColors.Surface1.copy(alpha = .82f),
-            null, true, Role.Button, null, onClick, focusScale = 1.02f, glow = false, onLongClick = onToggleWatched,
+            null, true, Role.Button, null, onClick, focusScale = 1.02f, glow = false, onLongClick = onHold,
             onLongClickLabel = if (watched) "Mark unwatched" else "Mark watched")
         .then(if (focusedTv) Modifier.border(2.dp, CinemaColors.Accent, CinemaShapes.L) else Modifier)
         .padding(if (tv) 10.dp else 8.dp),
