@@ -341,7 +341,18 @@ import app.kleer.features.FeatureToast
             if (player.awaitStopped() == CoreCommandResult.Success) model.clearProgress(entry)
         }
     }
+    /** A feature's direct source (FeaturePaneEnv.playDirect): the player over the page; Back or Stop returns to it. */
+    fun beginDirect(source: app.kleer.playback.DirectSource) {
+        if (pane == "player" || pane == "preparing" || pane == "profiles") return
+        quick.cancel()
+        if (imports.hasPlayback) returnImport()
+        imports.clearPlayback()
+        playbackOrigin = pane
+        player.playDirect(source)
+        throughBlack { pane = "player" }
+    }
     fun leavePlayer() {
+        if (player.directSource.value != null) { player.stop(); pane = directBackTarget(playbackOrigin); return }
         if (imports.hasPlayback) { returnImport(); pane = "imports" }
         else if (state.details != null && state.videoId != null) {
             // A dead link usually means every cached link from that addon is stale: fetch fresh ones.
@@ -446,7 +457,7 @@ import app.kleer.features.FeatureToast
         when (pane) {
             "preparing" -> pane = preparationBack
             "player" -> {
-                val target = playerBackTarget(playbackOrigin, imports.hasPlayback, player.state.value.phase == PlaybackPhase.FAILED,
+                val target = if (player.directSource.value != null) directBackTarget(playbackOrigin) else playerBackTarget(playbackOrigin, imports.hasPlayback, player.state.value.phase == PlaybackPhase.FAILED,
                     state.details != null)
                 if (target == null) leavePlayerThroughBlack()
                 else if (!leavingPlayer) {
@@ -687,6 +698,7 @@ import app.kleer.features.FeatureToast
     }
     featureHost.openTitle = { type, id -> val from = pane; open(type, id); if (from in app.kleer.features.FeaturePaneRoutes && pane == "details") titleOrigin = from }
     featureHost.play = { type, metaId, videoId -> beginQuick(type, metaId, videoId) }
+    featureHost.playDirect = ::beginDirect
     featureHost.state = { state }
     val topInset = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
     val sectionContent: @Composable (String, BrowseUiState) -> Unit = { s, state ->
@@ -746,34 +758,38 @@ import app.kleer.features.FeatureToast
                 // never retain another PlayerScreen or recreate its surface for an animation.
                 // Every season of the series that is playing, for the player's episode picker. Kept between recompositions:
                 // a long-running series is a thousand rows, each with a formatted air date.
-                val pickerSeasons = remember(state.details, state.videoId, imports.hasPlayback) {
-                    if (imports.hasPlayback) emptyList() else playerSeasons(state.details, state.videoId)
+                // A direct source (FeaturePaneEnv.playDirect) or an import: nothing of a catalog title shows in the player.
+                val directPlaying by player.directSource.collectAsState()
+                val noCatalog = imports.hasPlayback || directPlaying != null
+                val pickerSeasons = remember(state.details, state.videoId, noCatalog) {
+                    if (noCatalog) emptyList() else playerSeasons(state.details, state.videoId)
                 }
                 if (pane == "player") Box(Modifier.fillMaxSize().then(if (television) Modifier else topInset)) {
                     PlayerScreen(player, onChooseSource = ::leavePlayerThroughBlack, onBack = ::back,
-                        onRefreshSources = if (imports.hasPlayback || state.details == null || state.videoId == null) null else {
+                        onRefreshSources = if (noCatalog || state.details == null || state.videoId == null) null else {
                             { stopPlaybackForSourcePicker(player, model); model.retryStreams(); throughBlack { pane = "streams" } }
                         },
                         onStopPlayback = {
-                            if (imports.hasPlayback) { returnImport(); pane = "imports" }
+                            if (player.directSource.value != null) { player.stop(); pane = directBackTarget(playbackOrigin) }
+                            else if (imports.hasPlayback) { returnImport(); pane = "imports" }
                             else { player.stop(); pane = if (state.details != null) "details" else "root" }
                             app.kleer.account.AccountRuntime.syncSoon(1_500)
                         },
-                        television = television, title = if (imports.hasPlayback) "" else state.details?.name.orEmpty(),
-                        episodeLabel = if (imports.hasPlayback) null else state.details?.videos?.firstOrNull { it.id == state.videoId }?.let(::episodeLabel),
-                        backdrop = if (imports.hasPlayback) null else state.details?.let { it.background ?: it.poster },
-                        logo = if (imports.hasPlayback) null else state.details?.logo,
-                        nextEpisodeLabel = if (imports.hasPlayback) null else nextEpisode(state.details, state.videoId)?.let(::episodeLabel),
+                        television = television, title = directPlaying?.title ?: if (noCatalog) "" else state.details?.name.orEmpty(),
+                        episodeLabel = if (noCatalog) directPlaying?.subtitle else state.details?.videos?.firstOrNull { it.id == state.videoId }?.let(::episodeLabel),
+                        backdrop = if (noCatalog) null else state.details?.let { it.background ?: it.poster },
+                        logo = if (noCatalog) null else state.details?.logo,
+                        nextEpisodeLabel = if (noCatalog) null else nextEpisode(state.details, state.videoId)?.let(::episodeLabel),
                         onNextEpisode = { nextEpisode(state.details, state.videoId)?.let { video ->
                             state.details?.let { beginQuick(it.type, it.id, video.id, startOver = true, bingeGroup = player.currentBingeGroup) }
                         } }, pictureInPicture = pictureInPicture, onPictureInPicture = onPictureInPicture,
                         seasons = pickerSeasons,
-                        skipLookup = if (imports.hasPlayback) null else state.details?.let { details ->
+                        skipLookup = if (noCatalog) null else state.details?.let { details ->
                             details.videos.firstOrNull { it.id == state.videoId }?.let { video ->
                                 app.kleer.player.SkipLookup.of(details.type, details.id, video.season, video.episode)
                             }
                         },
-                        previousEpisodeLabel = if (imports.hasPlayback) null else previousEpisode(state.details, state.videoId)?.let(::episodeLabel),
+                        previousEpisodeLabel = if (noCatalog) null else previousEpisode(state.details, state.videoId)?.let(::episodeLabel),
                         onPlayEpisode = { videoId -> state.details?.let {
                             beginQuick(it.type, it.id, videoId, startOver = true, bingeGroup = player.currentBingeGroup)
                         } },
@@ -1007,6 +1023,10 @@ internal fun playbackMetadata(details: MediaItem?, selection: SelectedStream): P
  * Where Back from the player goes directly, or null for the source picker. Playback started by Resume or Play on Home,
  * Library or a title page returns there; a failed stream still needs the picker, and imports have their own screen.
  */
+/** Where Back or Stop from a direct source goes: the feature page that started it, or Home when it is gone. */
+internal fun directBackTarget(origin: String): String =
+    origin.takeIf { it in app.kleer.features.FeaturePaneRoutes && app.kleer.features.FeatureRegistry.paneForRoute(it) != null } ?: "root"
+
 internal fun playerBackTarget(origin: String, importPlayback: Boolean, failed: Boolean, hasDetails: Boolean): String? = when {
     importPlayback || failed -> null
     origin == "root" -> "root"
