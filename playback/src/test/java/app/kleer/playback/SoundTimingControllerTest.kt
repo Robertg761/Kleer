@@ -75,4 +75,26 @@ class SoundTimingControllerTest {
         engine.listener(EngineEvent.Capabilities(true, Seekability.SEEKABLE))
         assertFalse(controller.state.value.soundPassthrough)
     }
+
+    @Test fun withTheSoundLaterThePositionStopsAtTheDuration() {
+        assertEquals(600_000L, positionWithinDuration(601_500L, 600_000L))
+        assertEquals(599_000L, positionWithinDuration(599_000L, 600_000L))
+        // Media3's unset duration (negative) or a live stream's 0 leave the position alone.
+        assertEquals(601_500L, positionWithinDuration(601_500L, androidx.media3.common.C.TIME_UNSET))
+        assertEquals(601_500L, positionWithinDuration(601_500L, 0L))
+    }
+
+    @Test fun theControllerNeverReportsMoreThanTheDurationAtTheEnd() = runTest {
+        // The engine holds its position at the duration (see Media3Engine.positionMs); the controller passes it on as is.
+        val engine = Engine()
+        val controller = PlaybackController(backgroundScope, { engine }, { CoreCommandResult.Success })
+        controller.play(selection()); runCurrent()
+        controller.setSoundDelay(MAX_SOUND_DELAY_MS)
+        engine.listener(EngineEvent.Playing)
+        engine.positionMs = positionWithinDuration(engine.durationMs + 1_500, engine.durationMs)
+        advanceTimeBy(2_000); runCurrent()
+        assertTrue(controller.state.value.positionMs <= engine.durationMs)
+        engine.listener(EngineEvent.Ended); runCurrent()
+        assertEquals(PlaybackPhase.ENDED, controller.state.value.phase)
+    }
 }

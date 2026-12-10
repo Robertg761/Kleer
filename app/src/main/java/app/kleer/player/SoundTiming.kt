@@ -44,16 +44,19 @@ internal fun soundDelayLabel(delayMs: Long): String = when {
 internal fun SoundTimingStrip(controller: PlaybackController, state: PlaybackState, gutter: Dp, onDone: () -> Unit,
     modifier: Modifier = Modifier) {
     val first = remember { FocusRequester() }
-    LaunchedEffect(Unit) { try { first.requestFocus() } catch (_: IllegalStateException) {} }
+    LaunchedEffect(state.soundPassthrough) { try { first.requestFocus() } catch (_: IllegalStateException) {} }
     Column(modifier.fillMaxWidth().background(Color.Black.copy(alpha = .78f)).padding(horizontal = gutter, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         CinemaText("$SOUND_TIMING · ${soundDelayLabel(state.soundDelayMs)}",
             Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = CinemaStyle.TitleS)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            PlayerPill("Sound earlier", null, { controller.adjustSoundDelay(-SOUND_DELAY_STEP_MS) }, Modifier.focusRequester(first))
-            PlayerPill("Sound later", null, { controller.adjustSoundDelay(SOUND_DELAY_STEP_MS) })
-            PlayerPill("Reset timing", null, { controller.setSoundDelay(0) }, enabled = state.soundDelayMs != 0L)
-            PlayerPill("Done", null, onDone, primary = true)
+            // Undecoded sound cannot be moved: the three buttons are off and Done takes the focus.
+            val movable = !state.soundPassthrough
+            PlayerPill("Sound earlier", null, { controller.adjustSoundDelay(-SOUND_DELAY_STEP_MS) },
+                if (movable) Modifier.focusRequester(first) else Modifier, enabled = movable)
+            PlayerPill("Sound later", null, { controller.adjustSoundDelay(SOUND_DELAY_STEP_MS) }, enabled = movable)
+            PlayerPill("Reset timing", null, { controller.setSoundDelay(0) }, enabled = movable && state.soundDelayMs != 0L)
+            PlayerPill("Done", null, onDone, if (movable) Modifier else Modifier.focusRequester(first), primary = true)
         }
         CinemaText(if (state.soundPassthrough) "This sound goes to the TV or receiver undecoded, so its timing can't be moved here."
             else "Choose Sound later when voices come before the lips move, Sound earlier when they come after.",

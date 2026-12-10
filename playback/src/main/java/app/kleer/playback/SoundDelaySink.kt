@@ -49,7 +49,7 @@ internal class SoundDelaySink(private val sink: AudioSink, private val delay: So
     private var pendingSilenceFrames = 0L
     private var silenceTimeUs = 0L
     private var pendingTrimFrames = 0L
-    /** Reused silence; allocated on configure only, never per buffer. */
+    /** Reused silence; allocated on first use (never for a viewer who leaves the timing at 0), never per buffer. */
     private var silence: ByteBuffer? = null
     private var silenceInSink = false
     private var silenceChunkFrames = 0
@@ -71,7 +71,6 @@ internal class SoundDelaySink(private val sink: AudioSink, private val delay: So
             pendingSilenceFrames = pendingSilenceFrames * sampleRate / previousRate
             pendingTrimFrames = pendingTrimFrames * sampleRate / previousRate
         }
-        if (!silenceInSink) ensureSilence()
     }
 
     /** Allocates only when the frame size grows (a configure), never per buffer. */
