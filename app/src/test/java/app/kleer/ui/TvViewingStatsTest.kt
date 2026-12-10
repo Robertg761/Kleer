@@ -67,11 +67,16 @@ class TvViewingStatsTest {
     @Test fun thePageReadsWithTheRemoteAPosterOpensItsTitleAndBackReturns() {
         openStats()
         assertTrue(tv.focused() + " :: " + dump(), showing("TIME WATCHED"))
-        // All time from the synced history: 30 + 3 + 12 + 2 hours.
-        assertTrue(showing("47\u00A0h"))
-        // This month from the log (3 h on 6 Dec), exact; this year adds an estimate from before the log began.
+        // Hours from the log only, labelled with the day it began: 3 h on 6 Dec and 2 h on 20 Nov.
+        assertTrue(dump(), showing("Since 1 Nov 2026"))
+        assertTrue(showing("5\u00A0h"))
+        assertTrue(showing("This month"))
         assertTrue(showing("3\u00A0h"))
-        assertTrue(showing("About"))
+        assertTrue(showing("This year, since 1 Nov"))
+        // Nothing from the synced history's double-counted overall time (30 + 3 + 12 + 2 h), and no estimates.
+        assertFalse(showing("47\u00A0h"))
+        assertFalse(showing("About"))
+        assertFalse(showing("All time"))
         shot("tv-viewing-stats")
         // Down reads on to the posters; no stop traps focus.
         var presses = 0
@@ -79,12 +84,16 @@ class TvViewingStatsTest {
         while (!tv.focused().startsWith("Show 1") && presses++ < 10) { tv.press(KEYCODE_DPAD_DOWN, 600); genres = genres || showing("TOP GENRES") && showing("Drama") }
         assertTrue(genres)
         assertTrue(tv.focused(), tv.focused().startsWith("Show 1"))
+        // Most watched shows no hours (its captions, "30 episodes", are drawn outside semantics: see the screenshot).
+        assertFalse(dump(), dump().contains("Show 1, "))
         tv.press(KEYCODE_DPAD_RIGHT, 600)
         assertTrue(tv.focused(), tv.focused().startsWith("Show 2"))
         tv.press(KEYCODE_DPAD_LEFT, 600)
         // Further down: "Your year" and the note, then Up comes back.
         repeat(3) { tv.press(KEYCODE_DPAD_DOWN, 600) }
         assertTrue(dump(), showing("YOUR 2026"))
+        // The log began on 1 Nov: the year says it fills in rather than hiding.
+        assertTrue(dump(), showing("Your year fills in as you watch."))
         shot("tv-viewing-stats-year")
         presses = 0
         while (!tv.focused().startsWith("Show 1") && presses++ < 6) tv.press(KEYCODE_DPAD_UP, 600)

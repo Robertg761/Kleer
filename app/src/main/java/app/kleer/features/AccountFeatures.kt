@@ -5,6 +5,7 @@ import app.kleer.account.AccountRuntime
 import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -23,6 +24,9 @@ internal object AccountFeatures : FeatureModule {
                 log.prune(System.currentTimeMillis(), env.profileId())
             }
         }
+        // The profile watching now has its log read on IO, at start and on each profile change, so the first credit
+        // of a viewing (which also goes through IO) finds it in memory.
+        env.scope.launch { env.profileIds().distinctUntilChanged().collect { id -> withContext(Dispatchers.IO) { log.preload(id) } } }
         // A profile removed from the account (here or on another device) leaves its log behind: forget it at once.
         var seen: Pair<String, Set<String>>? = null
         env.scope.launch {

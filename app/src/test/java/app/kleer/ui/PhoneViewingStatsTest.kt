@@ -69,7 +69,12 @@ class PhoneViewingStatsTest {
         tap("Viewing stats")
         settle(1_000)
         assertTrue(showing("TIME WATCHED"))
-        assertTrue(showing("47\u00A0h"))
+        // The log began today and holds nothing yet: hours say so, labelled with that day; no history hours.
+        assertTrue(dump(), showing("Since 10 Dec 2026"))
+        assertTrue(showing("None yet"))
+        assertTrue(showing("This month, since 10 Dec"))
+        assertFalse(showing("47\u00A0h"))
+        assertFalse(showing("About"))
         shot("phone-viewing-stats")
         compose.onAllNodes(hasScrollToKeyAction()).onFirst().performScrollToKey("genres")
         settle(500)

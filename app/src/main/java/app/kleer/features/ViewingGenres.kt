@@ -3,6 +3,8 @@ package app.kleer.features
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -13,7 +15,8 @@ import kotlinx.serialization.json.contentOrNull
  * Genres of watched titles, for "Top genres". Library items carry none, so they are looked up in Cinemeta (the
  * catalog addon Kleer already uses) one title at a time, most watched first, at most [perVisit] lookups each time the
  * page opens, and remembered on disk in [file] (a title's genres do not change). A failed lookup is not remembered
- * (it is tried on a later visit); a title Cinemeta does not know is remembered as having none.
+ * (it is tried on a later visit); a title Cinemeta does not know, or whose answer is oversized, is remembered as
+ * having none. Lookups stop when the page closes and whenever playback is not idle.
  */
 internal class GenreCache(private val file: File?, private val lookup: suspend (type: String, id: String) -> GenreAnswer,
     private val perVisit: Int = 12, private val maxKept: Int = 2000) {
@@ -29,9 +32,13 @@ internal class GenreCache(private val file: File?, private val lookup: suspend (
      * Looks up the titles of [titles] whose genres are not known, in order, at most [perVisit] of them, calling
      * [settled] with all known genres after each answer. Call off the main thread.
      */
-    suspend fun resolve(titles: List<Pair<String, String>>, settled: (Map<String, List<String>>) -> Unit) {
+    suspend fun resolve(titles: List<Pair<String, String>>, mayLookUp: () -> Boolean = { true },
+        settled: (Map<String, List<String>>) -> Unit) {
         val missing = synchronized(this) { load(); titles.filter { (type, id) -> id !in known && lookupable(type, id) } }.take(perVisit)
         for ((type, id) in missing) {
+            // Stops when the page closes (its effect is cancelled) and as soon as anything plays.
+            currentCoroutineContext().ensureActive()
+            if (!mayLookUp()) return
             val genres = when (val answer = lookup(type, id)) {
                 is GenreAnswer.Found -> answer.genres
                 GenreAnswer.Unknown -> emptyList()
@@ -95,7 +102,8 @@ internal class GenreCache(private val file: File?, private val lookup: suspend (
                         val read = reader.read(buffer)
                         if (read < 0) break
                         text.append(buffer, 0, read)
-                        if (text.length > 2 * 1024 * 1024) return@runCatching GenreAnswer.Failed
+                        // Oversized: remembered as none, so it is not fetched again on every visit.
+                        if (text.length > 2 * 1024 * 1024) return@runCatching GenreAnswer.Unknown
                     }
                 }
                 parse(text.toString())

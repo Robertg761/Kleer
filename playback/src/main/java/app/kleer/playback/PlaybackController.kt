@@ -233,7 +233,11 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
     private var retryJob: Job? = null
     private var activeSelection: SelectedStream? = null
     private val mutableNowPlaying = MutableStateFlow<NowPlaying?>(null)
-    /** The title the viewing started last belongs to (read-only, for observers such as the viewing log). */
+    /**
+     * The title the viewing started last belongs to (read-only, for observers such as the viewing log). It is NOT
+     * cleared when playback stops (the stop path is left alone): after a stop it still names the last title. Readers
+     * must check [state]'s phase (for example PLAYING) before treating it as what plays now.
+     */
     val nowPlaying: StateFlow<NowPlaying?> = mutableNowPlaying.asStateFlow()
     private var activeMetadata: PlaybackMetadata? = null
     private var audioRestarted = false
