@@ -129,6 +129,24 @@ class DirectPlaybackTest {
         assertNothingReachedTheCore(rig)
     }
 
+    @Test fun tryAgainAfterARefreshedLinkFailedStaysDirectOnTheFreshLink() = runTest {
+        val rig = Rig(this)
+        val direct = source(refresh = { "https://dl.test/new/Film.2021.mkv" })
+        rig.controller.playDirect(direct); runCurrent()
+        rig.last.playing(); rig.last.positionMs = 2_000_000
+        rig.last.listener(EngineEvent.Failed(PlaybackFailure.EXPIRED)); runCurrent()
+        assertEquals("https://dl.test/new/Film.2021.mkv", directUrlOf(rig.last.request!!.selection))
+        // The fresh link never plays: every automatic restart fails until the failure is shown.
+        repeat(10) { rig.last.listener(EngineEvent.Failed(PlaybackFailure.NETWORK)); runCurrent(); advanceTimeBy(60_000); runCurrent() }
+        assertEquals(PlaybackPhase.FAILED, rig.state.phase)
+        // "Try again": the fresh link, still a direct source, still nothing sent to the core.
+        rig.controller.retry(); runCurrent()
+        assertSame(direct, rig.controller.directSource.value)
+        assertEquals("https://dl.test/new/Film.2021.mkv", directUrlOf(rig.last.request!!.selection))
+        assertNothingReachedTheCore(rig)
+        assertEquals("no addon was asked for subtitles", 0, rig.subtitleAsks)
+    }
+
     @Test fun aRefreshAfterPlayingAgainIsAllowed() = runTest {
         val rig = Rig(this)
         var asked = 0
