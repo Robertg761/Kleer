@@ -112,11 +112,22 @@ internal fun castFocusKey(name: String) = "cast:$name"
  */
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable internal fun MoreLikeThis(items: List<MediaItem>, focus: () -> String, onFocused: (String) -> Unit,
-    onOpen: (String, String) -> Unit, gutter: Dp, modifier: Modifier = Modifier) {
+    onOpen: (String, String) -> Unit, gutter: Dp, modifier: Modifier = Modifier) =
+    PosterShelf("More like this", items, ::similarFocusKey, focus, onFocused, gutter, modifier) { item, cardModifier ->
+        PosterCard(item.name, item.poster, { onOpen(item.type, item.id) }, cardModifier, showTitle = true)
+    }
+
+/**
+ * A titled row of posters on a title page with the page's TV focus rules (entered at the card last focused, or the
+ * saved one, or the first; each card restores focus by [keyOf]). [card] draws one poster with the modifier given.
+ */
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+@Composable internal fun <T> PosterShelf(heading: String, items: List<T>, keyOf: (T) -> String, focus: () -> String,
+    onFocused: (String) -> Unit, gutter: Dp, modifier: Modifier = Modifier, card: @Composable (T, Modifier) -> Unit) {
     val tv = LocalTelevision.current
     val metrics = cinemaMetrics()
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(metrics.headerGap)) {
-        SectionHeader("More like this")
+        SectionHeader(heading)
         // Down from a full-width episode card went, by geometry, to the card under its middle (the third). The row is
         // entered at the card last focused in it, or else at its first.
         val first = remember { FocusRequester() }
@@ -132,18 +143,17 @@ internal fun castFocusKey(name: String) = "cast:$name"
             layout(constraints.maxWidth, placeable.height) { placeable.place(-edge, 0) }
         }.then(if (tv) Modifier.focusProperties { enter = { last[0] ?: byKey[focus()] ?: if (firstComposed[0]) first else FocusRequester.Default } }.focusGroup() else Modifier), horizontalArrangement = Arrangement.spacedBy((metrics.cardGap - metrics.focusBleed * 2).coerceAtLeast(0.dp)),
             contentPadding = PaddingValues(start = gutter - metrics.focusBleed, end = gutter)) {
-            itemsIndexed(items, key = { _, item -> similarFocusKey(item) }) { index, item ->
+            itemsIndexed(items, key = { _, item -> keyOf(item) }) { index, item ->
                 val own = remember { FocusRequester() }
-                val cardKey = similarFocusKey(item)
+                val cardKey = keyOf(item)
                 DisposableEffect(own, index) {
                     if (index == 0) firstComposed[0] = true
                     byKey[cardKey] = own
                     onDispose { if (last[0] === own) last[0] = null; if (index == 0) firstComposed[0] = false; if (byKey[cardKey] === own) byKey.remove(cardKey) }
                 }
-                PosterCard(item.name, item.poster, { onOpen(item.type, item.id) },
-                    if (tv) Modifier.focusRequester(own).then(if (index == 0) Modifier.focusRequester(first) else Modifier)
+                card(item, if (tv) Modifier.focusRequester(own).then(if (index == 0) Modifier.focusRequester(first) else Modifier)
                         .onFocusChanged { if (it.isFocused) last[0] = own }
-                        .then(restorationFocus(similarFocusKey(item), focus, onFocused)) else Modifier, showTitle = true)
+                        .then(restorationFocus(cardKey, focus, onFocused)) else Modifier)
             }
         }
     }
@@ -152,4 +162,23 @@ internal fun castFocusKey(name: String) = "cast:$name"
 /** Phone overflow: the rarely needed actions, in one sheet. Rows keep the pinned action descriptions. */
 @Composable internal fun DetailMoreSheet(onDismiss: () -> Unit, title: String, rows: @Composable (dismiss: () -> Unit) -> Unit) {
     CinemaSheet(title, onDismiss) { dismiss -> rows(dismiss) }
+}
+
+internal fun shelfFocusKey(shelf: app.kleer.features.FeatureShelf, card: app.kleer.features.ShelfCard) =
+    "shelf:${shelf.key}:${card.type}:${card.id}"
+
+/**
+ * A feature module's row (a film's series) drawn like More like this. The page's own title is marked "This film" and
+ * opens nothing; a title in the library marked watched shows the usual tick.
+ */
+@Composable internal fun FeatureShelfRow(shelf: app.kleer.features.FeatureShelf, library: List<app.kleer.core.LibraryEntry>,
+    focus: () -> String, onFocused: (String) -> Unit, onOpen: (String, String) -> Unit, gutter: Dp, modifier: Modifier = Modifier) {
+    val watched = remember(library) { library.filter { it.watched }.map { it.type + ":" + it.id }.toSet() }
+    PosterShelf(shelf.heading, shelf.cards, { shelfFocusKey(shelf, it) }, focus, onFocused, gutter, modifier) { card, cardModifier ->
+        PosterCard(card.name, card.poster, { if (!card.current) onOpen(card.type, card.id) },
+            cardModifier.semantics { contentDescription = SafeDiagnostics.displayText(
+                card.name + (card.caption?.let { ", $it" } ?: "") + if (card.current) ", this film" else "") },
+            caption = card.caption, watched = "${card.type}:${card.id}" in watched,
+            badge = if (card.current) "This film" else null, showTitle = true)
+    }
 }

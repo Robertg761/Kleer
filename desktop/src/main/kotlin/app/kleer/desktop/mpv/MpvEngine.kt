@@ -225,7 +225,8 @@ class MpvEngine(private val cacheDir: File) : PlaybackEngine {
                 duration = ((target.double("duration") ?: 0.0) * 1000).toLong()
                 val live = duration <= 0
                 listener(EngineEvent.Capabilities(canSetSpeed = !live, seekability = if (target.get("seekable") == "yes") Seekability.SEEKABLE else Seekability.UNSEEKABLE, live = live))
-                if (startMs > 0 && duration > 0 && shouldRestartFrom(startMs, duration) && request?.exactStart != true) {
+                if (startMs > 0 && duration > 0 && shouldRestartFrom(maxOf(startMs, request?.restartJudgedFromMs ?: 0), duration) &&
+                    request?.exactStart != true) {
                     target.command("seek", "0", "absolute")
                     listener(EngineEvent.StartPosition(0))
                 }

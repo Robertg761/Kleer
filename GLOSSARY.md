@@ -30,6 +30,18 @@ _Avoid_: pairing, linking, device code
 Keeping a Kleer account's devices showing the same state, by sending changes to the Kleer account service and fetching them on the other devices.
 _Avoid_: cast, handoff, link
 
+**Service key**
+A free key from an outside service (MDBList, TMDB) that a person pastes once in Settings, under Service keys, so Kleer can ask that service for them (scores, film series). Kept on that device only, never synced, and shown only by its last four characters.
+_Avoid_: API key (in the app's words), token, credentials
+
+**Film series**
+Films that belong together (TMDB calls it a collection, for example "The Dark Knight Collection"), shown as a row on each film's page in watching order, which is release order. Needs a TMDB service key.
+_Avoid_: collection (in the app's words), franchise, saga
+
+**Trailer**
+A short YouTube video of a title, named in the title's metadata, that Kleer plays inside the app, full screen, through YouTube's own embedded player (never another app). The Trailer button shows only when the title has one and the device can play it.
+_Avoid_: preview, teaser (for the button), clip
+
 ## What sync carries
 
 **Watch progress**
@@ -59,6 +71,47 @@ _Avoid_: shelves, catalogs (in the app's words), sections
 **Stremio import**
 A one-time copy of a person's Stremio library, watch history and addons into their Kleer account, for people switching from Stremio. It never keeps the two in step afterwards.
 _Avoid_: Stremio sync, migration
+
+## Playback
+
+**Intros and recaps**
+The opening titles and "previously on" part of a series episode, found in community timestamp databases. The setting of the same name offers a Skip button over them (the default), skips them by themselves once per viewing, or is off.
+_Avoid_: outro (that is the credits, which are never skipped by themselves), auto-skip
+
+**Rewind when resuming**
+Starting a few seconds before the place the viewer left, when a title is resumed from its saved place (Resume, Continue watching), or when Play is pressed after a pause of a minute or more on a player Kleer had let go while it was out of sight (on a TV 5 seconds after leaving Kleer; on a phone when Android stops the background player). Play on a paused player that is still on screen carries on where it is, so nothing buffered is thrown away. The setting of the same name chooses how many seconds (5 by default) or Off. It never moves the saved **Watch progress** back.
+_Avoid_: replay, back-off
+
+**Subtitles after skipping back**
+With subtitles Off, a short skip back by the viewer (a minute or less) shows subtitles until playback passes the place they skipped back from, then hides them again. The viewer's saved subtitle choice stays Off. A setting of the same name turns it On (default) or Off.
+_Avoid_: show on skip back, temporary captions
+
+**Sound timing**
+A correction the viewer makes during one video to move its sound earlier or later against the picture, for a file whose sound is out of step. It belongs to that video's file: a restart of the same file keeps it, another video or another source starts in sync.
+_Avoid_: audio delay, A/V offset, lip sync
+
+**Chapter**
+A named part of a video that the file itself marks (Blu-ray remuxes and many film releases do). The player shows chapter starts as marks on the seek bar and lists them under Chapters; choosing one seeks there. A file without at least two chapters shows nothing.
+_Avoid_: scene, bookmark, marker
+
+**Clearer voices**
+A Playback setting, Off unless the viewer turns it on, that lifts dialogue and evens out loud scenes so voices stay audible at low volume on TV speakers. It applies to sound Kleer decodes itself, never to sound sent undecoded to a TV or receiver. Because it is made for TV speakers, surround sound plays as stereo while it is on (low effects kept, as in Android's own mix).
+_Avoid_: dialogue boost, night mode, DRC
+
+## Sources
+
+**Source preferences**
+The viewer's quality ceiling, size limit and preferred kind of release on one device. They shape what Play picks by itself (Play, Resume, Next episode, the switch to another source after a failure), never a source the viewer picks from the list. Soft: when nothing fits, Play takes the closest source. They never outrank how soon a source starts, the viewer's languages, or the release a series is already being watched in (its binge group), and Resume keeps the source the video was last played from.
+_Avoid_: source filter, quality filter
+
+**Quality ceiling**
+The highest resolution Play picks by itself ("Highest quality" in Settings): No limit, 4K, 1080p or 720p.
+
+**Size limit**
+The largest file Play picks by itself ("Largest file" in Settings), one choice with a number for films and a smaller one for episodes. A source whose size is not known is never held against it.
+
+**Release kind**
+What a release's name says it was made from: Remux, Blu-ray or WEB. The preferred one ("Preferred release" in Settings) wins between sources of the same resolution.
 
 ## Relationships
 
