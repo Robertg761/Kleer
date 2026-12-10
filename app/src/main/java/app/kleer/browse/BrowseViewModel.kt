@@ -38,10 +38,15 @@ class BrowseViewModel internal constructor(private val source: StateFlow<CoreSna
     private val dispatch: suspend (CoreCommand) -> Unit, private val scope: CoroutineScope,
     private val savedStateHandle: SavedStateHandle = SavedStateHandle(),
     private val recentStore: RecentSearchStore? = null,
+    contentFilters: app.kleer.features.BrowseFilters = app.kleer.features.BrowseFilters.None,
     private val dispatchMembership: (suspend (CoreCommand.SetLibraryMembership) -> CoreCommandResult)? = null) : ViewModel() {
     constructor(core: CoreFacade, savedStateHandle: SavedStateHandle = SavedStateHandle(), recentStore: RecentSearchStore? = null) :
         this(core.state, core::dispatch, CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate), savedStateHandle,
-            recentStore, core::dispatchWithResult)
+            recentStore, dispatchMembership = core::dispatchWithResult)
+    /** The app's own: with the feature modules' browse filters ([app.kleer.features.ContentFilter]). */
+    internal constructor(core: CoreFacade, savedStateHandle: SavedStateHandle, recentStore: RecentSearchStore?, context: android.content.Context) :
+        this(core.state, core::dispatch, CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate), savedStateHandle,
+            recentStore, app.kleer.features.FeatureRegistry.browseFilters(core, context), core::dispatchWithResult)
     private fun restoredCatalog(): CatalogSelection? {
         val addon = savedStateHandle.get<String>("browse.catalog.addon") ?: return null
         val type = savedStateHandle.get<String>("browse.catalog.type") ?: return null
@@ -59,6 +64,8 @@ class BrowseViewModel internal constructor(private val source: StateFlow<CoreSna
         recentSearches = runCatching { recentStore?.load() }.getOrNull().orEmpty().take(8)))
     val state: StateFlow<BrowseUiState> = mutableState.asStateFlow()
     private var mediaType: String? = savedStateHandle["browse.type"]
+    /** The type of the title being opened or shown (for a page that is still loading). */
+    internal val openingType: String? get() = mediaType
     private var resumeOverride: Long? = savedStateHandle["browse.resume"]
     private var searchJob: Job? = null
     private var streamsReloadJob: Job? = null
@@ -67,8 +74,16 @@ class BrowseViewModel internal constructor(private val source: StateFlow<CoreSna
     /** Titles shown as out of Continue Watching: the one Undo is offered for, and ones whose clear is on its way. */
     private val hiddenProgress = mutableSetOf<Pair<String, String>>()
     private var routeGeneration = 0L
+    /** Feature modules' filters: every catalog and search row passes through them (untouched when none is active). */
+    private val filters = contentFilters.start(scope)
     init {
         scope.launch { source.collect(::project) }
+        if (!filters.isEmpty) scope.launch { filters.changes.collect {
+            kotlinx.coroutines.yield() // lets a burst of changes merge into this one
+            filters.refilter()
+            mutableState.value = state.value.copy(catalogRows = if (state.value.discovering) filters.catalog.again() else filters.home.again(),
+                searchRows = filters.search.again())
+        } }
         scope.launch {
             val restored = state.value
             val type = mediaType
@@ -134,8 +149,8 @@ class BrowseViewModel internal constructor(private val source: StateFlow<CoreSna
         }
         mutableState.value = old.copy(
             addons = snapshot.addons, library = withHiddenProgress(snapshot.library), errors = snapshot.errors,
-            catalogRows = if (matchingCatalog) snapshot.catalogRows else old.catalogRows,
-            searchRows = if (matchingSearch) snapshot.searchRows else old.searchRows,
+            catalogRows = if (matchingCatalog) (if (old.discovering) filters.catalog else filters.home).apply(snapshot.catalogRows) else old.catalogRows,
+            searchRows = if (matchingSearch) filters.search.apply(snapshot.searchRows) else old.searchRows,
             details = if (matchingMeta) snapshot.details?.takeIf { it.type == mediaType && it.id == old.metaId } else old.details,
             streams = if (matchingVideo) snapshot.streams.filter { it.videoId == old.videoId && it.type == mediaType } else old.streams,
             detailsLoading = if (matchingMeta) snapshot.detailsLoading else old.detailsLoading,
@@ -161,7 +176,7 @@ class BrowseViewModel internal constructor(private val source: StateFlow<CoreSna
         startNavigation()
         val cached = source.value.takeIf { it.selectedCatalog == null }
         mutableState.value = state.value.copy(discovering = false, selectedCatalog = null,
-            catalogRows = cached?.catalogRows.orEmpty(), loading = cached?.catalogRows?.any { it.loading } ?: true,
+            catalogRows = filters.home.apply(cached?.catalogRows.orEmpty()), loading = cached?.catalogRows?.any { it.loading } ?: true,
             catalogLoading = cached?.catalogRows?.any { it.loading } ?: true, message = null)
         persistSelection()
         send(CoreCommand.LoadCatalog())
@@ -178,7 +193,7 @@ class BrowseViewModel internal constructor(private val source: StateFlow<CoreSna
         val recent = if (remember) withRecent(normalized) else state.value.recentSearches
         if (recent != state.value.recentSearches) runCatching { recentStore?.save(recent) }
         mutableState.value = state.value.copy(query = normalized, discovering = false,
-            recentSearches = recent, searchRows = cached?.searchRows.orEmpty(),
+            recentSearches = recent, searchRows = filters.search.apply(cached?.searchRows.orEmpty()),
             loading = normalized.isNotBlank() && (cached?.searchLoading ?: true),
             searchLoading = normalized.isNotBlank() && (cached?.searchLoading ?: true), selectedCatalog = null, message = null)
         persistSelection()
@@ -214,7 +229,7 @@ class BrowseViewModel internal constructor(private val source: StateFlow<CoreSna
         }
         startNavigation()
         val selection = CatalogSelection(addonKey, type, id, extras.filterKeys { it !in chosen }.toMap(), chosen)
-        mutableState.value = state.value.copy(discovering = true, selectedCatalog = selection, catalogRows = emptyList(),
+        mutableState.value = state.value.copy(discovering = true, selectedCatalog = selection, catalogRows = filters.catalog.apply(emptyList()),
             loading = true, catalogLoading = true, catalogHasNextPage = false, message = null)
         persistSelection()
         send(catalogCommand(selection))
