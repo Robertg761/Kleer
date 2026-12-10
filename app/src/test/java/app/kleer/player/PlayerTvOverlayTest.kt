@@ -540,6 +540,54 @@ class PlayerTvOverlayTest {
         compose.mainClock.advanceTimeBy(1_500)
         assertEquals("No second jump", listOf(18 * 60_000L + 30_000L, 17 * 60_000L + 10_000L), f.engine.seeks)
         compose.onNodeWithText("Skip intro").assertIsDisplayed()
+        // The note would sit in the button's place: it gives way while the button is up.
+        compose.onNodeWithText("Skipped intro").assertDoesNotExist()
+    }
+
+    /** A recap straight into the intro: both are skipped, one after the other, and the note names the last. */
+    @Test fun aRecapStraightIntoTheIntroAreBothSkippedByThemselves() = withPlayer(introSkip = IntroSkipMode.AUTOMATIC,
+        resumeMs = 17 * 60_000L + 5_000L, skips = SkipSegments(listOf(SkipSegment(SkipKind.RECAP, 17 * 60_000L, 17 * 60_000L + 50_000L),
+            SkipSegment(SkipKind.INTRO, 17 * 60_000L + 50_000L, 19 * 60_000L)))) { f ->
+        compose.mainClock.advanceTimeBy(1_200)
+        assertEquals(listOf(17 * 60_000L + 50_000L, 19 * 60_000L), f.engine.seeks)
+        press(KeyEvent.KEYCODE_DPAD_DOWN)
+        compose.onNodeWithText("Skipped intro").assertIsDisplayed()
+        compose.onNodeWithText("Skip intro").assertDoesNotExist()
+        compose.onNodeWithText("Skip recap").assertDoesNotExist()
+    }
+
+    /** Picking "Skip by themselves" while the intro plays does not jump: the viewer is watching it; the button stays. */
+    @Test fun switchingToSkipByThemselvesDuringTheIntroDoesNotJump() = withPlayer(skips = intro) { f ->
+        compose.mainClock.advanceTimeBy(600)
+        compose.runOnIdle { f.controller.updatePreferences(f.controller.state.value.preferences.copy(skipIntros = IntroSkipMode.AUTOMATIC)) }
+        compose.mainClock.advanceTimeBy(1_200)
+        assertTrue("No jump under the menu", f.engine.seeks.isEmpty())
+        press(KeyEvent.KEYCODE_DPAD_DOWN)
+        compose.onNodeWithText("Skip intro").assertIsDisplayed()
+        compose.onNodeWithText("Skipped intro").assertDoesNotExist()
+        // Round through Off and back, as the row does: still the viewer's intro.
+        compose.runOnIdle { f.controller.updatePreferences(f.controller.state.value.preferences.copy(skipIntros = IntroSkipMode.OFF)) }
+        compose.mainClock.advanceTimeBy(600)
+        compose.runOnIdle { f.controller.updatePreferences(f.controller.state.value.preferences.copy(skipIntros = IntroSkipMode.AUTOMATIC)) }
+        compose.mainClock.advanceTimeBy(1_200)
+        assertTrue(f.engine.seeks.isEmpty())
+    }
+
+    /** Nothing jumps while paused or buffering; playing on inside the part is a resume there, which skips it. */
+    @Test fun noJumpWhilePausedOrBufferingOnlyOncePlaying() = withPlayer(skips = intro, introSkip = IntroSkipMode.AUTOMATIC,
+        resumeMs = 16 * 60_000L + 59_000L) { f ->
+        compose.mainClock.advanceTimeBy(600)
+        assertTrue(f.engine.seeks.isEmpty())
+        compose.runOnIdle { f.engine.emit(EngineEvent.Paused) }
+        compose.runOnIdle { f.engine.positionMs = 17 * 60_000L + 500L; f.engine.emit(EngineEvent.PositionDiscontinuity) }
+        compose.mainClock.advanceTimeBy(1_200)
+        assertTrue("Paused: no jump", f.engine.seeks.isEmpty())
+        compose.runOnIdle { f.engine.emit(EngineEvent.Buffering) }
+        compose.mainClock.advanceTimeBy(1_200)
+        assertTrue("Buffering: no jump", f.engine.seeks.isEmpty())
+        compose.runOnIdle { f.engine.emit(EngineEvent.Playing) }
+        compose.mainClock.advanceTimeBy(1_200)
+        assertEquals(listOf(18 * 60_000L + 30_000L), f.engine.seeks)
     }
 
     @Test fun theCreditsAreNotSkippedByThemselves() = withPlayer(introSkip = IntroSkipMode.AUTOMATIC,
@@ -608,20 +656,19 @@ class PlayerTvOverlayTest {
     private var now = 1_000_000L
 
     /** Rewind when resuming: Play after a minute or more of pause steps back a few seconds first, once. */
-    @Test fun playAfterALongPauseStepsBackAFewSeconds() = withPlayer(resumeMs = START_MS) { f ->
+    /**
+     * The player is still there after a long pause: Play carries on where it is, from what is buffered. A step back
+     * would throw the buffer away (no back buffer) and make the viewer wait; the rewind is only for starts.
+     */
+    @Test fun playAfterALongPauseWithThePlayerStillThereDoesNotStepBack() = withPlayer(resumeMs = START_MS) { f ->
         playOnFor(f, 60_000)
         press(KeyEvent.KEYCODE_DPAD_CENTER) // pause
         assertFalse(f.controller.state.value.playWhenReady)
         now += 61_000
         press(KeyEvent.KEYCODE_DPAD_CENTER) // play
-        assertEquals(listOf(PLAYED_MS - 5_000L), f.engine.seeks)
+        assertTrue(f.engine.seeks.isEmpty())
         assertEquals(PlaybackPhase.PLAYING, f.controller.state.value.phase)
-        assertEquals(PLAYED_MS, f.controller.state.value.rewoundFromMs)
-        // A short pause after it: no second step back.
-        press(KeyEvent.KEYCODE_DPAD_CENTER)
-        now += 20_000
-        press(KeyEvent.KEYCODE_DPAD_CENTER)
-        assertEquals(listOf(PLAYED_MS - 5_000L), f.engine.seeks)
+        assertNull(f.controller.state.value.rewoundFromMs)
     }
 
     /** Pressing play just after the start (here, the resumed place): nothing to catch up on yet. */

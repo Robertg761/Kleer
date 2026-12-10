@@ -518,16 +518,16 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
     // at once, as everywhere else in it (issue #65).
     BackHandler(television && creditsNext && !controlsVisible && !pictureInPicture && selector == null) { creditsDismissedFor = state.sourceGeneration }
     /** Jump past [segment]; playback carries on from where it ends. */
-    fun skip(segment: SkipSegment) {
-        if (!controller.state.value.canSeekRelative()) return
+    fun skip(segment: SkipSegment): Boolean {
+        if (!controller.state.value.canSeekRelative()) return false
         skipDismissed = segment
         autoSkipper.skipped(segment)
         controller.seekTo(segment.endMs)
+        return true
     }
     var skippedNote by remember { mutableStateOf<SkipNote?>(null) }
     AutoSkipEffect(autoSkipping, autoSkipper, ticking, { skips.value }, { input.gesture.previewMs != null }) { segment ->
-        skip(segment)
-        skippedNote = SkipNote(segment.kind)
+        if (skip(segment)) skippedNote = SkipNote(segment.kind)
     }
     LaunchedEffect(skippedNote) { if (skippedNote != null) { delay(AutoSkipper.NOTE_MS); skippedNote = null } }
     // The floating Skip button: over the picture while the part plays, until it is used or put away with Back. On a
@@ -1246,15 +1246,17 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
             }
 
             // "Skipped intro", where the button was: words only, never focused, gone in a few seconds.
-            val noteLift by androidx.compose.animation.core.animateDpAsState(
-                if (bottomShown && !controlsLocked) with(androidx.compose.ui.platform.LocalDensity.current) {
-                    controlsHeightPx.toDp() } else 0.dp, motion.tween(Motion.Medium), label = "note lift")
-            val heldNote = rememberHeld(skippedNote?.takeIf { !pictureInPicture && selector == null && !creditsNext })
-            AnimatedVisibility(skippedNote != null && !pictureInPicture && selector == null && !creditsNext && heldNote != null,
-                Modifier.align(Alignment.BottomEnd).padding(if (television) 48.dp else 20.dp).offset(y = -noteLift),
+            // Hidden while the floating Skip button is up (it sits in the same place). The lift above the controls only
+            // exists while a note is on screen, and is read when placing, so showing the controls recomposes nothing.
+            val heldNote = rememberHeld(skippedNote?.takeIf { !pictureInPicture && selector == null && !creditsNext && !skipFloating })
+            AnimatedVisibility(skippedNote != null && !pictureInPicture && selector == null && !creditsNext && !skipFloating && heldNote != null,
+                Modifier.align(Alignment.BottomEnd).padding(if (television) 48.dp else 20.dp),
                 enter = fadeIn(motion.tween(Motion.Medium, easing = Motion.Decelerate)),
                 exit = fadeOut(motion.tween(Motion.Short, easing = Motion.Linear))) {
-                heldNote?.let { note -> SkippedNote(note.kind, television) }
+                val noteLift = androidx.compose.animation.core.animateIntAsState(
+                    if (bottomShown && !controlsLocked) controlsHeightPx else 0, motion.tween(Motion.Medium), label = "note lift")
+                heldNote?.let { note -> SkippedNote(note.kind, television,
+                    Modifier.offset { androidx.compose.ui.unit.IntOffset(0, -noteLift.value) }) }
             }
 
             // Drawn before the panel but above the hidden-controls layer, so it can be tapped or focused.
@@ -1525,7 +1527,7 @@ private fun PlayerPanelBody(kind: PlayerSelector, controller: PlaybackController
                 PanelRow("$REWIND_SETTING · ${rewindLabel(state.preferences.resumeRewindMs)}", {
                     val current = controller.state.value.preferences
                     controller.updatePreferences(current.copy(resumeRewindMs = nextRewind(current.resumeRewindMs)))
-                }, supporting = "After a pause of a minute or more", opens = false)
+                }, supporting = REWIND_HINT, opens = false)
                 PanelSwitchRow(SKIP_BACK_SUBTITLES_SETTING, state.preferences.subtitlesOnSkipBack, {
                     val current = controller.state.value.preferences
                     controller.updatePreferences(current.copy(subtitlesOnSkipBack = !current.subtitlesOnSkipBack))

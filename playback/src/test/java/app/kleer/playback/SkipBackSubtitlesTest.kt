@@ -184,4 +184,18 @@ class SkipBackSubtitlesTest {
     @Test fun storedDefaultIsOn() {
         assertTrue(PlaybackPreferences().subtitlesOnSkipBack)
     }
+
+    /** Rewind when resuming starts a few seconds back, and an automatic skip jumps: neither is the viewer's skip back. */
+    @Test fun aRewindOnResumeOrAnAutomaticJumpDoesNotShowThem() = runTest {
+        val engine = Engine()
+        val controller = PlaybackController(backgroundScope, { engine }, { CoreCommandResult.Success })
+        controller.updatePreferences(PlaybackPreferences(options = PlaybackOptions(subtitlesEnabled = false)))
+        controller.play(selection().withResume(1_200_000), resuming = true); runCurrent()
+        assertEquals(1_195_000L, engine.positionMs)
+        engine.playTo(1_196_000)
+        controller.seekTo(1_300_000) // the Skip intro path (not stepped)
+        controller.seekTo(1_290_000)
+        assertTrue(engine.calls.none { it == "show" })
+        assertNull(controller.state.value.subtitlesForAMomentUntilMs)
+    }
 }

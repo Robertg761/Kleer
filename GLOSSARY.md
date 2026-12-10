@@ -61,7 +61,7 @@ The opening titles and "previously on" part of a series episode, found in commun
 _Avoid_: outro (that is the credits, which are never skipped by themselves), auto-skip
 
 **Rewind when resuming**
-Starting a few seconds before the place the viewer left, when they come back after a pause of a minute or more or resume a title from its saved place. The setting of the same name chooses how many seconds (5 by default) or Off. It never moves the saved **Watch progress** back.
+Starting a few seconds before the place the viewer left, when a title is resumed from its saved place (Resume, Continue watching), or when Play is pressed after a pause of a minute or more on a player Kleer had let go while it was out of sight (on a TV 5 seconds after leaving Kleer; on a phone when Android stops the background player). Play on a paused player that is still on screen carries on where it is, so nothing buffered is thrown away. The setting of the same name chooses how many seconds (5 by default) or Off. It never moves the saved **Watch progress** back.
 _Avoid_: replay, back-off
 
 **Subtitles after skipping back**

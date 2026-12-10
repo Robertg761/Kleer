@@ -12,12 +12,16 @@ class AutoSkipperTest {
     private val intro = SkipSegment(SkipKind.INTRO, 60_000, 120_000)
     private val episode = SkipSegments(listOf(recap, intro), creditsStartMs = 40 * 60_000L)
 
-    /** Plays from [fromMs] to [toMs] in half-second ticks, jumping wherever the skipper says, as the player does. */
-    private fun AutoSkipper.play(fromMs: Long, toMs: Long, jumps: MutableList<SkipSegment> = mutableListOf()): Long {
+    /**
+     * Plays from [fromMs] to [toMs] in ticks of [stepMs] (half a second at normal speed), jumping wherever the skipper
+     * says through [AutoSkipper.skipped], as the player's Skip path does.
+     */
+    private fun AutoSkipper.play(fromMs: Long, toMs: Long, jumps: MutableList<SkipSegment> = mutableListOf(),
+        parts: SkipSegments = episode, stepMs: Long = 500): Long {
         var at = fromMs
         while (at < toMs) {
-            val jump = observe(at, episode)
-            if (jump != null) { jumps += jump; at = jump.endMs } else at += 500
+            val jump = observe(at, parts)
+            if (jump != null) { jumps += jump; skipped(jump); at = jump.endMs } else at += stepMs
         }
         return at
     }
@@ -123,5 +127,65 @@ class AutoSkipperTest {
         skipper.play(50_000, 130_000)
         skipper.reset()
         assertEquals(intro, skipper.observe(61_000, episode))
+    }
+
+    @Test fun aRecapStraightIntoTheIntroSkipsBoth() {
+        val recap = SkipSegment(SkipKind.RECAP, 0, 45_000)
+        val intro = SkipSegment(SkipKind.INTRO, 45_000, 105_000)
+        val jumps = mutableListOf<SkipSegment>()
+        AutoSkipper().play(0, 200_000, jumps, SkipSegments(listOf(recap, intro)))
+        assertEquals("The skipper's own jump is not the viewer's seek", listOf(recap, intro), jumps)
+    }
+
+    @Test fun overlappingPartsAreBothSkipped() {
+        val recap = SkipSegment(SkipKind.RECAP, 0, 50_000)
+        val intro = SkipSegment(SkipKind.INTRO, 48_000, 108_000)
+        val jumps = mutableListOf<SkipSegment>()
+        AutoSkipper().play(10_000, 200_000, jumps, SkipSegments(listOf(recap, intro)))
+        assertEquals(listOf(recap, intro), jumps)
+    }
+
+    @Test fun anIntroStraightIntoARecapSkipsBoth() {
+        val intro = SkipSegment(SkipKind.INTRO, 0, 60_000)
+        val recap = SkipSegment(SkipKind.RECAP, 60_000, 100_000)
+        val jumps = mutableListOf<SkipSegment>()
+        AutoSkipper().play(0, 200_000, jumps, SkipSegments(listOf(intro, recap)))
+        assertEquals(listOf(intro, recap), jumps)
+    }
+
+    @Test fun atDoubleSpeedPlayingIntoAPartIsStillPlaying() {
+        val jumps = mutableListOf<SkipSegment>()
+        // Two seconds of video between looks at 2x, plus a slow frame: still a natural step.
+        AutoSkipper().play(50_000, 130_000, jumps, stepMs = 1_000)
+        assertEquals(listOf(intro), jumps)
+        val late = AutoSkipper()
+        late.observe(58_000, episode)
+        assertEquals("A late look three seconds on is still playing", intro, late.observe(61_000, episode))
+    }
+
+    @Test fun switchingOnInsideAPartLeavesItToTheViewer() {
+        val skipper = AutoSkipper()
+        skipper.switchedOn()
+        assertNull("The intro being watched is not jumped past", skipper.observe(70_000, episode))
+        assertTrue(skipper.offersButton(intro))
+        assertNull(skipper.observe(70_500, episode))
+        assertFalse("Later parts are still skipped by themselves", skipper.offersButton(recap))
+    }
+
+    @Test fun switchingOnBeforeThePartsAreKnownWaitsForThem() {
+        val skipper = AutoSkipper()
+        skipper.switchedOn()
+        assertNull(skipper.observe(70_000, SkipSegments.NONE))
+        // The databases answer while the intro plays: still the viewer's.
+        assertNull(skipper.observe(70_500, episode))
+        assertTrue(skipper.offersButton(intro))
+    }
+
+    @Test fun switchingOnOutsideAPartStillSkipsTheNextOne() {
+        val skipper = AutoSkipper()
+        skipper.switchedOn()
+        val jumps = mutableListOf<SkipSegment>()
+        skipper.play(50_000, 130_000, jumps)
+        assertEquals(listOf(intro), jumps)
     }
 }
