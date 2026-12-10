@@ -63,4 +63,24 @@ class TrailerSessionTest {
         assertEquals(TrailerSession.Close.Back, other.closed)
         assertEquals(TrailerSession.Close.NothingPlayed, TrailerSession(emptyList(), FakeTrailerPlayer()).also { it.start(0) }.closed)
     }
+
+    @Test fun leavingTheAppWhileATrailerLoadsKeepsItSilentWhenItStarts() {
+        val session = TrailerSession(listOf(a, b), player)
+        session.start(0)
+        session.background() // Home pressed before YouTube's player was ready: it would start on its own, unheard of
+        session.on(PlayerEvent.State(1), 2_000)
+        assertEquals(Phase.Paused, session.phase)
+        assertEquals(listOf("load $a", "pause"), player.calls)
+        session.press(TrailerKey.Ok); assertEquals(Phase.Playing, session.phase) // back in front, OK plays it
+    }
+
+    @Test fun aTrailerTriedNextWhileInTheBackgroundIsPausedTooWhenItStarts() {
+        val session = TrailerSession(listOf(a, b), player)
+        session.start(0)
+        session.background()
+        session.tick(8_000) // the first never started: the next one is loaded
+        session.on(PlayerEvent.State(1), 9_000)
+        assertEquals(Phase.Paused, session.phase)
+        assertEquals(listOf("load $a", "load $b", "pause"), player.calls)
+    }
 }
