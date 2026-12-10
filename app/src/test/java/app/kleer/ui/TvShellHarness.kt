@@ -174,7 +174,9 @@ internal class TvShellDriver(private val compose: AndroidComposeTestRule<Activit
             /** The addon has no catalogs: Home has no shelves and offers "Manage addons". */
             noCatalogs: Boolean = false,
             /** Title pages list these actors (links of category "Cast"). */
-            cast: List<String> = emptyList()): CoreFacade {
+            cast: List<String> = emptyList(),
+            /** Every title page carries these YouTube ids as its trailers (`trailerStreams`). */
+            trailers: List<String> = emptyList()): CoreFacade {
             var model = buildJsonObject {
                 put("ctx", buildJsonObject { put("profile", buildJsonObject {
                     signedInAs?.let { email -> put("auth", buildJsonObject {
@@ -211,7 +213,10 @@ internal class TvShellDriver(private val compose: AndroidComposeTestRule<Activit
                 val id = path["id"]!!.jsonPrimitive.content; val type = path["type"]!!.jsonPrimitive.content
                 val base = if (withEpisodes && type == "series") JsonObject(title(id, type, "The title's page") + ("videos" to episodes(id, seasons, perSeason)))
                     else title(id, type, "The title's page")
-                return if (cast.isEmpty()) base else JsonObject(base + ("links" to buildJsonArray {
+                val withTrailers = if (trailers.isEmpty()) base else JsonObject(base + ("trailerStreams" to buildJsonArray {
+                    trailers.forEach { id -> add(buildJsonObject { put("ytId", id); put("title", "Trailer") }) }
+                }))
+                return if (cast.isEmpty()) withTrailers else JsonObject(withTrailers + ("links" to buildJsonArray {
                     cast.forEach { name -> add(buildJsonObject { put("name", name); put("category", "Cast"); put("url", "stremio:///search?search=$name") }) }
                 }))
             }
