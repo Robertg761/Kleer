@@ -62,7 +62,8 @@ internal class ServiceKeys internal constructor(private val secrets: SecretStore
     private val lock = Mutex()
     private val states = Service.entries.associateWith { MutableStateFlow<KeyState?>(null) }
 
-    init { scope.launch { Service.entries.forEach { refresh(it) } } }
+    // Under the lock: a first read that was slow to finish must not put back a state older than a key set meanwhile.
+    init { scope.launch { lock.withLock { Service.entries.forEach { refresh(it) } } } }
 
     /** The key's state as it changes; null until it has been read (a few milliseconds after first use). */
     fun state(service: Service): StateFlow<KeyState?> = states.getValue(service).asStateFlow()
