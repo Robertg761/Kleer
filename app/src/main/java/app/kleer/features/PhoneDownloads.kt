@@ -141,6 +141,8 @@ internal fun downloadableSource(ranked: List<RankedSource>, runtimeMs: Long?, co
  */
 internal class DownloadStore(private val read: () -> String?, private val write: (String?) -> Unit) {
     private val lock = Any()
+    /** One [refresh] or [reconcile] at a time (app start and the Downloads page may ask together), apart from [lock] so reads never wait for the system. */
+    private val refreshing = Any()
     private var cache: List<DownloadRecord>? = null
 
     fun all(): List<DownloadRecord> = synchronized(lock) { cache ?: decode(read()).also { cache = it } }
@@ -154,9 +156,9 @@ internal class DownloadStore(private val read: () -> String?, private val write:
     fun position(key: String, positionMs: Long, durationMs: Long) = update(key) { it.copy(positionMs = positionMs.coerceAtLeast(0), durationMs = durationMs.coerceAtLeast(0)) }
 
     /** Takes the system's answers for the transfers still running. A finished one is renamed and handed over. */
-    fun refresh(transfers: Transfers, onExpired: (DownloadRecord) -> Unit = {}) {
+    fun refresh(transfers: Transfers, onExpired: (DownloadRecord) -> Unit = {}) = synchronized(refreshing) {
         val running = all().filter { it.systemId >= 0 && it.state != DownloadState.Done }
-        if (running.isEmpty()) return
+        if (running.isEmpty()) return@synchronized
         val answers = transfers.query(running.map { it.systemId })
         running.forEach { record ->
             val status = answers[record.systemId]
@@ -195,14 +197,23 @@ internal class DownloadStore(private val read: () -> String?, private val write:
      * At start: a finished download whose file is gone is dropped; a file no download owns is deleted; a transfer the
      * system forgot is marked failed (Retry starts it again).
      */
-    fun reconcile(transfers: Transfers) {
+    fun reconcile(transfers: Transfers) = synchronized(refreshing) {
         val files = transfers.files()
         all().filter { it.state == DownloadState.Done && it.fileName !in files }.forEach { remove(it.key) }
         refresh(transfers)
+        // Its link expired and the app closed before a fresh one reached the system: tap to try again.
+        all().filter { it.state == DownloadState.Queued && it.systemId < 0 }.forEach { settleRestart(it.key, failureWords(0)) }
         val owned = all().mapTo(HashSet()) { it.fileName }
         val ownedRunning = all().filter { it.systemId >= 0 }.mapTo(HashSet()) { it.fileName }
         files.filter { it !in owned && it !in ownedRunning }.forEach(transfers::deleteFile)
     }
+
+    /**
+     * After an expired link was asked for again ([refresh]'s `onExpired`): when the fresh one never reached the system
+     * (no connection, no room, no source), the download fails with [words] rather than waiting forever.
+     */
+    fun settleRestart(key: String, words: String) =
+        update(key) { if (it.state == DownloadState.Queued && it.systemId < 0) it.copy(state = DownloadState.Failed, reason = words, bytes = 0) else it }
 
     private fun edit(change: (List<DownloadRecord>) -> List<DownloadRecord>) = synchronized(lock) {
         val next = change(all())

@@ -86,6 +86,53 @@ class PhoneDownloadsTest {
         assertEquals(setOf("kept-kept.mkv"), t.folder)
     }
 
+    @Test fun anExpiredDownloadThatCannotStartAgainBecomesFailedNotStuckWaiting() {
+        val (s, _) = store(); val t = FakeTransfers()
+        s.put(record("a", 1)); s.put(record("b", 2))
+        t.statuses[1] = TransferStatus(DownloadState.Failed, 0, -1, 410)
+        t.statuses[2] = TransferStatus(DownloadState.Failed, 0, -1, 410)
+        s.refresh(t)
+        // "a": the fresh link could not be handed to the system (no connection, no room, no source).
+        s.settleRestart("a", "No connection. Try again when the phone is online")
+        assertEquals("Failed · No connection. Try again when the phone is online · Tap to try again", downloadStatusWords(s.get("a")!!))
+        // "b": the app was closed before the fresh link was asked for; at the next start it can be tapped again.
+        s.reconcile(t)
+        assertEquals(DownloadState.Failed, s.get("b")!!.state)
+        // A restart that did reach the system is left alone.
+        s.put(record("c", 7)); t.statuses[7] = TransferStatus(DownloadState.Downloading, 1, 10)
+        s.settleRestart("c", "ignored")
+        assertEquals(DownloadState.Queued, s.get("c")!!.state)
+    }
+
+    @Test fun twoRefreshesAtOnceHandAFinishedFileOverOnce() {
+        val (s, _) = store()
+        val inQuery = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val t = object : Transfers by FakeTransfers() {
+            val inner = FakeTransfers()
+            var calls = java.util.concurrent.atomic.AtomicInteger()
+            override fun query(ids: Collection<Long>): Map<Long, TransferStatus> {
+                val answer = inner.query(ids)
+                if (calls.incrementAndGet() == 1) { inQuery.countDown(); release.await(2, java.util.concurrent.TimeUnit.SECONDS) }
+                return answer
+            }
+            override fun remove(id: Long) = inner.remove(id)
+            override fun files() = inner.files()
+            override fun renameFile(from: String, to: String) = inner.renameFile(from, to)
+        }
+        t.inner.folder += "a.mkv"; t.inner.statuses[1] = TransferStatus(DownloadState.Done, 300, 300)
+        s.put(record("a", 1))
+        // App start's reconcile and the Downloads page's poll, on two threads.
+        val first = Thread { s.refresh(t) }.apply { start() }
+        assertTrue(inQuery.await(2, java.util.concurrent.TimeUnit.SECONDS))
+        val second = Thread { s.refresh(t) }.apply { start() }
+        Thread.sleep(200); release.countDown()
+        first.join(); second.join()
+        assertEquals(DownloadState.Done, s.get("a")!!.state)
+        assertEquals("kept-a.mkv", s.get("a")!!.fileName)
+        assertEquals(setOf("kept-a.mkv"), t.inner.folder)
+    }
+
     @Test fun freeSpace() {
         assertTrue(hasRoomFor(null, 0)); assertTrue(hasRoomFor(1_000_000_000, 2_000_000_000))
         assertFalse(hasRoomFor(1_900_000_000, 2_000_000_000))

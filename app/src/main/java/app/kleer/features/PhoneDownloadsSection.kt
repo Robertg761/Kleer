@@ -90,7 +90,7 @@ internal object PhoneDownloads {
 
     fun refresh(core: CoreFacade, settings: AppSettings) {
         val s = store ?: return; val t = transfers ?: return
-        s.refresh(t) { expired -> scope.launch { start(core, settings, expired, again = true) } }
+        s.refresh(t) { expired -> scope.launch { s.settleRestart(expired.key, start(core, settings, expired, again = true)) } }
         changes.value++
     }
 
