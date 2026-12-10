@@ -75,6 +75,22 @@ class DirectPlaybackTest {
         assertFalse("the link is never in a toString", direct.toString().contains("dl.test") || request.toString().contains("dl.test"))
     }
 
+    /**
+     * Final review: what plays is named for observers (the viewing log). A download knows its catalog title and is named
+     * by it; a file with no title is named by its own id under [DIRECT_ID_PREFIX], never as a catalog film.
+     */
+    @Test fun aDirectSourceIsNamedByItsCatalogTitleWhenItHasOne() = runTest {
+        val rig = Rig(this)
+        rig.controller.playDirect(source()); runCurrent()
+        assertEquals(NowPlaying("movie", DIRECT_ID_PREFIX + "rd:1", DIRECT_ID_PREFIX + "rd:1"), rig.controller.nowPlaying.value)
+        val episode = NowPlaying("series", "tt0903747", "tt0903747:1:2")
+        rig.controller.playDirect(DirectSource("file:///data/dl/show.mkv", "Show", stableId = "tt0903747/tt0903747:1:2", catalog = episode))
+        runCurrent()
+        assertEquals(episode, rig.controller.nowPlaying.value)
+        rig.controller.stop(); runCurrent()
+        assertNothingReachedTheCore(rig)
+    }
+
     @Test fun theEndIsReportedAsEnded() = runTest {
         val rig = Rig(this)
         rig.controller.playDirect(source()); runCurrent()

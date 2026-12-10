@@ -92,7 +92,7 @@ internal object ViewingStatsMath {
             .sortedWith(compareByDescending<Pair<LibraryEntry, Long>> { it.second }.thenBy { it.first.id }).take(topCount)
             .map { (e, weight) -> TopTitle(e.id, e.type, e.name.ifBlank { "Untitled" }, e.poster, weight, caption(e, episodesOf[e.id] ?: 0)) }
         val fromLog = todayDay - since.toEpochDay() >= GENRES_FROM_LOG_DAYS && logged.isNotEmpty()
-        val genreTitles = if (!fromLog) top else logged.groupBy { it.id }
+        val genreTitles = if (!fromLog) top else logged.filterNot { it.id.startsWith(app.kleer.playback.DIRECT_ID_PREFIX) }.groupBy { it.id }
             .map { (id, lines) -> title(id, lines.first().type, lines.sumOf { it.ms }) }
             .sortedWith(compareByDescending<TopTitle> { it.weight }.thenBy { it.id }).take(topCount)
         return ViewingTotals(
@@ -127,7 +127,8 @@ internal object ViewingStatsMath {
             ?.let { title(it.key, "series", it.value) }
         // Only when the log covers the whole year: otherwise the first one counted is not the year's first.
         val covered = !since.isAfter(today.withDayOfYear(1))
-        val first = if (!covered) null else year.minWithOrNull(compareBy<ViewingLogEntry> { it.day }.thenByDescending { it.ms })
+        // A file with no catalog title (a Real-Debrid file) counts in the hours but is never named as a title.
+        val first = if (!covered) null else year.filterNot { it.id.startsWith(app.kleer.playback.DIRECT_ID_PREFIX) }.minWithOrNull(compareBy<ViewingLogEntry> { it.day }.thenByDescending { it.ms })
             ?.let { LocalDate.ofEpochDay(it.day.toLong()) to title(it.id, it.type, it.ms) }
         return YearReview(today.year, busiest, longest, series, first, partial = !covered)
     }

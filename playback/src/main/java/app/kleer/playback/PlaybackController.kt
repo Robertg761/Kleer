@@ -530,7 +530,8 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         }
         if (failure != null) { mutableState.value = withProgressStatus(PlaybackState(PlaybackPhase.FAILED, selection.resumeMs, failure = failure, preferences = mutableState.value.preferences, effectiveSpeed = mutableState.value.effectiveSpeed, sourceGeneration = generation)); onStopped(); return }
         activeSelection = selection
-        mutableNowPlaying.value = NowPlaying(selection.type, selection.metaId ?: selection.videoId, selection.videoId)
+        // A download names the catalog title it is; any other direct source only its own id (DIRECT_ID_PREFIX).
+        mutableNowPlaying.value = directNow?.source?.catalog ?: NowPlaying(selection.type, selection.metaId ?: selection.videoId, selection.videoId)
         activeMetadata = metadata
         desiredPlaying = startPlaying
         backgroundHold = false
