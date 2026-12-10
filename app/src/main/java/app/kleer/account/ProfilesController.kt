@@ -157,10 +157,17 @@ class ProfilesController(private val scope: CoroutineScope, private val sync: Ac
 
     // The button under the tiles keeps focus through Manage and Done: it is the same button with another label, so a
     // second press of OK undoes the first instead of landing on whatever took focus.
-    fun manage() { if (!mutable.value.busy) go(ProfilesStep.Manage) }
+    fun manage() { if (!mutable.value.busy && mayManage()) go(ProfilesStep.Manage) }
     fun doneManaging() { if (!mutable.value.busy) go(ProfilesStep.Choose) }
-    fun add() { if (mutable.value.canAdd && !mutable.value.busy) go(ProfilesStep.Edit(null)) }
-    fun edit(profile: KleerProfile) { if (!mutable.value.busy) go(ProfilesStep.Edit(profile)) }
+    fun add() { if (mutable.value.canAdd && !mutable.value.busy && mayManage()) go(ProfilesStep.Edit(null)) }
+
+    /** A kids profile cannot add, rename or delete profiles (deleting itself would leave it without the main PIN). */
+    private fun mayManage(): Boolean {
+        if (lock.mayManage(mutable.value.list.current)) return true
+        mutable.update { it.copy(message = AccountMessage.error(KIDS_CANNOT_MANAGE)) }
+        return false
+    }
+    fun edit(profile: KleerProfile) { if (!mutable.value.busy && mayManage()) go(ProfilesStep.Edit(profile)) }
 
     fun save(name: String, color: Int) {
         val step = mutable.value.step as? ProfilesStep.Edit ?: return
@@ -178,7 +185,7 @@ class ProfilesController(private val scope: CoroutineScope, private val sync: Ac
         }
     }
 
-    fun remove(profile: KleerProfile) = run {
+    fun remove(profile: KleerProfile) = if (!mayManage()) Unit else run {
         sync.removeProfile(profile.id)
         go(ProfilesStep.Manage, AccountMessage.success("Deleted ${profile.name}."), mutable.value.inUse())
     }
@@ -214,6 +221,7 @@ class ProfilesController(private val scope: CoroutineScope, private val sync: Ac
 
     companion object {
         const val NAME_LIMIT = 20
+        const val KIDS_CANNOT_MANAGE = "Profiles can't be added, changed or deleted from a kids profile."
         /** The first letter shown on a profile's avatar. */
         fun initial(name: String): String = name.trim().let { if (it.isEmpty()) "?" else String(Character.toChars(it.codePointAt(0))).uppercase() }
         /** [typed] cut to the longest name a profile may have. */
@@ -231,6 +239,8 @@ interface ProfileLock {
     fun pinFor(target: String, current: String?, main: String?): String?
     /** Null when [pin] is right; otherwise the words to show (wrong, or locked out for a while). */
     suspend fun check(profile: String, pin: String): String?
+    /** Whether profiles may be added, renamed or deleted while [current] is watching. */
+    fun mayManage(current: String?): Boolean = true
 
     object None : ProfileLock {
         override fun pinFor(target: String, current: String?, main: String?): String? = null

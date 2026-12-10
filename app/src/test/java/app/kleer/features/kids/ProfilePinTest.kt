@@ -68,7 +68,10 @@ class ProfilePinTest {
         assertEquals(null, lock.pinFor("p2", "p3", "p0"))
         guard.setPin("p0", "9999")
         assertEquals("p0", lock.pinFor("p2", "p3", "p0"))
-        assertEquals("p1", lock.pinFor("p1", "p3", "p0"))
+        // Even to a profile with its own PIN: leaving a kids profile takes the main profile's PIN.
+        assertEquals("p0", lock.pinFor("p1", "p3", "p0"))
+        // Profiles cannot be added, renamed or deleted from a kids profile.
+        assertFalse(lock.mayManage("p3")); assertTrue(lock.mayManage("p2")); assertTrue(lock.mayManage(null))
         assertEquals(null, lock.check("p1", "2468"))
         assertEquals("Wrong PIN. 4 tries left.", lock.check("p1", "0000"))
         guard.setPin("p1", null)
