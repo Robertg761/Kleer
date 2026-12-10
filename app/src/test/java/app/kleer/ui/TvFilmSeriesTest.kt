@@ -60,6 +60,7 @@ class TvFilmSeriesTest {
         while (!tv.focused().contains("Batman Begins") && presses++ < 4) tv.press(KEYCODE_DPAD_DOWN, 800)
         assertTrue(tv.focused(), tv.focused().contains("Batman Begins"))
         assertTrue(showing("The Dark Knight Collection"))
+        assertTrue("The page's own film is marked", showing("THIS FILM"))
         app.kleer.ui.RatingsTestSetup.shot(compose, "tv-film-series", tv::settle)
         tv.press(KEYCODE_DPAD_RIGHT, 600)
         assertTrue(tv.focused(), tv.focused().contains("this film"))
