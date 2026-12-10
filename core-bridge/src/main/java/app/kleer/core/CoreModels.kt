@@ -105,6 +105,18 @@ class MediaItem(val id: String, val type: String, val name: String, val poster: 
     val country: String? get() = displayField("country")
     /** Original release date (ISO-8601 text) when supplied. */
     val released: String? get() = (payload["released"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+    /**
+     * The title's trailers as YouTube video ids, in the addon's order (the core keeps legacy `trailers` of type Trailer
+     * as `trailerStreams`). Only well-formed ids (11 letters, digits, `-` or `_`); empty when the addon gives none.
+     */
+    val trailers: List<TrailerInfo> get() = (payload["trailerStreams"] as? JsonArray).orEmpty()
+        .mapNotNull { it as? JsonObject }
+        .mapNotNull { stream ->
+            val id = (stream["ytId"] as? JsonPrimitive)?.contentOrNull?.takeIf { YouTubeId.matches(it) } ?: return@mapNotNull null
+            val label = listOf("title", "name", "description").firstNotNullOfOrNull { key ->
+                (stream[key] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }?.let(SafeDiagnostics::displayText) }
+            TrailerInfo(id, label)
+        }.distinctBy { it.youTubeId }
     private fun linkNames(category: String): List<String> = (payload["links"] as? JsonArray).orEmpty()
         .mapNotNull { it as? JsonObject }
         .filter { (it["category"] as? JsonPrimitive)?.contentOrNull.equals(category, ignoreCase = true) }
@@ -117,6 +129,9 @@ class MediaItem(val id: String, val type: String, val name: String, val poster: 
         .map(SafeDiagnostics::displayText).distinct()
     override fun toString() = "MediaItem([private])"
 }
+/** One trailer of a title: a YouTube video id and the addon's label for it ("Trailer", "Teaser"), if any. */
+data class TrailerInfo(val youTubeId: String, val label: String? = null)
+private val YouTubeId = Regex("[A-Za-z0-9_-]{11}")
 data class VideoInfo(val id: String, val title: String, val season: Int?, val episode: Int?, val released: String?,
     val thumbnail: String? = null, val overview: String? = null,
     /** True when the account's library marks this episode watched; only filled in for the open title. */

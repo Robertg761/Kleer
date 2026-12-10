@@ -119,6 +119,11 @@ private class ResolvedUrlCache(private val origin: HttpUrl) : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
         val cached = resolved?.takeIf { request.url == origin }
+        // A background read (chapters, video hash) uses the player's link as it is and never changes it: its own timeout
+        // or refusal must not send the player's next open back through the resolver.
+        if (request.tag(BackgroundRead::class.java) != null) {
+            return chain.proceed(if (cached != null) request.newBuilder().url(cached).build() else request)
+        }
         if (cached != null) {
             val response = try {
                 chain.proceed(request.newBuilder().url(cached).build())

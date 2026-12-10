@@ -12,6 +12,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import kotlinx.coroutines.launch
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -210,6 +211,44 @@ class TvFeatureSeamsTest {
         tv.press(KEYCODE_BACK, 2_500)
         assertFalse(showing("A page from a test module"))
         assertEquals(1, module.starts)
+    }
+
+    /** Page, a title from it, the same page from the title's button: each visit keeps its own place on Back, Back. */
+    @Test fun theSamePageOpenedAgainThroughATitleIsItsOwnVisit() {
+        openSettings()
+        downToTheRow()
+        press(KEYCODE_DPAD_CENTER, SeamTestModule.OPEN_TITLE, 2_000)
+        tv.press(KEYCODE_DPAD_CENTER, 2_000)
+        tv.awaitFocus("Play The title's page")
+        var presses = 0
+        while (tv.focused() != ACTION && presses++ < 8) tv.press(KEYCODE_DPAD_RIGHT, 400)
+        press(KEYCODE_DPAD_CENTER, SeamTestModule.OPEN_TITLE, 2_000)
+        assertEquals(1, module.paneVisit)
+        // The second visit moves on; the first must not take this place.
+        press(KEYCODE_DPAD_DOWN, SeamTestModule.OPEN_MISSING)
+        press(KEYCODE_BACK, ACTION, 2_500)
+        press(KEYCODE_BACK, SeamTestModule.OPEN_TITLE, 2_500)
+        // The first visit, with its own saved state (not the second's, and not made afresh).
+        assertEquals(0, module.paneVisit)
+        press(KEYCODE_BACK, SeamTestModule.ROW_FOCUS, 2_500)
+    }
+
+    /** A module whose onStart throws, and one whose start work throws later, stop neither the app nor the others. */
+    @Test fun aModuleThatFailsAtStartStopsNothing() {
+        val throwsAtOnce = object : app.kleer.features.FeatureModule {
+            override fun onStart(env: app.kleer.features.FeatureStartEnv) { throw IllegalStateException("broken") }
+        }
+        val throwsLater = object : app.kleer.features.FeatureModule {
+            override fun onStart(env: app.kleer.features.FeatureStartEnv) {
+                env.scope.launch { kotlinx.coroutines.yield(); throw IllegalStateException("keystore") }
+            }
+        }
+        FeatureRegistry.installForTests(listOf(throwsAtOnce, throwsLater, module))
+        tv.start()
+        assertEquals(1, module.starts)
+        compose.runOnUiThread { app.kleer.features.FeatureInbox.open(SeamTestModule.PAGE, "after a failure") }
+        tv.settle(1_500)
+        assertTrue(showing("A page from a test module"))
     }
 
     private companion object {

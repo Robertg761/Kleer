@@ -305,7 +305,7 @@ import app.kleer.features.FeatureToast
                 val selection = result.selection
                 if (selection != null) {
                     val look = loadingLook()
-                    imports.clearPlayback(); player.play(selection, playbackMetadata(model.state.value.details, selection), SourceChoice.AUTOMATIC)
+                    imports.clearPlayback(); player.play(selection, playbackMetadata(model.state.value.details, selection), SourceChoice.AUTOMATIC, resuming = true)
                     handOver(look) { pane = "player" }
                 }
                 else if (model.state.value.details != null) { streamsBack = if (preparationBack == "root" || preparationBack in app.kleer.features.FeaturePaneRoutes) preparationBack else "details"; pane = "streams" }
@@ -341,7 +341,18 @@ import app.kleer.features.FeatureToast
             if (player.awaitStopped() == CoreCommandResult.Success) model.clearProgress(entry)
         }
     }
+    /** A feature's direct source (FeaturePaneEnv.playDirect): the player over the page; Back or Stop returns to it. */
+    fun beginDirect(source: app.kleer.playback.DirectSource) {
+        if (pane == "player" || pane == "preparing" || pane == "profiles") return
+        quick.cancel()
+        if (imports.hasPlayback) returnImport()
+        imports.clearPlayback()
+        playbackOrigin = pane
+        player.playDirect(source)
+        throughBlack { pane = "player" }
+    }
     fun leavePlayer() {
+        if (player.directSource.value != null) { player.stop(); pane = directBackTarget(playbackOrigin); return }
         if (imports.hasPlayback) { returnImport(); pane = "imports" }
         else if (state.details != null && state.videoId != null) {
             // A dead link usually means every cached link from that addon is stale: fetch fresh ones.
@@ -408,8 +419,11 @@ import app.kleer.features.FeatureToast
             loading != null -> FeatureReturn(pane, model.state.value.details?.type ?: model.openingType, loading, visit, titleOrigin, titleTrail)
             else -> FeatureReturn(pane, section = section.takeIf { pane == "root" })
         }
-        // The same page opened again deeper in the trail is its own visit, with its own saved state.
-        val earlier = (featureTrail.map { FeatureReturn.decode(it).pane } + pane).count { it in app.kleer.features.FeaturePaneRoutes && app.kleer.features.featurePaneBase(it) == base }
+        // The same page opened again deeper in the trail (also through a title it opened) is its own visit, with its
+        // own saved state: one past the highest visit of that page still behind.
+        val behind = featureTrail.map(FeatureReturn::decode).flatMap { listOf(it.pane, it.titleOrigin) } + pane + titleOrigin
+        val earlier = behind.filter { it != null && it in app.kleer.features.FeaturePaneRoutes && app.kleer.features.featurePaneBase(it) == base }
+            .maxOfOrNull { it!!.substringAfter('#', "0").toIntOrNull()?.plus(1) ?: 1 } ?: 0
         featureTrail = (featureTrail + from.encode()).takeLast(12)
         val route = app.kleer.features.featurePaneRoute(id, argument, earlier)
         // A fresh visit starts at the top; a return from a title it opened keeps the page as it was.
@@ -418,6 +432,8 @@ import app.kleer.features.FeatureToast
         return true
     }
     fun leaveFeaturePane() {
+        // Left for good: its saved state (scroll, focus) is dropped.
+        holder.removeState(pane)
         val to = featureTrail.lastOrNull()?.let(FeatureReturn::decode)
         featureTrail = featureTrail.dropLast(1)
         when {
@@ -446,7 +462,7 @@ import app.kleer.features.FeatureToast
         when (pane) {
             "preparing" -> pane = preparationBack
             "player" -> {
-                val target = playerBackTarget(playbackOrigin, imports.hasPlayback, player.state.value.phase == PlaybackPhase.FAILED,
+                val target = if (player.directSource.value != null) directBackTarget(playbackOrigin) else playerBackTarget(playbackOrigin, imports.hasPlayback, player.state.value.phase == PlaybackPhase.FAILED,
                     state.details != null)
                 if (target == null) leavePlayerThroughBlack()
                 else if (!leavingPlayer) {
@@ -586,6 +602,7 @@ import app.kleer.features.FeatureToast
         // screens it gets its own mode back at once.
         if (!inPlayback) app.kleer.playback.releaseDisplayMode()
     }
+    /** Risk for a PIN/kids gate: requests from outside (Watch Next, TV search) call this even over "Who's watching?" and leave the gate (review C1). */
     fun open(type: String, id: String) {
         quick.cancel()
         if (type == "other" && id.startsWith("kleer-import:")) { pane = "imports"; imports.reopen(id) }
@@ -646,6 +663,35 @@ import app.kleer.features.FeatureToast
         if (television) { personLanding = name.trim(); contentMemory.last = null }
         pane = "root"
     }
+    // Asked from outside the app: a result chosen in the TV's own search, or "search for / play X on Kleer". A title
+    // opens as from the TV's Continue watching row; "play X" shows Search for X, then the title X names (Back returns
+    // to those results). See app.kleer.platform.
+    LaunchedEffect(Unit) { app.kleer.platform.receivePlatformRequests { request ->
+        if (request is app.kleer.platform.PlatformRequest.OpenTitle && pane == "player" && !imports.hasPlayback &&
+            model.state.value.metaId == request.id) return@receivePlatformRequests
+        quick.cancel()
+        if (pane == "player" || pane == "preparing") { if (imports.hasPlayback) returnImport() else player.stop() }
+        personReturn = null; personTrail = emptyList()
+        when (request) {
+            is app.kleer.platform.PlatformRequest.OpenTitle -> open(request.type, request.id)
+            is app.kleer.platform.PlatformRequest.Search, is app.kleer.platform.PlatformRequest.PlayBest -> {
+                val query = (request as? app.kleer.platform.PlatformRequest.Search)?.query
+                    ?: (request as app.kleer.platform.PlatformRequest.PlayBest).query
+                titleOrigin = null; titleTrail = emptyList()
+                section = "Search"
+                model.search(query)
+                if (television) { personLanding = query; contentMemory.last = null }
+                pane = "root"
+                if (request is app.kleer.platform.PlatformRequest.PlayBest) {
+                    val match = app.kleer.platform.awaitPlayMatch(query, model.state)
+                    if (match != null && section == "Search" && pane == "root" && model.state.value.query == query) {
+                        open(match.type, match.id)
+                        titleOrigin = "Search\n$query"
+                    }
+                }
+            }
+        }
+    } }
     fun navigate(name: String) {
         quick.cancel()
         personReturn = null; titleOrigin = null
@@ -679,7 +725,9 @@ import app.kleer.features.FeatureToast
     LaunchedEffect(featureHost) {
         if (app.kleer.features.FeatureRegistry.modules.all { it.panes.isEmpty() }) return@LaunchedEffect
         kotlinx.coroutines.flow.combine(androidx.compose.runtime.snapshotFlow { pane }, app.kleer.features.FeatureInbox.pending) { _, request -> request }.collect { request ->
-            if (request != null && pane != "player" && pane != "preparing" && pane != "profiles") {
+            if (request != null && request.expired()) app.kleer.features.FeatureInbox.taken(request)
+            // Waits on the sources page too: a page opened over it would come back to sources for a title no longer loaded.
+            else if (request != null && pane != "player" && pane != "preparing" && pane != "profiles" && pane != "streams") {
                 app.kleer.features.FeatureInbox.taken(request)
                 openFeaturePane(request.id, request.argument)
             }
@@ -687,6 +735,7 @@ import app.kleer.features.FeatureToast
     }
     featureHost.openTitle = { type, id -> val from = pane; open(type, id); if (from in app.kleer.features.FeaturePaneRoutes && pane == "details") titleOrigin = from }
     featureHost.play = { type, metaId, videoId -> beginQuick(type, metaId, videoId) }
+    featureHost.playDirect = ::beginDirect
     featureHost.state = { state }
     val topInset = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
     val sectionContent: @Composable (String, BrowseUiState) -> Unit = { s, state ->
@@ -746,40 +795,45 @@ import app.kleer.features.FeatureToast
                 // never retain another PlayerScreen or recreate its surface for an animation.
                 // Every season of the series that is playing, for the player's episode picker. Kept between recompositions:
                 // a long-running series is a thousand rows, each with a formatted air date.
-                val pickerSeasons = remember(state.details, state.videoId, imports.hasPlayback) {
-                    if (imports.hasPlayback) emptyList() else playerSeasons(state.details, state.videoId)
+                // A direct source (FeaturePaneEnv.playDirect) or an import: nothing of a catalog title shows in the player.
+                val directPlaying by player.directSource.collectAsState()
+                val noCatalog = imports.hasPlayback || directPlaying != null
+                val pickerSeasons = remember(state.details, state.videoId, noCatalog) {
+                    if (noCatalog) emptyList() else playerSeasons(state.details, state.videoId)
                 }
                 if (pane == "player") Box(Modifier.fillMaxSize().then(if (television) Modifier else topInset)) {
                     PlayerScreen(player, onChooseSource = ::leavePlayerThroughBlack, onBack = ::back,
-                        onRefreshSources = if (imports.hasPlayback || state.details == null || state.videoId == null) null else {
+                        onRefreshSources = if (noCatalog || state.details == null || state.videoId == null) null else {
                             { stopPlaybackForSourcePicker(player, model); model.retryStreams(); throughBlack { pane = "streams" } }
                         },
                         onStopPlayback = {
-                            if (imports.hasPlayback) { returnImport(); pane = "imports" }
+                            if (player.directSource.value != null) { player.stop(); pane = directBackTarget(playbackOrigin) }
+                            else if (imports.hasPlayback) { returnImport(); pane = "imports" }
                             else { player.stop(); pane = if (state.details != null) "details" else "root" }
                             app.kleer.account.AccountRuntime.syncSoon(1_500)
                         },
-                        television = television, title = if (imports.hasPlayback) "" else state.details?.name.orEmpty(),
-                        episodeLabel = if (imports.hasPlayback) null else state.details?.videos?.firstOrNull { it.id == state.videoId }?.let(::episodeLabel),
-                        backdrop = if (imports.hasPlayback) null else state.details?.let { it.background ?: it.poster },
-                        logo = if (imports.hasPlayback) null else state.details?.logo,
-                        nextEpisodeLabel = if (imports.hasPlayback) null else nextEpisode(state.details, state.videoId)?.let(::episodeLabel),
+                        television = television, title = directPlaying?.title ?: if (noCatalog) "" else state.details?.name.orEmpty(),
+                        episodeLabel = if (noCatalog) directPlaying?.subtitle else state.details?.videos?.firstOrNull { it.id == state.videoId }?.let(::episodeLabel),
+                        backdrop = if (noCatalog) null else state.details?.let { it.background ?: it.poster },
+                        logo = if (noCatalog) null else state.details?.logo,
+                        nextEpisodeLabel = if (noCatalog) null else nextEpisode(state.details, state.videoId)?.let(::episodeLabel),
                         onNextEpisode = { nextEpisode(state.details, state.videoId)?.let { video ->
                             state.details?.let { beginQuick(it.type, it.id, video.id, startOver = true, bingeGroup = player.currentBingeGroup) }
                         } }, pictureInPicture = pictureInPicture, onPictureInPicture = onPictureInPicture,
                         seasons = pickerSeasons,
-                        skipLookup = if (imports.hasPlayback) null else state.details?.let { details ->
+                        skipLookup = if (noCatalog) null else state.details?.let { details ->
                             details.videos.firstOrNull { it.id == state.videoId }?.let { video ->
                                 app.kleer.player.SkipLookup.of(details.type, details.id, video.season, video.episode)
                             }
                         },
-                        previousEpisodeLabel = if (imports.hasPlayback) null else previousEpisode(state.details, state.videoId)?.let(::episodeLabel),
+                        previousEpisodeLabel = if (noCatalog) null else previousEpisode(state.details, state.videoId)?.let(::episodeLabel),
                         onPlayEpisode = { videoId -> state.details?.let {
                             beginQuick(it.type, it.id, videoId, startOver = true, bingeGroup = player.currentBingeGroup)
                         } },
                         onPreviousEpisode = { previousEpisode(state.details, state.videoId)?.let { video ->
                             state.details?.let { beginQuick(it.type, it.id, video.id, startOver = true, bingeGroup = player.currentBingeGroup) }
                         } })
+                    NextEpisodePrefetchEffect(quick.nextEpisode, player, state.details, state.videoId, enabled = !imports.hasPlayback)
                     handoff?.let { look ->
                         // The player's own words and its focused Cancel, so the fade shows no second chip or button.
                         PlayerPreparingLayer(look.backdrop, look.logo, look.title, look.episode, LOADING_STATUS, {},
@@ -797,7 +851,7 @@ import app.kleer.features.FeatureToast
                                 LaunchedEffect(Unit) { if (television) runCatching { cancelFocus.requestFocus() } }
                                 // Cancel is the screen's only control, so on a TV it is drawn focused from the first frame:
                                 // from the player (Next episode) focus lands a frame or two after the screen appears.
-                                PlayerPreparingLayer(look.backdrop, look.logo, look.title, look.episode, FINDING_SOURCE_STATUS, ::back,
+                                PlayerPreparingLayer(look.backdrop, look.logo, look.title, look.episode, if (quickState.prepared) LOADING_STATUS else FINDING_SOURCE_STATUS, ::back,
                                     cancelFocus, interactive = !isExiting(), pictureInPicture = pictureInPicture,
                                     cancelLooksFocused = television)
                             }
@@ -828,7 +882,7 @@ import app.kleer.features.FeatureToast
                                         player.updatePreferences(player.state.value.preferences.copy(preferredAddonKey = addonKey))
                                     }
                                     playbackOrigin = "streams"
-                                    imports.clearPlayback(); player.play(selection, playbackMetadata(shown.details, selection), pickedChoice(selection.stream)); throughBlack { pane = "player" } }, onSetupProvider = { openAddons("streams") },
+                                    imports.clearPlayback(); player.play(selection, playbackMetadata(shown.details, selection), pickedChoice(selection.stream), resuming = true); throughBlack { pane = "player" } }, onSetupProvider = { openAddons("streams") },
                                     backLabel = if (frozenWhileExiting(streamsBack).let { it == "root" || it in app.kleer.features.FeaturePaneRoutes }) "Back" else "Back to details") }
                             }
                             else -> if (television) Box(Modifier.fillMaxSize().onPreviewKeyEvent { userKeyed = true; false }) {
@@ -843,6 +897,9 @@ import app.kleer.features.FeatureToast
                                     } else false
                                 }, onFocusWithin = { railHasFocus = it }, contentFocus = contentFocus, modifier = Modifier.zIndex(1f),
                                     onItemFocused = { name -> railItem = name; if (name != "Home" && name != "Profile") userKeyed = true })
+                                // Home's landing below stops once this pane is leaving: the leaving copy is inert, and a
+                                // request into it took focus off the page that opened (a title opened from outside Kleer).
+                                val leaving by rememberUpdatedState(LocalPaneExiting.current)
                                 LaunchedEffect(Unit) {
                                     // Focus state left over from the previous visit to this pane says nothing about this one.
                                     contentHasFocus = false
@@ -866,12 +923,12 @@ import app.kleer.features.FeatureToast
                                         // on a placeholder, and when the loaded hero replaces it the window hands focus to
                                         // the first focusable, the rail.
                                         try {
-                                            while (attempts++ < 150 && !userKeyed) {
+                                            while (attempts++ < 150 && !userKeyed && !leaving) {
                                                 if (!contentHasFocus) runCatching { contentFocus.requestFocus() }
                                                 delay(100)
                                             }
                                         } finally { rootEntering = false }
-                                        if (!contentHasFocus && !railHasFocus && !userKeyed) runCatching { railFocus.getValue(section).requestFocus() }
+                                        if (!contentHasFocus && !railHasFocus && !userKeyed && !leaving) runCatching { railFocus.getValue(section).requestFocus() }
                                     } else if (section != "Settings" || settingsReturn == null) railFocus.getValue(section).requestFocus()
                                 }
                                 Box(Modifier.fillMaxSize().focusProperties {
@@ -1007,6 +1064,10 @@ internal fun playbackMetadata(details: MediaItem?, selection: SelectedStream): P
  * Where Back from the player goes directly, or null for the source picker. Playback started by Resume or Play on Home,
  * Library or a title page returns there; a failed stream still needs the picker, and imports have their own screen.
  */
+/** Where Back or Stop from a direct source goes: the feature page that started it, or Home when it is gone. */
+internal fun directBackTarget(origin: String): String =
+    origin.takeIf { it in app.kleer.features.FeaturePaneRoutes && app.kleer.features.FeatureRegistry.paneForRoute(it) != null } ?: "root"
+
 internal fun playerBackTarget(origin: String, importPlayback: Boolean, failed: Boolean, hasDetails: Boolean): String? = when {
     importPlayback || failed -> null
     origin == "root" -> "root"
