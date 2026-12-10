@@ -4,7 +4,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import app.kleer.features.FeatureEnv
 import app.kleer.features.FeatureShelf
@@ -12,6 +14,7 @@ import app.kleer.features.ShelfCard
 import app.kleer.features.TitleShelf
 import app.kleer.features.TitleTarget
 import app.kleer.features.keys.Service
+import app.kleer.features.kids.KidsGate
 import app.kleer.features.keys.serviceKeys
 import app.kleer.features.ratings.TitleFacts
 
@@ -32,12 +35,19 @@ internal object FilmSeriesShelf : TitleShelf {
         val answer = remember(imdb) { mutableStateOf(FilmSeries.peek(imdb)) }
         LaunchedEffect(imdb) { if (answer.value == null) answer.value = FilmSeries.lookup(imdb, keys) }
         val found = answer.value ?: return null
-        return remember(found, media.id) { shelfOf(found, imdb, media.id) }
+        // A kids profile sees only the films of the series it may open (their certifications are asked for here).
+        var lookups by remember { mutableIntStateOf(0) }
+        LaunchedEffect(Unit) { KidsGate.lookupChanges.collect { lookups++ } }
+        LaunchedEffect(found) { KidsGate.want(found.films.mapNotNull { it.imdbId }.map { "movie" to it }) }
+        return remember(found, media.id, lookups) { shelfOf(found, imdb, media.id) { id -> KidsGate.shows("movie", id) }.takeIf { it.cards.size > 1 } }
     }
 
-    /** The row for [answer] on the page of [currentImdb]; the page's own id is kept for its card. */
-    internal fun shelfOf(answer: FilmSeriesAnswer, currentImdb: String, pageId: String) = FeatureShelf(key, answer.name,
-        answer.films.map { part ->
+    /**
+     * The row for [answer] on the page of [currentImdb]; the page's own id is kept for its card. [shows]: whether another
+     * film of the series may show in the profile watching now (the page's own film always does).
+     */
+    internal fun shelfOf(answer: FilmSeriesAnswer, currentImdb: String, pageId: String, shows: (String) -> Boolean = { true }) = FeatureShelf(key, answer.name,
+        answer.films.filter { it.imdbId == currentImdb || shows(it.imdbId!!) }.map { part ->
             val id = part.imdbId!!
             val current = id == currentImdb
             ShelfCard("movie", if (current) pageId else id, part.title, posterFor(id), part.year?.toString(), current)

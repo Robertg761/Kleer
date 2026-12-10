@@ -205,6 +205,38 @@ class CertificationLookupTest {
         assertNull(app.kleer.features.TvLinkCommands.commandGate(app.kleer.features.TvCommand.Play("movie", "tt0078748", null)))
     }
 
+    /**
+     * Final review: the surfaces that list titles outside the browse lists. A kids profile never sees the Real-Debrid
+     * section (its files carry no rating), sees and plays only the phone's downloads it may open (downloads belong to the
+     * phone, so a parent's film is there too), and a film's series shelf shows only the films it may open.
+     */
+    @Test fun aKidsProfileSeesNoRealDebridAndOnlyTheDownloadsAndSeriesFilmsItMayOpen() = runBlocking {
+        val settings = AppSettings.inMemory()
+        val l = lookup(); l.request(listOf("movie" to "tt0114709", "movie" to "tt0078748"))
+        var profile = "adult"
+        KidsGate.install(settings, { profile }, l)
+        try {
+            fun download(id: String) = app.kleer.features.DownloadRecord(id, "movie", id, id, id, null, null, "$id.mkv", -1,
+                app.kleer.features.DownloadState.Done)
+            val downloads = listOf(download("tt0114709"), download("tt0078748"))
+            val series = app.kleer.features.series.FilmSeriesAnswer("Films", listOf(
+                app.kleer.features.series.CollectionPart(1, "Toy Story", "1995-11-22", "tt0114709"),
+                app.kleer.features.series.CollectionPart(2, "Alien", "1979-05-25", "tt0078748"),
+                app.kleer.features.series.CollectionPart(3, "Unknown", "2001-01-01", "tt0000005")))
+            fun shelf(current: String) = app.kleer.features.series.FilmSeriesShelf.shelfOf(series, current, current) { KidsGate.shows("movie", it) }
+                .cards.map { it.id }
+            assertTrue(app.kleer.features.RealDebridSection.allowed(profile))
+            assertEquals(2, KidsGate.downloads(downloads).size)
+            assertEquals(listOf("tt0114709", "tt0078748", "tt0000005"), shelf("tt0114709"))
+            settings.set(ProfileGuard.kidsKey("kid"), true); settings.set(ProfileGuard.limitKey("kid"), KidsLimit.LittleKids.ordinal)
+            profile = "kid"
+            assertFalse("no Real-Debrid in a kids profile", app.kleer.features.RealDebridSection.allowed(profile))
+            assertEquals(listOf("tt0114709"), KidsGate.downloads(downloads).map { it.metaId })
+            assertEquals(listOf("tt0114709"), shelf("tt0114709"))
+        } finally { KidsGate.install(null, { "guest" }, null) }
+        assertTrue(app.kleer.features.RealDebridSection.allowed("kid"))
+    }
+
     @Test fun beforeTheSettingsAreReadEveryTitleAndToolIsRefused() = runBlocking {
         val never = AppSettings(app.kleer.settings.MemoryDataStore(), CoroutineScope(SupervisorJob() + Dispatchers.Unconfined).also { it.cancel() })
         assertFalse(never.loaded.value)

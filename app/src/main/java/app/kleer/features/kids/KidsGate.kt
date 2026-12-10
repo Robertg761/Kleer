@@ -26,7 +26,14 @@ internal object KidsGate {
         this.settings = settings; this.profile = profile; this.lookup = lookup
         // A phone's Play on TV or Open is answered with the same refusal, before anything opens on the TV.
         app.kleer.features.TvLinkCommands.commandGate = if (settings == null) { { null } } else { command -> commandRefusal(command) }
+        // Real-Debrid files carry no rating: a kids profile never sees the section (nor before the settings are read).
+        app.kleer.features.RealDebridSection.rule = if (settings == null) { { true } }
+            else { profile -> settings.loaded.value && !KidsRuntime.isKids(settings, profile) }
     }
+
+    /** Downloads (device-wide, every profile's) that the profile watching now may see and play. */
+    fun downloads(records: List<app.kleer.features.DownloadRecord>): List<app.kleer.features.DownloadRecord> =
+        if (settings == null) records else records.filter { shows(it.type, it.metaId) }
 
     /** The answer a paired phone gets for [command] in the profile watching now, or null to let it through. */
     fun commandRefusal(command: app.kleer.features.TvCommand): app.kleer.features.TvReply? = when (command) {

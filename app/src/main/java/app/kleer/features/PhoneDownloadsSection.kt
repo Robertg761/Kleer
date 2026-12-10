@@ -149,6 +149,7 @@ internal object PhoneDownloads {
      * the download into a failed one the viewer can download again or remove; nothing is played.
      */
     fun play(env: FeaturePaneEnv, record: DownloadRecord) {
+        if (app.kleer.features.kids.KidsGate.refuses(record.type, record.metaId)) return
         val s = store ?: return; val t = transfers ?: return
         val file = t.fileOf(record.fileName)
         if (file == null || !file.isFile) {
@@ -215,7 +216,13 @@ internal object DownloadsPane : FeaturePane {
         var poll by remember { mutableIntStateOf(0) }
         LaunchedEffect(Unit) { while (true) { withContext(Dispatchers.IO) { PhoneDownloads.store?.let { PhoneDownloads.refresh(env.core, env.settings) } }; poll++; delay(1_000) } }
         val store = PhoneDownloads.store
-        val list = remember(tick, poll) { store?.all().orEmpty() }
+        // Downloads belong to the phone, not a profile: a kids profile sees (and plays) only the titles it may open.
+        var lookups by remember { mutableIntStateOf(0) }
+        LaunchedEffect(Unit) { app.kleer.features.kids.KidsGate.lookupChanges.collect { lookups++ } }
+        val all = remember(tick, poll) { store?.all().orEmpty() }
+        val list = remember(all, lookups) { app.kleer.features.kids.KidsGate.downloads(all) }
+        val wanted = remember(all) { all.map { it.type to it.metaId }.distinct() }
+        LaunchedEffect(wanted) { app.kleer.features.kids.KidsGate.want(wanted) }
         val used = remember(tick, poll) { store?.usedBytes() ?: 0 }
         FeaturePaneScaffold("Downloads", env, subtitle = if (list.isEmpty()) null else "${sizeWords(used)} used on this phone") {
             if (list.isEmpty()) item(key = "empty") {
@@ -236,7 +243,8 @@ internal object DownloadsPane : FeaturePane {
                     CinemaButton(if (record.state == DownloadState.Failed) "Remove" else "Remove download", { PhoneDownloads.remove(record.key) },
                         variant = ButtonVariant.Ghost, size = ButtonSize.Compact)
                 }
-                item(key = "remove-all") {
+                // Not while some are hidden from this profile: it would remove those too.
+                if (list.size == all.size) item(key = "remove-all") {
                     CinemaButton("Remove all downloads", { PhoneDownloads.removeAll() }, variant = ButtonVariant.Ghost, size = ButtonSize.Compact)
                 }
             }
