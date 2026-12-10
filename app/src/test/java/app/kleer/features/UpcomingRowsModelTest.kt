@@ -78,7 +78,7 @@ class UpcomingRowsModelTest {
         assertEquals(listOf("tt0000001"), mine.items.map { it.id })
         assertNotNull(FeatureRows.seeAll(mine))
         assertFalse(FeatureRows.feedsHero(mine))
-        assertEquals("New S2 E5 · Yesterday", HomeCardBadges.of(mine.key, "tt0000001"))
+        assertEquals("New S2 E5", HomeCardBadges.of(mine.key, "tt0000001"))
         assertSame(home[0], h.rows[1])
         // Watched: the core moved on to the next episode.
         library.value = listOf(watching("tt0000001", "tt0000001:2:6"))

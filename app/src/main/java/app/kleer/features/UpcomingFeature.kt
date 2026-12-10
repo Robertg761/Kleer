@@ -144,11 +144,10 @@ internal class UpcomingRowsTransform(
                 combine(cache, library) { c, library ->
                     c?.let { UpcomingSchedule.newEpisodes(it, library, clock(), zone()) }.orEmpty()
                 }.distinctUntilChanged().collect { fresh ->
-                    val today = Instant.ofEpochMilli(clock()).atZone(zone()).toLocalDate()
-                    HomeCardBadges.set(FeatureRows.AddonKey + ":" + KEY, fresh.associate {
-                        it.seriesId to "New ${it.episode.label} · ${UpcomingSchedule.ago(it.day, today)}" })
+                    // Short enough for a TV card's badge; the day it aired is on the Upcoming page.
+                    HomeCardBadges.set(FeatureRows.AddonKey + ":" + KEY, fresh.associate { it.seriesId to "New ${it.episode.label}" })
                     row.value = fresh.takeIf { it.isNotEmpty() }?.let { list ->
-                        FeatureRows.row(KEY, "New episodes", "series", list.map { n ->
+                        FeatureRows.row(KEY, "New episodes", "", list.map { n ->
                             MediaItem(n.seriesId, "series", n.name, n.poster, payload = JsonObject(mapOf("name" to JsonPrimitive(n.name))))
                         }, seeAllPane = UpcomingPage.id)
                     }

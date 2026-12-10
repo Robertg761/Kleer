@@ -90,7 +90,7 @@ class TvUpcomingEpisodesTest {
         assertTrue(path.toString(), tv.focused().contains("Severance"))
         assertTrue(path.toString(), path.size == 2)   // Continue watching, then this row
         assertTrue(showing("New episodes"))
-        assertTrue(showing("New S2 E5 · Yesterday"))
+        assertTrue(showing("New S2 E5"))
         shot("14-upcoming-tv-home")
         // OK opens the series; Back returns to its card.
         tv.press(KEYCODE_DPAD_CENTER, 1_500)
