@@ -142,5 +142,5 @@ tasks.withType<Test>().configureEach {
         exclude("**/PlayerTvOverlayTest*", "**/PlayerPhone*Test*", "**/TvHomeFocusTest*", "**/TvNavigationTest*", "**/TvPersonSearchTest*", "**/TvProfilesTest*", "**/PhoneProfilesTest*",
             "**/PersistenceBannerTest*", "**/UpdateSheetLayoutTest*", "**/PhoneDetailTest*", "**/TvReviewFixesTest*", "**/TvIssueFixesTest*", "**/TvBackNavigationTest*", "**/PhoneIssueFixesTest*", "**/TvFeatureSeamsTest*", "**/PhoneFeatureSeamsTest*",
             "**/TvRatingsTest*", "**/PhoneRatingsTest*", "**/TvTrailerTest*", "**/PhoneTrailerTest*", "**/TvFilmSeriesTest*", "**/PhoneFilmSeriesTest*",
-            "**/TvHomeRowsTest*", "**/PhoneHomeRowsTest*", "**/TvHistoryRowsTest*", "**/PhoneHistoryRowsTest*", "**/TvUpcomingEpisodesTest*", "**/PhoneUpcomingEpisodesTest*")
+            "**/TvHomeRowsTest*", "**/PhoneHomeRowsTest*", "**/TvHistoryRowsTest*", "**/PhoneHistoryRowsTest*", "**/TvUpcomingEpisodesTest*", "**/PhoneUpcomingEpisodesTest*", "**/TvPublicListsTest*", "**/PhonePublicListsTest*")
 }
