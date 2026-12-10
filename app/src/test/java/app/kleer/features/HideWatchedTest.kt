@@ -87,10 +87,11 @@ class HideWatchedTest {
 
     // ---- the filter ----
 
-    private class Live(scope: CoroutineScope, on: Boolean = true, library: List<LibraryEntry> = emptyList()) {
+    private class Live(scope: CoroutineScope, on: Boolean = true, library: List<LibraryEntry> = emptyList(), news: Boolean = false) {
         val switch = MutableStateFlow(on)
         val library = MutableStateFlow(library)
-        val filter = HideWatchedFilter(scope, switch, this.library, work = Dispatchers.Unconfined)
+        val filter = if (news) HideWatchedFilter(scope, switch, this.library, SeriesNews.changes, Dispatchers.Unconfined)
+            else HideWatchedFilter(scope, switch, this.library, work = Dispatchers.Unconfined)
         var changes = 0
         init { scope.launch { filter.changes.collect { changes++ } } }
     }
