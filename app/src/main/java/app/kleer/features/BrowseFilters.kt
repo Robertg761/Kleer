@@ -33,7 +33,17 @@ internal class BrowseFilters(private val make: (CoroutineScope) -> Parts) {
     val home = Lane(home = true)
     /** A catalog's own page ("See all"): filters only. */
     val catalog = Lane(home = false)
-    val search = Lane(home = false)
+    /** Search results: only the filters that apply to Search. */
+    val search = Lane(home = false, forSearch = true)
+    /** Home's rows as Search's trending suggestions see them: transforms, then only the filters that apply to Search. */
+    private val trendingLane = Lane(home = true, forSearch = true)
+
+    /**
+     * Search's trending suggestions, drawn from the rows last given to [home]; null when they are the same as [home]'s
+     * (no active filter stays out of Search), which is the usual case and costs nothing.
+     */
+    fun homeTrending(): List<CatalogRow>? =
+        if (filters.none { it.active.value && !it.appliesToSearch }) null else trendingLane.apply(home.given)
 
     /**
      * Emits when the lanes must be worked again ([refilter]). Conflated: a burst (200 ratings arriving one by one)
@@ -46,8 +56,10 @@ internal class BrowseFilters(private val make: (CoroutineScope) -> Parts) {
     /** Call on a [changes] emission, before reading the lanes' [Lane.again]. */
     fun refilter() { generation++ }
 
-    inner class Lane(private val home: Boolean) {
+    inner class Lane(private val home: Boolean, private val forSearch: Boolean = false) {
         private var raw: List<CatalogRow> = emptyList()
+        /** The rows last given to [apply]. */
+        internal val given: List<CatalogRow> get() = raw
         private var shown: List<CatalogRow> = emptyList()
         private var shownAt = -1
 
@@ -57,7 +69,7 @@ internal class BrowseFilters(private val make: (CoroutineScope) -> Parts) {
             if (rows === raw && shownAt == generation) return shown
             raw = rows
             shownAt = generation
-            shown = filtered(if (home) transformed(rows) else rows, dropEmptied = home)
+            shown = filtered(if (home) transformed(rows) else rows, dropEmptied = home, forSearch = forSearch)
             return shown
         }
 
@@ -71,9 +83,9 @@ internal class BrowseFilters(private val make: (CoroutineScope) -> Parts) {
         return result
     }
 
-    private fun filtered(rows: List<CatalogRow>, dropEmptied: Boolean): List<CatalogRow> {
+    private fun filtered(rows: List<CatalogRow>, dropEmptied: Boolean, forSearch: Boolean): List<CatalogRow> {
         if (filters.isEmpty()) return rows
-        val active = filters.filter { it.active.value }
+        val active = filters.filter { it.active.value && (!forSearch || it.appliesToSearch) }
         if (active.isEmpty()) return rows
         var result: MutableList<CatalogRow>? = null
         for ((index, row) in rows.withIndex()) {
