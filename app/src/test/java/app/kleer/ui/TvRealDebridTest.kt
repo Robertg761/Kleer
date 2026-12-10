@@ -46,7 +46,7 @@ class TvRealDebridTest {
                 {"id":2,"path":"/Show.S01E02.1080p.mkv","bytes":1400000000,"selected":1}],
                 "links":["https://real-debrid.com/d/ten","https://real-debrid.com/d/two"]}"""
             url.contains("torrents") -> """[{"id":"AAA","filename":"Show.S01.1080p.WEB-DL","bytes":2900000000,"status":"downloaded","added":"2026-12-01T10:00:00.000Z"}]"""
-            url.contains("unrestrict/link") -> """{"id":"X","filename":"f.mkv","filesize":1,"link":"${form["link"]}","host":"real-debrid.com","download":"https://dl.example.org/${form["link"]!!.substringAfterLast('/')}.mkv","streamable":1}"""
+            url.contains("unrestrict/link") -> """{"id":"X","filename":"Show.S01E${if (form["link"]!!.endsWith("two")) "02" else "10"}.1080p.mkv","filesize":1,"link":"${form["link"]}","host":"real-debrid.com","download":"https://dl.example.org/${form["link"]!!.substringAfterLast('/')}.mkv","streamable":1}"""
             else -> "[]"
         }
     }
@@ -54,11 +54,11 @@ class TvRealDebridTest {
     @Before fun install() {
         FeatureRegistry.installForTests(null); FeatureStarter.resetForTests()
         RealDebridLibrary.shared = RealDebridLibrary({ RealDebridApi(it, standIn) }, Dispatchers.Unconfined)
-        RealDebridPlayer.current = RealDebridPlayer { _, _, _, link, _ -> played += link; true }
+        RealDebridPlayer.current = RealDebridPlayer { _, source -> played += source.uri }
     }
     @After fun tearDown() {
         tv.close(); FeatureStarter.resetForTests(); RealDebridKeys.forTests = null; RealDebridKeys.known = false
-        RealDebridLibrary.shared = RealDebridLibrary(); RealDebridPlayer.current = RealDebridPlayer { _, _, _, _, _ -> false }
+        RealDebridLibrary.shared = RealDebridLibrary(); RealDebridPlayer.current = RealDebridPlayer.Direct
     }
 
     private fun toLibraryChips() {
@@ -103,6 +103,69 @@ class TvRealDebridTest {
         tv.awaitFocusWhere { it.contains("Show Season 1") }
         tv.press(KEYCODE_BACK, 2_000)
         tv.awaitFocus("Real-Debrid", 200)
+    }
+
+    @Test fun choosingAFilePlaysItInKleersPlayerAndBackReturnsToTheFile() {
+        RealDebridKeys.forTests = { key }
+        var player: app.kleer.playback.PlaybackController? = null
+        RealDebridPlayer.current = RealDebridPlayer { env, source -> player = env.playback; RealDebridPlayer.Direct.play(env, source) }
+        toLibraryChips()
+        var presses = 0
+        while (tv.focused() != "Real-Debrid" && presses++ < 10) tv.press(KEYCODE_DPAD_RIGHT, 400)
+        tv.press(KEYCODE_DPAD_CENTER, 2_000)
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Show Season 1", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        presses = 0
+        while (!tv.focused().contains("Show Season 1") && presses++ < 5) tv.press(KEYCODE_DPAD_DOWN, 400)
+        tv.press(KEYCODE_DPAD_CENTER, 2_000)
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Show S01E02", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        presses = 0
+        while (!tv.focused().contains("S01E02") && presses++ < 5) tv.press(KEYCODE_DPAD_DOWN, 400)
+        tv.press(KEYCODE_DPAD_CENTER, 2_500)
+        // The player shows over the page: the file list is gone, and the player holds the direct source.
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Show S01E10", substring = true).fetchSemanticsNodes().isEmpty() }
+        assertEquals("Show S01E02", player?.directSource?.value?.title)
+        tv.press(KEYCODE_BACK, 2_500)
+        tv.awaitFocusWhere { it.contains("Show S01E02") }
+        assertEquals(null, player?.directSource?.value)
+    }
+
+    /** Where the player left a file comes back on its row and as the place the next play starts from. */
+    @Test fun aFileLeftPartWayResumesThereAndItsRowSaysSo() {
+        RealDebridKeys.forTests = { key }
+        var player: app.kleer.playback.PlaybackController? = null
+        RealDebridPlayer.current = RealDebridPlayer { env, source -> player = env.playback; RealDebridPlayer.Direct.play(env, source) }
+        toLibraryChips()
+        var presses = 0
+        while (tv.focused() != "Real-Debrid" && presses++ < 10) tv.press(KEYCODE_DPAD_RIGHT, 400)
+        tv.press(KEYCODE_DPAD_CENTER, 2_000)
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Show Season 1", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        presses = 0
+        while (!tv.focused().contains("Show Season 1") && presses++ < 5) tv.press(KEYCODE_DPAD_DOWN, 400)
+        tv.press(KEYCODE_DPAD_CENTER, 2_000)
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Show S01E02", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        presses = 0
+        while (!tv.focused().contains("S01E02") && presses++ < 5) tv.press(KEYCODE_DPAD_DOWN, 400)
+        tv.press(KEYCODE_DPAD_CENTER, 2_500)
+        val first = requireNotNull(player?.directSource?.value)
+        assertEquals(0L, first.resumeMs)
+        // The player tells the page where the file is (as it does on pause, seek and every few seconds).
+        first.onProgress(app.kleer.playback.DirectProgress(first.stableId, 754_000, 2_400_000, ended = false))
+        tv.press(KEYCODE_BACK, 2_500)
+        tv.awaitFocusWhere { it.contains("Show S01E02") }
+        assertTrue(tv.focused(), tv.focused().contains("Resumes at 12:34"))
+        shot("real-debrid-resume")
+        tv.press(KEYCODE_DPAD_CENTER, 2_500)
+        val again = requireNotNull(player?.directSource?.value)
+        assertEquals(754_000L, again.resumeMs)
+        assertEquals(first.stableId, again.stableId)
+        // Played to the end: the row says Watched, and the next play starts at the beginning.
+        again.onProgress(app.kleer.playback.DirectProgress(again.stableId, 2_390_000, 2_400_000, ended = true))
+        tv.press(KEYCODE_BACK, 2_500)
+        tv.awaitFocusWhere { it.contains("Show S01E02") }
+        assertTrue(tv.focused(), tv.focused().contains("Watched"))
+        tv.press(KEYCODE_DPAD_CENTER, 2_500)
+        assertEquals(0L, player?.directSource?.value?.resumeMs)
+        tv.press(KEYCODE_BACK, 2_500)
     }
 
     @Test fun aRejectedKeySaysSo() {

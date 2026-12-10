@@ -41,6 +41,11 @@ class TvHideWatchedTest {
     @After fun tearDown() { tv.close(); AppSettingsRuntime.install(null); FeatureStarter.resetForTests() }
 
     private fun core() = TvShellDriver.standInCore(library = listOf(TvShellDriver.finished("top-movie-1", "movie", "Film 2")))
+    /** Starts the TV shell and lets the browse model's merge window (on the looper's clock) pass, so the filter has worked. */
+    private fun begin() {
+        tv.start(core())
+        repeat(10) { org.robolectric.shadows.ShadowLooper.idleMainLooper(50, java.util.concurrent.TimeUnit.MILLISECONDS); tv.settle(50) }
+    }
     private fun press(key: Int, expected: String, wait: Long = 800) {
         tv.press(key, wait)
         tv.awaitFocus(expected, 200)
@@ -50,7 +55,7 @@ class TvHideWatchedTest {
     private fun counted(text: String) = compose.onAllNodes(hasText(text, substring = true)).fetchSemanticsNodes().isNotEmpty()
 
     @Test fun offHomeIsAsBefore() {
-        tv.start(core())
+        begin()
         press(KEYCODE_DPAD_DOWN, "Resume War")
         press(KEYCODE_DPAD_DOWN, "Film 1")
         press(KEYCODE_DPAD_RIGHT, "Film 2", 400)
@@ -58,7 +63,7 @@ class TvHideWatchedTest {
 
     @Test fun onAFinishedFilmIsLeftOutOfHomeRows() {
         settings.set(hideWatchedKey(GuestProfileId), true)
-        tv.start(core())
+        begin()
         press(KEYCODE_DPAD_DOWN, "Resume War")
         press(KEYCODE_DPAD_DOWN, "Film 1")
         press(KEYCODE_DPAD_RIGHT, "Film 3", 400)
@@ -67,7 +72,7 @@ class TvHideWatchedTest {
     }
 
     @Test fun theSwitchInSettingsByRemote() {
-        tv.start(core())
+        begin()
         press(KEYCODE_DPAD_LEFT, "Home")
         repeat(4) { tv.press(KEYCODE_DPAD_DOWN, 500) }
         assertEquals("Settings", tv.focused())
@@ -76,7 +81,7 @@ class TvHideWatchedTest {
         while (!tv.focused().startsWith("Hide watched titles") && presses++ < 30) tv.press(KEYCODE_DPAD_DOWN, 400)
         assertEquals("Hide watched titles, Off", tv.focused())
         shot("settings-off")
-        press(KEYCODE_DPAD_CENTER, "Hide watched titles, Finished titles are left out of Home and catalogs")
+        press(KEYCODE_DPAD_CENTER, "Hide watched titles, Films you have watched, and series you are caught up on, are left out of Home and catalogs")
         assertTrue(settings.get(hideWatchedKey(GuestProfileId), false))
         shot("settings-on")
         press(KEYCODE_DPAD_CENTER, "Hide watched titles, Off")
@@ -84,7 +89,7 @@ class TvHideWatchedTest {
     }
 
     @Test fun theLibrarysUnwatchedChipByRemote() {
-        tv.start(core())
+        begin()
         press(KEYCODE_DPAD_LEFT, "Home")
         repeat(2) { tv.press(KEYCODE_DPAD_DOWN, 500) }
         press(KEYCODE_DPAD_CENTER, "All", 2_000)
@@ -111,7 +116,7 @@ class TvHideWatchedTest {
 
     @Test fun eachProfileHasItsOwnSwitch() {
         settings.set(hideWatchedKey("someone-else"), true)
-        tv.start(core())
+        begin()
         press(KEYCODE_DPAD_DOWN, "Resume War")
         press(KEYCODE_DPAD_DOWN, "Film 1")
         press(KEYCODE_DPAD_RIGHT, "Film 2", 400)

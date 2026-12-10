@@ -24,6 +24,13 @@ class SurprisePickerTest {
         assertEquals(setOf("going", "parked"), picked)
     }
 
+    @Test fun theMoviesChipWithNoUnwatchedFilmPicksNothingAndSaysSo() {
+        val library = listOf(entry("seen", watched = true), entry("show", "series"))
+        assertNull(SurprisePicker.pick(library, SurprisePicker.typeOf("Movies"), emptyList(), Random(1)))
+        assertEquals("show", SurprisePicker.pick(library, SurprisePicker.typeOf("Series"), emptyList(), Random(1))?.id)
+        assertEquals("Nothing unwatched in your Library", NothingUnwatched)
+    }
+
     @Test fun theLastPicksAreNotRepeated() {
         val library = (1..5).map { entry("t$it") }
         var recent = emptyList<String>()

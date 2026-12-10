@@ -15,6 +15,8 @@ import kotlinx.serialization.json.longOrNull
 internal sealed interface RealDebridProblem {
     /** HTTP 401 / error_code 8 (bad or expired token), or 403 (account locked, permission denied). */
     data object BadKey : RealDebridProblem
+    /** HTTP 403 that is not about the key: an account that is not premium, a blocked address, a locked account. */
+    data object Refused : RealDebridProblem
     /** HTTP 429 / error_code 5 or 34. */
     data object RateLimited : RealDebridProblem
     /** No connection, or a timeout. */
@@ -34,6 +36,10 @@ internal class RdTorrent(val id: String, val filename: String, val bytes: Long, 
 internal class RdFile(val id: Int, val path: String, val bytes: Long, val selected: Boolean, val link: String?) {
     val name: String get() = path.substringAfterLast('/')
     override fun toString() = "RdFile([private])"
+}
+/** A direct link from `unrestrict/link` and the file name it is for. */
+internal class RdUnrestricted(val download: String, val filename: String?) {
+    override fun toString() = "RdUnrestricted([private])"
 }
 internal class RdTorrentInfo(val id: String, val filename: String, val files: List<RdFile>) {
     override fun toString() = "RdTorrentInfo([private])"
@@ -75,14 +81,24 @@ internal class RealDebridApi(private val token: String, private val transport: R
     private val base: String = BASE) {
     init { require(base == BASE || !base.startsWith("https://api.real-debrid.com")) }
 
-    /** Ready torrents (status "downloaded"), newest first; at most [limit] (one request). */
-    fun readyTorrents(limit: Int = 500): List<RdTorrent> =
-        parseTorrents(get("torrents?limit=$limit")).filter { it.ready }.sortedByDescending { it.added }
+    /** Ready torrents (status "downloaded"), newest first: pages of [limit], at most [MAX_PAGES] of them. */
+    fun readyTorrents(limit: Int = 500): List<RdTorrent> {
+        val all = ArrayList<RdTorrent>()
+        for (page in 1..MAX_PAGES) {
+            val got = parseTorrents(get(if (page == 1) "torrents?limit=$limit" else "torrents?limit=$limit&page=$page"))
+            all += got
+            if (got.size < limit) break
+        }
+        return all.distinctBy { it.id }.filter { it.ready }.sortedByDescending { it.added }
+    }
 
     fun torrentInfo(id: String): RdTorrentInfo = parseInfo(get("torrents/info/" + URLEncoder.encode(id, "UTF-8")))
 
     /** A playable direct link for a hoster [link]: asked only at the moment of playing, since links expire. */
-    fun unrestrict(link: String): String = parseUnrestrict(request("POST", "unrestrict/link", mapOf("link" to link)))
+    fun unrestrict(link: String): String = unrestrictFile(link).download
+
+    /** As [unrestrict], with the name of the file Real-Debrid gives (checked against the chosen one before playing). */
+    fun unrestrictFile(link: String): RdUnrestricted = parseUnrestricted(request("POST", "unrestrict/link", mapOf("link" to link)))
 
     private fun get(path: String) = request("GET", path, emptyMap())
 
@@ -96,12 +112,14 @@ internal class RealDebridApi(private val token: String, private val transport: R
 
     companion object {
         const val BASE = "https://api.real-debrid.com/rest/1.0/"
+        const val MAX_PAGES = 10
         private val json = Json { ignoreUnknownKeys = true }
 
         fun problemOf(code: Int, body: String): RealDebridProblem {
             val errorCode = runCatching { ((json.parseToJsonElement(body) as JsonObject)["error_code"] as JsonPrimitive).longOrNull }.getOrNull()
             return when {
-                code == 401 || code == 403 || errorCode == 8L || errorCode in 12L..15L -> RealDebridProblem.BadKey
+                code == 401 || errorCode == 8L || errorCode in 12L..15L -> RealDebridProblem.BadKey
+                code == 403 -> RealDebridProblem.Refused
                 code == 429 || errorCode == 5L || errorCode == 34L -> RealDebridProblem.RateLimited
                 else -> RealDebridProblem.Failed
             }
@@ -118,10 +136,15 @@ internal class RealDebridApi(private val token: String, private val transport: R
                     t.text("status").orEmpty(), t.text("added").orEmpty())
             }
 
-        /** `links` hold one hoster link per selected file, in the files' order. */
+        /**
+         * `links` hold one hoster link per selected file, in the files' order. That holds only when there are as many
+         * links as selected files (an archive set gives one link for several): otherwise no file gets a link.
+         */
         fun parseInfo(body: String): RdTorrentInfo {
             val o = parse(body) as? JsonObject ?: throw RealDebridException(RealDebridProblem.Failed)
+            val selectedCount = (o["files"] as? JsonArray).orEmpty().count { ((it as? JsonObject)?.get("selected") as? JsonPrimitive)?.longOrNull == 1L }
             val links = (o["links"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.content }
+                .takeIf { it.size == selectedCount }.orEmpty()
             var next = 0
             val files = (o["files"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }.mapNotNull { f ->
                 val selected = f.number("selected") == 1L
@@ -131,9 +154,12 @@ internal class RealDebridApi(private val token: String, private val transport: R
             return RdTorrentInfo(o.text("id").orEmpty(), o.text("filename").orEmpty(), files)
         }
 
-        fun parseUnrestrict(body: String): String {
+        fun parseUnrestrict(body: String): String = parseUnrestricted(body).download
+
+        fun parseUnrestricted(body: String): RdUnrestricted {
             val o = parse(body) as? JsonObject ?: throw RealDebridException(RealDebridProblem.Failed)
-            return o.text("download")?.takeIf { it.startsWith("https://") } ?: throw RealDebridException(RealDebridProblem.Failed)
+            val download = o.text("download")?.takeIf { it.startsWith("https://") } ?: throw RealDebridException(RealDebridProblem.Failed)
+            return RdUnrestricted(download, o.text("filename"))
         }
     }
 }
