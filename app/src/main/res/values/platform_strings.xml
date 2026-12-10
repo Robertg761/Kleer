@@ -1,0 +1,5 @@
+<resources>
+    <!-- The TV's own search (Settings > Searchable apps, where the TV has it). -->
+    <string name="platform_search_hint">Search movies and series</string>
+    <string name="platform_search_description">Movies and series</string>
+</resources>
