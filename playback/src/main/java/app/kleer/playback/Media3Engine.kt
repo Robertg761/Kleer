@@ -1074,15 +1074,16 @@ class Media3Engine internal constructor(
      * Torrents are left out (no chapter read may compete with or force pieces) and so are servers that ignore Range
      * (that would mean downloading the file again).
      */
-    override suspend fun readChapters(durationMs: Long): List<Chapter> {
+    override suspend fun readChapters(durationMs: Long): List<Chapter>? {
         val token = generation
-        val current = player ?: return emptyList()
+        val current = player ?: return null
+        if (!timelineReady) return null
         val client = directClient ?: return emptyList()
         val url = directUrl ?: return emptyList()
-        if (session != null || rangeIgnored || directContainer != StreamContainer.PROGRESSIVE || !timelineReady ||
+        if (session != null || rangeIgnored || directContainer != StreamContainer.PROGRESSIVE ||
             current.isCurrentMediaItemLive || !current.isCurrentMediaItemSeekable) return emptyList()
         val found = httpChapters(client, url, durationMs, listOfNotNull(Locale.getDefault().toLanguageTag(), runCatching { Locale.getDefault().isO3Language }.getOrNull()))
-        return if (generation == token) found else emptyList()
+        return if (generation == token) found else null
     }
     /** OpenSubtitles hash of the playing file: two 64 KiB ranges, or the torrent's head and tail pieces. */
     override suspend fun videoIdentity(): VideoIdentity? {

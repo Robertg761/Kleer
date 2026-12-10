@@ -365,7 +365,15 @@ internal fun SeekControl(owner: SeekInputOwner, state: PlaybackState, modifier: 
             if (marks.isNotEmpty()) {
                 val gap = (if (slim) 2.dp else 3.dp).toPx()
                 val reach = thickness / 2 + 1.dp.toPx()
-                for (mark in marks) drawLine(CinemaColors.Ink, Offset(x(mark), y - reach), Offset(x(mark), y + reach), gap)
+                // Marks closer than a few pixels to the last one drawn would merge into a band: they are left out.
+                val apart = 4.dp.toPx() + gap
+                var last = Float.NEGATIVE_INFINITY
+                for (mark in marks) {
+                    val at = x(mark)
+                    if (at - last < apart) continue
+                    drawLine(CinemaColors.Ink, Offset(at, y - reach), Offset(at, y + reach), gap)
+                    last = at
+                }
             }
             if (enabled || duration != null) {
                 val radius = (if (slim) 4.dp + 3.dp * e else 6.dp + 3.dp * e).toPx()
@@ -382,10 +390,13 @@ internal fun SeekControl(owner: SeekInputOwner, state: PlaybackState, modifier: 
  * placed above the 48 dp control, inside the overlay's top padding) and is invisible to accessibility, which already
  * hears the position through the control's own state.
  */
+private val SeekBubbleMaxWidth = 320.dp
+
 @Composable private fun SeekBubble(text: String, fraction: Float, engaged: State<Float>) {
     CinemaText(text, Modifier
         .layout { measurable, constraints ->
-            val placeable = measurable.measure(Constraints(maxWidth = constraints.maxWidth))
+            // A long chapter name ends in "…" instead of running across the whole screen.
+            val placeable = measurable.measure(Constraints(maxWidth = minOf(constraints.maxWidth, SeekBubbleMaxWidth.roundToPx())))
             val inset = SeekTrackInset.roundToPx()
             val track = (constraints.maxWidth - inset * 2).coerceAtLeast(0)
             val x = (inset + track * fraction - placeable.width / 2f).toInt()

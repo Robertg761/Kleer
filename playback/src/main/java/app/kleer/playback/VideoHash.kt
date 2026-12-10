@@ -82,7 +82,7 @@ internal suspend fun httpVideoIdentity(client: OkHttpClient, url: String, sizeHi
 /** Like Media3's OkHttpDataSource: an explicit Range and Accept-Encoding: identity (addons cannot set either). */
 private suspend fun rangeChunk(client: OkHttpClient, url: String, start: Long): RangeChunk? {
     val request = Request.Builder().url(url).get().header("Range", "bytes=$start-${start + OPEN_SUBTITLES_CHUNK - 1}")
-        .header("Accept-Encoding", "identity").build()
+        .header("Accept-Encoding", "identity").tag(BackgroundRead::class.java, BackgroundRead).build()
     return client.newCall(request).readResponse { call, response ->
         val type = response.header("Content-Type")?.substringBefore(';')?.trim()?.lowercase(Locale.ROOT)
         val encoding = response.header("Content-Encoding")?.trim()?.lowercase(Locale.ROOT)

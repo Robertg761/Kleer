@@ -3,6 +3,8 @@ package app.kleer.playback
 import app.kleer.core.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonObject
 
 enum class Seekability { UNKNOWN, SEEKABLE, UNSEEKABLE }
@@ -191,9 +193,10 @@ interface PlaybackEngine {
     fun setSoundDelay(delayMs: Long) {}
     /**
      * Chapter marks of the playing file, read cheaply after playback started (bounded bytes, off the main thread); empty
-     * when the file has none or they cannot be read without cost. Cancellable.
+     * when the file has none or they cannot be read without cost. Null when the read did not complete (a request failed or
+     * timed out, or the file is not ready): it may be tried again at the next start of the file. Cancellable.
      */
-    suspend fun readChapters(durationMs: Long): List<Chapter> = emptyList()
+    suspend fun readChapters(durationMs: Long): List<Chapter>? = emptyList()
     fun seekToLiveEdge() {}
     /** The user is choosing subtitles now; preference changes must not trigger automatic choices. */
     fun noteManualSubtitleChoice() {}
@@ -262,6 +265,8 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
     private var chapters: List<Chapter> = emptyList()
     private var chaptersRead = false
     private var chapterJob: Job? = null
+    /** The chapter read and the video-hash read take turns, so the host never sees both at once besides the player. */
+    private val backgroundReads = Mutex()
     /** What the core holds as this video's resume offset; null until this playback has synced it. */
     private var coreOffsetMs: Long? = null
     private var lastPeriodicReport: Pair<Long, PlaybackPhase>? = null
@@ -541,8 +546,11 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         mutableState.first { it.phase == PlaybackPhase.PLAYING }
         delay(VIDEO_IDENTITY_DELAY_MS)
         if (generation != token || engine !== created || mutableState.value.live) return
-        val identity = try { created.videoIdentity() } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { null } ?: return
+        val identity = backgroundReads.withLock {
+            if (generation != token || engine !== created) return
+            try { created.videoIdentity() } catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) { null }
+        } ?: return
         if (generation != token || engine !== created) return
         identities[key] = identity
         val sent = send(CoreCommand.SetVideoParameters(identity.hash, identity.size, filenameHint ?: identity.filename), token).await()
@@ -1010,7 +1018,7 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
     fun adjustSoundDelay(deltaMs: Long) = setSoundDelay(soundDelayMs + deltaMs)
     /**
      * Once per file, a while after it started playing: chapter marks, in the background with a time limit. A failure or a
-     * timeout means no chapters; a restart before the read finished tries again.
+     * timeout means no chapters for now; a restart of the file (retry, healing, parked resume) tries again.
      */
     private fun readChaptersOnce() {
         if (chaptersRead || chapterJob?.isActive == true) return
@@ -1019,11 +1027,17 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         chapterJob = scope.launch {
             delay(CHAPTER_READ_DELAY_MS)
             if (generation != token || engine !== created) return@launch
-            val found = try {
-                withTimeoutOrNull(CHAPTER_READ_TIMEOUT_MS) { created.readChapters(created.durationMs) }.orEmpty()
-            } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { emptyList() }
+            // One background read at a time: the chapter read and the video-hash read never share the host together.
+            val found = backgroundReads.withLock {
+                if (generation != token || engine !== created) return@launch
+                try {
+                    withTimeoutOrNull(CHAPTER_READ_TIMEOUT_MS) { created.readChapters(created.durationMs) }
+                } catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) { null }
+            }
             if (generation != token || engine !== created) return@launch
+            // Only a completed read is final; a timeout or a failed request is tried again at the next start of this file.
+            if (found == null) return@launch
             chaptersRead = true
             chapters = found
             if (found.isNotEmpty()) mutableState.value = mutableState.value.copy(chapters = found)

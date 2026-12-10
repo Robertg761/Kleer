@@ -155,4 +155,84 @@ class ContainerChaptersTest {
             assertEquals(emptyList<Chapter>(), ContainerChapters.read(file, 600_000, budget = ChapterBudget(headBytes = 1024)))
         } finally { Thread.interrupted() }
     }
+
+    // MP4 writer: boxes with 32-bit sizes; Nero `chpl` version 1.
+    private fun box(type: String, vararg body: ByteArray): ByteArray { val payload = cat(*body)
+        return cat(be(payload.size + 8L, 4), type.toByteArray(Charsets.ISO_8859_1), payload) }
+    private fun be(value: Long, bytes: Int) = ByteArray(bytes) { i -> (value shr (8 * (bytes - 1 - i))).toByte() }
+    private fun chpl(vararg marks: Pair<Long, String>) = box("chpl", byteArrayOf(1, 0, 0, 0), ByteArray(4), byteArrayOf(marks.size.toByte()),
+        *marks.map { (ms, title) -> cat(be(ms * 10_000, 8), byteArrayOf(title.length.toByte()), title.toByteArray()) }.toTypedArray())
+    private val mp4Marks = listOf(Chapter(0, "Opening"), Chapter(60_000, "Into the city"), Chapter(120_000, "Finale"))
+    private val udta = box("udta", chpl(0L to "Opening", 60_000L to "Into the city", 120_000L to "Finale"))
+    private fun moov(tracks: Int, trackBytes: Int, vararg tail: ByteArray) =
+        box("moov", box("mvhd", ByteArray(100)), *Array(tracks) { box("trak", ByteArray(trackBytes)) }, *tail)
+    private val ftyp = box("ftyp", "isom".toByteArray(), ByteArray(4))
+
+    /** [prefix], then [gap] bytes of media data never stored, then [suffix]; counts requests. */
+    private class Sparse(val prefix: ByteArray, val gap: Long, val suffix: ByteArray) : ChapterRangeReader {
+        var requests = 0
+        val size = prefix.size + gap + suffix.size
+        override fun read(offset: Long, length: Int): ByteArray {
+            requests++
+            val end = minOf(size, offset + length)
+            return ByteArray(maxOf(0, (end - offset).toInt())) { i ->
+                val at = offset + i
+                when {
+                    at < prefix.size -> prefix[at.toInt()]
+                    at < prefix.size + gap -> 0
+                    else -> suffix[(at - prefix.size - gap).toInt()]
+                }
+            }
+        }
+    }
+    private fun mdatHeader(bytes: Long) = cat(be(bytes, 4), "mdat".toByteArray())
+
+    @Test fun mp4WithMoovAtTheEndReadsItsTailOnceWhateverTheTrackCount() {
+        for (tracks in listOf(3, 8, 20)) {
+            val gap = 50_000_000L
+            val file = Sparse(cat(ftyp, mdatHeader(gap + 8)), gap, moov(tracks, 40_000, udta))
+            assertEquals("$tracks tracks", mp4Marks, ContainerChapters.read(file, 600_000))
+            assertEquals("$tracks tracks: head, moov header, moov tail", 3, file.requests)
+        }
+    }
+
+    @Test fun mp4WithALargeMoovFirstReadsItsTailOnceWhateverTheTrackCount() {
+        for (tracks in listOf(3, 8, 20)) {
+            val file = Sparse(cat(ftyp, moov(tracks, 200 * 1024, udta), mdatHeader(1_000_008)), 1_000_000, ByteArray(0))
+            assertEquals("$tracks tracks", mp4Marks, ContainerChapters.read(file, 600_000))
+            assertEquals("$tracks tracks: head, moov tail", 2, file.requests)
+        }
+    }
+
+    @Test fun mp4WithUdtaNotLastIsWalkedWithinAFewRequests() {
+        // udta early in moov: the tail holds no udta, the walk finds it after two box headers.
+        val early = Sparse(cat(ftyp, moov(0, 0, udta, *Array(4) { box("trak", ByteArray(300 * 1024)) })), 0, ByteArray(0))
+        assertEquals(mp4Marks, ContainerChapters.read(early, 600_000))
+        assertTrue(early.requests <= Mp4Chapters.MP4_READS)
+        // udta after many large tracks and before a large free box: past the request cap, no chapters, few requests.
+        val late = Sparse(cat(ftyp, moov(20, 300 * 1024, udta, box("free", ByteArray(200 * 1024)))), 0, ByteArray(0))
+        assertEquals(emptyList<Chapter>(), ContainerChapters.read(late, 600_000, budget = ChapterBudget(totalBytes = 64L shl 20)))
+        assertTrue("${late.requests} requests", late.requests <= Mp4Chapters.MP4_READS)
+    }
+
+    @Test fun orderedEditionsAndLinkedChaptersAreLeftOut() {
+        val ordered = edition(uint(0x45DD, 1), atom(0, "Part A"), atom(30_000, "Part B"))
+        assertEquals(emptyList<Chapter>(), ContainerChapters.read(Bytes(cat(header, segment(chapters(ordered)))), 600_000))
+        val linked = edition(atom(0, "Episode"), atom(30_000, "OP", el(0x6E67, ByteArray(16))), atom(60_000, "Part B"))
+        assertEquals(emptyList<Chapter>(), ContainerChapters.read(Bytes(cat(header, segment(chapters(linked)))), 600_000))
+        // A plain edition next to an ordered one is still used.
+        val plain = edition(atom(0, "Start"), atom(45_000, "Middle"))
+        assertEquals(listOf(Chapter(0, "Start"), Chapter(45_000, "Middle")),
+            ContainerChapters.read(Bytes(cat(header, segment(chapters(ordered, plain)))), 600_000))
+        // An ordered flag of 0 is a plain edition.
+        val notOrdered = edition(uint(0x45DD, 0), atom(0, "Start"), atom(45_000, "Middle"))
+        assertEquals(2, ContainerChapters.read(Bytes(cat(header, segment(chapters(notOrdered)))), 600_000).size)
+    }
+
+    @Test fun atMost150ChaptersAreKept() {
+        val many = (0 until 400).map { Chapter(it * 1_000L, "Song $it") }
+        val kept = ContainerChapters.tidy(many, 1_000_000)
+        assertEquals(150, kept.size)
+        assertEquals(many.take(150), kept)
+    }
 }

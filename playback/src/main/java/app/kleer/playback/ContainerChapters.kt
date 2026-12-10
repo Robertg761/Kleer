@@ -30,6 +30,8 @@ internal class BudgetedReader(private val source: ChapterRangeReader, private va
     private var head: ByteArray? = null
     private var spent = 0L
     private var reads = 0
+    /** Requests allowed for this read; a container may lower it below the budget's. */
+    var readLimit = budget.reads
     fun head(): ByteArray = head ?: fetch(0, budget.headBytes).also { head = it }
     fun read(offset: Long, length: Int): ByteArray {
         if (offset < 0 || length < 0) throw ChapterBudgetExceeded()
@@ -40,7 +42,7 @@ internal class BudgetedReader(private val source: ChapterRangeReader, private va
         return fetch(offset, length)
     }
     private fun fetch(offset: Long, length: Int): ByteArray {
-        if (++reads > budget.reads || spent + length > budget.totalBytes) throw ChapterBudgetExceeded()
+        if (++reads > minOf(budget.reads, readLimit) || spent + length > budget.totalBytes) throw ChapterBudgetExceeded()
         if (Thread.currentThread().isInterrupted) throw ChapterBudgetExceeded()
         val bytes = source.read(offset, length) ?: throw ChapterBudgetExceeded()
         if (bytes.size > length) throw ChapterBudgetExceeded()
@@ -88,7 +90,8 @@ object ContainerChapters {
         val type = String(head, 4, 4, Charsets.ISO_8859_1)
         return type in setOf("ftyp", "moov", "free", "skip", "wide", "mdat", "pnot")
     }
-    private const val MAX_CHAPTERS = 500
+    /** More than this is a compilation or a concert; the list and the bar stay light. */
+    internal const val MAX_CHAPTERS = 150
 }
 
 internal class MalformedChapters : RuntimeException()
@@ -129,6 +132,8 @@ internal object MatroskaChapters {
     private const val EDITION = 0x45B9L
     private const val EDITION_HIDDEN = 0x45BDL
     private const val EDITION_DEFAULT = 0x45DBL
+    private const val EDITION_ORDERED = 0x45DDL
+    private const val SEGMENT_UUID = 0x6E67L
     private const val ATOM = 0xB6L
     private const val TIME_START = 0x91L
     private const val ATOM_HIDDEN = 0x98L
@@ -204,9 +209,12 @@ internal object MatroskaChapters {
             for (field in children(bytes, edition)) when (field.id) {
                 EDITION_HIDDEN -> hidden = unsigned(bytes, field) == 1L
                 EDITION_DEFAULT -> default = unsigned(bytes, field) == 1L
+                // Ordered chapters play parts in another order (or from other files): their times are not this file's.
+                EDITION_ORDERED -> if (unsigned(bytes, field) != 0L) hidden = true
                 // Only the edition's own atoms: nested (sub-)chapters are left out.
-                ATOM -> atom(bytes, field, languages)?.let(atoms::add)
+                ATOM -> if (linked(bytes, field)) hidden = true else atom(bytes, field, languages)?.let(atoms::add)
             }
+            // Left out entirely rather than shown with wrong marks.
             Edition(hidden, default, atoms)
         }.toList()
         val visible = editions.filter { !it.hidden }
@@ -236,6 +244,9 @@ internal object MatroskaChapters {
         if (hidden || !enabled || start == null || start < 0) return null
         return Chapter(start / 1_000_000, pickTitle(titles, languages))
     }
+
+    /** An atom that points into another file (linked segment): its times are not this file's. */
+    private fun linked(bytes: ByteArray, atom: Element): Boolean = children(bytes, atom).any { it.id == SEGMENT_UUID }
 
     /** Direct children of [parent]; stops at the first malformed one. Bounded by the parent's bytes and a count. */
     private fun children(bytes: ByteArray, parent: Element): Sequence<Element> = sequence {
@@ -293,13 +304,59 @@ internal object MatroskaChapters {
 
 /** Nero chapters (`moov/udta/chpl`), which MP4 muxers such as FFmpeg and mp4v2 write. */
 internal object Mp4Chapters {
+    /** Requests for one MP4 read, head included: walking to `moov`, its tail, and a few box headers at most. */
+    internal const val MP4_READS = 8
+
     fun read(reader: BudgetedReader, budget: ChapterBudget): List<Chapter> {
+        reader.readLimit = MP4_READS
         val moov = findBox(reader, 0, Long.MAX_VALUE, "moov") ?: return emptyList()
+        // FFmpeg and mp4v2 write `udta` last in `moov`: its tail in one request usually holds it, instead of one request
+        // per track header.
+        fromTail(reader, budget, moov)?.let { return it }
         val udta = findBox(reader, moov.first, moov.second, "udta") ?: return emptyList()
         val chpl = findBox(reader, udta.first, udta.second, "chpl") ?: return emptyList()
         val length = chpl.second - chpl.first
         if (length > budget.elementBytes) return emptyList()
         return parseChpl(reader.read(chpl.first, length.toInt()))
+    }
+
+    /**
+     * Chapters from a `udta` box that ends `moov`, found in the last [ChapterBudget.elementBytes] of it; null when that tail
+     * does not hold one with a whole `chpl` (the caller then walks the boxes).
+     */
+    private fun fromTail(reader: BudgetedReader, budget: ChapterBudget, moov: Pair<Long, Long>): List<Chapter>? {
+        val (start, end) = moov
+        if (end == Long.MAX_VALUE || end <= start) return null
+        val tailStart = maxOf(start, end - budget.elementBytes)
+        val tail = reader.read(tailStart, (end - tailStart).toInt())
+        if (tail.size.toLong() != end - tailStart) return null
+        var at = tail.size - 4
+        while (at >= 4) {
+            if (tail[at] == 'u'.code.toByte() && tail[at + 1] == 'd'.code.toByte() && tail[at + 2] == 't'.code.toByte() &&
+                tail[at + 3] == 'a'.code.toByte()) {
+                val box = at - 4
+                val size = be32(tail, box)
+                // Only a box that ends exactly where `moov` ends is taken as moov's own udta.
+                if (size >= 8 && box + size == tail.size.toLong()) {
+                    chplIn(tail, box + 8, tail.size)?.let { (from, to) -> return parseChpl(tail.copyOfRange(from, to)) }
+                }
+            }
+            at--
+        }
+        return null
+    }
+
+    /** Payload (start, end) of a `chpl` child of the box payload [from] until [until], walking in memory. */
+    private fun chplIn(bytes: ByteArray, from: Int, until: Int): Pair<Int, Int>? {
+        var at = from
+        var steps = 0
+        while (at + 8 <= until && steps++ < 32) {
+            val size = be32(bytes, at)
+            if (size < 8 || at + size > until) return null
+            if (String(bytes, at + 4, 4, Charsets.ISO_8859_1) == "chpl") return (at + 8) to (at + size.toInt())
+            at += size.toInt()
+        }
+        return null
     }
 
     /** Payload range (start, end) of the first [type] box between [from] and [until]. */
