@@ -191,6 +191,8 @@ import app.kleer.update.UpdatePhase
         ChoiceRow(INTROS_SETTING, prefs.skipIntros, app.kleer.playback.IntroSkipMode.entries.map { it.label() to it }, KleerIcons.FastForward) { value ->
             update { it.copy(skipIntros = value) }
         }
+        ChoiceRow(REWIND_SETTING, prefs.resumeRewindMs, app.kleer.playback.ResumeRewind.CHOICES.map { rewindLabel(it) to it },
+            KleerIcons.Replay) { value -> update { it.copy(resumeRewindMs = value) } }
         ChoiceRow(PlaybackSettingNames.SKIP_STEP, prefs.seekStepMs, (SkipSteps + prefs.seekStepMs).distinct().sorted().map { skipStepLabel(it) to it },
             KleerIcons.Forward) { value -> update { it.copy(seekStepMs = value) } }
         ChoiceRow(PlaybackSettingNames.TIME, prefs.timeDisplay, TimeDisplay.entries.map { it.label() to it }, KleerIcons.Timer) { value ->

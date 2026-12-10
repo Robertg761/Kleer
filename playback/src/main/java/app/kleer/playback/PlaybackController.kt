@@ -97,7 +97,12 @@ data class PlaybackState(val phase: PlaybackPhase = PlaybackPhase.IDLE, val posi
     /** Times another source was started automatically since the viewer started this video. */
     val sourceSwitches: Int = 0,
     /** A connection failure is shown, and playback carries on by itself once the source's server answers again. */
-    val waitingForConnection: Boolean = false) {
+    val waitingForConnection: Boolean = false,
+    /**
+     * This start was set a few seconds before the place the viewer left, which is this ([ResumeRewind]); null once
+     * playback passes it or the viewer seeks. Until then progress is saved as this, never earlier.
+     */
+    val rewoundFromMs: Long? = null) {
     /** A short clip is playing in place of the title: its progress is not saved and nothing autoplays after it. */
     val shortSource: Boolean get() = warnings.any { it.kind == PlaybackWarningKind.SHORT_SOURCE }
 }
@@ -203,7 +208,10 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
     runtimeErrors: Flow<List<CoreError>> = emptyFlow(),
     /** Automatic recovery from failures and stuck playback; null shows every failure as it happens. */
     private val healing: HealingPolicy? = null,
-    private val connectivity: Connectivity = Connectivity.Always) {
+    private val connectivity: Connectivity = Connectivity.Always,
+    /** Monotonic milliseconds, for how long a pause lasted ([ResumeRewind]). */
+    clock: () -> Long = { System.nanoTime() / 1_000_000 }) {
+    private val rewinder = ResumeRewinder(clock)
     private val mutableState = MutableStateFlow(PlaybackState())
     val state = mutableState.asStateFlow()
     val sleepTimer = PlaybackSleepTimer(scope, { sleepExpired() })
@@ -382,16 +390,21 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         seekTo(target)
     }
     /** [choice]: how far Kleer may go by itself if this source does not work ([SourceChoice]). */
-    fun play(selection: SelectedStream, metadata: PlaybackMetadata? = null, choice: SourceChoice = SourceChoice.PICKED) {
+    /** [resuming]: the viewer chose to continue a title from its saved place (Resume, Continue watching). */
+    fun play(selection: SelectedStream, metadata: PlaybackMetadata? = null, choice: SourceChoice = SourceChoice.PICKED,
+        resuming: Boolean = false) {
         chain = Chain(choice, selection)
-        launch(selection, metadata)
+        // Coming back to a saved place: a few seconds earlier, so the viewer catches the line they stopped on.
+        val start = if (!resuming) null
+            else rewinder.atStart(selection.videoId, selection.metaId, selection.resumeMs, mutableState.value.preferences.resumeRewindMs)
+        launch(start?.let { selection.withResume(it) } ?: selection, metadata, rewoundFromMs = start?.let { selection.resumeMs })
     }
     /**
      * Starts [selection] within the current viewing. [startPlaying] false keeps a paused viewer paused across an automatic
      * restart; [recovery] says why Kleer is starting it by itself; [exact] starts at the given place even near the end.
      */
     private fun launch(selection: SelectedStream, metadata: PlaybackMetadata?, startPlaying: Boolean = true,
-        recovery: PlaybackRecovery? = null, exact: Boolean = false, keepSleepTimer: Boolean = false) {
+        recovery: PlaybackRecovery? = null, exact: Boolean = false, keepSleepTimer: Boolean = false, rewoundFromMs: Long? = null) {
         // A retry of the same stream keeps its one automatic audio-output restart spent.
         val sameStream = activeSelection?.stream === selection.stream
         if (!sameStream) { audioRestarted = false; storageRestartedAtMs = null; titleResumeMs = selection.resumeMs.coerceAtLeast(0) }
@@ -420,7 +433,9 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         backgroundHold = false
         mutableState.value = withProgressStatus(PlaybackState(if (startPlaying) PlaybackPhase.RESOLVING else PlaybackPhase.PAUSED,
             selection.resumeMs, playWhenReady = startPlaying, preferences = mutableState.value.preferences, effectiveSpeed = mutableState.value.effectiveSpeed, sourceGeneration = generation,
-            startedFromMs = selection.resumeMs.coerceAtLeast(0), recovery = recovery, sourceSwitches = chain?.switches ?: 0))
+            startedFromMs = selection.resumeMs.coerceAtLeast(0), recovery = recovery, sourceSwitches = chain?.switches ?: 0,
+            rewoundFromMs = rewoundFromMs))
+        rewinder.started(selection.resumeMs.coerceAtLeast(0))
         resolving = scope.launch {
             val started = send(CoreCommand.StartPlayback(selection, selection.metaId ?: selection.videoId), token).await()
             if (generation != token) return@launch
@@ -480,6 +495,7 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
                         delay(500)
                         if (generation != token || engine !== created) break
                         updatePosition()
+                        rewinder.active(selection.videoId, selection.metaId, mutableState.value.phase == PlaybackPhase.PAUSED)
                         watch(created, 500)
                         if (generation != token || engine !== created) break
                         if (++samples == 10) {
@@ -601,7 +617,7 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
             is EngineEvent.Recovering -> mutableState.value.copy(reconnecting = event.active,
                 phase = if (event.active && desiredPlaying) PlaybackPhase.BUFFERING else mutableState.value.phase)
             is EngineEvent.SubtitleStatus -> mutableState.value.copy(subtitleLoading = event.loading, subtitleDelayMs = event.delayMs)
-            is EngineEvent.StartPosition -> mutableState.value.copy(startedFromMs = event.positionMs.coerceAtLeast(0),
+            is EngineEvent.StartPosition -> mutableState.value.copy(startedFromMs = event.positionMs.coerceAtLeast(0), rewoundFromMs = null,
                 positionMs = event.positionMs.coerceAtLeast(0))
             is EngineEvent.SourceStatus -> mutableState.value.copy(sourceStatus = event.status)
             is EngineEvent.VideoAspect -> mutableState.value.copy(videoAspect = event.aspect.takeIf { it.isFinite() && it > 0f })
@@ -620,7 +636,8 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         val current = mutableState.value
         val duration = it.durationMs.coerceAtLeast(0)
         val short = shortSource(duration, current.live)
-        mutableState.value = current.copy(positionMs = it.positionMs.coerceAtLeast(0), durationMs = duration, bufferedPositionMs = it.bufferedPositionMs.coerceAtLeast(0),
+        mutableState.value = current.copy(positionMs = it.positionMs.coerceAtLeast(0), durationMs = duration,
+            rewoundFromMs = current.rewoundFromMs?.takeIf { from -> it.positionMs < from }, bufferedPositionMs = it.bufferedPositionMs.coerceAtLeast(0),
             liveOffsetMs = if (current.live) it.liveOffsetMs?.coerceAtLeast(0) else null,
             warnings = when {
                 short == current.shortSource -> current.warnings
@@ -636,7 +653,8 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         if (shortSource(it.durationMs, live)) return@let null
         // A live window position is meaningless later: never save a resume point for live streams.
         val duration = if (live) 0 else it.durationMs.coerceAtLeast(0)
-        val position = if (live) 0 else it.positionMs.coerceAtLeast(0)
+        // Replaying the seconds before where the viewer left ([PlaybackState.rewoundFromMs]) does not move the saved place back.
+        val position = if (live) 0 else it.positionMs.coerceAtLeast(0).let { at -> maxOf(at, mutableState.value.rewoundFromMs ?: 0) }
         // The core's TimeChanged only moves the saved offset forward. The first report of a playback
         // (Start over, restart near the end, a shorter source) and any backward move are sent as a
         // Seek, which sets it exactly. Without a known duration the core cannot judge "watched"
@@ -700,12 +718,24 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         if (mutableState.value.parked) {
             val parked = mutableState.value
             chain?.fresh()
-            activeSelection?.let { launch(it.withResume(if (parked.live) 0 else parked.positionMs), activeMetadata, exact = true) }
+            // Back after a long pause: the source starts again a few seconds earlier, in this one start (no second seek).
+            val rewound = if (parked.live) null else rewinder.afterPause(parked.positionMs, parked.preferences.resumeRewindMs, false)
+            activeSelection?.let { launch(it.withResume(if (parked.live) 0 else rewound ?: parked.positionMs), activeMetadata, exact = true,
+                rewoundFromMs = if (rewound != null) maxOf(parked.positionMs, parked.rewoundFromMs ?: 0) else parked.rewoundFromMs) }
             return
         }
         if (mutableState.value.phase in setOf(PlaybackPhase.IDLE, PlaybackPhase.FAILED, PlaybackPhase.ENDED)) return
         val token = generation
         val current = engine
+        // Back after a long pause: a few seconds back first, normally inside what is already buffered.
+        if (current?.progressReady == true) {
+            val left = current.positionMs.coerceAtLeast(0)
+            rewinder.afterPause(left, mutableState.value.preferences.resumeRewindMs, mutableState.value.live)?.let { target ->
+                current.seekTo(target)
+                if (generation != token || engine !== current) return
+                mutableState.value = mutableState.value.copy(positionMs = target, rewoundFromMs = maxOf(left, mutableState.value.rewoundFromMs ?: 0))
+            }
+        }
         desiredPlaying = true
         backgroundHold = false
         // Pressing play after the sleep timer stopped things means someone is watching again.
@@ -987,12 +1017,15 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         current?.pause()
         if (generation != token || engine !== current) return
         mutableState.value = mutableState.value.copy(phase = PlaybackPhase.PAUSED); report(); updatePosition()
+        activeSelection?.let { rewinder.active(it.videoId, it.metaId, paused = true) }
     }
     fun seekTo(positionMs: Long) {
         if (mutableState.value.parked) {
             // No player: remember where to restart.
             val parked = mutableState.value
-            if (!parked.live) mutableState.value = parked.copy(positionMs = seekTarget(positionMs, 0, parked.durationMs.takeIf { it > 0 }))
+            if (!parked.live) mutableState.value = parked.copy(positionMs = seekTarget(positionMs, 0, parked.durationMs.takeIf { it > 0 }),
+                rewoundFromMs = null)
+            rewinder.jumped(mutableState.value.positionMs)
             return
         }
         if (mutableState.value.phase in setOf(PlaybackPhase.IDLE, PlaybackPhase.FAILED, PlaybackPhase.ENDED) ||
@@ -1003,7 +1036,8 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         val target = seekTarget(positionMs, 0, duration)
         current?.seekTo(target)
         if (generation != token || engine !== current) return
-        mutableState.value = mutableState.value.copy(positionMs = target)
+        rewinder.jumped(target)
+        mutableState.value = mutableState.value.copy(positionMs = target, rewoundFromMs = null)
         report(seek = true); updatePosition()
     }
     /**

@@ -586,6 +586,70 @@ class PlayerTvOverlayTest {
         }
     }
 
+    /** The controller's clock, moved by hand: how long a pause lasted. */
+    private var now = 1_000_000L
+
+    /** Rewind when resuming: Play after a minute or more of pause steps back a few seconds first, once. */
+    @Test fun playAfterALongPauseStepsBackAFewSeconds() = withPlayer(resumeMs = START_MS) { f ->
+        playOnFor(f, 60_000)
+        press(KeyEvent.KEYCODE_DPAD_CENTER) // pause
+        assertFalse(f.controller.state.value.playWhenReady)
+        now += 61_000
+        press(KeyEvent.KEYCODE_DPAD_CENTER) // play
+        assertEquals(listOf(PLAYED_MS - 5_000L), f.engine.seeks)
+        assertEquals(PlaybackPhase.PLAYING, f.controller.state.value.phase)
+        assertEquals(PLAYED_MS, f.controller.state.value.rewoundFromMs)
+        // A short pause after it: no second step back.
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        now += 20_000
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        assertEquals(listOf(PLAYED_MS - 5_000L), f.engine.seeks)
+    }
+
+    /** Pressing play just after the start (here, the resumed place): nothing to catch up on yet. */
+    @Test fun playAfterALongPauseRightAfterTheStartDoesNotStepBack() = withPlayer(resumeMs = START_MS) { f ->
+        press(KeyEvent.KEYCODE_DPAD_CENTER) // pause
+        now += 61_000
+        press(KeyEvent.KEYCODE_DPAD_CENTER) // play
+        assertTrue(f.engine.seeks.isEmpty())
+    }
+
+    /** Playback moves on by [ms] from the resumed place, as if watched. */
+    private fun playOnFor(f: Fixture, ms: Long) {
+        compose.runOnIdle { f.engine.positionMs = START_MS + ms; f.engine.emit(EngineEvent.PositionDiscontinuity) }
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.waitForIdle()
+    }
+
+    /**
+     * Paused long enough that the TV let the player go: Play starts the same source again, already a few seconds back
+     * (one start, no second seek), still in the player and not the source list (Robert's report of 2026-12-06).
+     */
+    @Test fun playOnAPlayerParkedAfterALongPauseStartsAFewSecondsBack() {
+        var left = 0
+        withPlayer(resumeMs = START_MS, onLeave = { left++ }) { f ->
+            playOnFor(f, 60_000)
+            press(KeyEvent.KEYCODE_DPAD_CENTER) // pause
+            compose.runOnIdle { f.engine.startPlaying = false; f.controller.park() }
+            compose.waitForIdle()
+            now += 10 * 60_000L
+            val before = f.engine.requests.size
+            pressAndRelease(KeyEvent.KEYCODE_DPAD_CENTER)
+            compose.onNodeWithText("Cancel").assertIsFocused()
+            assertEquals(0, left)
+            assertEquals(before + 1, f.engine.requests.size)
+            assertEquals(PLAYED_MS - 5_000L, f.engine.requests.last().resumeMs)
+            assertTrue("No second seek", f.engine.seeks.isEmpty())
+            compose.runOnIdle { f.engine.emit(EngineEvent.Playing) }
+            compose.mainClock.advanceTimeBy(2_000)
+            assertEquals(PlaybackPhase.PLAYING, f.controller.state.value.phase)
+            assertEquals("Resumed from tells the real start", PLAYED_MS - 5_000L, f.controller.state.value.startedFromMs)
+            // The strip offers "Start over"; its focus hint, "Resumed from …", is read from startedFromMs (checked above).
+            compose.onNodeWithText("Start over").assertExists()
+            assertEquals(0, left)
+        }
+    }
+
     @Test fun cancelOnTheLoadingScreenStillLeavesWhenPressedThere() {
         var left = 0
         withPlayer(resumeMs = START_MS, onLeave = { left++ }) { f ->
@@ -652,7 +716,7 @@ class PlayerTvOverlayTest {
         val engine = Engine()
         lateinit var controller: PlaybackController
         compose.runOnUiThread {
-            controller = PlaybackController(scope, { engine }, { CoreCommandResult.Success })
+            controller = PlaybackController(scope, { engine }, { CoreCommandResult.Success }, clock = { now })
             controller.updatePreferences(controller.state.value.preferences.copy(skipIntros = introSkip))
             controller.play(SelectedStream("series", "tv-fixture", StreamDescriptor("fixture",
                 buildJsonObject { put("url", "https://fixture.invalid/video") }), resumeMs, "tv-fixture-show"))
@@ -789,5 +853,7 @@ class PlayerTvOverlayTest {
     private companion object {
         const val DENSITY = 2f // xhdpi
         const val START_MS = 17 * 60_000L + 42_000L
+        /** A minute watched after [START_MS]. */
+        const val PLAYED_MS = START_MS + 60_000L
     }
 }

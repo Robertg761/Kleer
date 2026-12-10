@@ -84,6 +84,40 @@ class AutoSkipperTest {
         assertNull(AutoSkipper().observe(119_000, episode))
     }
 
+    /**
+     * Rewind when resuming meets skipping by themselves: starting a few seconds before a saved place just past the
+     * intro lands in the intro's end. That is replayed on purpose, never jumped (no rewind, jump, rewind loop).
+     */
+    @Test fun aResumeRewoundIntoTheIntrosEndDoesNotJump() {
+        val skipper = AutoSkipper()
+        val jumps = mutableListOf<SkipSegment>()
+        // Saved at 2:02, started at 1:57: the intro (1:00 to 2:00) was already behind the viewer.
+        var at = 117_000L
+        while (at < 125_000) { skipper.observe(at, episode, rewoundFromMs = 122_000)?.let { jumps += it }; at += 500 }
+        assertEquals(emptyList<SkipSegment>(), jumps)
+        assertTrue("The button is there if they want it", skipper.offersButton(intro))
+    }
+
+    @Test fun aResumeRewoundInsideTheIntroStillSkipsIt() {
+        // Saved at 1:30, in the middle of the intro: playback starts in it, so it is skipped as any start inside it is.
+        assertEquals(intro, AutoSkipper().observe(85_000, episode, rewoundFromMs = 90_000))
+    }
+
+    /** After a skip jump and a long pause: Play does not rewind (the jump is too recent), so the intro is not re-entered. */
+    @Test fun aSkipJumpThenALongPauseIsStable() {
+        val skipper = AutoSkipper()
+        val jumps = mutableListOf<SkipSegment>()
+        val end = skipper.play(50_000, 122_000, jumps)
+        assertEquals(listOf(intro), jumps)
+        val rewind = app.kleer.playback.ResumeRewind.afterPause(end, 5_000, pausedForMs = 10 * 60_000L, lastJumpMs = intro.endMs, live = false)
+        assertNull(rewind)
+        // However long the pause, a rewind never reaches back behind the jump, so it never re-enters the intro.
+        for (played in 0L..60_000L step 500) for (length in app.kleer.playback.ResumeRewind.CHOICES) {
+            val target = app.kleer.playback.ResumeRewind.afterPause(intro.endMs + played, length, 10 * 60_000L, intro.endMs, false)
+            assertTrue("$played ms after the jump, $length ms rewind: $target", target == null || target >= intro.endMs)
+        }
+    }
+
     @Test fun aReplayMaySkipEverythingOnceMore() {
         val skipper = AutoSkipper()
         skipper.play(50_000, 130_000)
