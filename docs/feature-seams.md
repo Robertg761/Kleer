@@ -195,8 +195,8 @@ true while `!ready`.
 
 ## Home rows (`HomeRowsTransform`)
 
-Adds, removes and reorders Home's rows (not Search, not a catalog's See all page). Applied before the filters, in
-module order.
+Adds, removes and reorders Home's rows (not Search results, not a catalog's See all page). Applied before the
+filters, in module order. Search's "trending" suggestions are drawn from Home's rows, so they see the result too.
 
 ```kotlin
 object MyListsRows : HomeRowsTransform {
@@ -225,7 +225,7 @@ seeAllPane = null, seeAllArgument = null, feedsHero = false)`:
 - See all: none, unless `seeAllPane` names a page (opened with `seeAllArgument`).
 - The billboard: an inserted row never fills it unless `feedsHero = true` (and it is the first row with titles).
 - `loading` shows the usual loading shelf. Do not pass `error`: its Retry asks the core, which knows nothing of your
-  row; show an empty row (left out by Home) or keep `loading` instead.
+  row. A row with no titles that is not loading shows "No results in this catalog.": leave it out of the list instead.
 - Each title in `items` is an ordinary `MediaItem` (`id`, `type`, `name`, `poster`, ...): opening it opens its title
   page through the addons as any card does.
 
