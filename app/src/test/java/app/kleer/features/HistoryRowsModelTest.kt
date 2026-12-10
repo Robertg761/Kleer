@@ -50,7 +50,9 @@ class HistoryRowsModelTest {
     }
 
     private inner class Harness(profile: MutableStateFlow<String>, val source: Source = Source(), arranged: Boolean = false) {
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined).also { scopes += it }
+        // The main looper, as in the app (a browse model's scope): with Unconfined the rows' collectors resume on whatever
+        // background thread finished their work and race the main thread over Home's rows.
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate).also { scopes += it }
         val core = TvShellDriver.standInCore()
         val env = ContentFilterEnv(core, scope, null)
         val history = HistoryRowsTransform(source = { source }, settleMs = 0, homeWaitMs = 0, profiles = { profile })
@@ -58,11 +60,14 @@ class HistoryRowsModelTest {
         val snapshots = MutableStateFlow(CoreSnapshot())
         val model = BrowseViewModel(snapshots, { }, scope, contentFilters = BrowseFilters(emptyList(), live))
         val rows get() = model.state.value.catalogRows
-        init { kotlinx.coroutines.runBlocking { env.settings.awaitLoaded() }; model.openHome(); snapshots.value = CoreSnapshot(catalogRows = home) }
+        init {
+            val deadline = System.currentTimeMillis() + 5_000
+            while (!env.settings.loaded.value && System.currentTimeMillis() < deadline) { org.robolectric.shadows.ShadowLooper.idleMainLooper(50, java.util.concurrent.TimeUnit.MILLISECONDS); Thread.sleep(5) }
+            model.openHome(); snapshots.value = CoreSnapshot(catalogRows = home) }
         fun names() = rows.map { it.name }
         fun await(what: String, check: () -> Boolean) {
             val deadline = System.currentTimeMillis() + 5_000
-            while (!check() && System.currentTimeMillis() < deadline) { org.robolectric.shadows.ShadowLooper.idleMainLooper(); Thread.sleep(20) }
+            while (!check() && System.currentTimeMillis() < deadline) { org.robolectric.shadows.ShadowLooper.idleMainLooper(50, java.util.concurrent.TimeUnit.MILLISECONDS); Thread.sleep(20) }
             assertTrue(what + ": " + names(), check())
         }
     }
@@ -98,17 +103,17 @@ class HistoryRowsModelTest {
         h.await("the cached row shows") { "Because you watched Dune" in h.names() }
         val shown = h.rows
         val deadline = System.currentTimeMillis() + 5_000
-        while (store.read("p1")?.builtAt == 0L && System.currentTimeMillis() < deadline) Thread.sleep(20)
+        while (store.read("p1")?.builtAt == 0L && System.currentTimeMillis() < deadline) { org.robolectric.shadows.ShadowLooper.idleMainLooper(50, java.util.concurrent.TimeUnit.MILLISECONDS); Thread.sleep(20) }
         val rebuilt = store.read("p1")!!
         assertNotEquals(0L, rebuilt.builtAt)
         assertTrue(rebuilt.rows.isNotEmpty())
-        Thread.sleep(200); org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        Thread.sleep(200); org.robolectric.shadows.ShadowLooper.idleMainLooper(50, java.util.concurrent.TimeUnit.MILLISECONDS)
         assertEquals("Home is unchanged while it shows", shown.map { it.name }, h.names())
         // The next visit (a new browse model, as after the app restarts) shows the new rows from the cache.
         val next = Harness(MutableStateFlow("p1"))
         next.await("the rebuilt rows show") { next.names().any { it.startsWith("Because you watched Seed") } }
         // A fresh cache is not rebuilt again.
-        Thread.sleep(300)
+        repeat(15) { org.robolectric.shadows.ShadowLooper.idleMainLooper(50, java.util.concurrent.TimeUnit.MILLISECONDS); Thread.sleep(20) }
         assertEquals(0, next.source.described)
     }
 
@@ -117,7 +122,7 @@ class HistoryRowsModelTest {
         val h = Harness(MutableStateFlow("p1"), Source(offline = true))
         h.await("the cached row shows") { "Because you watched Dune" in h.names() }
         val deadline = System.currentTimeMillis() + 5_000
-        while (h.source.described == 0 && System.currentTimeMillis() < deadline) Thread.sleep(20)
+        while (h.source.described == 0 && System.currentTimeMillis() < deadline) { org.robolectric.shadows.ShadowLooper.idleMainLooper(50, java.util.concurrent.TimeUnit.MILLISECONDS); Thread.sleep(20) }
         assertTrue("the rebuild was tried", h.source.described > 0)
         Thread.sleep(500)
         val kept = store.read("p1")!!
