@@ -229,7 +229,7 @@ private fun rowEyebrow(row: CatalogRow) = shelfTitle(row.name, row.type).heading
 
 /** Up to five distinct titles from the first catalog, preferring those with real backdrops. */
 private fun featuredTitles(rows: List<CatalogRow>): List<HeroTitle> {
-    val row = rows.firstOrNull { it.items.isNotEmpty() } ?: return emptyList()
+    val row = rows.firstOrNull { it.items.isNotEmpty() && app.kleer.features.FeatureRows.feedsHero(it) } ?: return emptyList()
     val eyebrow = rowEyebrow(row)
     val items = row.items.distinctBy { it.type + it.id }
     val withArt = items.filter { it.background != null }
@@ -619,7 +619,8 @@ private fun LazyListScope.homeRows(env: HomeEnv) {
         val row = state.catalogRows[index]
         val title = titles[index]
         ShelfContent(row, state.addons.firstOrNull { it.key == row.addonKey }?.displayName.orEmpty(), env.focusKey, env.onFocusKey, env.onOpen,
-            onMore = { env.model.openCatalog(row.addonKey, row.type, row.catalogId, emptyMap()) },
+            onMore = if (app.kleer.features.FeatureRows.isFeatureRow(row)) app.kleer.features.FeatureRows.seeAll(row)
+                else ({ env.model.openCatalog(row.addonKey, row.type, row.catalogId, emptyMap()) }),
             onRetry = { env.model.retryCatalog(row) }, gutter = env.gutterStart, gutterEnd = env.gutterEnd,
             showProvider = env.showProvider && (title.generic || (repeated[title.heading] ?: 0) > 1),
             onPosterFocus = { media -> env.onHeroFocus(media.toHero(title.heading)) },

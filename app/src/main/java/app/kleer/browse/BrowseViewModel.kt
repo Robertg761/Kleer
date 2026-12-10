@@ -19,7 +19,9 @@ data class BrowseUiState(
     val message: String? = null, val recentSearches: List<String> = emptyList(),
     val removedFromLibrary: LibraryEntry? = null,
     /** A title just taken out of Continue Watching while Undo is still offered: its place is not cleared yet. */
-    val clearedProgress: LibraryEntry? = null)
+    val clearedProgress: LibraryEntry? = null,
+    /** Search's trending suggestions when a feature filter stays out of Search; null: they come from [catalogRows]. */
+    val searchTrendingRows: List<CatalogRow>? = null)
 
 /** Where recent searches outlive the process; kept on this device only. */
 interface RecentSearchStore {
@@ -38,10 +40,19 @@ class BrowseViewModel internal constructor(private val source: StateFlow<CoreSna
     private val dispatch: suspend (CoreCommand) -> Unit, private val scope: CoroutineScope,
     private val savedStateHandle: SavedStateHandle = SavedStateHandle(),
     private val recentStore: RecentSearchStore? = null,
+    private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
+    contentFilters: app.kleer.features.BrowseFilters = app.kleer.features.BrowseFilters.None,
     private val dispatchMembership: (suspend (CoreCommand.SetLibraryMembership) -> CoreCommandResult)? = null) : ViewModel() {
+    /** The video this page last asked the core for the sources of, and when ([openStreams]'s kept list is that old). */
+    private var listed: Pair<String, Long>? = null
+    private fun asked(metaId: String, videoId: String) { listed = "$metaId/$videoId" to clock() }
     constructor(core: CoreFacade, savedStateHandle: SavedStateHandle = SavedStateHandle(), recentStore: RecentSearchStore? = null) :
         this(core.state, core::dispatch, CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate), savedStateHandle,
-            recentStore, core::dispatchWithResult)
+            recentStore, dispatchMembership = core::dispatchWithResult)
+    /** The app's own: with the feature modules' browse filters ([app.kleer.features.ContentFilter]). */
+    internal constructor(core: CoreFacade, savedStateHandle: SavedStateHandle, recentStore: RecentSearchStore?, context: android.content.Context) :
+        this(core.state, core::dispatch, CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate), savedStateHandle,
+            recentStore, contentFilters = app.kleer.features.FeatureRegistry.browseFilters(core, context), dispatchMembership = core::dispatchWithResult)
     private fun restoredCatalog(): CatalogSelection? {
         val addon = savedStateHandle.get<String>("browse.catalog.addon") ?: return null
         val type = savedStateHandle.get<String>("browse.catalog.type") ?: return null
@@ -59,6 +70,8 @@ class BrowseViewModel internal constructor(private val source: StateFlow<CoreSna
         recentSearches = runCatching { recentStore?.load() }.getOrNull().orEmpty().take(8)))
     val state: StateFlow<BrowseUiState> = mutableState.asStateFlow()
     private var mediaType: String? = savedStateHandle["browse.type"]
+    /** The type of the title being opened or shown (for a page that is still loading). */
+    internal val openingType: String? get() = mediaType
     private var resumeOverride: Long? = savedStateHandle["browse.resume"]
     private var searchJob: Job? = null
     private var streamsReloadJob: Job? = null
@@ -67,8 +80,18 @@ class BrowseViewModel internal constructor(private val source: StateFlow<CoreSna
     /** Titles shown as out of Continue Watching: the one Undo is offered for, and ones whose clear is on its way. */
     private val hiddenProgress = mutableSetOf<Pair<String, String>>()
     private var routeGeneration = 0L
+    /** Feature modules' filters: every catalog and search row passes through them (untouched when none is active). */
+    private val filters = contentFilters.start(scope)
     init {
         scope.launch { source.collect(::project) }
+        if (!filters.isEmpty) scope.launch { filters.changes.collect {
+            // Lets changes that arrive meanwhile merge into this one (the newest state is worked).
+            if (filters.mergeWindowMillis > 0 && currentCoroutineContext()[kotlin.coroutines.ContinuationInterceptor] !== kotlinx.coroutines.Dispatchers.Unconfined)
+                kotlinx.coroutines.delay(filters.mergeWindowMillis) else kotlinx.coroutines.yield()
+            filters.refilter()
+            mutableState.value = state.value.copy(catalogRows = if (state.value.discovering) filters.catalog.again() else filters.home.again(),
+                searchRows = filters.search.again(), searchTrendingRows = if (state.value.discovering) null else filters.homeTrending())
+        } }
         scope.launch {
             val restored = state.value
             val type = mediaType
@@ -84,6 +107,7 @@ class BrowseViewModel internal constructor(private val source: StateFlow<CoreSna
                 val videoId = restored.videoId
                 if (videoId != null && awaitMetadata(type, metaId)) {
                     if (generation == routeGeneration && state.value.metaId == metaId && state.value.videoId == videoId) {
+                        asked(metaId, videoId)
                         dispatchAndProject(CoreCommand.LoadStreams(type, metaId, videoId))
                     }
                 }
@@ -134,8 +158,9 @@ class BrowseViewModel internal constructor(private val source: StateFlow<CoreSna
         }
         mutableState.value = old.copy(
             addons = snapshot.addons, library = withHiddenProgress(snapshot.library), errors = snapshot.errors,
-            catalogRows = if (matchingCatalog) snapshot.catalogRows else old.catalogRows,
-            searchRows = if (matchingSearch) snapshot.searchRows else old.searchRows,
+            catalogRows = if (matchingCatalog) (if (old.discovering) filters.catalog else filters.home).apply(snapshot.catalogRows) else old.catalogRows,
+            searchTrendingRows = if (matchingCatalog && !old.discovering) filters.homeTrending() else old.searchTrendingRows,
+            searchRows = if (matchingSearch) filters.search.apply(snapshot.searchRows) else old.searchRows,
             details = if (matchingMeta) snapshot.details?.takeIf { it.type == mediaType && it.id == old.metaId } else old.details,
             streams = if (matchingVideo) snapshot.streams.filter { it.videoId == old.videoId && it.type == mediaType } else old.streams,
             detailsLoading = if (matchingMeta) snapshot.detailsLoading else old.detailsLoading,
@@ -161,7 +186,7 @@ class BrowseViewModel internal constructor(private val source: StateFlow<CoreSna
         startNavigation()
         val cached = source.value.takeIf { it.selectedCatalog == null }
         mutableState.value = state.value.copy(discovering = false, selectedCatalog = null,
-            catalogRows = cached?.catalogRows.orEmpty(), loading = cached?.catalogRows?.any { it.loading } ?: true,
+            catalogRows = filters.home.apply(cached?.catalogRows.orEmpty()), searchTrendingRows = filters.homeTrending(), loading = cached?.catalogRows?.any { it.loading } ?: true,
             catalogLoading = cached?.catalogRows?.any { it.loading } ?: true, message = null)
         persistSelection()
         send(CoreCommand.LoadCatalog())
@@ -178,7 +203,7 @@ class BrowseViewModel internal constructor(private val source: StateFlow<CoreSna
         val recent = if (remember) withRecent(normalized) else state.value.recentSearches
         if (recent != state.value.recentSearches) runCatching { recentStore?.save(recent) }
         mutableState.value = state.value.copy(query = normalized, discovering = false,
-            recentSearches = recent, searchRows = cached?.searchRows.orEmpty(),
+            recentSearches = recent, searchRows = filters.search.apply(cached?.searchRows.orEmpty()),
             loading = normalized.isNotBlank() && (cached?.searchLoading ?: true),
             searchLoading = normalized.isNotBlank() && (cached?.searchLoading ?: true), selectedCatalog = null, message = null)
         persistSelection()
@@ -214,8 +239,8 @@ class BrowseViewModel internal constructor(private val source: StateFlow<CoreSna
         }
         startNavigation()
         val selection = CatalogSelection(addonKey, type, id, extras.filterKeys { it !in chosen }.toMap(), chosen)
-        mutableState.value = state.value.copy(discovering = true, selectedCatalog = selection, catalogRows = emptyList(),
-            loading = true, catalogLoading = true, catalogHasNextPage = false, message = null)
+        mutableState.value = state.value.copy(discovering = true, selectedCatalog = selection, catalogRows = filters.catalog.apply(emptyList()),
+            searchTrendingRows = null, loading = true, catalogLoading = true, catalogHasNextPage = false, message = null)
         persistSelection()
         send(catalogCommand(selection))
     }
@@ -247,9 +272,21 @@ class BrowseViewModel internal constructor(private val source: StateFlow<CoreSna
         startNavigation()
         resumeOverride = null
         val cached = source.value.takeIf { it.selectedMetaId == meta.id && it.selectedVideoId == videoId && it.details?.type == type }
+        // The list this page kept for the video while the core looked ahead at the next episode: shown as it is, as
+        // the core's own copy was before, rather than asked for again; only while it is as fresh as a prepared next
+        // episode's (NextEpisodePrefetch.STALE_MS from when it was asked for); an older one is asked for again.
+        val fresh = listed?.let { (video, at) -> video == "${meta.id}/$videoId" && clock() - at <= NextEpisodePrefetch.STALE_MS } == true
+        val kept = state.value.takeIf { fresh && cached == null && source.value.selectedMetaId == meta.id && it.videoId == videoId && it.metaId == meta.id && !it.streamsLoading &&
+            it.streams.isNotEmpty() && it.streams.all { group -> group.type == type && group.videoId == videoId } }
+        if (kept != null) {
+            mutableState.value = kept.copy(loading = false, message = null)
+            persistSelection()
+            return
+        }
         mutableState.value = state.value.copy(videoId = videoId,
             streams = cached?.streams.orEmpty().filter { it.type == type && it.videoId == videoId }, loading = cached?.streamsLoading ?: true, streamsLoading = cached?.streamsLoading ?: true, message = null)
         persistSelection()
+        asked(meta.id, videoId)
         send(CoreCommand.LoadStreams(type, meta.id, videoId))
     }
     fun retryStreams() {
@@ -268,6 +305,7 @@ class BrowseViewModel internal constructor(private val source: StateFlow<CoreSna
                 if (generation != routeGeneration || !awaitMetadata(type, metaId, priorFailure)) return@launch
             }
             if (generation == routeGeneration && state.value.metaId == metaId && state.value.videoId == video) {
+                asked(metaId, video)
                 dispatchAndProject(CoreCommand.LoadStreams(type, metaId, video, forceReload = true))
             }
         }
