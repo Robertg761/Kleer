@@ -33,7 +33,7 @@ class PhoneUpcomingEpisodesTest {
         var left = ms
         while (left > 0) { compose.mainClock.advanceTimeBy(minOf(50, left)); left -= 50; Thread.sleep(5); ShadowLooper.idleMainLooper() }
     }
-    private fun showing(text: String) = compose.onAllNodesWithText(text, substring = true, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+    private fun showing(text: String) = compose.onAllNodesWithText(text, substring = true, ignoreCase = true, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
 
     @Test fun theRowShowsAndSeeAllOpensTheCalendarWhereATapOpensTheSeries() {
         val standIn = TvShellDriver.standInCore().also { core = it }

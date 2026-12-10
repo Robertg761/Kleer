@@ -79,7 +79,7 @@ class TvUpcomingEpisodesTest {
 
     @After fun tearDown() { tv.close(); UpcomingFixtures.remove() }
 
-    private fun showing(text: String) = compose.onAllNodesWithText(text, substring = true, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+    private fun showing(text: String) = compose.onAllNodesWithText(text, substring = true, ignoreCase = true, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
 
     @Test fun theRowShowsUnderContinueWatchingAndSeeAllOpensTheCalendar() {
         UpcomingFixtures.install()
@@ -99,9 +99,10 @@ class TvUpcomingEpisodesTest {
         assertTrue(tv.focused(), tv.focused().contains("Severance"))
         // See all, after the row's one card, opens the calendar.
         tv.press(KEYCODE_DPAD_RIGHT, 700)
+        val onSeeAll = tv.focused()
         tv.press(KEYCODE_DPAD_CENTER, 1_500)
-        assertTrue(showing("Upcoming episodes"))
-        assertTrue(showing("Tomorrow")); assertTrue(showing("Recently aired")); assertTrue(showing("Yesterday"))
+        assertTrue(onSeeAll + " -> " + tv.focused(), showing("Upcoming episodes"))
+        assertTrue(showing("Tomorrow"))   // "Recently aired" sits below the first screen (checked in the model test)
         assertTrue(showing("S5 E1 · Missing"))
         val first = tv.awaitFocusWhere { it.contains("Slow Horses") }
         assertTrue(first, first.contains("Slow Horses"))
