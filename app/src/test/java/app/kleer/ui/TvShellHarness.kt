@@ -138,6 +138,12 @@ internal class TvShellDriver(private val compose: AndroidComposeTestRule<Activit
             put("state", buildJsonObject { put("timeOffset", minute * 60_000L); put("duration", 50 * 60_000L); video?.let { put("video_id", it) } })
         }
 
+        /** A saved title with a Watched mark and nothing to resume. */
+        fun finished(id: String, type: String, name: String, modified: String = "2026-10-01T05:00:00Z") = buildJsonObject {
+            put("_id", id); put("type", type); put("name", name); put("_mtime", modified); put("_ctime", "2026-01-01T00:00:00Z")
+            put("state", buildJsonObject { put("timeOffset", 0L); put("duration", 0L); put("timesWatched", 1) })
+        }
+
         /** [seasons] seasons of [perSeason] episodes (two of eight by default), with ids "<series>:<season>:<episode>". */
         fun episodes(id: String, seasons: Int = 2, perSeason: Int = 8) = buildJsonArray {
             for (season in 1..seasons) for (episode in 1..perSeason) add(buildJsonObject {
@@ -174,7 +180,9 @@ internal class TvShellDriver(private val compose: AndroidComposeTestRule<Activit
             /** The addon has no catalogs: Home has no shelves and offers "Manage addons". */
             noCatalogs: Boolean = false,
             /** Title pages list these actors (links of category "Cast"). */
-            cast: List<String> = emptyList()): CoreFacade {
+            cast: List<String> = emptyList(),
+            /** More library items, keyed by their "_id" (see [watching], [finished]). */
+            library: List<JsonObject> = emptyList()): CoreFacade {
             var model = buildJsonObject {
                 put("ctx", buildJsonObject { put("profile", buildJsonObject {
                     signedInAs?.let { email -> put("auth", buildJsonObject {
@@ -205,6 +213,7 @@ internal class TvShellDriver(private val compose: AndroidComposeTestRule<Activit
                     put("w5", watching("w5", "series", "Nocturne", "w5:1:1", 5, "2026-11-09T05:00:00Z"))
                     // Show 1 in progress at [showAt] (a video id "top-series-0:<season>:<episode>").
                     showAt?.let { put("top-series-0", watching("top-series-0", "series", "Show 1", it, 5, "2026-11-01T05:00:00Z")) }
+                    library.forEach { put(it["_id"]!!.jsonPrimitive.content, it) }
                 }) })
             }
             fun page(path: JsonObject): JsonObject {

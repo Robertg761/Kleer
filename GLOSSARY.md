@@ -44,6 +44,10 @@ _Avoid_: seen, completed
 The titles a person has saved to come back to.
 _Avoid_: My list, watchlist, saved
 
+**Finished title**
+A movie with a **Watched mark** and no **Watch progress**, or a series with a **Watched mark** and no episode waiting to be continued. "Hide watched titles" leaves these out of Home and catalogs; the Library's "Unwatched" filter shows every title that is not finished.
+_Avoid_: seen, completed, done
+
 **Installed addons**
 The addons a person has added, in their chosen order, with each addon's settings (for example a debrid service key).
 _Avoid_: plugins, sources

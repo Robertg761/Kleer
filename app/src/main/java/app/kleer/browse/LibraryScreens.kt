@@ -94,13 +94,14 @@ internal fun LibraryEntry.caption(): String = when {
     var focus by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf("All") }
     var sort by rememberSaveable { mutableStateOf(LibrarySorts.first()) }
+    val unwatched = app.kleer.features.rememberLibraryUnwatched()
     var actionsFor by rememberSaveable { mutableStateOf<String?>(null) }
     // The card whose actions were opened last ("cw:…" or "open:…"): if it is removed, its neighbour takes focus.
     var opener by remember { mutableStateOf("") }
     var sortOpen by rememberSaveable { mutableStateOf(false) }
     val gridState = rememberLazyGridState()
     val saved = state.library.filter { it.inLibrary }
-    val visible = libraryView(saved, filter, sort)
+    val visible = app.kleer.features.libraryUnwatchedView(libraryView(saved, filter, sort), unwatched.on)
     fun primary(entry: LibraryEntry) {
         if (entry.canResume && onResume != null) onResume(entry) else onOpen(entry.type, entry.id)
     }
@@ -175,6 +176,7 @@ internal fun LibraryEntry.caption(): String = when {
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         LibraryFilters.forEach { label -> CinemaChip(label, filter == label, { filter = label },
                             if (tv) Modifier.focusRequester(chipFocus.getValue(label)) else Modifier) }
+                        app.kleer.features.LibraryUnwatchedChip(unwatched)
                         // TV: the row ends here. Right used to drop to a poster in the grid below.
                         CinemaButton("Sort: $sort", { sortOpen = true }, if (tv) Modifier.rowEnd() else Modifier,
                             variant = ButtonVariant.Ghost, size = ButtonSize.Compact, icon = KleerIcons.Tune)
@@ -219,7 +221,7 @@ internal fun LibraryEntry.caption(): String = when {
                     "Save a title from its details and come back whenever you’re ready.", icon = KleerIcons.VideoLibrary) {
                     if (onBrowseHome != null) CinemaButton("Browse Home", onBrowseHome, variant = ButtonVariant.Primary)
                 } else EmptyState("No titles in this view.", "Choose another filter to see your saved titles.", icon = KleerIcons.VideoLibrary) {
-                    CinemaButton("Show all titles", { filter = "All" }, variant = ButtonVariant.Secondary)
+                    CinemaButton("Show all titles", { filter = "All"; unwatched.set(false) }, variant = ButtonVariant.Secondary)
                 }
             }
             itemsIndexed(visible, key = { _, it -> it.type + it.id }) { index, entry ->
