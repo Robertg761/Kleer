@@ -60,6 +60,10 @@ _Avoid_: Stremio sync, migration
 A correction the viewer makes during one video to move its sound earlier or later against the picture, for a file whose sound is out of step. It belongs to that video's file: a restart of the same file keeps it, another video or another source starts in sync.
 _Avoid_: audio delay, A/V offset, lip sync
 
+**Chapter**
+A named part of a video that the file itself marks (Blu-ray remuxes and many film releases do). The player shows chapter starts as marks on the seek bar and lists them under Chapters; choosing one seeks there. A file without at least two chapters shows nothing.
+_Avoid_: scene, bookmark, marker
+
 **Clearer voices**
 A Playback setting, Off unless the viewer turns it on, that lifts dialogue and evens out loud scenes so voices stay audible at low volume on TV speakers. It applies to sound Kleer decodes itself, never to sound sent undecoded to a TV or receiver.
 _Avoid_: dialogue boost, night mode, DRC
