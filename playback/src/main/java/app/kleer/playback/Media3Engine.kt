@@ -123,6 +123,8 @@ class Media3Engine internal constructor(
     private val placement = SubtitlePlacement { listOfNotNull(overlay.subtitleView) }
     private var subtitleInsetPx = 0
     private var externalJob: Job? = null
+    /** A subtitle download left to finish into the cache after a skip back gave up waiting for it. */
+    private var detachedLoad: Job? = null
     private val subtitleLoads = SubtitleLoads(scope)
     private var externalActive: String? = null
     private var externalLoading: String? = null
@@ -149,6 +151,9 @@ class Media3Engine internal constructor(
     // The Clearer voices setting, read by the audio sink's processor on the playback thread.
     private val clearerVoices = ClearerVoicesSwitch()
     private var manualTextChoice = false
+    /** Subtitles shown for a moment after a skip back ([SkipBackSubtitles]); the saved choice is still Off. */
+    private var momentary = false
+    private var momentaryJob: Job? = null
     private var autoExternalTried = mutableSetOf<String>()
     // An automatic torrent subtitle failed (usually a slow swarm): addon subtitles go before the other torrent files.
     private var autoTorrentFailed = false
@@ -164,6 +169,7 @@ class Media3Engine internal constructor(
     private var liveReconnects = 0
     private var lastLiveReconnectMs = 0L
     private var exactStart = false
+    private var restartJudgedFromMs: Long? = null
     /** Bytes the player has received from a direct source; written on loader threads. */
     private val received = java.util.concurrent.atomic.AtomicLong()
     private val receivedCounter = object : androidx.media3.datasource.TransferListener {
@@ -214,6 +220,7 @@ class Media3Engine internal constructor(
         metadata = request.metadata
         preparation.reset(request.resumeMs, request.playWhenReady)
         exactStart = request.exactStart
+        restartJudgedFromMs = request.restartJudgedFromMs
         received.set(0)
         options = request.options
         clearerVoices.on = options.clearerVoices
@@ -638,7 +645,8 @@ class Media3Engine internal constructor(
         }
         val duration = window.durationMs.takeIf { it != C.TIME_UNSET && it > 0 } ?: return
         val position = created.currentPosition
-        if (position > 0 && !exactStart && shouldRestartFrom(position, duration)) {
+        // A start set a few seconds before where the viewer left is judged from where they left.
+        if (position > 0 && !exactStart && shouldRestartFrom(maxOf(position, restartJudgedFromMs ?: 0), duration)) {
             created.seekTo(0)
             preparation.seekTo(0)
             events?.invoke(EngineEvent.StartPosition(0))
@@ -902,6 +910,12 @@ class Media3Engine internal constructor(
     private fun TrackSelectionParameters.Builder.forcedOnly(): TrackSelectionParameters.Builder =
         setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).setPreferredTextLanguages().setPreferredTextRoleFlags(0)
             .setSelectUndeterminedTextLanguage(false).setIgnoredTextSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+    /**
+     * Back to Off: no chosen text track, only forced ones. The one recipe for the manual Off, a remembered Off and the
+     * end of subtitles shown after a skip back, so a change to what Off means reaches all three.
+     */
+    private fun TrackSelectionParameters.Builder.subtitlesOff(): TrackSelectionParameters.Builder =
+        clearOverridesOfType(C.TRACK_TYPE_TEXT).forcedOnly()
     private fun applyVideoFit() {
         output?.resizeMode = when (options.videoFit) {
             VideoFit.FIT -> AspectRatioFrameLayout.RESIZE_MODE_FIT
@@ -951,7 +965,7 @@ class Media3Engine internal constructor(
                 builder.setPreferredTextLanguage(text).setIgnoredTextSelectionFlags(0)
                     // An active Kleer-rendered subtitle replaces embedded text entirely.
                     .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, externalActive != null || externalLoading != null)
-            } else builder.forcedOnly()
+            } else builder.subtitlesOff()
         }
         current.trackSelectionParameters = builder.build()
     }
@@ -1038,9 +1052,58 @@ class Media3Engine internal constructor(
         current.trackSelectionParameters = builder.build()
         emitTracks()
     }
-    override fun noteManualSubtitleChoice() { manualTextChoice = true }
+    override fun noteManualSubtitleChoice() { manualTextChoice = true; endMomentaryTracking() }
+    private fun endMomentaryTracking() { momentary = false; momentaryJob?.cancel(); momentaryJob = null }
+    override fun showSubtitlesForAMoment(ended: () -> Unit): Boolean {
+        val current = player ?: return false
+        if (options.subtitlesEnabled || externalActive != null || externalLoading != null) return false
+        val preferred = normalizePlaybackLanguage(options.preferredSubtitleLanguage)
+        val device = Util.getSystemLanguageCodes().toList()
+        class Entry(val group: Tracks.Group, val index: Int)
+        val entries = current.currentTracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }.flatMap { group ->
+            (0 until group.length).filter { group.isTrackSupported(it) }.map { Entry(group, it) } }
+        // The language being spoken comes last: English text for English speech beats nothing.
+        val audio = current.currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }.firstNotNullOfOrNull { group ->
+            (0 until group.length).firstOrNull { group.isTrackSelected(it) }?.let { group.getTrackFormat(it).language }
+        }
+        val embedded = skipBackEmbeddedChoice(entries.map { describe(it.group.getTrackFormat(it.index), TrackKind.TEXT) }, preferred, device, audio)
+        if (embedded != null) {
+            // Only the text selection changes (the text renderer is already on for forced tracks): no re-prepare,
+            // picture and sound carry on.
+            val entry = entries[embedded]
+            current.trackSelectionParameters = current.trackSelectionParameters.buildUpon().clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).setIgnoredTextSelectionFlags(0)
+                .setOverrideForType(TrackSelectionOverride(entry.group.mediaTrackGroup, entry.index)).build()
+            momentary = true
+            emitTracks()
+            return true
+        }
+        val subtitle = skipBackExternalChoice(external, preferred, device, audio) ?: return false
+        momentary = true
+        loadExternal(subtitle, automatic = true, momentaryLoad = true)
+        val token = generation
+        momentaryJob = scope.launch {
+            delay(SkipBackSubtitles.LOAD_LIMIT_MS)
+            // Too slow to help with the line the viewer missed: give up quietly, but let the download finish into the
+            // loader's cache, so the next skip back can show it at once.
+            if (generation == token && momentary && externalLoading == subtitle.id) { endSubtitlesForAMoment(keepLoading = true); ended() }
+        }
+        return true
+    }
+    override fun endSubtitlesForAMoment() = endSubtitlesForAMoment(keepLoading = false)
+    private fun endSubtitlesForAMoment(keepLoading: Boolean) {
+        if (!momentary) return
+        endMomentaryTracking()
+        if (options.subtitlesEnabled) return
+        // Ending the moment is not a choice of the viewer's: a standing "subtitle unavailable" warning stays.
+        if (keepLoading) detachExternalLoad() else clearExternal(keepWarning = true)
+        player?.let { current -> current.trackSelectionParameters = current.trackSelectionParameters.buildUpon()
+            .subtitlesOff().build() }
+        emitTracks()
+    }
     override fun selectSubtitleAutomatically() {
         manualTextChoice = true
+        endMomentaryTracking()
         clearExternal()
         val current = player
         if (current != null) {
@@ -1095,10 +1158,11 @@ class Media3Engine internal constructor(
     }
     override fun selectSubtitle(trackId: String?) {
         manualTextChoice = true
+        endMomentaryTracking()
         if (trackId == null) {
             clearExternal()
             player?.let { current -> current.trackSelectionParameters = current.trackSelectionParameters.buildUpon()
-                .clearOverridesOfType(C.TRACK_TYPE_TEXT).forcedOnly().build() }
+                .subtitlesOff().build() }
             emitTracks()
             return
         }
@@ -1129,13 +1193,14 @@ class Media3Engine internal constructor(
     override fun setSoundDelay(delayMs: Long) { soundDelay.delayUs = clampSoundDelayMs(delayMs) * 1_000 }
 
     /** Load a Kleer-rendered subtitle; the previous choice stays visible until the new one is ready. */
-    private fun loadExternal(subtitle: ExternalSubtitle, automatic: Boolean) {
+    private fun loadExternal(subtitle: ExternalSubtitle, automatic: Boolean, momentaryLoad: Boolean = false) {
         val token = generation
         externalJob?.cancel()
         externalLoading = subtitle.id
         loadingEntry = subtitle
         loadingAutomatic = automatic
-        if (subtitleFailed) { subtitleFailed = false; updateWarnings() }
+        // Subtitles shown for a moment after a skip back are not a new choice: a standing warning stays.
+        if (subtitleFailed && !momentaryLoad) { subtitleFailed = false; updateWarnings() }
         emitTracks()
         events?.invoke(EngineEvent.SubtitleStatus(true, subtitleDelayMs))
         // A file inside the torrent is read from the swarm in the background, never fetched by URL. An automatic
@@ -1174,14 +1239,28 @@ class Media3Engine internal constructor(
         }
     }
 
-    private fun clearExternal() {
+    /**
+     * Stop waiting for a subtitle that is still loading without cancelling the download: it finishes into the loader's
+     * cache and is then dropped (it is no longer the one loading). Nothing else changes, warnings included.
+     */
+    private fun detachExternalLoad() {
+        detachedLoad?.cancel()
+        detachedLoad = externalJob
+        externalJob = null
+        val wasLoading = externalLoading != null
+        externalLoading = null
+        loadingEntry = null
+        if (wasLoading) events?.invoke(EngineEvent.SubtitleStatus(false, subtitleDelayMs))
+    }
+
+    private fun clearExternal(keepWarning: Boolean = false) {
         externalJob?.cancel(); externalJob = null
         val wasLoading = externalLoading != null
         externalLoading = null
         externalActive = null
         activeEntry = null; loadingEntry = null
         overlay.clear()
-        if (subtitleFailed) { subtitleFailed = false; updateWarnings() }
+        if (subtitleFailed && !keepWarning) { subtitleFailed = false; updateWarnings() }
         if (wasLoading) events?.invoke(EngineEvent.SubtitleStatus(false, subtitleDelayMs))
     }
 
@@ -1241,7 +1320,7 @@ class Media3Engine internal constructor(
         probeJob?.cancel(); probeJob = null
         network.stop()
         recoveryJob?.cancel(); recoveryJob = null
-        externalJob?.cancel(); externalJob = null; subtitleLoads.reset()
+        externalJob?.cancel(); externalJob = null; detachedLoad?.cancel(); detachedLoad = null; subtitleLoads.reset()
         val prior = player
         val priorControls = sessionControls
         sessionControls = null
@@ -1260,6 +1339,7 @@ class Media3Engine internal constructor(
         audioChosen = false
         recovery = RecoveryBudget(); hasPlayed = false; videoDecoderName = null; audioDecoderName = null; droppedVideoFrames = 0; recovering = false; startResolved = false; directUrl = null; liveReconnects = 0; lastLiveReconnectMs = 0L
         externalActive = null; externalLoading = null; subtitleDelayMs = 0; embeddedSubtitleDelay.delayUs = 0; soundDelay.delayUs = 0; manualTextChoice = false
+        momentary = false; momentaryJob?.cancel(); momentaryJob = null
         activeEntry = null; loadingEntry = null; activeAutomatic = false; loadingAutomatic = false; hashChecked = false
         torrentSubtitleFiles = emptyMap(); torrentSelection = null
         startupGate.cancel(); startupGate = CompletableDeferred()

@@ -56,6 +56,18 @@ _Avoid_: Stremio sync, migration
 
 ## Playback
 
+**Intros and recaps**
+The opening titles and "previously on" part of a series episode, found in community timestamp databases. The setting of the same name offers a Skip button over them (the default), skips them by themselves once per viewing, or is off.
+_Avoid_: outro (that is the credits, which are never skipped by themselves), auto-skip
+
+**Rewind when resuming**
+Starting a few seconds before the place the viewer left, when a title is resumed from its saved place (Resume, Continue watching), or when Play is pressed after a pause of a minute or more on a player Kleer had let go while it was out of sight (on a TV 5 seconds after leaving Kleer; on a phone when Android stops the background player). Play on a paused player that is still on screen carries on where it is, so nothing buffered is thrown away. The setting of the same name chooses how many seconds (5 by default) or Off. It never moves the saved **Watch progress** back.
+_Avoid_: replay, back-off
+
+**Subtitles after skipping back**
+With subtitles Off, a short skip back by the viewer (a minute or less) shows subtitles until playback passes the place they skipped back from, then hides them again. The viewer's saved subtitle choice stays Off. A setting of the same name turns it On (default) or Off.
+_Avoid_: show on skip back, temporary captions
+
 **Sound timing**
 A correction the viewer makes during one video to move its sound earlier or later against the picture, for a file whose sound is out of step. It belongs to that video's file: a restart of the same file keeps it, another video or another source starts in sync.
 _Avoid_: audio delay, A/V offset, lip sync

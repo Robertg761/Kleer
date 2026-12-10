@@ -46,7 +46,7 @@ import app.kleer.update.UpdatePhase
  * Settings panel. Padded enough that a focused row (which lifts a little on TV) stays inside the rounded card, so its
  * fill never pokes out square at the edges.
  */
-@Composable private fun SettingsCard(title: String? = null, footer: String? = null, content: @Composable ColumnScope.() -> Unit) {
+@Composable internal fun SettingsCard(title: String? = null, footer: String? = null, content: @Composable ColumnScope.() -> Unit) {
     val inset = if (LocalTelevision.current) 14.dp else 6.dp
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (title != null) CinemaText(title.uppercase(), Modifier.padding(start = 4.dp), style = CinemaStyle.LabelS,
@@ -58,7 +58,7 @@ import app.kleer.update.UpdatePhase
 }
 
 /** A setting with a short list of values: pressing opens a sheet of radio rows instead of cycling blindly. */
-@Composable private fun <T> ChoiceRow(title: String, current: T, options: List<Pair<String, T>>, icon: ImageVector,
+@Composable internal fun <T> ChoiceRow(title: String, current: T, options: List<Pair<String, T>>, icon: ImageVector,
     onSelect: (T) -> Unit) {
     var open by rememberSaveable { mutableStateOf(false) }
     val label = options.firstOrNull { it.second == current }?.first ?: ""
@@ -76,15 +76,29 @@ import app.kleer.update.UpdatePhase
     val accountFocus = remember { FocusRequester() }
     val profilesFocus = remember { FocusRequester() }
     var rowFocused by remember { mutableStateOf(false) }
+    // Feature modules' cards (app.kleer.features), each one only while it has something to show.
+    val featureFocus = remember { app.kleer.features.FeatureSettingsFocus() }
+    featureFocus.restoreRow = restoreRow; featureFocus.onRowFocused = { rowFocused = it }
+    val featureSections = app.kleer.features.featureSettingsSections(featureFocus)
     // Sections are keyed, never indexed by hand, so inserting a group cannot break focus restoration.
-    val sections = remember(playback != null) {
-        buildList { add("header"); add("account"); add("files"); if (playback != null) add("playback"); add("addons"); add("updates"); add("privacy"); add("about") }
+    val sections = remember(playback != null, featureSections) {
+        buildList {
+            add("header")
+            add("account")
+            add("files")
+            if (playback != null) add("playback")
+            addAll(featureSections)
+            add("addons")
+            add("updates")
+            add("privacy")
+            add("about")
+        }
     }
     // Back from a screen a row opened (Manage addons, Open torrent) lands on that row.
     LaunchedEffect(restoreRow) {
         val row = restoreRow ?: return@LaunchedEffect
-        val requester = when (row) { "imports" -> importsFocus; "account" -> accountFocus; "profiles" -> profilesFocus; else -> addonsFocus }
-        listState.scrollToItem(sections.indexOf(when (row) { "imports" -> "files"; "account", "profiles" -> "account"; else -> "addons" }).coerceAtLeast(0))
+        val requester = when (row) { "imports" -> importsFocus; "account" -> accountFocus; "profiles" -> profilesFocus; else -> featureFocus.requester(row) ?: addonsFocus }
+        listState.scrollToItem(sections.indexOf(when (row) { "imports" -> "files"; "account", "profiles" -> "account"; else -> featureFocus.section(row) ?: "addons" }).coerceAtLeast(0))
         withFrameNanos { }
         runCatching { requester.requestFocus() }
         // The returning pane fades in while the other one leaves; re-assert once the transition has settled.
@@ -123,6 +137,7 @@ import app.kleer.update.UpdatePhase
                         supporting = "Play a magnet link or a .torrent file", icon = KleerIcons.Folder, onClick = onImports)
                 }
                 "playback" -> if (playback != null) PlaybackGroup(playback)
+                in app.kleer.features.FeatureSettingsSections -> app.kleer.features.FeatureSettingsCard(section, featureFocus)
                 "addons" -> SettingsCard("Addons") {
                     CinemaListRow("Manage addons", Modifier.focusRequester(addonsFocus).onFocusChanged { if (restoreRow == "addons") rowFocused = it.isFocused },
                         supporting = "Catalogs and sources, their order and setup", icon = KleerIcons.Extension, onClick = onAddons)
@@ -188,9 +203,13 @@ import app.kleer.update.UpdatePhase
         ChoiceRow(PlaybackSettingNames.SUBTITLE_STYLE, prefs.options.subtitleStyle, SubtitleStyle.entries.map { it.label() to it }, KleerIcons.Tune) { value ->
             update { it.copy(options = it.options.copy(subtitleStyle = value)) }
         }
-        CinemaListRow("Skip intro button", supporting = if (prefs.skipIntros) "In series, when the intro or recap is known"
-            else "Off · nothing is looked up", icon = KleerIcons.FastForward, role = Role.Switch,
-            trailing = { Switch(prefs.skipIntros, null) }, onClick = { update { it.copy(skipIntros = !it.skipIntros) } })
+        ChoiceRow(INTROS_SETTING, prefs.skipIntros, app.kleer.playback.IntroSkipMode.entries.map { it.label() to it }, KleerIcons.FastForward) { value ->
+            update { it.copy(skipIntros = value) }
+        }
+        ChoiceRow(REWIND_SETTING, prefs.resumeRewindMs, app.kleer.playback.ResumeRewind.CHOICES.map { rewindLabel(it) to it },
+            KleerIcons.Replay) { value -> update { it.copy(resumeRewindMs = value) } }
+        ChoiceRow(SKIP_BACK_SUBTITLES_SETTING, prefs.subtitlesOnSkipBack, listOf("On" to true, "Off" to false),
+            KleerIcons.Subtitles) { value -> update { it.copy(subtitlesOnSkipBack = value) } }
         ChoiceRow(PlaybackSettingNames.SKIP_STEP, prefs.seekStepMs, (SkipSteps + prefs.seekStepMs).distinct().sorted().map { skipStepLabel(it) to it },
             KleerIcons.Forward) { value -> update { it.copy(seekStepMs = value) } }
         ChoiceRow(PlaybackSettingNames.TIME, prefs.timeDisplay, TimeDisplay.entries.map { it.label() to it }, KleerIcons.Timer) { value ->
