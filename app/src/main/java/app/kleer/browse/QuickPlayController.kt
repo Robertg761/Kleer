@@ -50,9 +50,10 @@ class QuickPlayController internal constructor(private val source: StateFlow<Cor
     /** Providers that had not answered when the last Play chose its source. With an instant source in hand, they are not waited for again. */
     @Volatile private var silent: Set<String> = emptySet()
     /** The next episode's source, found while the one before it plays; [prepare] starts it without looking again. */
-    val nextEpisode = NextEpisodePrefetch(scope, source, { type, metaId, videoId, bingeGroup, reuse ->
+    val nextEpisode = NextEpisodePrefetch(scope, source, { type, metaId, videoId, bingeGroup, reuse, reload ->
         // Never Play's own refresh: that would empty the title's page under the episode still playing.
-        resolve(type, metaId, videoId, startOver = true, bingeGroup = bingeGroup, refresh = false, reuse = reuse).selection
+        resolve(type, metaId, videoId, startOver = true, bingeGroup = bingeGroup, refresh = false, reuse = reuse,
+            reload = reload).selection
     }, prefetchWork, clock, settleMs = prefetchSettleMs)
     /** After the provider wait, how much longer Play waits for a first startable source; the rest is left for the answer. */
     private val lateWaitMs = (timeoutMs - providerWaitMs - timeoutMs / 15).coerceAtLeast(0)
@@ -90,10 +91,11 @@ class QuickPlayController internal constructor(private val source: StateFlow<Cor
      * [prepared]: a source chosen the same way ahead of time (null from it: none, and Play looks as below); it is
      * asked for once [beforeResolve] is done.
      * [reuse]: the core already holds the video's listing; it is ranked as it is, not asked for again.
+     * [reload]: the listing the core holds is too old; it is asked for again from every provider (the look-ahead only).
      */
     private suspend fun resolve(type: String, metaId: String, videoId: String, startOver: Boolean, bingeGroup: String?,
         refresh: Boolean, beforeResolve: suspend () -> Boolean = { true }, prepared: (suspend () -> SelectedStream?)? = null,
-        reuse: Boolean = false): QuickPlayResult {
+        reuse: Boolean = false, reload: Boolean = false): QuickPlayResult {
         var selection: SelectedStream? = null
         var message: String? = null
         // The source this video was last played from, as the core saved it then; and that copy itself when it can
@@ -125,7 +127,7 @@ class QuickPlayController internal constructor(private val source: StateFlow<Cor
                         describeStream(stream).playable && compatible(stream) }
                 asSaved = saved?.takeIf { describeStream(it).kind == "Direct video" }
                 val accepted = if (reuse) CoreCommandResult.Success
-                    else dispatch(CoreCommand.LoadStreams(type, metaId, videoId, forceReload = refresh))
+                    else dispatch(CoreCommand.LoadStreams(type, metaId, videoId, forceReload = refresh || reload))
                 if (accepted is CoreCommandResult.Failure) {
                     message = "Sources could not be refreshed. Choose a source or try again."
                     return@withTimeout
