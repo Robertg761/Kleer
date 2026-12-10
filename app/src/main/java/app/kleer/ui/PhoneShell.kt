@@ -272,6 +272,9 @@ import app.kleer.features.FeatureToast
         imports.returned()
     }
     LaunchedEffect(incomingLink) { if (incomingLink != null) {
+        // An addon link installs for everyone on the account: never from a kids profile.
+        app.kleer.features.kids.KidsGate.awaitReady()
+        if (app.kleer.features.kids.KidsGate.refusesTool()) { onLinkConsumed(); return@LaunchedEffect }
         quick.cancel()
         if (imports.hasPlayback) returnImport() else player.stop()
         imports.cancel(); imports.clearPlayback()
@@ -279,6 +282,9 @@ import app.kleer.features.FeatureToast
         pane = "addons"
     } }
     LaunchedEffect(incomingImport) { incomingImport?.let { input ->
+        // A shared link, magnet or torrent has no age rating: a kids profile never opens one.
+        app.kleer.features.kids.KidsGate.awaitReady()
+        if (app.kleer.features.kids.KidsGate.refusesTool()) { onImportConsumed(); return@let }
         quick.cancel()
         if (imports.hasPlayback) returnImport() else player.stop()
         imports.pending(input); pane = "imports"; onImportConsumed()
@@ -320,6 +326,8 @@ import app.kleer.features.FeatureToast
         }
     }
     fun beginQuick(type: String, metaId: String, videoId: String, startOver: Boolean = false, bingeGroup: String? = null) {
+        // Every quick play (Continue watching, a feature page, the next episode) passes the kids gate too.
+        if (app.kleer.features.kids.KidsGate.refuses(type, metaId)) return
         // A place taken out of Continue Watching is cleared before anything plays, never while it plays.
         model.commitClearProgress()
         // A request that replaces one still being prepared (another card on the TV home row) keeps where Back
@@ -338,7 +346,8 @@ import app.kleer.features.FeatureToast
         }
     }
     fun resume(entry: LibraryEntry) {
-        if (entry.type == "other" && entry.id.startsWith("kleer-import:")) { pane = "imports"; imports.reopen(entry.id) }
+        if (entry.type == "other" && entry.id.startsWith("kleer-import:")) {
+            if (app.kleer.features.kids.KidsGate.refusesTool()) return pane = "imports"; imports.reopen(entry.id) }
         else beginQuick(entry.type, entry.id, entry.videoId ?: entry.id)
     }
     fun clearProgress(entry: LibraryEntry) {
@@ -377,6 +386,7 @@ import app.kleer.features.FeatureToast
         addonReturnPane = "root"
     }
     fun openAddons(returnPane: String = "root", fromRail: Boolean = false) {
+        if (app.kleer.features.kids.KidsGate.refusesTool()) return
         addonReturnPane = returnPane
         railReturn = if (television && fromRail && returnPane == "root") "Addons" else null
         pane = "addons"
@@ -621,12 +631,13 @@ import app.kleer.features.FeatureToast
             pane = "details"
         }
     }
-    fun streams(type: String, id: String) { quick.cancel(); model.commitClearProgress(); model.openStreams(type, id); streamsBack = "details"; pane = "streams" }
+    fun streams(type: String, id: String) { if (app.kleer.features.kids.KidsGate.refuses(type, id)) return; quick.cancel(); model.commitClearProgress(); model.openStreams(type, id); streamsBack = "details"; pane = "streams" }
     // A card on the TV home screen's Continue watching row: resume the title once the library has loaded,
     // or open its page when there is nothing left to resume.
     val resumeLibrary by rememberUpdatedState(state.library)
     LaunchedEffect(incomingResume) {
         val (type, id) = incomingResume ?: return@LaunchedEffect
+        app.kleer.features.kids.KidsGate.awaitReady()
         if (app.kleer.features.kids.KidsGate.refuses(type, id)) { onResumeConsumed(); return@LaunchedEffect }
         val entry = kotlinx.coroutines.withTimeoutOrNull(5_000) {
             snapshotFlow { resumeLibrary.firstOrNull { it.id == id && it.type == type } }.filterNotNull().first()
@@ -707,7 +718,13 @@ import app.kleer.features.FeatureToast
     featureHost.play = { type, metaId, videoId -> beginQuick(type, metaId, videoId) }
     featureHost.state = { state }
     val topInset = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
-    val sectionContent: @Composable (String, BrowseUiState) -> Unit = { s, state ->
+    // A kids profile's Continue watching and Library show only titles it may open (certifications asked for here,
+    // since these rows are not browse lists); everything else shows them all.
+    var kidsLookups by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) { app.kleer.features.kids.KidsGate.lookupChanges.collect { kidsLookups++ } }
+    LaunchedEffect(state.library, currentProfile?.id) { app.kleer.features.kids.KidsGate.want(state.library.map { it.type to it.id }) }
+    val sectionContent: @Composable (String, BrowseUiState) -> Unit = { s, shown ->
+        val state = app.kleer.features.kids.KidsGate.library(shown, kidsLookups)
         when (s) {
             "Home" -> HomeScreen(state, model, ::open, onResume = ::resume, onClearProgress = ::clearProgress,
                 resetFocus = homeRailRequested || railReturn != null, onScrolled = { homeScrolled = it }) { openAddons() }
@@ -716,9 +733,10 @@ import app.kleer.features.FeatureToast
                 landOnResultsFor = personLanding, onLanded = { personLanding = null })
             "Library" -> LibraryScreen(state, model, ::open, onResume = ::resume, onClearProgress = ::clearProgress,
                 onBrowseHome = { navigate("Home"); if (television) catalogReturn++ })
-            else -> SettingsScreen(onAddons = { openAddons(); settingsReturn = if (television) "addons" else null },
-                onImports = { imports.refresh(); settingsReturn = if (television) "imports" else null; pane = "imports" },
-                onAccount = { settingsReturn = if (television) "account" else null; pane = "account" }, accountEmail = accountEmail,
+            // A kids profile can see Settings but not use imports, addons or the account (sign-in, Real-Debrid).
+            else -> SettingsScreen(onAddons = { openAddons(); if (pane == "addons") settingsReturn = if (television) "addons" else null },
+                onImports = { if (!app.kleer.features.kids.KidsGate.refusesTool()) { imports.refresh(); settingsReturn = if (television) "imports" else null; pane = "imports" } },
+                onAccount = { if (!app.kleer.features.kids.KidsGate.refusesTool()) { settingsReturn = if (television) "account" else null; pane = "account" } }, accountEmail = accountEmail,
                 onProfiles = { settingsReturn = if (television) "profiles" else null; openProfiles("settings") },
                 profile = currentProfile?.let { RailProfile(it.name, it.color, profilesState.list.profiles.size > 1) },
                 restoreRow = settingsReturn, onFocusRestored = { settingsReturn = null }, playback = player)

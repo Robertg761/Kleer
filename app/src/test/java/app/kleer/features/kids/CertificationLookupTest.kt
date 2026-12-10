@@ -154,4 +154,48 @@ class CertificationLookupTest {
             assertTrue(KidsGate.refuses("movie", "tt0078748"))
         } finally { KidsGate.install(null, { "guest" }, null) }
     }
+
+    @Test fun aKidsProfileRefusesPhoneCommandsImportsAndLibraryTitlesItMayNotOpen() = runBlocking {
+        val settings = AppSettings.inMemory()
+        val l = lookup(); l.request(listOf("movie" to "tt0114709", "movie" to "tt0078748"))
+        var profile = "adult"
+        KidsGate.install(settings, { profile }, l)
+        try {
+            val gate = app.kleer.features.TvLinkCommands.commandGate
+            val alien = app.kleer.features.TvCommand.Play("movie", "tt0078748", null)
+            val toyStory = app.kleer.features.TvCommand.Play("movie", "tt0114709", null)
+            assertNull("an adult profile takes any command", gate(alien))
+            assertFalse(KidsGate.kidsNow()); assertFalse(KidsGate.refusesTool())
+            settings.set(ProfileGuard.kidsKey("kid"), true); settings.set(ProfileGuard.limitKey("kid"), KidsLimit.LittleKids.ordinal)
+            profile = "kid"
+            // Play on TV: refused before anything opens, and an allowed title cannot carry another title's video.
+            assertEquals(app.kleer.features.TvReply(false, KidsGate.Refusal), gate(alien))
+            assertEquals(app.kleer.features.TvReply(false, KidsGate.Refusal), gate(app.kleer.features.TvCommand.Open("movie", "tt0078748")))
+            assertNull(gate(toyStory))
+            assertEquals(app.kleer.features.TvReply(false, KidsGate.Refusal), gate(toyStory.copy(videoId = "tt0078748")))
+            assertNull(gate(app.kleer.features.TvCommand.Search("alien", done = true)))
+            assertTrue(KidsGate.videoBelongs("tt1", "tt1:2:3")); assertFalse(KidsGate.videoBelongs("tt1", "tt12"))
+            // Imports, addons and the account are closed.
+            assertTrue(KidsGate.kidsNow()); assertTrue(KidsGate.refusesTool())
+            // Continue watching and Library keep only what may open (an import has no rating).
+            fun entry(type: String, id: String) = app.kleer.core.LibraryEntry(id, type, id, null, true, false, null, 1, 10)
+            val state = app.kleer.browse.BrowseUiState(library = listOf(entry("movie", "tt0114709"), entry("movie", "tt0078748"),
+                entry("series", "tt0903747"), entry("other", "kleer-import:x")))
+            assertEquals(listOf("tt0114709"), KidsGate.library(state, 0).library.map { it.id })
+            profile = "adult"
+            assertEquals(4, KidsGate.library(state, 0).library.size)
+        } finally { KidsGate.install(null, { "guest" }, null) }
+        assertNull(app.kleer.features.TvLinkCommands.commandGate(app.kleer.features.TvCommand.Play("movie", "tt0078748", null)))
+    }
+
+    @Test fun beforeTheSettingsAreReadEveryTitleAndToolIsRefused() = runBlocking {
+        val never = AppSettings(app.kleer.settings.MemoryDataStore(), CoroutineScope(SupervisorJob() + Dispatchers.Unconfined).also { it.cancel() })
+        assertFalse(never.loaded.value)
+        KidsGate.install(never, { "adult" }, lookup())
+        try {
+            assertEquals(KidsGate.Starting, KidsGate.refusal("movie", "tt0114709"))
+            assertTrue(KidsGate.kidsNow())
+            assertTrue(KidsGate.refusesTool())
+        } finally { KidsGate.install(null, { "guest" }, null) }
+    }
 }
