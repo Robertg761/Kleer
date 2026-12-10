@@ -262,6 +262,15 @@ class BrowseViewModel internal constructor(private val source: StateFlow<CoreSna
         startNavigation()
         resumeOverride = null
         val cached = source.value.takeIf { it.selectedMetaId == meta.id && it.selectedVideoId == videoId && it.details?.type == type }
+        // The list this page kept for the video while the core looked ahead at the next episode: shown as it is, as
+        // the core's own copy was before, rather than asked for again.
+        val kept = state.value.takeIf { cached == null && source.value.selectedMetaId == meta.id && it.videoId == videoId && it.metaId == meta.id && !it.streamsLoading &&
+            it.streams.isNotEmpty() && it.streams.all { group -> group.type == type && group.videoId == videoId } }
+        if (kept != null) {
+            mutableState.value = kept.copy(loading = false, message = null)
+            persistSelection()
+            return
+        }
         mutableState.value = state.value.copy(videoId = videoId,
             streams = cached?.streams.orEmpty().filter { it.type == type && it.videoId == videoId }, loading = cached?.streamsLoading ?: true, streamsLoading = cached?.streamsLoading ?: true, message = null)
         persistSelection()

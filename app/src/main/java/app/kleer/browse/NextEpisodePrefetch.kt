@@ -1,8 +1,10 @@
 package app.kleer.browse
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import app.kleer.core.CoreSnapshot
 import app.kleer.core.MediaItem
 import app.kleer.core.SelectedStream
 import app.kleer.playback.PlaybackController
@@ -10,10 +12,11 @@ import app.kleer.playback.PlaybackPhase
 import app.kleer.playback.PlaybackState
 import app.kleer.player.SkipLookup
 import app.kleer.player.SkipSegmentRepository
+import app.kleer.player.SkipSegments
 import kotlinx.coroutines.*
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.filter
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 
 /**
  * Finds the next episode's source while the episode before it is still playing (issue #70), so that Next episode (the
@@ -25,46 +28,68 @@ import kotlinx.coroutines.flow.map
  * (Comet, Torrentio and the like) asks the viewer's debrid service to unlock the file when it is followed, so it is
  * followed only once the episode is really started, as before.
  *
- * A choice older than [staleMs] (a long pause in the credits, a seek back to rewatch a scene) is not used: Next episode
- * then finds a source as it always did, and the next time the end comes near it is looked for again. So is a choice
- * still being made when it is asked for, and one made for another release group than the one playing then.
+ * Asking for the next episode's listing moves the core's page away from the episode playing, whose own list the title's
+ * page then keeps as it was ([BrowseViewModel]). So that list is complete first: the look waits up to [settleMs] for
+ * every provider of the episode playing to have answered, and when they have not, it is not made this time and the
+ * next trigger tries again. When the core already holds the next episode's listing (an earlier look), that listing is
+ * ranked again rather than asked for.
  *
- * Main thread only, apart from [choose], which runs on [work].
+ * A choice older than [staleMs] (a long pause in the credits, a seek back to rewatch a scene) is not used: Next episode
+ * then finds a source as it always did, and the next trigger (the player still in the episode's last minutes) looks
+ * again. So is a choice still being made when it is asked for, one made for another release group than the one
+ * playing then, and one made under other ranking inputs ([rankingFingerprint]: the viewer's languages, the addons on).
+ * Leaving the player without starting it forgets it ([QuickPlayController.cancel], [NextEpisodePrefetchEffect]).
+ *
+ * Main thread only, apart from [choose] and the wait for the listing to settle, which run on [work].
  */
 class NextEpisodePrefetch internal constructor(private val scope: CoroutineScope,
-    private val choose: suspend (type: String, metaId: String, videoId: String, bingeGroup: String?) -> SelectedStream?,
+    private val source: StateFlow<CoreSnapshot>,
+    /** [reuse]: the core already holds [videoId]'s listing; rank it without asking for it again. */
+    private val choose: suspend (type: String, metaId: String, videoId: String, bingeGroup: String?, reuse: Boolean) -> SelectedStream?,
     private val work: CoroutineDispatcher = Dispatchers.Default,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
-    private val staleMs: Long = STALE_MS) {
+    private val staleMs: Long = STALE_MS,
+    private val settleMs: Long = SETTLE_MS,
+    private val fingerprint: () -> Any? = { rankingFingerprint(source.value) }) {
     private class Target(val type: String, val metaId: String, val videoId: String, val bingeGroup: String?) {
-        fun same(other: Target) = type == other.type && metaId == other.metaId && videoId == other.videoId && bingeGroup == other.bingeGroup
+        fun same(type: String, metaId: String, videoId: String, bingeGroup: String?) =
+            this.type == type && this.metaId == metaId && this.videoId == videoId && this.bingeGroup == bingeGroup
     }
-    private class Entry(val target: Target, val startedAt: Long) {
+    private class Entry(val target: Target, val startedAt: Long, val inputs: Any?) {
         var job: Job? = null
         var done = false
         var selection: SelectedStream? = null
         var doneAt = 0L
     }
     private var entry: Entry? = null
+    /** The listing of the episode playing did not settle in time: this look was not made. */
+    private class NotYet : Exception()
 
     /** True while a choice is being made or one is ready for that video (tests, diagnostics). */
     internal fun holds(metaId: String, videoId: String) = entry?.target?.let { it.metaId == metaId && it.videoId == videoId } == true
 
     /**
      * Finds the source for [videoId] unless that has already been done for this episode and is still fresh. A choice
-     * that came to nothing is not tried again until it is stale either: one listing per episode.
+     * that came to nothing is not tried again until it is stale either: one listing per episode. Cheap when there is
+     * nothing to do: it is called on every player update in the episode's last minutes.
      */
     fun prepare(type: String, metaId: String, videoId: String, bingeGroup: String?) {
-        val target = Target(type, metaId, videoId, bingeGroup)
         entry?.let { current ->
-            if (current.target.same(target) && !stale(current)) return
+            if (current.target.same(type, metaId, videoId, bingeGroup) && !stale(current)) return
             current.job?.cancel()
         }
-        val fresh = Entry(target, clock())
+        val fresh = Entry(Target(type, metaId, videoId, bingeGroup), clock(), fingerprint())
         entry = fresh
         fresh.job = scope.launch {
-            val chosen = try { withContext(work) { choose(type, metaId, videoId, bingeGroup) } }
-                catch (cancelled: CancellationException) { throw cancelled }
+            val chosen = try {
+                withContext(work) {
+                    val reuse = source.value.let { it.selectedMetaId == metaId && it.selectedVideoId == videoId }
+                    // The page keeps the episode playing's list as it is when the core moves on: let it finish first.
+                    if (!reuse && withTimeoutOrNull(settleMs) { source.first(::settled) } == null) throw NotYet()
+                    choose(type, metaId, videoId, bingeGroup, reuse)
+                }
+            } catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: NotYet) { if (entry === fresh) entry = null; return@launch }
                 catch (_: Exception) { null }
             if (entry !== fresh) return@launch
             fresh.selection = chosen?.takeIf { it.metaId == metaId && it.videoId == videoId && it.type == type }
@@ -76,16 +101,17 @@ class NextEpisodePrefetch internal constructor(private val scope: CoroutineScope
 
     /**
      * The source to start for [videoId] in place of finding one, taken once; null when there is none to use and Play
-     * finds one as before. Only for an episode started from its beginning, as Next episode does, and only when the
-     * release playing is still the one the choice was made for. Any other Play forgets the choice and stops one
-     * still being made.
+     * finds one as before. Only for an episode started from its beginning, as Next episode does, only when the
+     * release playing is still the one the choice was made for, and only when nothing Play ranks by has changed since.
+     * Any other Play forgets the choice and stops one still being made.
      */
     internal fun claim(type: String, metaId: String, videoId: String, startOver: Boolean, bingeGroup: String?): SelectedStream? {
         val current = entry ?: return null
         // Any Play ends the look ahead: what it was for is now started, or something else is.
         clear()
-        if (!current.target.same(Target(type, metaId, videoId, bingeGroup))) return null
+        if (!current.target.same(type, metaId, videoId, bingeGroup)) return null
         if (!startOver || !current.done || stale(current)) return null
+        if (current.inputs != fingerprint()) return null
         return current.selection?.withResume(0)
     }
 
@@ -105,6 +131,11 @@ class NextEpisodePrefetch internal constructor(private val scope: CoroutineScope
         const val STALE_MS = 15 * 60_000L
         /** How close to its end an episode is when the next one is looked for. */
         const val WINDOW_MS = 3 * 60_000L
+        /** How long a look waits for the episode playing's own providers to have answered before it moves the core on. */
+        const val SETTLE_MS = 30_000L
+
+        /** No provider of the listing the core holds is still loading. */
+        private fun settled(snapshot: CoreSnapshot) = !snapshot.streamsLoading && snapshot.streams.none { it.loading }
     }
 }
 
@@ -124,23 +155,50 @@ internal fun nextEpisodeDue(state: PlaybackState, creditsStartMs: Long?): Boolea
 }
 
 /**
+ * Where [lookup]'s credits begin, from the skip-segment answer the player already has, never asked for here. Read
+ * once per length (the answer is kept per minute of length) and, while there is none yet, again every
+ * [RECHECK_MS] of playback: the player's own lookup may answer later. Nothing is built on the other player updates.
+ */
+internal class CreditsStart(private val lookup: SkipLookup,
+    private val read: (SkipLookup, Long?) -> SkipSegments? = SkipSegmentRepository::cached) {
+    private var minute = Long.MIN_VALUE
+    private var readAt = Long.MIN_VALUE
+    private var found: SkipSegments? = null
+    fun at(state: PlaybackState): Long? {
+        val duration = state.durationMs.takeIf { it > 0 }
+        val lengthMinute = duration?.div(60_000) ?: -1
+        val due = lengthMinute != minute || found == null && (state.positionMs - readAt >= RECHECK_MS || state.positionMs < readAt)
+        if (due) {
+            minute = lengthMinute
+            readAt = state.positionMs
+            found = read(lookup, duration)
+        }
+        return found?.creditsStartMs
+    }
+    companion object { const val RECHECK_MS = 10_000L }
+}
+
+/**
  * Watches the episode playing and, as its end nears, has [prefetch] find the next one's source. [videoId] is the
  * episode playing, of [details]; nothing happens for a film, the last episode, or an episode not out yet (the same
- * rule as the Next episode button). Where the credits begin is taken from the skip-segment answer the player already
- * has, never asked for here.
+ * rule as the Next episode button). Every player update in the window asks again, which costs nothing while the choice
+ * is fresh: a look that was skipped, went stale in a long pause or was made for another release is then made anew.
+ * Leaving the player without starting the next episode forgets the choice.
  */
 @Composable internal fun NextEpisodePrefetchEffect(prefetch: NextEpisodePrefetch, player: PlaybackController,
     details: MediaItem?, videoId: String?, enabled: Boolean) {
     val next = remember(details, videoId) { nextEpisode(details, videoId) }
-    val lookup = remember(details, videoId) {
+    val credits = remember(details, videoId) {
         details?.videos?.firstOrNull { it.id == videoId }?.let { SkipLookup.of(details.type, details.id, it.season, it.episode) }
+            ?.let { CreditsStart(it) }
     }
-    LaunchedEffect(prefetch, player, enabled, details?.type, details?.id, videoId, next?.id, lookup) {
+    DisposableEffect(prefetch) { onDispose { prefetch.clear() } }
+    LaunchedEffect(prefetch, player, enabled, details?.type, details?.id, videoId, next?.id, credits) {
         if (!enabled || details == null || next == null) return@LaunchedEffect
-        player.state
-            .map { state -> nextEpisodeDue(state, lookup?.let { SkipSegmentRepository.cached(it, state.durationMs.takeIf { d -> d > 0 }) }?.creditsStartMs) }
-            .distinctUntilChanged()
-            .filter { it }
-            .collect { prefetch.prepare(details.type, details.id, next.id, player.currentBingeGroup) }
+        lookAheadWhileDue(player.state, credits) { prefetch.prepare(details.type, details.id, next.id, player.currentBingeGroup) }
     }
 }
+
+/** Calls [prepare] on every player update while [nextEpisodeDue]; [NextEpisodePrefetch.prepare] makes that cheap. */
+internal suspend fun lookAheadWhileDue(states: Flow<PlaybackState>, credits: CreditsStart?, prepare: () -> Unit) =
+    states.collect { state -> if (nextEpisodeDue(state, credits?.at(state))) prepare() }

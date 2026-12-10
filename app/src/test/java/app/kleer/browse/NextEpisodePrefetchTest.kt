@@ -33,7 +33,7 @@ class NextEpisodePrefetchTest {
         val commands = mutableListOf<CoreCommand>()
         var now = 0L
         val quick = QuickPlayController(source, { commands += it; CoreCommandResult.Success }, scope, timeoutMs = 100,
-            instantGraceMs = 66, prefetchWork = Dispatchers.Unconfined, clock = { now })
+            instantGraceMs = 66, prefetchWork = Dispatchers.Unconfined, prefetchSettleMs = 150, clock = { now })
         val loads get() = commands.filterIsInstance<CoreCommand.LoadStreams>()
         override fun close() { job.cancel() }
     }
@@ -134,7 +134,7 @@ class NextEpisodePrefetchTest {
             h.source.value = snapshot(e2, e2Sources)
             assertNotNull("and still finds a source", h.quick.state.value.result?.selection)
         }
-        // Stale, and the end comes near again: looked for again.
+        // Stale, and the end comes near again after the page was refreshed: looked for again.
         Harness().use { h ->
             h.prepared()
             h.now += NextEpisodePrefetch.STALE_MS + 1
@@ -265,5 +265,176 @@ class NextEpisodePrefetchTest {
         assertEquals(1, model.state.value.streams.flatMap { it.streams }.size)
         assertSame(media, model.state.value.details)
         player.stop()
+    }
+
+    // Review finding 1: the page keeps episode 1's list as it is when the core moves on, so it must be complete first.
+    @Test fun theLookWaitsForTheEpisodePlayingsOwnProvidersBeforeMovingTheCoreOn() = Harness().use { h ->
+        val slow = group("b", e1, emptyList(), loading = true)
+        h.source.value = snapshot(e1, listOf(group("a", e1, listOf(file("a", "[RD⚡] Comet 1080p", "Show.S01E01.1080p.WEB-DL.mkv"))), slow))
+        h.commands.clear()
+        h.quick.nextEpisode.prepare("series", "show", e2, null)
+        assertTrue("nothing is asked while episode 1's provider is still out", h.loads.isEmpty())
+        assertTrue(h.quick.nextEpisode.holds("show", e2))
+        // Its provider answers: now the next episode is asked for.
+        val late = file("b", "[RD⚡] Other 1080p", "Show.S01E01.1080p.BluRay.mkv")
+        h.source.value = snapshot(e1, listOf(group("a", e1, emptyList()), group("b", e1, listOf(late))))
+        assertEquals(e2, h.loads.single().videoId)
+    }
+
+    @Test fun whenTheEpisodePlayingsListingDoesNotSettleThisLookIsSkippedAndALaterOneTriesAgain() = Harness().use { h ->
+        val model = BrowseViewModel(h.source, { h.commands += it }, h.scope)
+        model.openDetails("series", "show")
+        h.source.value = CoreSnapshot(addons = addons, details = media, selectedMetaId = "show")
+        model.openStreams("series", e1)
+        h.source.value = snapshot(e1, listOf(group("a", e1, emptyList()), group("b", e1, emptyList(), loading = true)))
+        h.commands.clear()
+        h.quick.nextEpisode.prepare("series", "show", e2, null)
+        runBlocking { delay(400) } // past the (shortened) settle wait
+        assertTrue("the core was not moved on", h.loads.isEmpty())
+        assertFalse("nothing is kept: a later trigger looks again", h.quick.nextEpisode.holds("show", e2))
+        // The page still follows episode 1's listing, so its slow provider still reaches it.
+        val late = file("b", "[RD⚡] Other 1080p", "Show.S01E01.1080p.BluRay.mkv")
+        h.source.value = snapshot(e1, listOf(group("a", e1, emptyList()), group("b", e1, listOf(late))))
+        assertFalse(model.state.value.streamsLoading)
+        assertEquals(listOf(late), model.state.value.streams.flatMap { it.streams })
+        // The next trigger (the next player update) makes the look.
+        h.quick.nextEpisode.prepare("series", "show", e2, null)
+        assertEquals(e2, h.loads.single().videoId)
+    }
+
+    // Review finding 3: when the core already holds the next episode's listing, it is ranked again rather than given up on.
+    @Test fun aSeekBackReachingTheEndAgainAfterTheChoiceWentStaleIsPreparedFromTheListingTheCoreHolds() = Harness().use { h ->
+        h.playingEpisodeOne(listOf(file("a", "[RD⚡] Comet 1080p", "Show.S01E01.1080p.WEB-DL.mkv", release = "x")))
+        h.quick.nextEpisode.prepare("series", "show", e2, "comet|x")
+        h.source.value = snapshot(e2, listOf(group("a", e2, listOf(file("a", "[RD⚡] Comet 1080p", "Show.S01E02.1080p.WEB-DL.mkv", release = "x")))))
+        h.commands.clear()
+        h.now += NextEpisodePrefetch.STALE_MS + 1
+        h.quick.nextEpisode.prepare("series", "show", e2, "comet|x")
+        assertTrue("the listing the core holds is used, nothing is asked", h.commands.isEmpty())
+        h.quick.prepare("series", "show", e2, startOver = true, bingeGroup = "comet|x")
+        assertTrue(h.quick.state.value.prepared)
+        assertNotNull(h.quick.state.value.result!!.selection)
+        assertTrue(h.loads.isEmpty())
+    }
+
+    @Test fun aSwitchToAnotherReleaseAfterTheLookIsPreparedForThatRelease() = Harness().use { h ->
+        h.playingEpisodeOne(listOf(file("a", "[RD⚡] Comet 1080p", "Show.S01E01.1080p.WEB-DL.mkv", release = "x")))
+        h.quick.nextEpisode.prepare("series", "show", e2, "comet|x")
+        val y = file("a", "[RD⚡] Comet 720p", "Show.S01E02.720p.HDTV.mkv", release = "y")
+        h.source.value = snapshot(e2, listOf(group("a", e2, listOf(file("a", "[RD⚡] Comet 1080p", "Show.S01E02.1080p.WEB-DL.mkv", release = "x"), y))))
+        h.commands.clear()
+        // Episode 1's source failed and a copy from release group y took over.
+        h.quick.nextEpisode.prepare("series", "show", e2, "comet|y")
+        h.quick.prepare("series", "show", e2, startOver = true, bingeGroup = "comet|y")
+        assertTrue(h.quick.state.value.prepared)
+        assertSame(y.payload, h.quick.state.value.result!!.selection!!.stream.payload)
+        assertTrue("nothing was asked again", h.loads.isEmpty())
+    }
+
+    @Test fun afterALongPauseInTheCreditsPlayingOnLooksAgain() = Harness().use { h ->
+        h.playingEpisodeOne(listOf(file("a", "[RD⚡] Comet 1080p", "Show.S01E01.1080p.WEB-DL.mkv", release = "x")))
+        val states = MutableStateFlow(PlaybackState(PlaybackPhase.PLAYING, 1_000_000, 2_700_000))
+        var asks = 0
+        val watching = h.scope.launch { lookAheadWhileDue(states, null) { asks++; h.quick.nextEpisode.prepare("series", "show", e2, "comet|x") } }
+        assertEquals("not yet in the last minutes", 0, asks)
+        states.value = PlaybackState(PlaybackPhase.PLAYING, 2_600_000, 2_700_000)
+        h.source.value = snapshot(e2, listOf(group("a", e2, listOf(file("a", "[RD⚡] Comet 1080p", "Show.S01E02.1080p.WEB-DL.mkv", release = "x")))))
+        states.value = PlaybackState(PlaybackPhase.PAUSED, 2_601_000, 2_700_000)
+        h.now += NextEpisodePrefetch.STALE_MS + 1
+        // Playing on after the pause is a new player update: the stale choice is made again from what the core holds.
+        states.value = PlaybackState(PlaybackPhase.PLAYING, 2_601_000, 2_700_000)
+        assertEquals(3, asks)
+        h.commands.clear()
+        h.quick.prepare("series", "show", e2, startOver = true, bingeGroup = "comet|x")
+        assertTrue(h.quick.state.value.prepared)
+        assertTrue(h.loads.isEmpty())
+        watching.cancel()
+    }
+
+    // Review finding 4: the choice belongs to the playback it was made for and to what Play ranked by then.
+    @Test fun leavingThePlayerForgetsTheChoice() = Harness().use { h ->
+        h.playingEpisodeOne(listOf(file("a", "[RD⚡] Comet 1080p", "Show.S01E01.1080p.WEB-DL.mkv", release = "x")))
+        h.quick.nextEpisode.prepare("series", "show", e2, "comet|x")
+        h.source.value = snapshot(e2, listOf(group("a", e2, listOf(file("a", "[RD⚡] Comet 1080p", "Show.S01E02.1080p.WEB-DL.mkv", release = "x")))))
+        // Back, Stop, a profile switch: the shell cancels quick play.
+        h.quick.cancel()
+        assertFalse(h.quick.nextEpisode.holds("show", e2))
+        h.commands.clear()
+        h.quick.prepare("series", "show", e2, startOver = true, bingeGroup = "comet|x")
+        assertFalse(h.quick.state.value.prepared)
+        assertTrue(h.loads.single().forceReload)
+    }
+
+    @Test fun aChoiceMadeUnderOtherLanguagesOrAddonsIsNotUsed() {
+        val e2Sources = listOf(group("a", e2, listOf(file("a", "[RD⚡] Comet 1080p", "Show.S01E02.1080p.WEB-DL.mkv", release = "x"))))
+        fun Harness.prepared() {
+            playingEpisodeOne(listOf(file("a", "[RD⚡] Comet 1080p", "Show.S01E01.1080p.WEB-DL.mkv", release = "x")))
+            quick.nextEpisode.prepare("series", "show", e2, "comet|x")
+            source.value = snapshot(e2, e2Sources)
+            commands.clear()
+        }
+        val audio = ViewerLanguages.chosenAudio
+        try {
+            Harness().use { h ->
+                h.prepared()
+                ViewerLanguages.chosenAudio = if (ViewerLanguages.current().firstOrNull() == "fr") "de" else "fr"
+                h.quick.prepare("series", "show", e2, startOver = true, bingeGroup = "comet|x")
+                assertFalse("the viewer switched audio language since", h.quick.state.value.prepared)
+                assertTrue(h.loads.single().forceReload)
+            }
+        } finally { ViewerLanguages.chosenAudio = audio }
+        Harness().use { h ->
+            h.prepared()
+            h.source.value = CoreSnapshot(addons = addons.map { if (it.key == "b") it.copy(enabled = false) else it }, details = media,
+                selectedMetaId = "show", selectedVideoId = e2, streams = e2Sources)
+            h.quick.prepare("series", "show", e2, startOver = true, bingeGroup = "comet|x")
+            assertFalse("an addon was turned off since", h.quick.state.value.prepared)
+        }
+        Harness().use { h ->
+            h.prepared()
+            h.quick.prepare("series", "show", e2, startOver = true, bingeGroup = "comet|x")
+            assertTrue("nothing changed: used", h.quick.state.value.prepared)
+        }
+        // One function holds every input; equal inputs, equal fingerprints.
+        val snapshot = CoreSnapshot(addons = addons)
+        assertEquals(rankingFingerprint(snapshot, listOf("en")), rankingFingerprint(CoreSnapshot(addons = addons.reversed()), listOf("en")))
+        assertNotEquals(rankingFingerprint(snapshot, listOf("en")), rankingFingerprint(snapshot, listOf("fr")))
+    }
+
+    // Review finding 7: the credits start is not looked up on every player update.
+    @Test fun theCreditsStartIsReadOncePerLengthAndRarelyWhileThereIsNone() {
+        var reads = 0
+        var answer: app.kleer.player.SkipSegments? = null
+        val credits = CreditsStart(app.kleer.player.SkipLookup("tt1234567", 1, 1)) { _, _ -> reads++; answer }
+        fun at(position: Long) = credits.at(PlaybackState(PlaybackPhase.PLAYING, position, 2_700_000))
+        for (position in 0L until 9_000L step 250) assertNull(at(position))
+        assertEquals(1, reads)
+        answer = app.kleer.player.SkipSegments(emptyList(), creditsStartMs = 2_500_000)
+        assertEquals(2_500_000L, at(10_000))
+        for (position in 10_000L until 60_000L step 250) assertEquals(2_500_000L, at(position))
+        assertEquals(2, reads)
+    }
+
+    // Review finding 2: Back from the player in the last minutes, then Sources for the episode: its list at once.
+    @Test fun theSourceListOfTheEpisodeJustLeftIsShownAtOnce() = Harness().use { h ->
+        val model = BrowseViewModel(h.source, { h.commands += it }, h.scope)
+        model.openDetails("series", "show")
+        h.source.value = CoreSnapshot(addons = addons, details = media, selectedMetaId = "show")
+        model.openStreams("series", e1)
+        val e1Sources = listOf(file("a", "[RD⚡] Comet 1080p", "Show.S01E01.1080p.WEB-DL.mkv"))
+        h.source.value = snapshot(e1, listOf(group("a", e1, e1Sources)))
+        // The look ahead moves the core to episode 2.
+        h.quick.nextEpisode.prepare("series", "show", e2, null)
+        h.source.value = snapshot(e2, listOf(group("a", e2, listOf(file("a", "[RD⚡] Comet 1080p", "Show.S01E02.1080p.WEB-DL.mkv")))))
+        h.commands.clear()
+        model.openStreams("series", e1)
+        assertEquals(e1Sources, model.state.value.streams.flatMap { it.streams })
+        assertFalse(model.state.value.streamsLoading)
+        assertFalse(model.state.value.loading)
+        assertTrue("not fetched again", h.loads.isEmpty())
+        // Another episode's sources are asked for as always.
+        model.openStreams("series", "show:1:3")
+        assertEquals("show:1:3", h.loads.single().videoId)
+        assertTrue(model.state.value.streamsLoading)
     }
 }
