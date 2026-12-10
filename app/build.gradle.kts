@@ -141,5 +141,5 @@ tasks.withType<Test>().configureEach {
     if (System.getProperty("os.name").startsWith("Linux") && System.getProperty("os.arch") in setOf("aarch64", "arm64"))
         exclude("**/PlayerTvOverlayTest*", "**/PlayerPhone*Test*", "**/TvHomeFocusTest*", "**/TvNavigationTest*", "**/TvPersonSearchTest*", "**/TvProfilesTest*", "**/PhoneProfilesTest*",
             "**/PersistenceBannerTest*", "**/UpdateSheetLayoutTest*", "**/PhoneDetailTest*", "**/TvReviewFixesTest*", "**/TvIssueFixesTest*", "**/TvBackNavigationTest*", "**/PhoneIssueFixesTest*", "**/TvFeatureSeamsTest*", "**/PhoneFeatureSeamsTest*",
-            "**/TvRatingsTest*", "**/PhoneRatingsTest*", "**/TvTrailerTest*", "**/PhoneTrailerTest*")
+            "**/TvRatingsTest*", "**/PhoneRatingsTest*", "**/TvTrailerTest*", "**/PhoneTrailerTest*", "**/TvFilmSeriesTest*", "**/PhoneFilmSeriesTest*")
 }
