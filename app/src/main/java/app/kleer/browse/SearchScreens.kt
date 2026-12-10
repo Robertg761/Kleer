@@ -227,7 +227,7 @@ internal fun typedSearch(typed: String, current: String): String? {
     val failedRows = allRows.filter { row -> row.error?.let { it.category != app.kleer.core.CoreErrorCategory.UNAVAILABLE } == true }
     val genres = remember(state.addons) { genreSource(state.addons) }
     val genreArt = remember(state.catalogRows, genres) { genres?.let { genreArtwork(state.catalogRows, it.genres) }.orEmpty() }
-    val trending = if (!discovering && !hasQuery) state.catalogRows.firstOrNull { it.items.isNotEmpty() } else null
+    val trending = if (!discovering && !hasQuery) (state.searchTrendingRows ?: state.catalogRows).firstOrNull { it.items.isNotEmpty() } else null
     val chooserVisible = showCatalogs && (discovering || !hasQuery)
 
     LaunchedEffect(landOnResultsFor) { if (tv && landOnResultsFor != null) { pendingResultFocus = landOnResultsFor; onLanded() } }
