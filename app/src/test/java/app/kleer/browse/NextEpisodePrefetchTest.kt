@@ -401,6 +401,45 @@ class NextEpisodePrefetchTest {
         assertNotEquals(rankingFingerprint(snapshot, listOf("en")), rankingFingerprint(snapshot, listOf("fr")))
     }
 
+    // Source preferences are a ranking input: a choice made before the viewer changed one is not used.
+    @Test fun aChoiceMadeBeforeTheViewerChangedASourcePreferenceIsNotUsed() {
+        val e2Sources = listOf(group("a", e2, listOf(file("a", "[RD⚡] Comet 1080p", "Show.S01E02.1080p.WEB-DL.mkv", release = "x"))))
+        fun Harness.prepared() {
+            playingEpisodeOne(listOf(file("a", "[RD⚡] Comet 1080p", "Show.S01E01.1080p.WEB-DL.mkv", release = "x")))
+            quick.nextEpisode.prepare("series", "show", e2, "comet|x")
+            source.value = snapshot(e2, e2Sources)
+            commands.clear()
+        }
+        val settings = app.kleer.settings.AppSettings.inMemory()
+        SourcePreferencesRuntime.bind(settings)
+        try {
+            Harness().use { h ->
+                h.prepared()
+                SourcePreferences.store(settings, SourcePreferences(ceiling = QualityCeiling.HD))
+                h.quick.prepare("series", "show", e2, startOver = true, bingeGroup = "comet|x")
+                assertFalse("the viewer lowered the quality ceiling since", h.quick.state.value.prepared)
+                assertTrue(h.loads.single().forceReload)
+            }
+            Harness().use { h ->
+                // Made under the 720p ceiling, used under it.
+                h.prepared()
+                h.quick.prepare("series", "show", e2, startOver = true, bingeGroup = "comet|x")
+                assertTrue("the same preferences: used", h.quick.state.value.prepared)
+            }
+            Harness().use { h ->
+                h.prepared()
+                SourcePreferences.store(settings, SourcePreferences(ceiling = QualityCeiling.HD, kind = ReleaseKind.REMUX))
+                h.quick.prepare("series", "show", e2, startOver = true, bingeGroup = "comet|x")
+                assertFalse("the viewer chose a preferred kind of release since", h.quick.state.value.prepared)
+            }
+        } finally { SourcePreferencesRuntime.bind(null) }
+        val snapshot = CoreSnapshot(addons = addons)
+        assertEquals(rankingFingerprint(snapshot, listOf("en"), SourcePreferences()),
+            rankingFingerprint(snapshot, listOf("en"), SourcePreferences.Default))
+        assertNotEquals(rankingFingerprint(snapshot, listOf("en"), SourcePreferences.Default),
+            rankingFingerprint(snapshot, listOf("en"), SourcePreferences(size = SizeLimit.SMALL)))
+    }
+
     // Review finding 7: the credits start is not looked up on every player update.
     @Test fun theCreditsStartIsReadOncePerLengthAndRarelyWhileThereIsNone() {
         var reads = 0
