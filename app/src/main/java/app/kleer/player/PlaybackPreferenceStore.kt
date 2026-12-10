@@ -10,8 +10,10 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import app.kleer.playback.IntroSkipMode
 import app.kleer.playback.PlaybackOptions
 import app.kleer.playback.PlaybackPreferences
+import app.kleer.playback.ResumeRewind
 import app.kleer.playback.SubtitleSize
 import app.kleer.playback.SubtitleStyle
 import app.kleer.playback.TimeDisplay
@@ -36,7 +38,11 @@ class DataStorePlaybackPreferenceStore(private val dataStore: DataStore<Preferen
             stored[seekStepKey] = preferences.seekStepMs
             stored[progressiveSeekingKey] = preferences.progressiveSeeking
             stored[timeDisplayKey] = preferences.timeDisplay.name
-            stored[skipIntrosKey] = preferences.skipIntros
+            stored[introSkipModeKey] = preferences.skipIntros.name
+            // Still written, so a build from before the three choices reads its nearest one (a button for "by themselves").
+            stored[skipIntrosKey] = preferences.skipIntros != IntroSkipMode.OFF
+            stored[resumeRewindKey] = preferences.resumeRewindMs
+            stored[subtitlesOnSkipBackKey] = preferences.subtitlesOnSkipBack
             normalizePlaybackLanguage(preferences.options.preferredAudioLanguage)?.let { stored[audioLanguageKey] = it }
                 ?: stored.remove(audioLanguageKey)
             normalizePlaybackLanguage(preferences.options.preferredSubtitleLanguage)?.let { stored[subtitleLanguageKey] = it }
@@ -75,7 +81,9 @@ class DataStorePlaybackPreferenceStore(private val dataStore: DataStore<Preferen
             options = options,
             progressiveSeeking = values[progressiveSeekingKey] as? Boolean ?: defaults.progressiveSeeking,
             timeDisplay = timeDisplay,
-            skipIntros = values[skipIntrosKey] as? Boolean ?: defaults.skipIntros,
+            skipIntros = introSkipMode(values[introSkipModeKey], values[skipIntrosKey]) ?: defaults.skipIntros,
+            resumeRewindMs = (values[resumeRewindKey] as? Long)?.takeIf { it in ResumeRewind.CHOICES } ?: defaults.resumeRewindMs,
+            subtitlesOnSkipBack = values[subtitlesOnSkipBackKey] as? Boolean ?: defaults.subtitlesOnSkipBack,
             preferredAddonKey = (values[preferredAddonKey] as? String)?.takeIf { addonIdentity.matches(it) },
         )
         return try {
@@ -92,6 +100,9 @@ class DataStorePlaybackPreferenceStore(private val dataStore: DataStore<Preferen
         val progressiveSeekingKey = booleanPreferencesKey("playback_progressive_seeking")
         val timeDisplayKey = stringPreferencesKey("playback_time_display")
         val skipIntrosKey = booleanPreferencesKey("playback_skip_intros")
+        val introSkipModeKey = stringPreferencesKey("playback_intro_skip_mode")
+        val resumeRewindKey = longPreferencesKey("playback_resume_rewind_ms")
+        val subtitlesOnSkipBackKey = booleanPreferencesKey("playback_subtitles_on_skip_back")
         val audioLanguageKey = stringPreferencesKey("playback_audio_language")
         val subtitleLanguageKey = stringPreferencesKey("playback_subtitle_language")
         val subtitlesEnabledKey = booleanPreferencesKey("playback_subtitles_enabled")
@@ -101,6 +112,19 @@ class DataStorePlaybackPreferenceStore(private val dataStore: DataStore<Preferen
         val preferredAddonKey = stringPreferencesKey("playback_preferred_addon_key")
         val addonIdentity = Regex("[0-9a-f]{64}")
     }
+}
+
+/**
+ * The intros and recaps choice. Before the three-way key existed the choice was a switch, whose on was the button and
+ * off was off, so someone who never picks again keeps exactly what they had. This build always writes both in step, so
+ * when they disagree an older build changed the switch later: the switch is the newer word and is followed (on keeps
+ * the three-way choice if it was on, else the button).
+ */
+internal fun introSkipMode(stored: Any?, legacySwitch: Any?): IntroSkipMode? {
+    val mode = IntroSkipMode.entries.firstOrNull { it.name == stored }
+    val legacy = (legacySwitch as? Boolean)?.let { if (it) IntroSkipMode.BUTTON else IntroSkipMode.OFF }
+    if (mode == null || legacy == null) return mode ?: legacy
+    return if ((mode != IntroSkipMode.OFF) == (legacy != IntroSkipMode.OFF)) mode else legacy
 }
 
 /** The application owns a single instance per file and keeps its scope alive while in use. */
