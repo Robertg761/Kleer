@@ -257,17 +257,54 @@ class TvLinkProtocolTest {
 
     @Test fun connectionsAreCappedOverallAndPerAddress() {
         val tv = (pair().first as TvLinkClient.PairResult.Paired).tv
-        // Six silent connections from one address: one is served (until its hello deadline), three wait for the
-        // address, and the two over the cap of four are closed at once.
+        // Six silent connections from one address: one is served (until its hello deadline), two wait for the
+        // address, and the rest are closed at once, so one host never holds all four slots.
         val silent = (1..6).map { Socket(loopback, port).apply { soTimeout = 4_000 } }
         try {
             assertTrue(LinkLines(silent[0]).read()!!.startsWith("HELLO "))
-            val refused = silent.drop(4).map { s -> runCatching { s.getInputStream().read() }.getOrDefault(-1) }
-            assertEquals(listOf(-1, -1), refused)
+            val refused = silent.drop(TvLinkServer.MaxPerAddress).map { s -> runCatching { s.getInputStream().read() }.getOrDefault(-1) }
+            assertEquals(listOf(-1, -1, -1), refused)
+            // While that host still holds its three, a phone on another address is served at once.
+            val other = InetAddress.getByName("127.0.0.2")
+            val reply = Socket().use { s ->
+                s.bind(java.net.InetSocketAddress(other, 0)); s.connect(java.net.InetSocketAddress(loopback, port), 2_000); s.soTimeout = 2_000
+                LinkLines(s).read()
+            }
+            assertTrue(reply.toString(), reply!!.startsWith("HELLO "))
         } finally { silent.forEach { runCatching { it.close() } } }
         Thread.sleep(2_000)
         // Once they are gone the TV serves a paired phone again.
         assertTrue(TvLinkClient("phone-1", "Pixel").send(loopback, port, tv, TvCommand.Ping).ok)
+    }
+
+    @Test fun aFakeTvThatDribblesBytesCannotHoldThePhone() {
+        java.net.ServerSocket(0, 4, loopback).use { listener ->
+            val fake = Thread {
+                runCatching {
+                    listener.accept().use { s ->
+                        // A valid-looking HELLO, then one byte every 200 ms and never a newline.
+                        s.getOutputStream().write("HELLO ${TvLinkProtocol.field("tv-1")} ${TvLinkProtocol.field("TV")} ${TvLinkProtocol.b64(TvLinkProtocol.nonce())}\n".toByteArray())
+                        repeat(100) { s.getOutputStream().write('x'.code); s.getOutputStream().flush(); Thread.sleep(200) }
+                    }
+                }
+            }.apply { isDaemon = true; start() }
+            val started = System.currentTimeMillis()
+            val reply = TvLinkClient("phone-1", "Pixel", timeoutMs = 500).send(loopback, listener.localPort, LinkPeer("tv-1", "TV", ByteArray(32)), TvCommand.Ping)
+            assertFalse(reply.ok)
+            assertTrue("took ${System.currentTimeMillis() - started} ms", System.currentTimeMillis() - started < 5_000)
+            fake.interrupt()
+        }
+    }
+
+    @Test fun aPhoneCannotSmuggleASecondTitleOrOddCharactersIntoACommand() {
+        fun play(id: String, video: String?) = "play ${TvLinkProtocol.field("movie")} ${TvLinkProtocol.field(id)} ${TvLinkProtocol.field(video.orEmpty())}"
+        assertNull(TvCommand.decode(play("tt1|p|movie|tt2", null)))
+        assertNull(TvCommand.decode(play("tt1", "tt1|x")))
+        assertNull(TvCommand.decode(play("tt 1", null)))
+        assertNull(TvCommand.decode(play("tt1\n", null)))
+        assertNull(TvCommand.decode(play("tt1", "x".repeat(201))))
+        assertNull(TvCommand.decode("open ${TvLinkProtocol.field("movie")} ${TvLinkProtocol.field("a|b")}"))
+        assertEquals(TvCommand.Play("series", "tt1", "tt1:1:2"), TvCommand.decode(TvCommand.Play("series", "tt1", "tt1:1:2").encode()))
     }
 
     @Test fun commandsAndThePairedListRoundTripAndStayBounded() {

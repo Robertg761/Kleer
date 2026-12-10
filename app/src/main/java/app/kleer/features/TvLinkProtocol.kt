@@ -159,10 +159,15 @@ internal sealed interface TvCommand {
                 "search" -> Search(TvLinkProtocol.unfield(p[1]).take(200), p[2] == "1")
                 else -> null
             }
-        }.getOrNull()?.takeIf { it !is Open || it.type in Types && it.id.length in 1..200 }
-            ?.takeIf { it !is Play || it.type in Types && it.id.length in 1..200 }
+        }.getOrNull()?.takeIf { it !is Open || it.type in Types && plainId(it.id) }
+            ?.takeIf { it !is Play || it.type in Types && plainId(it.id) && (it.videoId == null || plainId(it.videoId)) }
 
         private val Types = setOf("movie", "series")
+        /**
+         * An id the TV passes on: 1-200 characters with no separator (`|`, used inside the TV's own request), no
+         * whitespace and no control characters, so a phone can never smuggle a second title into a request.
+         */
+        private fun plainId(id: String) = id.length in 1..200 && id.none { it == '|' || it.isWhitespace() || it.isISOControl() }
     }
 }
 

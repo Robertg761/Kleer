@@ -58,6 +58,8 @@ internal class TvLinkServer(
     private val attempts = ArrayDeque<Long>()
     private val open = AtomicInteger(0)
     private val perAddress = ConcurrentHashMap<InetAddress, Boolean>()
+    /** Connections per address, served or waiting: one host on the LAN can never take every slot. */
+    private val fromAddress = HashMap<InetAddress, Int>()
 
     /** Starts listening on a port of its own and returns it. */
     fun start(): Int {
@@ -77,6 +79,11 @@ internal class TvLinkServer(
             val client = try { server.accept() } catch (_: Throwable) { break }
             val address = client.inetAddress
             if (open.incrementAndGet() > maxConnections) { open.decrementAndGet(); runCatching { client.close() }; continue }
+            val admitted = synchronized(fromAddress) {
+                val now = fromAddress[address] ?: 0
+                (now < MaxPerAddress).also { if (it) fromAddress[address] = now + 1 }
+            }
+            if (!admitted) { open.decrementAndGet(); runCatching { client.close() }; continue }
             own.launch {
                 var mine = false
                 try {
@@ -84,7 +91,11 @@ internal class TvLinkServer(
                     mine = withTimeoutOrNull(AddressWaitMs) { while (perAddress.putIfAbsent(address, true) != null) delay(20); true } == true
                     if (mine) handle(client)
                 } catch (error: CancellationException) { throw error } catch (_: Throwable) {
-                } finally { runCatching { client.close() }; if (mine) perAddress.remove(address); open.decrementAndGet() }
+                } finally {
+                    runCatching { client.close() }; if (mine) perAddress.remove(address)
+                    synchronized(fromAddress) { val left = (fromAddress[address] ?: 1) - 1; if (left <= 0) fromAddress.remove(address) else fromAddress[address] = left }
+                    open.decrementAndGet()
+                }
             }
         }
     }
@@ -142,7 +153,9 @@ internal class TvLinkServer(
         if (!pairing.compareAndSet(false, true)) return lines.write(no("The TV is pairing with another phone."))
         try {
             val phoneId = TvLinkProtocol.unfield(p[1]).take(64)
-            val phoneName = TvLinkProtocol.unfield(p[2]).take(40)
+            // Shown on the TV: no control or direction-changing characters, so a name cannot disguise itself.
+            val phoneName = TvLinkProtocol.unfield(p[2]).filterNot { it.isISOControl() || Character.getType(it) == Character.FORMAT.toInt() }
+                .take(40).ifBlank { "A phone" }
             val commit = TvLinkProtocol.unb64(p[3])
             val own = TvLinkProtocol.keyPair()
             val tvPub = own.public.encoded
@@ -162,11 +175,17 @@ internal class TvLinkServer(
         } finally { pairing.set(false) }
     }
 
-    companion object { const val PoolThreads = 4; private const val AddressWaitMs = 1_500L }
+    companion object {
+        const val PoolThreads = 4
+        private const val AddressWaitMs = 1_500L
+        /** One served and two waiting (a phone's keystrokes may overlap); always below the overall cap. */
+        const val MaxPerAddress = 3
+    }
 }
 
 /** The phone's end: one short connection per pairing or command. */
-internal class TvLinkClient(private val phoneId: String, private val phoneName: String, private val timeoutMs: Int = 8_000) {
+internal class TvLinkClient(private val phoneId: String, private val phoneName: String, private val timeoutMs: Int = 8_000,
+    private val clock: () -> Long = System::currentTimeMillis) {
     class Hello(val tvId: String, val tvName: String, val nonce: ByteArray)
 
     private fun hello(lines: LinkLines): Hello? {
@@ -189,7 +208,7 @@ internal class TvLinkClient(private val phoneId: String, private val phoneName: 
      */
     fun pair(host: InetAddress, port: Int, showCode: (String) -> Unit): PairResult = try {
         connect(host, port).use { socket ->
-            val lines = LinkLines(socket).apply { idleMs = timeoutMs }
+            val lines = LinkLines(socket, clock).apply { idleMs = timeoutMs; deadline = clock() + 2L * timeoutMs }
             val hello = hello(lines) ?: return PairResult.Failed("That is not a Kleer TV.")
             val own = TvLinkProtocol.keyPair()
             val phonePub = own.public.encoded
@@ -203,7 +222,8 @@ internal class TvLinkClient(private val phoneId: String, private val phoneName: 
             lines.write("OPEN ${TvLinkProtocol.b64(phonePub)} ${TvLinkProtocol.b64(phoneNonce)}")
             val agreement = TvLinkProtocol.agree(own, tvPub, phoneId, hello.tvId, phonePub, tvPub, phoneNonce, keyNonce)
             showCode(agreement.code)
-            lines.idleMs = 100_000
+            // The TV waits up to 90 s for the viewer; a TV that dribbles bytes still ends here.
+            lines.idleMs = 100_000; lines.deadline = clock() + 100_000
             val done = lines.read()?.split(' ') ?: return PairResult.Failed("Not confirmed on the TV.")
             when {
                 done[0] == "PAIRED" && done.size == 2 &&
@@ -218,7 +238,7 @@ internal class TvLinkClient(private val phoneId: String, private val phoneName: 
     /** Sends [commands] in order on one connection; the TV's answer to the last one. */
     fun send(host: InetAddress, port: Int, tv: LinkPeer, vararg commands: TvCommand): TvReply = try {
         connect(host, port).use { socket ->
-            val lines = LinkLines(socket).apply { idleMs = timeoutMs }
+            val lines = LinkLines(socket, clock).apply { idleMs = timeoutMs; deadline = clock() + 2L * timeoutMs }
             val hello = hello(lines) ?: return TvReply(false, "That is not a Kleer TV.")
             if (hello.tvId != tv.id) return TvReply(false, "That is not ${tv.name}.")
             val phoneNonce = TvLinkProtocol.nonce()
@@ -227,6 +247,8 @@ internal class TvLinkClient(private val phoneId: String, private val phoneName: 
             var reply = TvReply(false, "Nothing sent.")
             for ((counter, command) in commands.withIndex().map { it.index.toLong() to it.value }) {
                 lines.write("CMD $counter ${session.seal(TvLinkProtocol.ToTv, counter, command.encode())}")
+                // Each answer within its own deadline: a TV (or anything posing as one) cannot hold the phone by dribbling.
+                lines.deadline = clock() + 2L * timeoutMs
                 val p = lines.read()?.split(' ') ?: return TvReply(false, "The TV did not answer.")
                 reply = when {
                     p[0] == "OK" && p.size == 2 -> {
