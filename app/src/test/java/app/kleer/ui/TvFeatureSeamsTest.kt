@@ -75,12 +75,12 @@ class TvFeatureSeamsTest {
     @Test fun aCardWithNothingToShowIsNotThere() {
         module.cardShown = false
         openSettings()
-        // Down from the last Playback row goes straight to Addons, as without the module.
+        // Down from the last Playback row (Clearer voices) goes straight to Addons, as without the module.
         var presses = 0
         var last = ""
         while (!tv.focused().startsWith("Manage addons") && presses++ < 30) { last = tv.focused(); tv.press(KEYCODE_DPAD_DOWN, 400) }
         assertTrue(tv.focused().startsWith("Manage addons"))
-        assertTrue(last, last.startsWith("Picture"))
+        assertTrue(last, last.startsWith(CLEARER_VOICES))
         assertFalse(showing("TEST FEATURE"))
         assertFalse(showing(SeamTestModule.PAGE_ROW))
         compose.runOnUiThread { module.cardShown = true }
