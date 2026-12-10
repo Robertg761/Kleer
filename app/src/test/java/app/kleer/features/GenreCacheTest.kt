@@ -3,6 +3,7 @@ package app.kleer.features
 import app.kleer.features.GenreCache.GenreAnswer
 import java.io.File
 import java.nio.file.Files
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -49,5 +50,20 @@ class GenreCacheTest {
         assertEquals(emptyList<String>(), cache.known()["tt1"])
         cache.resolve(listOf("movie" to "tt1")) { }
         assertEquals(2, calls)
+    }
+
+    @Test fun lookupsStopWhenPlaybackStartsOrThePageCloses() = runBlocking {
+        val asked = mutableListOf<String>()
+        var idle = true
+        val cache = GenreCache(null, { _, id -> asked += id; if (id == "tt2") idle = false; GenreAnswer.Found(listOf("Drama")) })
+        cache.resolve(listOf("movie" to "tt1", "movie" to "tt2", "movie" to "tt3"), { idle }) { }
+        // tt2's answer arrived as a film started: tt3 is not looked up.
+        assertEquals(listOf("tt1", "tt2"), asked)
+        // A closed page: the coroutine is cancelled between lookups.
+        val job = launch {
+            cache.resolve(listOf("movie" to "tt4", "movie" to "tt5"), { true }) { }
+        }
+        job.cancel(); job.join()
+        assertTrue(asked.size <= 3)
     }
 }
