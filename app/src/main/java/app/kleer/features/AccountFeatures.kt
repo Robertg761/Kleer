@@ -15,8 +15,12 @@ internal object AccountFeatures : FeatureModule {
     override val titleActions: List<TitleAction> = listOf(PlayOnTvAction)
     override val episodeActions: List<EpisodeAction> = listOf(PlayEpisodeOnTv)
     override val homeRows: List<HomeRowsTransform> = listOf(SimklWatchlistRow)
+    override val filters: List<ContentFilter> = listOf(app.kleer.features.kids.KidsFilter)
 
     override fun onStart(env: FeatureStartEnv) {
+        // Kids profiles: certifications kept beside the app's cache; title requests from outside are checked.
+        app.kleer.features.kids.KidsRuntime.useFolder(java.io.File(env.context.cacheDir, "certifications"))
+        app.kleer.features.kids.KidsGate.install(env.settings, env::profileId, app.kleer.features.kids.KidsRuntime.lookup(env.secrets))
         // Play on TV: the TV listens and the phone looks for TVs, only while Kleer is in the foreground.
         TvLink.start(env)
         // Simkl: watched marks out, the watchlist in; does nothing without a client id and a connected profile.

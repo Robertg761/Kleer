@@ -67,7 +67,44 @@ function str(body: Record<string, unknown>, field: string): string {
   return v;
 }
 
-export interface Profile { id: string; name: string; color: number; main: boolean }
+export interface Profile {
+  id: string; name: string; color: number; main: boolean;
+  /** Feature 21. The app checks PINs itself, so every device of the account gets the salted hash (never a PIN). */
+  pinHash: string | null; kids: boolean; maxRating: string | null; guardUpdatedAt: number | null;
+}
+
+const MAX_RATINGS = ["little", "kids", "teens"];
+const PIN_HASH = /^p1\$\d{1,7}\$[A-Za-z0-9+/]{1,64}\$[A-Za-z0-9+/]{1,128}$/;
+
+function toProfile(r: ProfileRow, userId: string): Profile {
+  return {
+    id: r.id, name: r.name, color: r.color, main: r.id === userId,
+    pinHash: r.pinHash ?? null, kids: r.kids === true, maxRating: r.maxRating ?? null, guardUpdatedAt: r.guardUpdatedAt ?? null,
+  };
+}
+
+/**
+ * The PIN and kids fields of a profiles/save body, applied over [prev] when the body carries guardUpdatedAt and it is
+ * not older than what is stored (the newer copy wins). A body without them (today's app) leaves them as they are.
+ */
+function withGuard(prev: ProfileRow | undefined, row: ProfileRow, body: Record<string, unknown>): ProfileRow {
+  const at = body.guardUpdatedAt;
+  if (typeof at !== "number" || !Number.isFinite(at) || at < 0) return row;
+  if (prev?.guardUpdatedAt != null && at < prev.guardUpdatedAt) return row;
+  const pin = body.pinHash;
+  if (pin !== undefined && pin !== null && (typeof pin !== "string" || !PIN_HASH.test(pin))) throw new ApiError(2, "That PIN can't be saved");
+  const rating = body.maxRating;
+  if (rating !== undefined && rating !== null && (typeof rating !== "string" || !MAX_RATINGS.includes(rating))) {
+    throw new ApiError(2, "Unknown kids limit");
+  }
+  return {
+    ...row,
+    pinHash: pin === undefined ? row.pinHash ?? null : (pin as string | null),
+    kids: body.kids === undefined ? row.kids ?? null : body.kids === true,
+    maxRating: rating === undefined ? row.maxRating ?? null : (rating as string | null),
+    guardUpdatedAt: at,
+  };
+}
 
 /** A first name from the address, for the main profile until it is renamed: "jane.doe42@x" -> "Jane". */
 export function nameFromEmail(email: string): string {
@@ -324,7 +361,7 @@ export class SyncService {
     }
     return rows
       .sort((a, b) => (a.id === userId ? -1 : b.id === userId ? 1 : a.position - b.position || a.createdAt - b.createdAt))
-      .map((r) => ({ id: r.id, name: r.name, color: r.color, main: r.id === userId }));
+      .map((r) => toProfile(r, userId));
   }
 
   private async saveProfile(userId: string, body: Record<string, unknown>): Promise<Profile> {
@@ -339,7 +376,7 @@ export class SyncService {
     if (typeof body.id === "string") {
       const prev = all.find((r) => r.id === body.id);
       if (!prev) throw new ApiError(2, "No such profile");
-      row = { ...prev, name, color };
+      row = withGuard(prev, { ...prev, name, color }, body);
     } else {
       if (all.length >= MAX_PROFILES) throw new ApiError(2, `An account can have up to ${MAX_PROFILES} profiles`);
       row = {
@@ -349,9 +386,10 @@ export class SyncService {
         position: Math.max(0, ...all.map((r) => r.position)) + 1,
         createdAt: this.deps.now(),
       };
+      row = withGuard(undefined, row, body);
     }
     await this.deps.store.putProfile(userId, row);
-    return { id: row.id, name: row.name, color: row.color, main: row.id === userId };
+    return toProfile(row, userId);
   }
 
   private async liveTvSignIn(code: string) {

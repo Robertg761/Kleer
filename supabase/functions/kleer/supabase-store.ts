@@ -58,8 +58,13 @@ export class SupabaseStore implements Store {
   }
 
   async profiles(userId: string) {
-    const rows = check(await this.db.from("profiles").select("id,name,color,position,created_at").eq("user_id", userId)) ?? [];
-    return rows.map((r): ProfileRow => ({ id: r.id, name: r.name, color: r.color, position: r.position, createdAt: Date.parse(r.created_at) }));
+    const rows = check(await this.db.from("profiles")
+      .select("id,name,color,position,created_at,pin_hash,kids,max_rating,guard_updated_at").eq("user_id", userId)) ?? [];
+    return rows.map((r): ProfileRow => ({
+      id: r.id, name: r.name, color: r.color, position: r.position, createdAt: Date.parse(r.created_at),
+      pinHash: r.pin_hash ?? null, kids: r.kids ?? null, maxRating: r.max_rating ?? null,
+      guardUpdatedAt: r.guard_updated_at == null ? null : Number(r.guard_updated_at),
+    }));
   }
   async putProfile(userId: string, row: ProfileRow) {
     check(await this.db.from("profiles").upsert({
@@ -69,6 +74,10 @@ export class SupabaseStore implements Store {
       color: row.color,
       position: row.position,
       created_at: new Date(row.createdAt).toISOString(),
+      pin_hash: row.pinHash ?? null,
+      kids: row.kids ?? null,
+      max_rating: row.maxRating ?? null,
+      guard_updated_at: row.guardUpdatedAt ?? null,
     }));
   }
   async removeProfile(userId: string, profileId: string) {

@@ -244,7 +244,7 @@ test("profiles: the main profile is the account's own history, named from the em
   const a = await signIn(service);
   await service.stremio("datastorePut", { authKey: a, changes: [item("tt1", "2026-12-01T10:00:00Z", 100)] });
   const list = await profiles(service, a);
-  assert.deepEqual(list.profiles, [{ id: "u1", name: "A", color: 0, main: true }]);
+  assert.deepEqual(list.profiles, [{ id: "u1", name: "A", color: 0, main: true, pinHash: null, kids: false, maxRating: null, guardUpdatedAt: null }]);
   assert.equal(list.current, "u1");
   const lib = await service.stremio("datastoreGet", { authKey: a, all: true }) as any[];
   assert.deepEqual(lib.map((i) => i._id), ["tt1"]);
@@ -330,4 +330,37 @@ test("nameFromEmail picks a first name", async () => {
   assert.equal(nameFromEmail("jane.doe42@x.com"), "Jane");
   assert.equal(nameFromEmail("ROBERT_g@x.com"), "Robert");
   assert.equal(nameFromEmail("1234@x.com"), "Me");
+});
+
+test("profiles: a PIN hash and kids settings are kept per profile, newer wins, today's app leaves them alone", async () => {
+  const { service } = setup();
+  const a = await signIn(service);
+  const hash = "p1$20000$c2FsdHNhbHRzYWx0c2FsdA$aGFzaGhhc2hoYXNoaGFzaGhhc2hoYXNoaGFzaGhhc2g";
+  const kid = (await service.kleer("profiles/save", { authKey: a, name: "Kid", pinHash: hash, kids: true, maxRating: "little", guardUpdatedAt: 100 }) as any).profile;
+  assert.equal(kid.pinHash, hash);
+  assert.equal(kid.kids, true);
+  assert.equal(kid.maxRating, "little");
+  assert.equal(kid.guardUpdatedAt, 100);
+  // A rename from today's app (no guard fields) keeps them.
+  await service.kleer("profiles/save", { authKey: a, id: kid.id, name: "Kids", color: 2 });
+  let listed = (await profiles(service, a)).profiles.find((p) => p.id === kid.id) as any;
+  assert.equal(listed.name, "Kids");
+  assert.equal(listed.pinHash, hash);
+  assert.equal(listed.maxRating, "little");
+  // An older copy is ignored; a newer one wins (the PIN removed, the limit raised).
+  await service.kleer("profiles/save", { authKey: a, id: kid.id, name: "Kids", kids: false, guardUpdatedAt: 50 });
+  listed = (await profiles(service, a)).profiles.find((p) => p.id === kid.id);
+  assert.equal(listed.kids, true);
+  await service.kleer("profiles/save", { authKey: a, id: kid.id, name: "Kids", pinHash: null, maxRating: "teens", guardUpdatedAt: 200 });
+  listed = (await profiles(service, a)).profiles.find((p) => p.id === kid.id);
+  assert.equal(listed.pinHash, null);
+  assert.equal(listed.kids, true);
+  assert.equal(listed.maxRating, "teens");
+  assert.equal(listed.guardUpdatedAt, 200);
+  // Never a PIN itself, nor an unknown limit.
+  assert.equal(await code(service.kleer("profiles/save", { authKey: a, id: kid.id, name: "Kids", pinHash: "1234", guardUpdatedAt: 300 })), 2);
+  assert.equal(await code(service.kleer("profiles/save", { authKey: a, id: kid.id, name: "Kids", maxRating: "adults", guardUpdatedAt: 300 })), 2);
+  // The main profile has none of it.
+  const main = (await profiles(service, a)).profiles[0] as any;
+  assert.deepEqual([main.pinHash, main.kids, main.maxRating], [null, false, null]);
 });

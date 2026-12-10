@@ -165,7 +165,7 @@ import app.kleer.features.FeatureToast
     }
     val accountEmail by core.accountEmail.collectAsState()
     val profilesScope = rememberCoroutineScope()
-    val profiles = remember(core) { app.kleer.account.ProfilesController(profilesScope, accountSync) }
+    val profiles = remember(core) { app.kleer.account.ProfilesController(profilesScope, accountSync, app.kleer.features.kids.ProfileGuardRuntime.lock(context)) }
     val profilesState by profiles.state.collectAsState()
     val currentProfile = profilesState.list.currentProfile
     val accountState by account.state.collectAsState()
@@ -181,6 +181,12 @@ import app.kleer.features.FeatureToast
         pane = "profiles"
     }
     LaunchedEffect(Unit) { if (pane == "profiles") profiles.open(gate = profilesGate) }
+    // A protected profile used last asks its PIN at start even when "Who's watching?" is skipped (app.kleer.features.kids).
+    LaunchedEffect(Unit) {
+        if (pane != "profiles" && app.kleer.features.kids.ProfileGuardRuntime.lockedAtStart(context, currentProfile?.id)) {
+            profilesGate = true; profiles.open(gate = true); pane = "profiles"
+        }
+    }
     // Signed in just now to an account several people use.
     LaunchedEffect(accountState.askWhoIsWatching) {
         if (accountState.askWhoIsWatching) { account.whoIsWatchingShown(); openProfiles() }
@@ -587,6 +593,8 @@ import app.kleer.features.FeatureToast
         if (!inPlayback) app.kleer.playback.releaseDisplayMode()
     }
     fun open(type: String, id: String) {
+        // A kids profile refuses titles it may not show, whoever asked (app.kleer.features.kids.KidsGate).
+        if (app.kleer.features.kids.KidsGate.refuses(type, id)) return
         quick.cancel()
         if (type == "other" && id.startsWith("kleer-import:")) { pane = "imports"; imports.reopen(id) }
         else {
@@ -613,6 +621,7 @@ import app.kleer.features.FeatureToast
     val resumeLibrary by rememberUpdatedState(state.library)
     LaunchedEffect(incomingResume) {
         val (type, id) = incomingResume ?: return@LaunchedEffect
+        if (app.kleer.features.kids.KidsGate.refuses(type, id)) { onResumeConsumed(); return@LaunchedEffect }
         val entry = kotlinx.coroutines.withTimeoutOrNull(5_000) {
             snapshotFlow { resumeLibrary.firstOrNull { it.id == id && it.type == type } }.filterNotNull().first()
         }
@@ -675,6 +684,7 @@ import app.kleer.features.FeatureToast
         if (!openFeaturePane(id, argument)) settingsReturn = before
     }
     featureHost.back = ::back
+    LaunchedEffect(featureHost) { app.kleer.features.kids.KidsGate.messages.collect { featureHost.env.showMessage(it) } }
     // A page asked for from outside the shell (app.kleer.features.FeatureInbox): taken once the shell may leave what shows.
     LaunchedEffect(featureHost) {
         if (app.kleer.features.FeatureRegistry.modules.all { it.panes.isEmpty() }) return@LaunchedEffect

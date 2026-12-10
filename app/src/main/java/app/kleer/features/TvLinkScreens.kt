@@ -59,6 +59,8 @@ internal object TvCommandPage : FeaturePane {
             if (done) { env.back(); return@LaunchedEffect }
             done = true
             val p = env.argument.orEmpty().split('|')
+            // Checked when the command runs, under the profile chosen by then (a kids profile refuses what it may not show).
+            if (p.size >= 3 && app.kleer.features.kids.KidsGate.refuses(p[1], p[2])) { env.back(); return@LaunchedEffect }
             when {
                 p.size == 3 && p[0] == "o" -> env.openTitle(p[1], p[2])
                 p.size == 4 && p[0] == "p" -> { env.openTitle(p[1], p[2]); env.play(p[1], p[2], p[3]) }
