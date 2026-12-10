@@ -177,9 +177,11 @@ internal fun LibraryEntry.caption(): String = when {
                         LibraryFilters.forEach { label -> CinemaChip(label, filter == label, { filter = label },
                             if (tv) Modifier.focusRequester(chipFocus.getValue(label)) else Modifier) }
                         app.kleer.features.LibraryUnwatchedChip(unwatched)
-                        // TV: the row ends here. Right used to drop to a poster in the grid below.
-                        CinemaButton("Sort: $sort", { sortOpen = true }, if (tv) Modifier.rowEnd() else Modifier,
+                        // TV: the row ends at its last button. Right used to drop to a poster in the grid below.
+                        CinemaButton("Sort: $sort", { sortOpen = true }, Modifier,
                             variant = ButtonVariant.Ghost, size = ButtonSize.Compact, icon = KleerIcons.Tune)
+                        app.kleer.features.SurpriseMeButton(saved, filter, onOpen,
+                            if (tv) restorationFocus("surprise", { focus }) { focus = it }.rowEnd() else Modifier)
                     }
                 }
             }
