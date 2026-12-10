@@ -114,6 +114,24 @@ class PlayerTvOverlayTest {
         compose.onNodeWithText("Audio & subtitles").assertIsFocused()
     }
 
+    @Test fun leftTwiceWithSubtitlesOffShowsThemUntilPlaybackPassesWhereItCameFrom() = withPlayer { f ->
+        compose.runOnUiThread {
+            val prefs = f.controller.state.value.preferences
+            f.controller.updatePreferences(prefs.copy(options = prefs.options.copy(subtitlesEnabled = false)))
+        }
+        press(KeyEvent.KEYCODE_DPAD_DOWN)
+        press(KeyEvent.KEYCODE_DPAD_LEFT)
+        press(KeyEvent.KEYCODE_DPAD_LEFT)
+        compose.waitUntil(5_000) { f.engine.seeks.size >= 1 && f.controller.state.value.subtitlesForAMomentUntilMs != null }
+        assertEquals("shown once, kept to where the viewer skipped back from", 1, f.engine.moments)
+        assertEquals(START_MS + 2_000L, f.controller.state.value.subtitlesForAMomentUntilMs)
+        assertFalse("the saved choice stays Off", f.controller.state.value.preferences.options.subtitlesEnabled)
+        compose.runOnUiThread { f.engine.positionMs = START_MS + 2_000L; f.engine.emit(EngineEvent.Playing) }
+        compose.waitUntil(5_000) { f.controller.state.value.subtitlesForAMomentUntilMs == null }
+        assertEquals(1, f.engine.momentEnds)
+        assertFalse(f.controller.state.value.preferences.options.subtitlesEnabled)
+    }
+
     @Test fun theTimelineAloneLeavesQuicklyAfterASeek() = withPlayer { f ->
         press(KeyEvent.KEYCODE_DPAD_DOWN)
         press(KeyEvent.KEYCODE_DPAD_LEFT)
@@ -441,25 +459,28 @@ class PlayerTvOverlayTest {
     }
 
     @Test fun skipIntroTurnedOffLooksNothingUp() = withPlayer(skips = intro) { f ->
-        compose.runOnIdle { f.controller.updatePreferences(f.controller.state.value.preferences.copy(skipIntros = false)) }
+        compose.runOnIdle { f.controller.updatePreferences(f.controller.state.value.preferences.copy(skipIntros = IntroSkipMode.OFF)) }
         compose.mainClock.advanceTimeBy(600)
         compose.onNodeWithText("Skip intro").assertDoesNotExist()
         press(KeyEvent.KEYCODE_DPAD_DOWN)
         compose.onNodeWithText("Skip intro").assertDoesNotExist()
-        // The switch is in Playback settings, and turns it back on.
+        // The choice is in Playback settings; a press moves to the next one, which brings the button back.
         press(KeyEvent.KEYCODE_DPAD_UP)
         press(KeyEvent.KEYCODE_DPAD_UP)
         press(KeyEvent.KEYCODE_DPAD_RIGHT)
         compose.onNodeWithText("Playback settings").assertIsFocused()
         press(KeyEvent.KEYCODE_DPAD_CENTER)
         compose.mainClock.advanceTimeBy(600)
-        compose.onNodeWithText("Skip intro button").performScrollTo().assertIsDisplayed().performClick()
-        assertTrue(f.controller.state.value.preferences.skipIntros)
+        compose.onNodeWithText("Intros and recaps · Off").performScrollTo().assertIsDisplayed().performClick()
+        assertEquals(IntroSkipMode.BUTTON, f.controller.state.value.preferences.skipIntros)
+        compose.onNodeWithText("Intros and recaps · Show a Skip button").assertIsDisplayed().performClick()
+        assertEquals(IntroSkipMode.AUTOMATIC, f.controller.state.value.preferences.skipIntros)
+        compose.onNodeWithText("Intros and recaps · Skip by themselves").assertIsDisplayed()
     }
 
     /** The settings menu: one switch style for toggles, its own icons, and a sleep timer page that shows its choice. */
     @Test fun sleepTimerPageMarksTheRunningLengthAndOffWhenNoneRuns() = withPlayer(skips = intro) { f ->
-        compose.runOnIdle { f.controller.updatePreferences(f.controller.state.value.preferences.copy(skipIntros = false)) }
+        compose.runOnIdle { f.controller.updatePreferences(f.controller.state.value.preferences.copy(skipIntros = IntroSkipMode.OFF)) }
         compose.mainClock.advanceTimeBy(600)
         press(KeyEvent.KEYCODE_DPAD_DOWN)
         press(KeyEvent.KEYCODE_DPAD_UP)
@@ -468,11 +489,10 @@ class PlayerTvOverlayTest {
         compose.onNodeWithText("Playback settings").assertIsFocused()
         press(KeyEvent.KEYCODE_DPAD_CENTER)
         compose.mainClock.advanceTimeBy(600)
-        // Playback details is a switch like Skip intro button, not "· On/Off" text.
+        // Playback details is a switch, not "· On/Off" text; Intros and recaps has three choices, so it names its own.
         compose.onNode(hasText("Playback details") and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch))
             .performScrollTo().assertIsDisplayed()
-        compose.onNode(hasText("Skip intro button") and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch))
-            .assertExists()
+        compose.onNodeWithText("Intros and recaps · Off").assertExists()
         compose.onNode(hasText("Playback details", substring = true) and hasText("·", substring = true)).assertDoesNotExist()
         shot("settings-menu")
         compose.onNodeWithText("Sleep timer · Off").performScrollTo().performClick()
@@ -491,6 +511,92 @@ class PlayerTvOverlayTest {
         shot("sleep-timer-running")
         compose.onNodeWithText("Off").performClick()
         assertNull(f.controller.sleepTimer.remainingMs.value)
+    }
+
+    /** Skip by themselves: playback that is in the intro jumps past it, with a quiet note in the button's place. */
+    @Test fun introsSkippedByThemselvesJumpOnceWithAQuietNote() = withPlayer(skips = intro, introSkip = IntroSkipMode.AUTOMATIC) { f ->
+        compose.mainClock.advanceTimeBy(600)
+        assertEquals("The same jump as the button", listOf(18 * 60_000L + 30_000L), f.engine.seeks)
+        compose.onNodeWithText("Skipped intro").assertIsDisplayed()
+        compose.onNodeWithText("Skip intro").assertDoesNotExist()
+        // Words only: the timeline keeps focus and OK keeps its job.
+        seek().assertIsFocused()
+        compose.onAllNodes(isFocused() and hasText("Skipped intro")).assertCountEquals(0)
+        press(KeyEvent.KEYCODE_DPAD_DOWN) // put the overlay away; the note stays where the button would be
+        compose.onNodeWithText("Skipped intro").assertIsDisplayed()
+        shot("22-skipped-intro")
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        assertEquals("OK pauses, as with nothing over the picture", 1, f.engine.pauses)
+        compose.mainClock.advanceTimeBy(AutoSkipper.NOTE_MS + 500)
+        compose.onNodeWithText("Skipped intro").assertDoesNotExist()
+        assertEquals(1, f.engine.seeks.size)
+    }
+
+    @Test fun goingBackIntoAnIntroSkippedByItselfOffersTheButton() = withPlayer(skips = intro, introSkip = IntroSkipMode.AUTOMATIC) { f ->
+        compose.mainClock.advanceTimeBy(600)
+        assertEquals(listOf(18 * 60_000L + 30_000L), f.engine.seeks)
+        press(KeyEvent.KEYCODE_DPAD_DOWN)
+        compose.runOnIdle { f.controller.seekTo(17 * 60_000L + 10_000L) } // the viewer goes back to watch it
+        compose.mainClock.advanceTimeBy(1_500)
+        assertEquals("No second jump", listOf(18 * 60_000L + 30_000L, 17 * 60_000L + 10_000L), f.engine.seeks)
+        compose.onNodeWithText("Skip intro").assertIsDisplayed()
+        // The note would sit in the button's place: it gives way while the button is up.
+        compose.onNodeWithText("Skipped intro").assertDoesNotExist()
+    }
+
+    /** A recap straight into the intro: both are skipped, one after the other, and the note names the last. */
+    @Test fun aRecapStraightIntoTheIntroAreBothSkippedByThemselves() = withPlayer(introSkip = IntroSkipMode.AUTOMATIC,
+        resumeMs = 17 * 60_000L + 5_000L, skips = SkipSegments(listOf(SkipSegment(SkipKind.RECAP, 17 * 60_000L, 17 * 60_000L + 50_000L),
+            SkipSegment(SkipKind.INTRO, 17 * 60_000L + 50_000L, 19 * 60_000L)))) { f ->
+        compose.mainClock.advanceTimeBy(1_200)
+        assertEquals(listOf(17 * 60_000L + 50_000L, 19 * 60_000L), f.engine.seeks)
+        press(KeyEvent.KEYCODE_DPAD_DOWN)
+        compose.onNodeWithText("Skipped intro").assertIsDisplayed()
+        compose.onNodeWithText("Skip intro").assertDoesNotExist()
+        compose.onNodeWithText("Skip recap").assertDoesNotExist()
+    }
+
+    /** Picking "Skip by themselves" while the intro plays does not jump: the viewer is watching it; the button stays. */
+    @Test fun switchingToSkipByThemselvesDuringTheIntroDoesNotJump() = withPlayer(skips = intro) { f ->
+        compose.mainClock.advanceTimeBy(600)
+        compose.runOnIdle { f.controller.updatePreferences(f.controller.state.value.preferences.copy(skipIntros = IntroSkipMode.AUTOMATIC)) }
+        compose.mainClock.advanceTimeBy(1_200)
+        assertTrue("No jump under the menu", f.engine.seeks.isEmpty())
+        press(KeyEvent.KEYCODE_DPAD_DOWN)
+        compose.onNodeWithText("Skip intro").assertIsDisplayed()
+        compose.onNodeWithText("Skipped intro").assertDoesNotExist()
+        // Round through Off and back, as the row does: still the viewer's intro.
+        compose.runOnIdle { f.controller.updatePreferences(f.controller.state.value.preferences.copy(skipIntros = IntroSkipMode.OFF)) }
+        compose.mainClock.advanceTimeBy(600)
+        compose.runOnIdle { f.controller.updatePreferences(f.controller.state.value.preferences.copy(skipIntros = IntroSkipMode.AUTOMATIC)) }
+        compose.mainClock.advanceTimeBy(1_200)
+        assertTrue(f.engine.seeks.isEmpty())
+    }
+
+    /** Nothing jumps while paused or buffering; playing on inside the part is a resume there, which skips it. */
+    @Test fun noJumpWhilePausedOrBufferingOnlyOncePlaying() = withPlayer(skips = intro, introSkip = IntroSkipMode.AUTOMATIC,
+        resumeMs = 16 * 60_000L + 59_000L) { f ->
+        compose.mainClock.advanceTimeBy(600)
+        assertTrue(f.engine.seeks.isEmpty())
+        compose.runOnIdle { f.engine.emit(EngineEvent.Paused) }
+        compose.runOnIdle { f.engine.positionMs = 17 * 60_000L + 500L; f.engine.emit(EngineEvent.PositionDiscontinuity) }
+        compose.mainClock.advanceTimeBy(1_200)
+        assertTrue("Paused: no jump", f.engine.seeks.isEmpty())
+        compose.runOnIdle { f.engine.emit(EngineEvent.Buffering) }
+        compose.mainClock.advanceTimeBy(1_200)
+        assertTrue("Buffering: no jump", f.engine.seeks.isEmpty())
+        compose.runOnIdle { f.engine.emit(EngineEvent.Playing) }
+        compose.mainClock.advanceTimeBy(1_200)
+        assertEquals(listOf(18 * 60_000L + 30_000L), f.engine.seeks)
+    }
+
+    @Test fun theCreditsAreNotSkippedByThemselves() = withPlayer(introSkip = IntroSkipMode.AUTOMATIC,
+        skips = SkipSegments(emptyList(), creditsStartMs = 17 * 60_000L)) { f ->
+        compose.mainClock.advanceTimeBy(1_500)
+        assertTrue(f.engine.seeks.isEmpty())
+        press(KeyEvent.KEYCODE_DPAD_DOWN)
+        compose.onNodeWithText("Next episode").assertIsDisplayed()
+        compose.onNodeWithText("Skipped intro").assertDoesNotExist()
     }
 
     @Test fun creditsTimingFromTheDatabasesOffersTheNextEpisodeEarly() = withPlayer(
@@ -542,6 +648,69 @@ class PlayerTvOverlayTest {
             compose.runOnIdle { f.engine.emit(EngineEvent.Playing) }
             compose.mainClock.advanceTimeBy(2_000)
             assertEquals(PlaybackPhase.PLAYING, f.controller.state.value.phase)
+            assertEquals(0, left)
+        }
+    }
+
+    /** The controller's clock, moved by hand: how long a pause lasted. */
+    private var now = 1_000_000L
+
+    /** Rewind when resuming: Play after a minute or more of pause steps back a few seconds first, once. */
+    /**
+     * The player is still there after a long pause: Play carries on where it is, from what is buffered. A step back
+     * would throw the buffer away (no back buffer) and make the viewer wait; the rewind is only for starts.
+     */
+    @Test fun playAfterALongPauseWithThePlayerStillThereDoesNotStepBack() = withPlayer(resumeMs = START_MS) { f ->
+        playOnFor(f, 60_000)
+        press(KeyEvent.KEYCODE_DPAD_CENTER) // pause
+        assertFalse(f.controller.state.value.playWhenReady)
+        now += 61_000
+        press(KeyEvent.KEYCODE_DPAD_CENTER) // play
+        assertTrue(f.engine.seeks.isEmpty())
+        assertEquals(PlaybackPhase.PLAYING, f.controller.state.value.phase)
+        assertNull(f.controller.state.value.rewoundFromMs)
+    }
+
+    /** Pressing play just after the start (here, the resumed place): nothing to catch up on yet. */
+    @Test fun playAfterALongPauseRightAfterTheStartDoesNotStepBack() = withPlayer(resumeMs = START_MS) { f ->
+        press(KeyEvent.KEYCODE_DPAD_CENTER) // pause
+        now += 61_000
+        press(KeyEvent.KEYCODE_DPAD_CENTER) // play
+        assertTrue(f.engine.seeks.isEmpty())
+    }
+
+    /** Playback moves on by [ms] from the resumed place, as if watched. */
+    private fun playOnFor(f: Fixture, ms: Long) {
+        compose.runOnIdle { f.engine.positionMs = START_MS + ms; f.engine.emit(EngineEvent.PositionDiscontinuity) }
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.waitForIdle()
+    }
+
+    /**
+     * Paused long enough that the TV let the player go: Play starts the same source again, already a few seconds back
+     * (one start, no second seek), still in the player and not the source list (Robert's report of 2026-12-06).
+     */
+    @Test fun playOnAPlayerParkedAfterALongPauseStartsAFewSecondsBack() {
+        var left = 0
+        withPlayer(resumeMs = START_MS, onLeave = { left++ }) { f ->
+            playOnFor(f, 60_000)
+            press(KeyEvent.KEYCODE_DPAD_CENTER) // pause
+            compose.runOnIdle { f.engine.startPlaying = false; f.controller.park() }
+            compose.waitForIdle()
+            now += 10 * 60_000L
+            val before = f.engine.requests.size
+            pressAndRelease(KeyEvent.KEYCODE_DPAD_CENTER)
+            compose.onNodeWithText("Cancel").assertIsFocused()
+            assertEquals(0, left)
+            assertEquals(before + 1, f.engine.requests.size)
+            assertEquals(PLAYED_MS - 5_000L, f.engine.requests.last().resumeMs)
+            assertTrue("No second seek", f.engine.seeks.isEmpty())
+            compose.runOnIdle { f.engine.emit(EngineEvent.Playing) }
+            compose.mainClock.advanceTimeBy(2_000)
+            assertEquals(PlaybackPhase.PLAYING, f.controller.state.value.phase)
+            assertEquals("Resumed from tells the real start", PLAYED_MS - 5_000L, f.controller.state.value.startedFromMs)
+            // The strip offers "Start over"; its focus hint, "Resumed from …", is read from startedFromMs (checked above).
+            compose.onNodeWithText("Start over").assertExists()
             assertEquals(0, left)
         }
     }
@@ -606,12 +775,14 @@ class PlayerTvOverlayTest {
 
     private fun withPlayer(nextEpisodeLabel: String? = "S1 · E4 · Call Me Red", resumeMs: Long = 0, onLeave: () -> Unit = {},
         onNext: () -> Unit = {}, seasons: List<app.kleer.browse.PlayerSeason> = fixtureSeasons(),
-        onPlayEpisode: (String) -> Unit = {}, skips: SkipSegments? = null, test: (Fixture) -> Unit) {
+        onPlayEpisode: (String) -> Unit = {}, skips: SkipSegments? = null, introSkip: IntroSkipMode = IntroSkipMode.BUTTON,
+        test: (Fixture) -> Unit) {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         val engine = Engine()
         lateinit var controller: PlaybackController
         compose.runOnUiThread {
-            controller = PlaybackController(scope, { engine }, { CoreCommandResult.Success })
+            controller = PlaybackController(scope, { engine }, { CoreCommandResult.Success }, clock = { now })
+            controller.updatePreferences(controller.state.value.preferences.copy(skipIntros = introSkip))
             controller.play(SelectedStream("series", "tv-fixture", StreamDescriptor("fixture",
                 buildJsonObject { put("url", "https://fixture.invalid/video") }), resumeMs, "tv-fixture-show"))
         }
@@ -741,11 +912,17 @@ class PlayerTvOverlayTest {
         override fun seekTo(positionMs: Long) { seeks += positionMs; this.positionMs = positionMs }
         override fun selectAudio(trackId: String) {}
         override fun selectSubtitle(trackId: String?) {}
+        @Volatile var moments = 0
+        @Volatile var momentEnds = 0
+        override fun showSubtitlesForAMoment(ended: () -> Unit): Boolean { moments++; return true }
+        override fun endSubtitlesForAMoment() { momentEnds++ }
         override fun release() {}
     }
 
     private companion object {
         const val DENSITY = 2f // xhdpi
         const val START_MS = 17 * 60_000L + 42_000L
+        /** A minute watched after [START_MS]. */
+        const val PLAYED_MS = START_MS + 60_000L
     }
 }

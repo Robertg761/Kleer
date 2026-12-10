@@ -232,9 +232,15 @@ object SkipSegmentRepository {
     /** Kitsu id to MyAnimeList id, for the session ("" when Kitsu has none). */
     private val malIds = HashMap<String, String>()
 
+    // Lengths are rounded to the minute for the cache, so a source switch to the same release reuses the answer.
+    private fun cacheKey(key: SkipLookup, durationMs: Long?) =
+        "${key.imdbId ?: "kitsu:" + key.kitsuId}:${key.season}:${key.episode}:${durationMs?.div(60_000)}"
+
+    /** The answer [lookup] already has for this episode, if any; never asks the databases. */
+    fun cached(key: SkipLookup, durationMs: Long?): SkipSegments? = synchronized(cache) { cache[cacheKey(key, durationMs)] }
+
     suspend fun lookup(key: SkipLookup, durationMs: Long?): SkipSegments {
-        // Lengths are rounded to the minute for the cache, so a source switch to the same release reuses the answer.
-        val cacheKey = "${key.imdbId ?: "kitsu:" + key.kitsuId}:${key.season}:${key.episode}:${durationMs?.div(60_000)}"
+        val cacheKey = cacheKey(key, durationMs)
         synchronized(cache) { cache[cacheKey] }?.let { return it }
         val kitsu = key.kitsuId
         val result = withContext(Dispatchers.IO) {
