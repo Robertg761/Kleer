@@ -197,7 +197,10 @@ class Media3Engine internal constructor(
     }
 
     override fun prepare(request: PlaybackRequest, listener: (EngineEvent) -> Unit) {
+        // The controller sets the sound timing just before every start (kept for a restart of the same file).
+        val soundDelayUs = soundDelay.delayUs
         clearResources(detachOutput = false)
+        soundDelay.delayUs = soundDelayUs
         val token = generation
         // Media3's default logger may print nested transport URLs. Only typed errors leave this boundary.
         androidx.media3.common.util.Log.setLogLevel(androidx.media3.common.util.Log.LOG_LEVEL_OFF)
