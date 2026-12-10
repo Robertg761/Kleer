@@ -692,6 +692,7 @@ import app.kleer.imports.*
                         onPreviousEpisode = { previousEpisode(state.details, state.videoId)?.let { video ->
                             state.details?.let { beginQuick(it.type, it.id, video.id, startOver = true, bingeGroup = player.currentBingeGroup) }
                         } })
+                    NextEpisodePrefetchEffect(quick.nextEpisode, player, state.details, state.videoId, enabled = !imports.hasPlayback)
                     handoff?.let { look ->
                         // The player's own words and its focused Cancel, so the fade shows no second chip or button.
                         PlayerPreparingLayer(look.backdrop, look.logo, look.title, look.episode, LOADING_STATUS, {},
@@ -709,7 +710,7 @@ import app.kleer.imports.*
                                 LaunchedEffect(Unit) { if (television) runCatching { cancelFocus.requestFocus() } }
                                 // Cancel is the screen's only control, so on a TV it is drawn focused from the first frame:
                                 // from the player (Next episode) focus lands a frame or two after the screen appears.
-                                PlayerPreparingLayer(look.backdrop, look.logo, look.title, look.episode, FINDING_SOURCE_STATUS, ::back,
+                                PlayerPreparingLayer(look.backdrop, look.logo, look.title, look.episode, if (quickState.prepared) LOADING_STATUS else FINDING_SOURCE_STATUS, ::back,
                                     cancelFocus, interactive = !isExiting(), pictureInPicture = pictureInPicture,
                                     cancelLooksFocused = television)
                             }
