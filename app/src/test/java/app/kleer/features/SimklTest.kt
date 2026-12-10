@@ -290,7 +290,23 @@ class SimklOutboxTest {
 
 class SimklWatchedDiffTest {
     private fun entry(id: String, type: String, watched: Boolean = false, videos: Int = 0, at: Long = 0) =
-        LibraryEntry(id, type, "T", null, true, watched, null, 0, 0, lastWatchedAt = at, watchedVideos = videos)
+        LibraryEntry(id, type, "T", null, true, watched, null, 0, 0,
+            lastWatched = at.takeIf { it > 0 }?.let { java.time.Instant.ofEpochMilli(it).toString() }, watchedField = field(id, videos))
+
+    /** The core's marks field ("anchor:length:base64 zlib bits") with the first [count] videos marked. */
+    private fun field(id: String, count: Int): String? {
+        if (count == 0) return null
+        val bits = ByteArray((count + 7) / 8) { byte -> (0 until 8).fold(0) { acc, b -> if (byte * 8 + b < count) acc or (1 shl b) else acc }.toByte() }
+        val deflater = java.util.zip.Deflater().apply { setInput(bits); finish() }
+        val out = ByteArray(256); val size = deflater.deflate(out); deflater.end()
+        return "$id:1:1:$count:" + java.util.Base64.getEncoder().encodeToString(out.copyOf(size))
+    }
+
+    @Test fun readsTheCoresIsoTimes() {
+        assertEquals(4L, isoMillis("1970-01-01T00:00:00.004Z"))
+        assertEquals(3_600_000L, isoMillis("1970-01-01T02:00:00+01:00"))
+        assertEquals(0L, isoMillis(null)); assertEquals(0L, isoMillis("not a time"))
+    }
     private fun series(id: String, vararg watched: Boolean) = MediaItem(id, "series", "S", videos = watched.mapIndexed { i, w ->
         VideoInfo("$id:1:${i + 1}", "E${i + 1}", 1, i + 1, null, watched = w) }, payload = JsonObject(emptyMap()))
 

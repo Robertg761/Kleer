@@ -1,6 +1,7 @@
 package app.kleer.features
 
 import app.kleer.core.LibraryEntry
+import app.kleer.core.watchedVideoCount
 import app.kleer.core.MediaItem
 import java.io.File
 import java.io.IOException
@@ -69,8 +70,10 @@ internal class SimklWatchedDiff {
             val old = before[entry.id]
             when (entry.type) {
                 "movie" -> if ((old?.watched ?: false) != entry.watched)
-                    out += SimklChange(profile, SimklMark(entry.id, null, null, entry.lastWatchedAt.takeIf { it > 0 && entry.watched } ?: now), entry.watched)
-                "series" -> if (entry.id !in handled && old != null && entry.watchedVideos == old.watchedVideos + 1) {
+                    out += SimklChange(profile, SimklMark(entry.id, null, null, isoMillis(entry.lastWatched).takeIf { it > 0 && entry.watched } ?: now), entry.watched)
+                // The marks field is decoded only when it changed (an episode finished), never on a progress push.
+                "series" -> if (entry.id !in handled && old != null && entry.watchedField != old.watchedField &&
+                    watchedVideoCount(entry.watchedField) == watchedVideoCount(old.watchedField) + 1) {
                     val video = lastPlayed[entry.id] ?: continue
                     val parts = video.split(':')
                     if (parts.size == 3 && parts[0] == entry.id) {
@@ -209,7 +212,7 @@ internal object SimklSync {
         val outbox = outbox ?: return 0
         val now = System.currentTimeMillis()
         val changes = library.filter { it.type == "movie" && it.watched && SimklApi.IMDB.matches(it.id) }.map {
-            SimklChange(profile, SimklMark(it.id, null, null, it.lastWatchedAt.takeIf { t -> t > 0 } ?: it.modifiedAt.takeIf { t -> t > 0 } ?: now), true)
+            SimklChange(profile, SimklMark(it.id, null, null, isoMillis(it.lastWatched).takeIf { t -> t > 0 } ?: it.modifiedAt.takeIf { t -> t > 0 } ?: now), true)
         }
         withContext(Dispatchers.IO) { outbox.add(changes) }
         sender?.wake?.let { it.value++ }
@@ -239,4 +242,11 @@ internal object SimklSync {
         }
         sender.start(env.scope, accounts.changes)
     }
+}
+
+/** The core's raw ISO time ([LibraryEntry.lastWatched]) in epoch milliseconds; 0 when missing or unreadable. */
+internal fun isoMillis(text: String?): Long {
+    if (text.isNullOrBlank()) return 0
+    return runCatching { java.time.Instant.parse(text).toEpochMilli() }
+        .recoverCatching { java.time.OffsetDateTime.parse(text).toInstant().toEpochMilli() }.getOrDefault(0)
 }
