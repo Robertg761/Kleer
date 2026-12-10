@@ -47,13 +47,16 @@ class PhoneHandoffLimitsTest {
         val socket = Socket(InetAddress.getLoopbackAddress(), port).also { sockets += it }
         val out = socket.getOutputStream()
         out.write("GET $path HTTP/1.1\r\n".toByteArray())
-        val status = runCatching {
+        // No blank line ever comes: the server must give up on its own (431, or closing), not wait on the headers.
+        var cutOff = false
+        try {
             repeat(PhoneHandoffServer.MAX_HEADERS + 10) { out.write("X-Filler-$it: x\r\n".toByteArray()) }
             out.flush()
-            socket.soTimeout = 3_000
-            socket.getInputStream().bufferedReader().readLine()
-        }.getOrNull()
-        // Either the server answered 431 before the blank line came, or it closed the connection.
-        assertTrue("got $status", status == null || status.contains(" 431 "))
+            socket.soTimeout = 5_000
+            val status = socket.getInputStream().bufferedReader().readLine()
+            cutOff = status == null || status.contains(" 431 ")
+        } catch (_: java.net.SocketTimeoutException) { cutOff = false
+        } catch (_: java.io.IOException) { cutOff = true } // reset by the server
+        assertTrue("the server kept reading headers", cutOff)
     }
 }
