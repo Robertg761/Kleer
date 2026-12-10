@@ -160,7 +160,11 @@ internal class TvShellDriver(private val compose: AndroidComposeTestRule<Activit
         /** Search rows as an addon answers them: titles carrying the query, or for [PERSON] her credits and one documentary. */
         fun searchAnswer(query: String): List<JsonObject> =
             if (query.trim().equals(PERSON, ignoreCase = true)) listOf(found("movie", personMovies + "$PERSON: A Life"), found("series", personSeries))
+            else if (query.trim().equals(EXACT, ignoreCase = true)) listOf(found("movie", listOf("$EXACT Again", EXACT, "Return to $EXACT")))
             else listOf(found("movie", List(18) { "$query ${it + 1}" }))
+
+        /** A title search whose answer holds the title itself, second, among near ones ("found-movie-1"). */
+        const val EXACT = "Harbor Lights"
 
         /**
          * A core whose model is this document: four shelves, five titles in progress, whichever title's page was asked
@@ -174,7 +178,9 @@ internal class TvShellDriver(private val compose: AndroidComposeTestRule<Activit
             /** The addon has no catalogs: Home has no shelves and offers "Manage addons". */
             noCatalogs: Boolean = false,
             /** Title pages list these actors (links of category "Cast"). */
-            cast: List<String> = emptyList()): CoreFacade {
+            cast: List<String> = emptyList(),
+            /** Every title page carries these YouTube ids as its trailers (`trailerStreams`). */
+            trailers: List<String> = emptyList()): CoreFacade {
             var model = buildJsonObject {
                 put("ctx", buildJsonObject { put("profile", buildJsonObject {
                     signedInAs?.let { email -> put("auth", buildJsonObject {
@@ -211,7 +217,10 @@ internal class TvShellDriver(private val compose: AndroidComposeTestRule<Activit
                 val id = path["id"]!!.jsonPrimitive.content; val type = path["type"]!!.jsonPrimitive.content
                 val base = if (withEpisodes && type == "series") JsonObject(title(id, type, "The title's page") + ("videos" to episodes(id, seasons, perSeason)))
                     else title(id, type, "The title's page")
-                return if (cast.isEmpty()) base else JsonObject(base + ("links" to buildJsonArray {
+                val withTrailers = if (trailers.isEmpty()) base else JsonObject(base + ("trailerStreams" to buildJsonArray {
+                    trailers.forEach { id -> add(buildJsonObject { put("ytId", id); put("title", "Trailer") }) }
+                }))
+                return if (cast.isEmpty()) withTrailers else JsonObject(withTrailers + ("links" to buildJsonArray {
                     cast.forEach { name -> add(buildJsonObject { put("name", name); put("category", "Cast"); put("url", "stremio:///search?search=$name") }) }
                 }))
             }

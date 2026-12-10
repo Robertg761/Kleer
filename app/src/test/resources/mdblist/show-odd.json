@@ -1,0 +1,15 @@
+{
+  "title": "Odd Show",
+  "year": "2024",
+  "type": "show",
+  "ratings": [
+    { "source": "imdb", "value": null, "score": 74 },
+    { "source": "tomatoes", "value": "88%", "score": null },
+    { "source": "metacritic", "value": 7.2, "score": null },
+    { "source": "somethingnew", "value": 5, "score": 50 },
+    "not an object",
+    { "value": 12 }
+  ],
+  "certification": null,
+  "age_rating": null
+}

@@ -25,7 +25,7 @@ class BrowseFiltersTest {
         CatalogRow("new", "addon", "movie", "new", "New", listOf(c), false))
 
     /** Hides the titles whose ids are in [hidden], while [active]. */
-    private class HideIds : ContentFilter, LiveContentFilter {
+    private class HideIds(override val appliesToSearch: Boolean = true) : ContentFilter, LiveContentFilter {
         override fun create(env: ContentFilterEnv) = this
         override val active = MutableStateFlow(true)
         val changed = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
@@ -35,10 +35,11 @@ class BrowseFiltersTest {
         override fun hides(item: MediaItem): Boolean { asked++; return item.id in hidden }
     }
 
-    private class Harness(filter: LiveContentFilter?) {
+    private class Harness(filters: List<LiveContentFilter>) {
+        constructor(filter: LiveContentFilter?) : this(listOfNotNull(filter))
         val source = MutableStateFlow(CoreSnapshot())
         val model = BrowseViewModel(source, { }, CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
-            contentFilters = if (filter == null) BrowseFilters.None else BrowseFilters(listOf(filter)))
+            contentFilters = if (filters.isEmpty()) BrowseFilters.None else BrowseFilters(filters))
         val state get() = model.state.value
     }
 
@@ -70,6 +71,50 @@ class BrowseFiltersTest {
         filter.changed.tryEmit(Unit)
         assertEquals(listOf(listOf("b", "c"), listOf("c")), ids(h.state.catalogRows))
         assertEquals(listOf(listOf("b")), ids(h.state.searchRows))
+    }
+
+    /** Search's trending suggestions as the Search screen draws them. */
+    private fun trending(h: Harness) = h.state.searchTrendingRows ?: h.state.catalogRows
+
+    @Test fun aFilterThatStaysOutOfSearchLeavesSearchResultsAndTrendingUntouched() {
+        val filter = HideIds(appliesToSearch = false)
+        val h = Harness(filter)
+        h.model.openHome()
+        h.source.value = CoreSnapshot(catalogRows = home)
+        // Home is still filtered; trending is Home's rows as the core gave them.
+        assertEquals(listOf(listOf("a", "c"), listOf("c")), ids(h.state.catalogRows))
+        assertEquals(listOf(listOf("a", "b", "c"), listOf("c")), ids(trending(h)))
+
+        h.model.search("query")
+        val results = listOf(CatalogRow("s", "addon", "movie", "search", "Results", listOf(b, a), false))
+        h.source.value = CoreSnapshot(catalogRows = home, searchQuery = "query", searchRows = results)
+        assertSame(results, h.state.searchRows)
+
+        // A change of its answers still leaves Search alone.
+        filter.hidden = setOf("a", "b")
+        filter.changed.tryEmit(Unit)
+        assertSame(results, h.state.searchRows)
+        assertEquals(listOf(listOf("a", "b", "c"), listOf("c")), ids(trending(h)))
+        assertEquals(listOf(listOf("c"), listOf("c")), ids(h.state.catalogRows))
+    }
+
+    @Test fun aFilterThatAppliesToSearchStillFiltersItBesideOneThatStaysOut() {
+        val stays = HideIds(appliesToSearch = false).apply { hidden = setOf("a") }
+        val covers = HideIds().apply { hidden = setOf("b") }
+        val h = Harness(listOf(stays, covers))
+        h.model.openHome()
+        h.source.value = CoreSnapshot(catalogRows = home)
+        assertEquals(listOf(listOf("c"), listOf("c")), ids(h.state.catalogRows))
+        assertEquals(listOf(listOf("a", "c"), listOf("c")), ids(trending(h)))
+
+        h.model.search("query")
+        h.source.value = CoreSnapshot(catalogRows = home, searchQuery = "query",
+            searchRows = listOf(CatalogRow("s", "addon", "movie", "search", "Results", listOf(b, a, c), false)))
+        assertEquals(listOf(listOf("a", "c")), ids(h.state.searchRows))
+
+        // With only the default filter, trending is Home's own (filtered) rows: no second list is kept.
+        stays.active.value = false
+        assertNull(h.state.searchTrendingRows)
     }
 
     @Test fun onHomeARowWhoseTitlesAreAllHiddenIsLeftOut() {
@@ -202,6 +247,66 @@ class BrowseFiltersTest {
         // Each refilter asks about 6 titles; 200 separate ones would be 1200.
         assertTrue("asked ${filter.asked - before}", filter.asked - before <= 6 * 6)
         assertEquals(listOf(listOf("a", "c"), listOf("c")), ids(model.state.value.catalogRows))
+    }
+
+    @Test fun changesSpreadOverSeparateTurnsAreMergedAndTheLastOneIsKept() {
+        val filter = HideIds()
+        val source = MutableStateFlow(CoreSnapshot())
+        val main = QueueDispatcher()
+        val model = BrowseViewModel(source, { }, CoroutineScope(SupervisorJob() + main), contentFilters = BrowseFilters(listOf(filter)))
+        model.openHome()
+        source.value = CoreSnapshot(catalogRows = home)
+        main.drain()
+        fun settle() { repeat(4) { main.drain(); Thread.sleep(BrowseFilters.MergeWindowMillis + 30); main.drain() } }
+        // What one re-filter costs.
+        var before = filter.asked
+        filter.changed.tryEmit(Unit)
+        settle()
+        val one = filter.asked - before
+        assertTrue("one re-filter asked $one", one > 0)
+        // Twenty changes, each in its own main-thread turn (as network answers arrive), well inside one window.
+        before = filter.asked
+        repeat(20) { i ->
+            filter.hidden = setOf(if (i == 19) "a" else "b")
+            filter.changed.tryEmit(Unit)
+            main.drain()
+        }
+        settle()
+        val passes = (filter.asked - before) / one
+        assertTrue("re-filtered $passes times", passes in 1..3)
+        // The newest answer is the one shown.
+        assertEquals(listOf(listOf("b", "c"), listOf("c")), ids(model.state.value.catalogRows))
+    }
+
+    @Test fun anInsertedRowKeepsARepeatedTitleOnce() {
+        val row = FeatureRows.row("history-because", "Because you watched", "movie", listOf(a, b, a, title("b")))
+        assertEquals(listOf("a", "b"), row.items.map { it.id })
+        // A film and a series may share an id: both stay.
+        val series = MediaItem("a", "series", "Series a", payload = buildJsonObject { put("id", "a") })
+        assertEquals(2, FeatureRows.row("mix", "Mixed", "", listOf(a, series)).items.size)
+    }
+
+    @Test fun aLaterRowWithAKeyAlreadySeenIsLeftOutOfHome() {
+        val first = object : LiveHomeRows {
+            override val active = MutableStateFlow(true)
+            override val changes: Flow<Unit> = MutableSharedFlow()
+            override fun apply(rows: List<CatalogRow>) = listOf(FeatureRows.row("upcoming", "Coming soon", "movie", listOf(a))) + rows
+        }
+        val second = object : LiveHomeRows {
+            override val active = MutableStateFlow(true)
+            override val changes: Flow<Unit> = MutableSharedFlow()
+            // Inserts its row under the same key, and returns one of the core's rows twice.
+            override fun apply(rows: List<CatalogRow>) = rows + FeatureRows.row("upcoming", "Upcoming", "movie", listOf(b)) + rows.first()
+        }
+        val source = MutableStateFlow(CoreSnapshot())
+        val model = BrowseViewModel(source, { }, CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
+            contentFilters = BrowseFilters(emptyList(), listOf(first, second)))
+        model.openHome()
+        source.value = CoreSnapshot(catalogRows = home)
+        val rows = model.state.value.catalogRows
+        assertEquals(listOf("kleer-feature:upcoming", "top", "new"), rows.map { it.key })
+        assertEquals("Coming soon", rows[0].name)
+        assertSame(home[0], rows[1])
     }
 
     @Test fun routesCarryTheArgumentAndTheVisit() {

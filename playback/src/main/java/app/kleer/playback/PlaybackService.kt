@@ -51,7 +51,9 @@ object PlaybackRuntime {
             previous?.replaceSession(null)
             application.stopService(Intent(application, PlaybackService::class.java))
         }, runtimeErrors = core.state.map { it.errors }, healing = HealingPolicy(),
-            connectivity = DeviceConnectivity(application, scope)).also { created ->
+            connectivity = DeviceConnectivity(application, scope),
+            // Counts while the device sleeps: a pause through a locked phone or a TV in standby is a long pause.
+            clock = { android.os.SystemClock.elapsedRealtime() }).also { created ->
             owner = created
             if (BuildConfig.FAULT_INJECTION) {
                 PlaybackFaults.register(application)
