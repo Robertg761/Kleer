@@ -43,6 +43,8 @@ data class PlaybackOptions(
     val subtitlesEnabled: Boolean = true,
     val subtitleSize: SubtitleSize = SubtitleSize.SYSTEM,
     val subtitleStyle: SubtitleStyle = SubtitleStyle.SYSTEM,
+    /** Lift dialogue and even out loud scenes (see ClearerVoicesDsp). A preference about the room, not the video. */
+    val clearerVoices: Boolean = false,
 ) {
     init {
         require(speed.isFinite() && speed > 0f) { "Playback speed must be positive and finite" }

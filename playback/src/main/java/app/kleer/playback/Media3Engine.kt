@@ -146,6 +146,8 @@ class Media3Engine internal constructor(
     private val embeddedSubtitleDelay = SubtitleDelay()
     // Sound timing, read by the audio sink on the playback thread; the controller sets it for every start.
     private val soundDelay = SoundDelay()
+    // The Clearer voices setting, read by the audio sink's processor on the playback thread.
+    private val clearerVoices = ClearerVoicesSwitch()
     private var manualTextChoice = false
     private var autoExternalTried = mutableSetOf<String>()
     // An automatic torrent subtitle failed (usually a slow swarm): addon subtitles go before the other torrent files.
@@ -206,6 +208,7 @@ class Media3Engine internal constructor(
         exactStart = request.exactStart
         received.set(0)
         options = request.options
+        clearerVoices.on = options.clearerVoices
         applyVideoFit()
         applySubtitleAppearance()
         listener(EngineEvent.SubtitleStatus(loading = false, delayMs = 0))
@@ -327,7 +330,7 @@ class Media3Engine internal constructor(
         dolbyVisionBaseLayerOnly = false
         dolbyVisionRetryProfile = null
         dolbyVisionFailedProfiles = DolbyVisionMemory.failedProfiles(context)
-        val renderers = KleerRenderersFactory(context, pcmOnly = AudioOutputPolicy.passthroughDisabled, embeddedSubtitleDelay, ::decodesBaseLayerOnly, soundDelay)
+        val renderers = KleerRenderersFactory(context, pcmOnly = AudioOutputPolicy.passthroughDisabled, embeddedSubtitleDelay, ::decodesBaseLayerOnly, soundDelay, clearerVoices)
         // MKV video tracks declare their frame rate only where TVs can match it; phones keep Media3's default.
         val sources = DefaultMediaSourceFactory(data, kleerExtractors(nameHint, matroskaFrameRate = frameRate.enabled))
         // Torrent reads keep Media3's defaults; network sources back off longer and fail fast on dead links.
@@ -946,6 +949,7 @@ class Media3Engine internal constructor(
     override fun applyOptions(options: PlaybackOptions) = control {
         val previous = this.options
         this.options = options
+        clearerVoices.on = options.clearerVoices
         applyVideoFit()
         applySubtitleAppearance()
         val current = player

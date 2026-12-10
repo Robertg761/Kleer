@@ -60,6 +60,10 @@ _Avoid_: Stremio sync, migration
 A correction the viewer makes during one video to move its sound earlier or later against the picture, for a file whose sound is out of step. It belongs to that video's file: a restart of the same file keeps it, another video or another source starts in sync.
 _Avoid_: audio delay, A/V offset, lip sync
 
+**Clearer voices**
+A Playback setting, Off unless the viewer turns it on, that lifts dialogue and evens out loud scenes so voices stay audible at low volume on TV speakers. It applies to sound Kleer decodes itself, never to sound sent undecoded to a TV or receiver.
+_Avoid_: dialogue boost, night mode, DRC
+
 ## Relationships
 
 - A **Kleer account** can be signed in on many devices; a device is signed in to at most one **Kleer account**, or is a **Guest**.

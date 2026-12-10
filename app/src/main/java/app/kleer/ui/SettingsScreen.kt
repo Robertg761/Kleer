@@ -201,5 +201,6 @@ import app.kleer.update.UpdatePhase
         ChoiceRow(PlaybackSettingNames.PICTURE, prefs.options.videoFit, VideoFit.entries.map { it.label() to it }, KleerIcons.AspectRatio) { value ->
             update { it.copy(options = it.options.copy(videoFit = value)) }
         }
+        ClearerVoicesSettingRow(prefs.options.clearerVoices) { update { it.copy(options = it.options.copy(clearerVoices = !it.options.clearerVoices)) } }
     }
 }
