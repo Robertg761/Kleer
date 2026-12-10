@@ -126,8 +126,10 @@ internal class HistoryRowsTransform(
         }
 
         private fun reveal(cache: HistoryCache) {
+            // Each row once, each title once in a row: Home keys rows and cards, and a repeat would crash it.
             val shown = HistoryPicks.fresh(cache.rows, HistoryPicks.known(env.core.state.value.library))
-                .map { FeatureRows.row(it.key, it.name, it.type, it.items) }
+                .distinctBy { it.key }
+                .map { FeatureRows.row(it.key, it.name, it.type, it.items.distinctBy { item -> item.type + item.id }) }
             rows.value = shown; active.value = shown.isNotEmpty()
         }
 
@@ -143,7 +145,12 @@ internal class HistoryRowsTransform(
             withContext(Dispatchers.IO) { store.write(profile, HistoryCache(clock(), signature, built)) }
         }
 
-        override fun apply(rows: List<CatalogRow>): List<CatalogRow> = HistoryPicks.place(rows, this.rows.value)
+        override fun apply(rows: List<CatalogRow>): List<CatalogRow> {
+            val mine = this.rows.value
+            // A row key already on Home (another feature's) is never added a second time.
+            val clash = mine.any { row -> rows.any { it.key == row.key } }
+            return HistoryPicks.place(rows, if (clash) mine.filter { row -> rows.none { it.key == row.key } } else mine)
+        }
     }
 
 }

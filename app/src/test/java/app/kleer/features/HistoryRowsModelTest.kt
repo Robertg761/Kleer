@@ -123,4 +123,31 @@ class HistoryRowsModelTest {
         h.env.settings.set(key, HomeRowLayout.encode(listOf(HomeRowChoice(historyId, true))))
         h.await("hidden") { h.names() == listOf("a", "b", "c") }
     }
+
+    @Test fun onACustomisedProfileTheHomeRowsPageListsTheHistoryRow() {
+        store.write("p1", cached("Because you watched Dune", "x"))
+        val h = Harness(MutableStateFlow("p1"), arranged = true)
+        // The profile was customised before (one addon row hidden).
+        h.env.settings.set(homeRowsKey(h.env.profileId()), HomeRowLayout.encode(listOf(HomeRowChoice(HomeRowLayout.idOf(home[2]), true))))
+        h.await("the cached row shows") { h.names() == listOf("a", "Because you watched Dune", "b") }
+        HomeRowsSession.offered.value = null
+        HomeRowsSession.watching.value = 1
+        try {
+            h.await("the page is given the history row") { HomeRowsSession.offered.value?.any { it.name == "Because you watched Dune" } == true }
+        } finally { HomeRowsSession.watching.value = 0; HomeRowsSession.offered.value = null }
+    }
+
+    @Test fun aHistoryRowNeverHoldsATitleTwiceAndItsKeysAreUniqueAndPrefixed() {
+        val twice = (1..10).map { item("x$it") } + item("x1") + item("x2")
+        store.write("p1", HistoryCache(System.currentTimeMillis(), "unchanged", listOf(
+            HistoryRow(HistoryPicks.Keys[0], "Because you watched Dune", "", twice),
+            HistoryRow(HistoryPicks.Keys[0], "Because you watched Dune again", "", (1..10).map { item("y$it") }))))
+        val h = Harness(MutableStateFlow("p1"))
+        h.await("the cached row shows") { "Because you watched Dune" in h.names() }
+        val mine = h.rows.filter { FeatureRows.isFeatureRow(it) }
+        assertEquals(1, mine.size)
+        assertEquals(mine[0].items.size, mine[0].items.distinctBy { it.type + it.id }.size)
+        assertEquals(h.rows.size, h.rows.distinctBy { it.key }.size)
+        assertTrue(mine.all { it.key.startsWith(FeatureRows.AddonKey + ":history-") })
+    }
 }
