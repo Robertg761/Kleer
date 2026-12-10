@@ -68,9 +68,9 @@ class TvViewingStatsTest {
         openStats()
         assertTrue(tv.focused() + " :: " + dump(), showing("TIME WATCHED"))
         // All time from the synced history: 30 + 3 + 12 + 2 hours.
-        assertTrue(showing("47 h"))
+        assertTrue(showing("47\u00A0h"))
         // This month from the log (3 h on 6 Dec), exact; this year adds an estimate from before the log began.
-        assertTrue(showing("3 h"))
+        assertTrue(showing("3\u00A0h"))
         assertTrue(showing("About"))
         shot("tv-viewing-stats")
         // Down reads on to the posters; no stop traps focus.
@@ -84,7 +84,7 @@ class TvViewingStatsTest {
         tv.press(KEYCODE_DPAD_LEFT, 600)
         // Further down: "Your year" and the note, then Up comes back.
         repeat(3) { tv.press(KEYCODE_DPAD_DOWN, 600) }
-        assertTrue(showing("Your 2026"))
+        assertTrue(dump(), showing("YOUR 2026"))
         shot("tv-viewing-stats-year")
         presses = 0
         while (!tv.focused().startsWith("Show 1") && presses++ < 6) tv.press(KEYCODE_DPAD_UP, 600)

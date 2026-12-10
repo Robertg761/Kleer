@@ -96,6 +96,7 @@ class ViewingStatsMathTest {
 
     @Test fun timeInWords() {
         assertEquals("Under a minute", ViewingStatsMath.words(30_000))
+        assertEquals("None yet", ViewingStatsMath.words(0, estimated = true))
         assertEquals("45 min", ViewingStatsMath.words(45 * 60_000L))
         assertEquals("2 h", ViewingStatsMath.words(2 * h))
         assertEquals("12 h 5 min", ViewingStatsMath.words(12 * h + 5 * 60_000L))

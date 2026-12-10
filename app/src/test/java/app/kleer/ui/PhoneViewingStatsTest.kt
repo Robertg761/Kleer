@@ -69,7 +69,7 @@ class PhoneViewingStatsTest {
         tap("Viewing stats")
         settle(1_000)
         assertTrue(showing("TIME WATCHED"))
-        assertTrue(showing("47 h"))
+        assertTrue(showing("47\u00A0h"))
         shot("phone-viewing-stats")
         compose.onAllNodes(hasScrollToKeyAction()).onFirst().performScrollToKey("genres")
         settle(500)

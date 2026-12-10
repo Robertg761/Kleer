@@ -11,7 +11,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.focusGroup
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -78,6 +84,7 @@ internal object ViewingStatsSettings : SettingsSlot {
 }
 
 /** The page: totals first (worked out off the main thread), genres as they settle. */
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 internal object ViewingStatsPage : FeaturePane {
     override val id = ViewingStatsPaneId
     @Composable override fun Content(env: FeaturePaneEnv) {
@@ -171,10 +178,23 @@ internal object ViewingStatsPage : FeaturePane {
             if (t.topTitles.isNotEmpty()) item(key = "top") {
                 Column(Modifier.widthIn(max = 640.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     CinemaText("MOST WATCHED", Modifier.padding(start = 4.dp), style = CinemaStyle.LabelS, color = CinemaColors.TextTertiary, semanticHeading = true)
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(horizontal = 2.dp)) {
-                        items(t.topTitles.take(10), key = { it.id }) { title ->
+                    // As More like this on a title page: on a TV the row is one focus group entered at the poster last
+                    // focused in it, else its first, so Down from the card above lands in the row and not past it.
+                    val first = remember { FocusRequester() }
+                    val last = remember { arrayOfNulls<FocusRequester>(1) }
+                    val firstComposed = remember { booleanArrayOf(false) }
+                    LazyRow((if (tv) Modifier.focusProperties { enter = { last[0] ?: if (firstComposed[0]) first else FocusRequester.Default } }.focusGroup() else Modifier),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(horizontal = 2.dp)) {
+                        itemsIndexed(t.topTitles.take(10), key = { _, it -> it.id }) { index, title ->
+                            val own = remember { FocusRequester() }
+                            DisposableEffect(own, index) {
+                                if (index == 0) firstComposed[0] = true
+                                onDispose { if (last[0] === own) last[0] = null; if (index == 0) firstComposed[0] = false }
+                            }
                             PosterCard(title.name, title.poster, { env.openTitle(title.type, title.id) },
-                                restorationFocus("title:${title.id}", { focus }) { focus = it },
+                                (if (tv) Modifier.focusRequester(own).then(if (index == 0) Modifier.focusRequester(first) else Modifier)
+                                    .onFocusChanged { if (it.isFocused) last[0] = own } else Modifier)
+                                    .then(restorationFocus("title:${title.id}", { focus }) { focus = it }),
                                 caption = ViewingStatsMath.words(title.ms), showTitle = true)
                         }
                     }
@@ -216,9 +236,12 @@ internal fun note(t: ViewingTotals): String {
     SettingsCard(title) { Column(Modifier.padding(if (LocalTelevision.current) 4.dp else 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) { content() } }
 }
 
+private val UnitSpace = Regex("(\\d) (h|min)\\b")
+
 @Composable private fun Figure(label: String, value: String, modifier: Modifier = Modifier) {
     Column(modifier.semantics(mergeDescendants = true) { }, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        CinemaText(value, style = CinemaStyle.TitleL, tabular = true)
+        // A narrow phone column may wrap "About 47 h"; never between the number and its unit.
+        CinemaText(value.replace(UnitSpace, "$1\u00A0$2"), style = CinemaStyle.TitleL, tabular = true)
         CinemaText(label, muted = true, style = CinemaStyle.BodyS)
     }
 }

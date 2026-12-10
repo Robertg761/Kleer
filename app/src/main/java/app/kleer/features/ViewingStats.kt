@@ -101,7 +101,7 @@ internal object ViewingStatsMath {
     fun words(ms: Long, estimated: Boolean = false): String {
         val minutes = ms / 60_000
         val text = when {
-            minutes < 1 -> return if (estimated) "Under a minute (estimated)" else "Under a minute"
+            minutes < 1 -> return if (estimated) "None yet" else "Under a minute"
             minutes < 60 -> "$minutes min"
             estimated -> "${minutes / 60} h"
             minutes % 60 == 0L -> "${minutes / 60} h"
