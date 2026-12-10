@@ -16,6 +16,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.cancel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -105,5 +107,49 @@ class AppSettingsTest {
         assertEquals("kid-id", profileIdOf("r@example.com", list))
         assertEquals("main-id", profileIdOf("r@example.com", list.copy(current = null)))
         assertEquals(GuestProfileId, profileIdOf("r@example.com", ProfileList(emptyList(), null)))
+    }
+
+    @Test fun flowWaitsForTheFileAndAwaitLoadedReturnsOnceRead() {
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val slow = object : DataStore<Preferences> {
+            val memory = MemoryDataStore(mutablePreferencesOf(name to "stored"))
+            override val data: Flow<Preferences> = flow { gate.await(); emit(memory.data.first()) }
+            override suspend fun updateData(transform: suspend (t: Preferences) -> Preferences) = memory.updateData(transform)
+        }
+        val settings = AppSettings(slow, unconfined())
+        val seen = mutableListOf<String>()
+        val scope = unconfined()
+        scope.launch { settings.flow(name, "default").collect { seen += it } }
+        var awaited = false
+        scope.launch { settings.awaitLoaded(); awaited = true }
+        // Nothing before the file is read: never the default first and the stored value after.
+        assertEquals(emptyList<String>(), seen)
+        assertFalse(awaited)
+        gate.complete(Unit)
+        assertEquals(listOf("stored"), seen)
+        assertTrue(awaited)
+        scope.cancel()
+    }
+
+    @Test fun changesQueuedWhileAWriteRunsGoTogetherInOneEdit() {
+        val firstWrite = kotlinx.coroutines.CompletableDeferred<Unit>()
+        var edits = 0
+        val counting = object : DataStore<Preferences> {
+            val memory = MemoryDataStore()
+            override val data: Flow<Preferences> = memory.data
+            override suspend fun updateData(transform: suspend (t: Preferences) -> Preferences): Preferences {
+                edits++
+                if (edits == 1) firstWrite.await()
+                return memory.updateData(transform)
+            }
+        }
+        val settings = AppSettings(counting, unconfined())
+        settings.set(name, "1")
+        repeat(20) { settings.set(intPreferencesKey("n"), it) }
+        settings.set(name, "last")
+        firstWrite.complete(Unit)
+        assertEquals(2, edits)
+        assertEquals("last", runBlocking { counting.memory.data.first()[name] })
+        assertEquals(19, runBlocking { counting.memory.data.first()[intPreferencesKey("n")] })
     }
 }

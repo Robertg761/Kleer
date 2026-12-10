@@ -43,11 +43,15 @@ internal class FeatureHost(val television: Boolean, val core: CoreFacade, privat
     val playback: PlaybackController, val model: BrowseViewModel) {
     /** Created on first use, so a build with no feature reading settings never opens the file. */
     val settings: AppSettings by lazy { AppSettingsRuntime.get(context) }
+    /** Created on first use, like [settings]. */
+    val secrets: SecretStore by lazy { SecretStoreRuntime.get(context) }
+
+    init { FeatureStarter.startOnce(context, core, playback, television) }
 
     // Bound by the shell.
-    var openPane: (id: String) -> Unit = {}
+    var openPane: (id: String, argument: String?) -> Unit = { _, _ -> }
     /** Opens [paneId] from Settings, remembering the row (`feature:<slot>\n<pane>`) for Back. */
-    var openPaneFromSettings: (slotId: String, paneId: String) -> Unit = { _, pane -> openPane(pane) }
+    var openPaneFromSettings: (slotId: String, paneId: String, argument: String?) -> Unit = { _, pane, argument -> openPane(pane, argument) }
     var back: () -> Unit = {}
     var openTitle: (type: String, id: String) -> Unit = { _, _ -> }
     var play: (type: String, metaId: String, videoId: String) -> Unit = { _, _, _ -> }
@@ -55,22 +59,27 @@ internal class FeatureHost(val television: Boolean, val core: CoreFacade, privat
 
     /** The message [FeatureEnv.showMessage] put up, shown by [FeatureToast]. */
     var message by mutableStateOf<FeatureMessage?>(null)
+    /** The episode actions sheet open now ([episodeHold]). */
+    var episodeSheet by mutableStateOf<EpisodeSheet?>(null)
 
     private open inner class Env : FeatureEnv {
         override val television get() = this@FeatureHost.television
         override val core get() = this@FeatureHost.core
         override val settings get() = this@FeatureHost.settings
+        override val secrets get() = this@FeatureHost.secrets
         override val profileId get() = currentProfileId(core)
         override fun profileIds(): Flow<String> = profileIdFlow(core)
         override val playback get() = this@FeatureHost.playback
-        override fun openPane(id: String) = this@FeatureHost.openPane(id)
+        override fun openPane(id: String, argument: String?) = this@FeatureHost.openPane(id, argument)
         override fun showMessage(text: String, undo: (() -> Unit)?) { message = FeatureMessage(text, undo) }
     }
 
     /** For title buttons and anything else drawn inside the shell's sections. */
     val env: FeatureEnv = Env()
 
-    val paneEnv: FeaturePaneEnv = object : Env(), FeaturePaneEnv {
+    /** The env of the page shown at [route], with that route's argument. */
+    fun paneEnv(route: String): FeaturePaneEnv = object : Env(), FeaturePaneEnv {
+        override val argument = featurePaneArgument(route)
         override val model get() = this@FeatureHost.model
         override val state get() = this@FeatureHost.state()
         override fun back() = this@FeatureHost.back()
@@ -79,8 +88,8 @@ internal class FeatureHost(val television: Boolean, val core: CoreFacade, privat
     }
 
     fun settingsEnv(slotId: String, rows: FeatureSettingsFocus): SettingsSlotEnv = object : Env(), SettingsSlotEnv {
-        override fun openPane(id: String) {
-            if (FeatureRegistry.pane(id) != null) openPaneFromSettings(slotId, id)
+        override fun openPane(id: String, argument: String?) {
+            if (FeatureRegistry.pane(id) != null) openPaneFromSettings(slotId, id, argument)
         }
         override fun opener(paneId: String): Modifier = rows.row(settingsReturnKey(slotId, paneId))
     }
@@ -101,7 +110,9 @@ internal class FeatureMessage(val text: String, val undo: (() -> Unit)?)
 private const val FeatureMessageMs = 6_000L
 
 /** [FeatureEnv.showMessage]'s toast: the app's usual one, with Undo when offered. */
-@Composable internal fun BoxScope.FeatureToast(host: FeatureHost, phonePadding: PaddingValues) {
+@Composable internal fun BoxScope.FeatureToast(host: FeatureHost, hidden: Boolean, phonePadding: PaddingValues) {
+    // Over the player (or in picture-in-picture) no message shows, and one put up before does not come back after.
+    if (hidden) { if (host.message != null) LaunchedEffect(Unit) { host.message = null }; return }
     val message = host.message
     LaunchedEffect(message) { if (message != null) { delay(FeatureMessageMs); if (host.message === message) host.message = null } }
     val undo = message?.undo
@@ -142,8 +153,7 @@ internal class FeatureSettingsFocus {
     val host = LocalFeatureHost.current ?: return emptyList()
     var shown: MutableList<String>? = null
     for (module in FeatureRegistry.modules) {
-        val slot = module.settings ?: continue
-        androidx.compose.runtime.key(slot.id) {
+        for (slot in module.settings) androidx.compose.runtime.key(slot.id) {
             val env = remember(host, focus) { host.settingsEnv(slot.id, focus) }
             if (slot.shows(env)) (shown ?: mutableListOf<String>().also { shown = it }) += featureSection(slot.id)
         }
@@ -154,7 +164,7 @@ internal class FeatureSettingsFocus {
 /** The card of the slot behind [section]. */
 @Composable internal fun FeatureSettingsCard(section: String, focus: FeatureSettingsFocus) {
     val host = LocalFeatureHost.current ?: return
-    val slot = FeatureRegistry.modules.firstNotNullOfOrNull { module -> module.settings?.takeIf { featureSection(it.id) == section } } ?: return
+    val slot = FeatureRegistry.modules.firstNotNullOfOrNull { module -> module.settings.firstOrNull { featureSection(it.id) == section } } ?: return
     val env = remember(host, focus, slot.id) { host.settingsEnv(slot.id, focus) }
     slot.Content(env)
 }
@@ -165,5 +175,6 @@ internal class FeatureSettingsFocus {
 @Composable internal fun FeaturePaneContent(route: String, host: FeatureHost, onUnknown: () -> Unit) {
     val pane = remember(route) { FeatureRegistry.paneForRoute(route) }
     if (pane == null) { LaunchedEffect(route) { onUnknown() }; return }
-    pane.Content(host.paneEnv)
+    val env = remember(host, route) { host.paneEnv(route) }
+    pane.Content(env)
 }

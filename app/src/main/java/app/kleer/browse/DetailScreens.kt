@@ -205,7 +205,8 @@ private val TvDetailPeek = 64.dp
                 if (television) addAll(similarNow.map(::similarFocusKey))
                 if (television && onPerson != null) addAll(media.cast.map(::castFocusKey))
                 // A feature module's button (app.kleer.features.TitleAction) that opened a page Back returns from.
-                if (television && focusToRestore.startsWith(app.kleer.features.TitleActionFocusPrefix)) add(focusToRestore)
+                if (television && focusToRestore.startsWith(app.kleer.features.TitleActionFocusPrefix) &&
+                    focusToRestore in app.kleer.features.DrawnTitleButtons) add(focusToRestore)
             }
             val target = if (!initializedFocus) primaryFocus else focusToRestore.takeIf { it in valid } ?: primaryFocus
             val current = detailRows(media, season, about, similarNow.isNotEmpty())
@@ -352,6 +353,14 @@ private val TvDetailPeek = 64.dp
                                 true
                             } else false
                         } else Modifier
+                        val toggleEpisode = {
+                            val was = video.watched
+                            model.setWatched(item.type, item.id, !was, video.id)
+                            watchedChange = WatchedChange((if (was) "Marked unwatched: " else "Marked watched: ") + shortLabel,
+                                "Undo marking $label " + if (was) "unwatched" else "watched") {
+                                model.setWatched(item.type, item.id, was, video.id)
+                            }
+                        }
                         EpisodeCard(shortLabel, label, video.thumbnail ?: item.background ?: item.poster,
                             formatAirDate(video.released), video.overview,
                             progress = progress,
@@ -366,14 +375,10 @@ private val TvDetailPeek = 64.dp
                             runtime = formatRuntime(item.runtime), watched = video.watched,
                             // Holding OK (or a long press) ticks or unticks the episode: the way to mark one seen
                             // elsewhere, or to take back a tick that playback put there.
-                            onToggleWatched = {
-                                val was = video.watched
-                                model.setWatched(item.type, item.id, !was, video.id)
-                                watchedChange = WatchedChange((if (was) "Marked unwatched: " else "Marked watched: ") + shortLabel,
-                                    "Undo marking $label " + if (was) "unwatched" else "watched") {
-                                    model.setWatched(item.type, item.id, was, video.id)
-                                }
-                            })
+                            onToggleWatched = toggleEpisode,
+                            // Feature modules' actions for this episode (app.kleer.features.EpisodeAction): with any, the
+                            // hold opens a sheet with Mark watched first; with none it ticks as before.
+                            onHold = app.kleer.features.episodeHold(item, video, toggleEpisode))
                     }
                     // With nothing focusable under it, About is a TV focus stop, or a remote could never scroll down to it.
                     // With cast names to press, About is reached through them; facts alone are a reading stop.
@@ -389,6 +394,7 @@ private val TvDetailPeek = 64.dp
         // Phones: Back floats over the page, so it never scrolls away with the hero.
         if (!television) BackPill("Back", onBack, Modifier.align(Alignment.TopStart).padding(start = hPad, top = 12.dp)
             .then(restorationFocus("back", { focus }) { focus = it }))
+        app.kleer.features.FeatureEpisodeSheet()
         val change = rememberHeld(watchedChange)
         CinemaToast(watchedChange != null, change?.message.orEmpty(), toastPlace(phonePadding = PaddingValues(start = hPad, end = hPad, bottom = 24.dp))
             .inert(watchedChange == null)) {
@@ -462,6 +468,11 @@ private val TvDetailPeek = 64.dp
     val play = { video: String -> if (onQuickPlay != null) onQuickPlay(media.type, video, false) else onStreams(media.type, video) }
     val clearProgress = { entry?.let { (onClearProgress ?: model::clearProgress)(it) }; Unit }
     var moreOpen by remember { mutableStateOf(false) }
+    // Feature modules' buttons (app.kleer.features.TitleAction): on a TV the first sits in the row, the rest in More.
+    val featureButtons = app.kleer.features.featureTitleButtons(media, entry?.videoId, first)
+    // Not resuming, the row has room for one more pill, not for More and a pill: two or more all go under More.
+    val featureInline = if (television && !resuming && featureButtons.size > 1) emptyList() else if (television) featureButtons.take(1) else featureButtons
+    val featureOverflow = if (television) featureButtons - featureInline.toSet() else emptyList()
 
     if (television) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -496,19 +507,27 @@ private val TvDetailPeek = 64.dp
                 center.then(restorationFocus("watched", focus, onFocused)).width(196.dp)
                     .actionDescription(if (watched) "Mark ${media.name} unwatched" else "Mark ${media.name} watched"),
                 variant = glass, icon = watchedIcon(watched))
-            if (resuming) CinemaButton("More", { moreOpen = true },
+            if (resuming || featureOverflow.isNotEmpty()) CinemaButton("More", { moreOpen = true },
                 center.then(restorationFocus("more", focus, onFocused)).actionDescription("More actions for ${media.name}"),
                 variant = glass, icon = Icons.Default.MoreVert)
-            app.kleer.features.FeatureTitleButtons(media, entry?.videoId, first, center, focus, onFocused)
+            featureInline.firstOrNull()?.let { app.kleer.features.FeatureTitleButton(it, center, focus, onFocused) }
         }
-        if (moreOpen && entry != null) {
+        if (moreOpen && (entry != null && resuming || featureOverflow.isNotEmpty())) {
             val firstRow = remember { FocusRequester() }
             CinemaSheet(media.name, { moreOpen = false }, firstRow) { dismiss ->
-                SheetRow("Start over", { dismiss(); startOver() }, Modifier.focusRequester(firstRow),
-                    description = "Start ${media.name} over", icon = KleerIcons.Replay)
-                SheetRow("Choose source", { dismiss(); chooseSource() }, description = "Choose source for ${media.name}", icon = KleerIcons.Tune)
-                SheetRow("Remove from Continue Watching", { dismiss(); clearProgress() },
-                    description = "Remove ${media.name} from Continue Watching", icon = Icons.Default.Delete, danger = true)
+                if (entry != null && resuming) {
+                    SheetRow("Start over", { dismiss(); startOver() }, Modifier.focusRequester(firstRow),
+                        description = "Start ${media.name} over", icon = KleerIcons.Replay)
+                    SheetRow("Choose source", { dismiss(); chooseSource() }, description = "Choose source for ${media.name}", icon = KleerIcons.Tune)
+                    SheetRow("Remove from Continue Watching", { dismiss(); clearProgress() },
+                        description = "Remove ${media.name} from Continue Watching", icon = Icons.Default.Delete, danger = true)
+                }
+                featureOverflow.forEachIndexed { index, shown ->
+                    androidx.compose.runtime.key(shown.key) {
+                        app.kleer.features.FeatureTitleSheetRow(shown, dismiss,
+                            if (index == 0 && !(entry != null && resuming)) Modifier.focusRequester(firstRow) else Modifier)
+                    }
+                }
             }
         }
         return
@@ -548,7 +567,7 @@ private val TvDetailPeek = 64.dp
                 variant = if (watched) ButtonVariant.Secondary else glass, size = ButtonSize.Compact, icon = watchedIcon(watched))
             if (needsMore) CinemaButton("More", { moreOpen = true }, Modifier.actionDescription("More actions for ${media.name}"),
                 variant = glass, size = ButtonSize.Compact, icon = Icons.Default.MoreVert)
-            app.kleer.features.FeatureTitleButtons(media, entry?.videoId, first)
+            featureButtons.forEach { androidx.compose.runtime.key(it.key) { app.kleer.features.FeatureTitleButton(it) } }
         }
     }
     if (moreOpen && entry != null) DetailMoreSheet({ moreOpen = false }, media.name) { dismiss ->

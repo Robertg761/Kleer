@@ -7,6 +7,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.hasScrollToKeyAction
@@ -81,4 +82,27 @@ class PhoneFeatureSeamsTest {
         assertFalse(showing("A page from a test module"))
         assertTrue(showing(SeamTestModule.PAGE_ROW))
     }
+
+    /** Three module buttons (the planned Trailer, Play on TV and Download) all show and answer a tap. */
+    private fun threeButtons() {
+        module.moreActions = listOf("Play on TV", "Download")
+        start()
+        tap(SeamTestModule.PAGE_ROW)
+        tap(SeamTestModule.OPEN_TITLE)
+        assertTrue(showing("The title's page"))
+        for (label in listOf("Play on TV", "Download")) {
+            val node = compose.onAllNodes(hasContentDescription("$label The title's page")).fetchSemanticsNodes().singleOrNull()
+            assertTrue(label, node != null)
+            // Laid out at full size inside the screen, not squeezed to nothing.
+            assertTrue(label, node!!.boundsInRoot.width > 40f && node.boundsInRoot.right <= compose.onRoot().fetchSemanticsNode().boundsInRoot.right + 1f)
+            tap("$label The title's page")
+        }
+        assertEquals(listOf("Play on TV", "Download"), module.pressed)
+        assertTrue(compose.onAllNodes(hasContentDescription("Test action for The title's page")).fetchSemanticsNodes().isNotEmpty())
+    }
+
+    @Test fun threeTitleButtonsFitInPortrait() = threeButtons()
+
+    @Config(qualifiers = "w852dp-h393dp-land-xxhdpi")
+    @Test fun threeTitleButtonsFitInLandscape() = threeButtons()
 }

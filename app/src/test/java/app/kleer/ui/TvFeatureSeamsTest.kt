@@ -29,8 +29,8 @@ class TvFeatureSeamsTest {
     private val tv = TvShellDriver(compose)
     private val module = SeamTestModule()
 
-    @Before fun install() = FeatureRegistry.installForTests(listOf(module))
-    @After fun tearDown() { tv.close(); FeatureRegistry.installForTests(null) }
+    @Before fun install() { FeatureRegistry.installForTests(listOf(module)); app.kleer.features.FeatureStarter.resetForTests() }
+    @After fun tearDown() { tv.close(); FeatureRegistry.installForTests(null); app.kleer.features.FeatureStarter.resetForTests() }
 
     private fun press(key: Int, expected: String, wait: Long = 800) {
         tv.press(key, wait)
@@ -38,8 +38,8 @@ class TvFeatureSeamsTest {
     }
     private fun showing(text: String) = compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
 
-    private fun openSettings() {
-        tv.start()
+    private fun openSettings(core: app.kleer.core.CoreFacade = TvShellDriver.standInCore()) {
+        tv.start(core)
         press(KEYCODE_DPAD_LEFT, "Home")
         repeat(4) { tv.press(KEYCODE_DPAD_DOWN, 500) }
         assertEquals("Settings", tv.focused())
@@ -129,7 +129,91 @@ class TvFeatureSeamsTest {
         tv.awaitFocusWhere { it != "(nothing)" }
     }
 
+    /**
+     * Two module buttons on a TV title not being resumed: the row has room for one more pill only, so both go under
+     * More (offered though nothing resumes), the row's last stop. Right stays there, Down leaves the row.
+     */
+    @Test fun twoTitleButtonsGoUnderMore() {
+        module.moreActions = listOf("Download")
+        tv.start()
+        tv.press(KEYCODE_DPAD_CENTER, 2_000)
+        tv.awaitFocus("Play The title's page")
+        assertFalse(showing("Download"))
+        var presses = 0
+        while (tv.focused() != MORE && presses++ < 8) tv.press(KEYCODE_DPAD_RIGHT, 400)
+        assertEquals(MORE, tv.focused())
+        press(KEYCODE_DPAD_RIGHT, MORE)
+        press(KEYCODE_DPAD_LEFT, "Mark The title's page watched")
+        press(KEYCODE_DPAD_RIGHT, MORE)
+        tv.press(KEYCODE_DPAD_CENTER, 1_500)
+        assertTrue(showing("Download"))
+        assertTrue(showing("Test action"))
+    }
+
+    @Test fun downFromMoreLeavesTheRow() {
+        module.moreActions = listOf("Download")
+        tv.start()
+        tv.press(KEYCODE_DPAD_CENTER, 2_000)
+        tv.awaitFocus("Play The title's page")
+        var presses = 0
+        while (tv.focused() != MORE && presses++ < 8) tv.press(KEYCODE_DPAD_RIGHT, 400)
+        tv.press(KEYCODE_DPAD_DOWN, 800)
+        assertTrue(tv.focused(), tv.focused() != MORE && !tv.focused().startsWith("Download") && tv.focused() != "(nothing)")
+    }
+
+    /** A cast name on a title a feature page opened: Back to the title, then to the page, then to Settings. */
+    @Test fun aCastSearchFromATitleThePageOpenedComesBackThroughIt() {
+        openSettings(TvShellDriver.standInCore(cast = listOf("Ada Lovelace")))
+        downToTheRow()
+        press(KEYCODE_DPAD_CENTER, SeamTestModule.OPEN_TITLE, 2_000)
+        tv.press(KEYCODE_DPAD_CENTER, 2_000)
+        tv.awaitFocus("Play The title's page")
+        var tries = 0
+        while (!tv.focused().contains("Ada Lovelace") && tries++ < 12) tv.press(KEYCODE_DPAD_DOWN, 500)
+        tv.press(KEYCODE_DPAD_CENTER, 2_500)
+        assertTrue(tv.focused(), tv.focused().startsWith("Ada Lovelace"))
+        tv.press(KEYCODE_BACK, 3_000)
+        assertTrue(tv.focused(), tv.focused().contains("Ada Lovelace"))
+        press(KEYCODE_BACK, SeamTestModule.OPEN_TITLE, 2_500)
+        assertTrue(showing("A page from a test module"))
+        press(KEYCODE_BACK, SeamTestModule.ROW_FOCUS, 2_500)
+    }
+
+    /** The page already showing opens nothing again; another argument is its own visit, and Back returns to the first. */
+    @Test fun aPageTakesAnArgumentAndIsNotStackedOnItself() {
+        openSettings()
+        downToTheRow()
+        press(KEYCODE_DPAD_CENTER, SeamTestModule.OPEN_TITLE, 2_000)
+        assertEquals(null, module.paneArgument)
+        var presses = 0
+        while (tv.focused() != SeamTestModule.OPEN_SELF && presses++ < 6) tv.press(KEYCODE_DPAD_DOWN, 400)
+        press(KEYCODE_DPAD_CENTER, SeamTestModule.OPEN_SELF, 1_500)
+        press(KEYCODE_DPAD_DOWN, SeamTestModule.OPEN_ARGUMENT)
+        tv.press(KEYCODE_DPAD_CENTER, 2_000)
+        assertEquals("b?#&", module.paneArgument)
+        // Back to the first visit, on the button that opened the second; then Settings (the self-open stacked nothing).
+        press(KEYCODE_BACK, SeamTestModule.OPEN_ARGUMENT, 2_500)
+        assertEquals(null, module.paneArgument)
+        press(KEYCODE_BACK, SeamTestModule.ROW_FOCUS, 2_500)
+    }
+
+    /** onStart runs once when the shell first shows; a request from outside the shell opens the page. */
+    @Test fun modulesStartOnceAndTheInboxOpensAPage() {
+        tv.start()
+        assertEquals(1, module.starts)
+        assertEquals(true, module.startEnv?.television)
+        compose.runOnUiThread { app.kleer.features.FeatureInbox.open(SeamTestModule.PAGE, "from outside") }
+        tv.settle(1_500)
+        assertTrue(showing("A page from a test module"))
+        assertEquals("from outside", module.paneArgument)
+        assertEquals(null, app.kleer.features.FeatureInbox.pending.value)
+        tv.press(KEYCODE_BACK, 2_500)
+        assertFalse(showing("A page from a test module"))
+        assertEquals(1, module.starts)
+    }
+
     private companion object {
+        const val MORE = "More actions for The title's page"
         const val SIGN_IN = "Sign in to sync, Keep your place, Library and addons the same on your TV and phone"
         const val ACTION = "Test action for The title's page"
     }

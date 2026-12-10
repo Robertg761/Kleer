@@ -309,7 +309,7 @@ import app.kleer.features.FeatureToast
                     handOver(look) { pane = "player" }
                 }
                 else if (model.state.value.details != null) { streamsBack = if (preparationBack == "root" || preparationBack in app.kleer.features.FeaturePaneRoutes) preparationBack else "details"; pane = "streams" }
-                else pane = "details"
+                else { if (preparationBack in app.kleer.features.FeaturePaneRoutes) titleOrigin = preparationBack; pane = "details" }
             }
         }
     }
@@ -348,6 +348,8 @@ import app.kleer.features.FeatureToast
             val stale = player.state.value.failure in setOf(PlaybackFailure.EXPIRED, PlaybackFailure.NOT_MEDIA)
             stopPlaybackForSourcePicker(player, model)
             if (stale) model.retryStreams()
+            // Started from a feature page (FeaturePaneEnv.play): Back from the sources goes to that page.
+            if (playbackOrigin in app.kleer.features.FeaturePaneRoutes) streamsBack = playbackOrigin
             pane = "streams"
         } else {
             // Notification return may create a fresh Activity while the service owns playback.
@@ -389,17 +391,31 @@ import app.kleer.features.FeatureToast
         profilesGate = false; profilesOpener = null; settingsReturn = null; railReturn = null
         section = "Home"; model.openHome(); pane = "root"
     }
-    /** Opens a feature page (app.kleer.features) over whatever shows; Back returns there. An unknown id does nothing. */
-    fun openFeaturePane(id: String) {
-        if (pane == "player" || pane == "preparing" || app.kleer.features.FeatureRegistry.pane(id) == null) return
+    /**
+     * Opens a feature page (app.kleer.features) over whatever shows; Back returns there. Does nothing for an unknown
+     * id, over the player, "finding a source" or "Who's watching?", or when that page with that argument already shows.
+     */
+    fun openFeaturePane(id: String, argument: String? = null): Boolean {
+        if (pane == "player" || pane == "preparing" || pane == "profiles" || app.kleer.features.FeatureRegistry.pane(id) == null) return false
+        val base = app.kleer.features.featurePaneRoute(id, argument)
+        if (pane in app.kleer.features.FeaturePaneRoutes && app.kleer.features.featurePaneBase(pane) == base) return true
         quick.cancel()
         val shown = model.state.value.details?.takeIf { pane == "details" && it.id == model.state.value.metaId }
-        val from = if (shown == null) FeatureReturn(pane) else FeatureReturn(pane, shown.type, shown.id, visit, titleOrigin, titleTrail)
+        // A title still loading: keep the title it is, so Back comes to it and to what was behind it.
+        val loading = model.state.value.metaId?.takeIf { pane == "details" && shown == null }
+        val from = when {
+            shown != null -> FeatureReturn(pane, shown.type, shown.id, visit, titleOrigin, titleTrail)
+            loading != null -> FeatureReturn(pane, model.state.value.details?.type ?: model.openingType, loading, visit, titleOrigin, titleTrail)
+            else -> FeatureReturn(pane, section = section.takeIf { pane == "root" })
+        }
+        // The same page opened again deeper in the trail is its own visit, with its own saved state.
+        val earlier = (featureTrail.map { FeatureReturn.decode(it).pane } + pane).count { it in app.kleer.features.FeaturePaneRoutes && app.kleer.features.featurePaneBase(it) == base }
         featureTrail = (featureTrail + from.encode()).takeLast(12)
-        val route = app.kleer.features.featurePaneRoute(id)
+        val route = app.kleer.features.featurePaneRoute(id, argument, earlier)
         // A fresh visit starts at the top; a return from a title it opened keeps the page as it was.
         holder.removeState(route)
         pane = route
+        return true
     }
     fun leaveFeaturePane() {
         val to = featureTrail.lastOrNull()?.let(FeatureReturn::decode)
@@ -415,7 +431,14 @@ import app.kleer.features.FeatureToast
                 pane = "details"
             }
             to.pane in app.kleer.features.FeaturePaneRoutes && app.kleer.features.FeatureRegistry.paneForRoute(to.pane) == null -> pane = "root"
-            else -> pane = to.pane
+            else -> {
+                // The section the page was opened from (a cast search in between moved to Search).
+                if (to.pane == "root" && to.section != null && to.section != section) {
+                    section = to.section
+                    if (to.section == "Home") model.openHome()
+                }
+                pane = to.pane
+            }
         }
     }
     fun back() {
@@ -489,7 +512,7 @@ import app.kleer.features.FeatureToast
             // Back to the title page, in the section it was opened in, with the titles behind it: Back from that page
             // used to land on the person's results again instead of where the title came from.
             personReturn?.split('\n')?.takeIf { it.size == 4 }?.let { (from, query, type, id) ->
-                titleOrigin = "$from\n$query"
+                titleOrigin = if (from in app.kleer.features.FeaturePaneRoutes) from else "$from\n$query"
                 titleTrail = personTrail
                 model.openDetails(type, id); pane = "details"
             }
@@ -610,7 +633,12 @@ import app.kleer.features.FeatureToast
         val current = model.state.value
         // A catalog page under Search is not restored: Back from the title then lands on Search itself.
         // A title already reached back through a cast search keeps the place it first came from.
-        val origin = titleOrigin ?: "$section\n${if (section == "Search" && !current.discovering) current.query else ""}"
+        val fromPage = titleOrigin?.takeIf { it in app.kleer.features.FeaturePaneRoutes }
+        val origin = when {
+            // A title a feature page opened: Back from the results returns to the title, and Back again to the page.
+            fromPage != null -> "$fromPage\n"
+            else -> titleOrigin ?: "$section\n${if (section == "Search" && !current.discovering) current.query else ""}"
+        }
         personReturn = current.details?.let { "$origin\n${it.type}\n${it.id}" }?.takeIf { it.split('\n').size == 4 }
         personTrail = titleTrail
         section = "Search"
@@ -640,9 +668,23 @@ import app.kleer.features.FeatureToast
     }
     // The feature modules' way into the shell (app.kleer.features): their pages, Settings cards and title buttons.
     val featureHost = remember(core, model) { app.kleer.features.FeatureHost(television, core, context.applicationContext, player, model) }
-    featureHost.openPane = ::openFeaturePane
-    featureHost.openPaneFromSettings = { slot, id -> settingsReturn = if (television) app.kleer.features.settingsReturnKey(slot, id) else null; openFeaturePane(id) }
+    featureHost.openPane = { id, argument -> openFeaturePane(id, argument) }
+    featureHost.openPaneFromSettings = { slot, id, argument ->
+        val before = settingsReturn
+        settingsReturn = if (television) app.kleer.features.settingsReturnKey(slot, id) else null
+        if (!openFeaturePane(id, argument)) settingsReturn = before
+    }
     featureHost.back = ::back
+    // A page asked for from outside the shell (app.kleer.features.FeatureInbox): taken once the shell may leave what shows.
+    LaunchedEffect(featureHost) {
+        if (app.kleer.features.FeatureRegistry.modules.all { it.panes.isEmpty() }) return@LaunchedEffect
+        kotlinx.coroutines.flow.combine(androidx.compose.runtime.snapshotFlow { pane }, app.kleer.features.FeatureInbox.pending) { _, request -> request }.collect { request ->
+            if (request != null && pane != "player" && pane != "preparing" && pane != "profiles") {
+                app.kleer.features.FeatureInbox.taken(request)
+                openFeaturePane(request.id, request.argument)
+            }
+        }
+    }
     featureHost.openTitle = { type, id -> val from = pane; open(type, id); if (from in app.kleer.features.FeaturePaneRoutes && pane == "details") titleOrigin = from }
     featureHost.play = { type, metaId, videoId -> beginQuick(type, metaId, videoId) }
     featureHost.state = { state }
@@ -787,7 +829,7 @@ import app.kleer.features.FeatureToast
                                     }
                                     playbackOrigin = "streams"
                                     imports.clearPlayback(); player.play(selection, playbackMetadata(shown.details, selection), pickedChoice(selection.stream)); throughBlack { pane = "player" } }, onSetupProvider = { openAddons("streams") },
-                                    backLabel = if (frozenWhileExiting(streamsBack) == "root") "Back" else "Back to details") }
+                                    backLabel = if (frozenWhileExiting(streamsBack).let { it == "root" || it in app.kleer.features.FeaturePaneRoutes }) "Back" else "Back to details") }
                             }
                             else -> if (television) Box(Modifier.fillMaxSize().onPreviewKeyEvent { userKeyed = true; false }) {
                                 // Composed before the content so its initial-focus request runs first and content focus
@@ -922,7 +964,7 @@ import app.kleer.features.FeatureToast
                     CinemaIconButton(Icons.Default.Close, "Dismiss", { model.commitClearProgress() }, variant = ButtonVariant.Ghost, size = ButtonSize.Compact)
                 }
                 // A feature's message (FeatureEnv.showMessage), the same toast.
-                if (!pictureInPicture && pane != "player") FeatureToast(featureHost,
+                FeatureToast(featureHost, hidden = pictureInPicture || pane == "player",
                     PaddingValues(16.dp, 16.dp, 16.dp, 16.dp + with(LocalDensity.current) { phoneNavPx.toDp() }))
                 Box(Modifier.matchParentSize().drawBehind { if (scrim.value > 0f) drawRect(Color.Black, alpha = scrim.value) })
             }

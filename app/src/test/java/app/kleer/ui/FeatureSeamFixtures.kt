@@ -25,7 +25,7 @@ internal class SeamTestModule : FeatureModule {
     /** What the page last saw: whether it is a television. */
     var paneSawTelevision: Boolean? = null
 
-    override val settings = object : SettingsSlot {
+    override val settings = listOf(object : SettingsSlot {
         override val id = "seam-test"
         @Composable override fun shows(env: SettingsSlotEnv) = cardShown
         @Composable override fun Content(env: SettingsSlotEnv) {
@@ -34,12 +34,13 @@ internal class SeamTestModule : FeatureModule {
                     onClick = { env.openPane(PAGE) })
             }
         }
-    }
+    })
 
     override val panes = listOf(object : FeaturePane {
         override val id = PAGE
         @Composable override fun Content(env: FeaturePaneEnv) {
             paneSawTelevision = env.television
+            paneArgument = env.argument
             var focus by rememberSaveable { mutableStateOf("open-title") }
             FeaturePaneScaffold("Test page", env, subtitle = "A page from a test module") {
                 item(key = "open-title") {
@@ -49,15 +50,37 @@ internal class SeamTestModule : FeatureModule {
                 item(key = "missing") {
                     CinemaButton(OPEN_MISSING, { env.openPane("no-such-page") }, restorationFocus("missing", { focus }) { focus = it })
                 }
+                item(key = "self") {
+                    CinemaButton(OPEN_SELF, { env.openPane(PAGE, env.argument) }, restorationFocus("self", { focus }) { focus = it })
+                }
+                item(key = "argument") {
+                    CinemaButton(OPEN_ARGUMENT, { env.openPane(PAGE, "b?#&") }, restorationFocus("argument", { focus }) { focus = it })
+                }
             }
         }
     })
 
-    override val titleActions = listOf(object : TitleAction {
+    /** How many times [onStart] ran, and what it got. */
+    var starts = 0
+    var startEnv: app.kleer.features.FeatureStartEnv? = null
+    override fun onStart(env: app.kleer.features.FeatureStartEnv) { starts++; startEnv = env }
+
+    /** Labels of further title buttons after "Test action" ("Download", "Play on TV"). */
+    var moreActions: List<String> = emptyList()
+    /** What the page last saw: its argument. */
+    var paneArgument: String? = "(not opened)"
+    /** What the extra buttons did, by label. */
+    val pressed = mutableListOf<String>()
+
+    override val titleActions: List<TitleAction> get() = listOf<TitleAction>(object : TitleAction {
         override val key = "seam-test"
         @Composable override fun button(target: TitleTarget, env: FeatureEnv) =
             TitleButton("Test action", Icons.Default.Star, "Test action for ${target.media.name}") { env.openPane(PAGE) }
-    })
+    }) + moreActions.map { label -> object : TitleAction {
+        override val key = "seam-test-$label"
+        @Composable override fun button(target: TitleTarget, env: FeatureEnv) =
+            TitleButton(label, Icons.Default.Star, "$label ${target.media.name}") { pressed += label }
+    } }
 
     companion object {
         const val PAGE = "seam-test-page"
@@ -66,5 +89,7 @@ internal class SeamTestModule : FeatureModule {
         const val ROW_FOCUS = "$PAGE_ROW, $PAGE_ROW_SUPPORTING"
         const val OPEN_TITLE = "Open Film 1"
         const val OPEN_MISSING = "Open a missing page"
+        const val OPEN_SELF = "Open this page again"
+        const val OPEN_ARGUMENT = "Open this page for b"
     }
 }

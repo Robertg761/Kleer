@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
@@ -61,33 +62,50 @@ internal class AppSettings(private val dataStore: DataStore<Preferences>, scope:
                 early.clear()
                 mutableLoaded.value = true
             }
-            // One write at a time, in order; a failed one is dropped and the value stays in memory.
+            // One write at a time, in order; changes queued meanwhile go together in one edit. A failed write is
+            // dropped (and logged, without its values) and the values stay in memory for the rest of the run.
             for (edit in writes) {
-                try { dataStore.edit { it.apply(edit) } }
+                val batch = mutableListOf(edit)
+                while (true) batch += writes.tryReceive().getOrNull() ?: break
+                try { dataStore.edit { stored -> batch.forEach { stored.apply(it) } } }
                 catch (cancelled: CancellationException) { throw cancelled }
-                catch (_: Exception) { }
+                catch (failure: Exception) { writeFailed(failure) }
             }
         }
     }
 
+    /** Waits until the file has been read (or could not be). */
+    suspend fun awaitLoaded() { loaded.first { it } }
+
+    /** [key]'s value without a type, read without copying the other values. */
+    @PublishedApi @Suppress("UNCHECKED_CAST") internal fun raw(values: Preferences, key: Preferences.Key<*>): Any? =
+        values[key as Preferences.Key<Any>]
+
     /** The value of [key], or null when it is not set or was stored with another type. */
-    inline fun <reified T : Any> get(key: Preferences.Key<T>): T? = values.value.asMap()[key] as? T
+    inline fun <reified T : Any> get(key: Preferences.Key<T>): T? = raw(values.value, key) as? T
 
     /** The value of [key], or [default]. */
     inline fun <reified T : Any> get(key: Preferences.Key<T>, default: T): T = get(key) ?: default
 
-    /** [key]'s value as it changes, [default] while unset. Emits only on a change of this key. */
+    /**
+     * [key]'s value as it changes, [default] while unset. Emits only on a change of this key, and nothing until the
+     * file has been read (so a value set in an earlier run is never preceded by [default]).
+     */
     inline fun <reified T : Any> flow(key: Preferences.Key<T>, default: T): Flow<T> =
-        values.map { it.asMap()[key] as? T ?: default }.distinctUntilChanged()
+        combine(loaded, values) { loaded, values -> if (loaded) (raw(values, key) as? T ?: default) else Unloaded }
+            .filter { it !== Unloaded }.map { @Suppress("UNCHECKED_CAST") (it as T) }.distinctUntilChanged()
+
+    @PublishedApi internal object Unloaded
 
     /** Sets [key] (null removes it). [values] changes now; the file is written in the background. */
     fun <T> set(key: Preferences.Key<T>, value: T?) {
         val edit = Edit(key, value)
+        // Queued inside the lock, so writes reach the file in the order the values changed.
         synchronized(early) {
             if (!mutableLoaded.value) early += edit
             mutableValues.update { it.toMutablePreferences().apply { apply(edit) }.toPreferences() }
+            writes.trySend(edit)
         }
-        writes.trySend(edit)
     }
 
     @Suppress("UNCHECKED_CAST")
@@ -97,6 +115,10 @@ internal class AppSettings(private val dataStore: DataStore<Preferences>, scope:
     }
 
     companion object {
+        /** Logged as the class name only: never a key or a value. */
+        private fun writeFailed(failure: Exception) {
+            runCatching { System.err.println("Kleer: app settings could not be saved (${failure.javaClass.simpleName})") }
+        }
         /** Settings kept in memory only: tests and renders. */
         fun inMemory(scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)): AppSettings =
             AppSettings(MemoryDataStore(), scope)
@@ -121,10 +143,13 @@ internal class MemoryDataStore(initial: Preferences = emptyPreferences()) : Data
 /** One settings file per process (`datastore/app.preferences_pb`), read and written off the UI thread. */
 internal object AppSettingsRuntime {
     private var instance: AppSettings? = null
+    /** The file's one instance: DataStore allows only one per file and process, so it is never made twice. */
+    private var created: AppSettings? = null
 
-    @Synchronized fun get(context: Context): AppSettings = instance ?: create(context.applicationContext).also { instance = it }
+    @Synchronized fun get(context: Context): AppSettings =
+        instance ?: (created ?: create(context.applicationContext).also { created = it }).also { instance = it }
 
-    /** Tests and renders: settings kept in memory ([AppSettings.inMemory]); null forgets the instance. */
+    /** Tests and renders: settings kept in memory ([AppSettings.inMemory]); null goes back to the file's. */
     @Synchronized internal fun install(replacement: AppSettings?) { instance = replacement }
 
     private fun create(application: Context): AppSettings {

@@ -64,6 +64,8 @@ class BrowseViewModel internal constructor(private val source: StateFlow<CoreSna
         recentSearches = runCatching { recentStore?.load() }.getOrNull().orEmpty().take(8)))
     val state: StateFlow<BrowseUiState> = mutableState.asStateFlow()
     private var mediaType: String? = savedStateHandle["browse.type"]
+    /** The type of the title being opened or shown (for a page that is still loading). */
+    internal val openingType: String? get() = mediaType
     private var resumeOverride: Long? = savedStateHandle["browse.resume"]
     private var searchJob: Job? = null
     private var streamsReloadJob: Job? = null
@@ -77,8 +79,10 @@ class BrowseViewModel internal constructor(private val source: StateFlow<CoreSna
     init {
         scope.launch { source.collect(::project) }
         if (!filters.isEmpty) scope.launch { filters.changes.collect {
+            kotlinx.coroutines.yield() // lets a burst of changes merge into this one
             filters.refilter()
-            mutableState.value = state.value.copy(catalogRows = filters.catalog.again(), searchRows = filters.search.again())
+            mutableState.value = state.value.copy(catalogRows = if (state.value.discovering) filters.catalog.again() else filters.home.again(),
+                searchRows = filters.search.again())
         } }
         scope.launch {
             val restored = state.value
@@ -145,7 +149,7 @@ class BrowseViewModel internal constructor(private val source: StateFlow<CoreSna
         }
         mutableState.value = old.copy(
             addons = snapshot.addons, library = withHiddenProgress(snapshot.library), errors = snapshot.errors,
-            catalogRows = if (matchingCatalog) filters.catalog.apply(snapshot.catalogRows) else old.catalogRows,
+            catalogRows = if (matchingCatalog) (if (old.discovering) filters.catalog else filters.home).apply(snapshot.catalogRows) else old.catalogRows,
             searchRows = if (matchingSearch) filters.search.apply(snapshot.searchRows) else old.searchRows,
             details = if (matchingMeta) snapshot.details?.takeIf { it.type == mediaType && it.id == old.metaId } else old.details,
             streams = if (matchingVideo) snapshot.streams.filter { it.videoId == old.videoId && it.type == mediaType } else old.streams,
@@ -172,7 +176,7 @@ class BrowseViewModel internal constructor(private val source: StateFlow<CoreSna
         startNavigation()
         val cached = source.value.takeIf { it.selectedCatalog == null }
         mutableState.value = state.value.copy(discovering = false, selectedCatalog = null,
-            catalogRows = filters.catalog.apply(cached?.catalogRows.orEmpty()), loading = cached?.catalogRows?.any { it.loading } ?: true,
+            catalogRows = filters.home.apply(cached?.catalogRows.orEmpty()), loading = cached?.catalogRows?.any { it.loading } ?: true,
             catalogLoading = cached?.catalogRows?.any { it.loading } ?: true, message = null)
         persistSelection()
         send(CoreCommand.LoadCatalog())
