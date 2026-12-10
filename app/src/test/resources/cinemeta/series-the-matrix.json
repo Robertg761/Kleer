@@ -1,0 +1,49 @@
+{
+ "metas": [
+  {
+   "id": "tt3959436",
+   "imdb_id": "tt3959436",
+   "type": "series",
+   "name": "The Approval Matrix",
+   "releaseInfo": "2014",
+   "poster": "https://images.metahub.space/poster/small/tt3959436/img",
+   "background": "https://images.metahub.space/background/medium/tt3959436/img",
+   "links": [],
+   "behaviorHints": {
+    "defaultVideoId": null,
+    "hasScheduledVideos": true
+   }
+  },
+  {
+   "id": "tt15219412",
+   "imdb_id": "tt15219412",
+   "type": "series",
+   "name": "The Matrixx and Rhodes Show",
+   "releaseInfo": "2018",
+   "poster": "https://images.metahub.space/poster/small/tt15219412/img",
+   "background": "https://images.metahub.space/background/medium/tt15219412/img",
+   "links": [],
+   "behaviorHints": {
+    "defaultVideoId": null,
+    "hasScheduledVideos": true
+   }
+  },
+  {
+   "id": "tt1863022",
+   "imdb_id": "tt1863022",
+   "type": "series",
+   "name": "The Approval Matrix",
+   "releaseInfo": "2011",
+   "poster": "https://images.metahub.space/poster/small/tt1863022/img",
+   "background": "https://images.metahub.space/background/medium/tt1863022/img",
+   "links": [],
+   "behaviorHints": {
+    "defaultVideoId": null,
+    "hasScheduledVideos": true
+   }
+  }
+ ],
+ "cacheMaxAge": 86400,
+ "staleRevalidate": 3600,
+ "staleError": 604800
+}
