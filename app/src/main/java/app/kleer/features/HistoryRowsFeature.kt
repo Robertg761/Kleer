@@ -140,8 +140,10 @@ internal class HistoryRowsTransform(
             val library = env.core.state.value.library
             val signature = HistoryPicks.signature(library)
             if (cached != null && !cached.stale(clock(), signature)) return
-            val pickSource = source(env) ?: return
+            val pickSource = Answered(source(env) ?: return)
             val built = withContext(Dispatchers.IO) { withTimeoutOrNull(45_000) { HistoryPicks.build(library, pickSource) } } ?: return
+            // Offline (or Cinemeta down): nothing answered, so the rows saved before stay and the next start tries again.
+            if (pickSource.unreachable) return
             withContext(Dispatchers.IO) { store.write(profile, HistoryCache(clock(), signature, built)) }
         }
 
@@ -153,6 +155,26 @@ internal class HistoryRowsTransform(
         }
     }
 
+}
+
+/**
+ * Notes whether [source] answered: when no title could be described, or no catalog asked for came back, the build says
+ * nothing about the history and must not replace the rows saved before.
+ */
+private class Answered(private val source: PickSource) : PickSource by source {
+    @Volatile private var described = false
+    @Volatile private var catalogsAsked = false
+    @Volatile private var catalogsAnswered = false
+    @Volatile private var describesAsked = false
+    val unreachable get() = (describesAsked && !described) || (catalogsAsked && !catalogsAnswered)
+    override suspend fun describe(type: String, id: String): MediaItem? {
+        describesAsked = true
+        return source.describe(type, id)?.also { described = true }
+    }
+    override suspend fun popular(type: String, genre: String): List<MediaItem> {
+        catalogsAsked = true
+        return source.popular(type, genre).also { if (it.isNotEmpty()) catalogsAnswered = true }
+    }
 }
 
 /** The app's history rows. */

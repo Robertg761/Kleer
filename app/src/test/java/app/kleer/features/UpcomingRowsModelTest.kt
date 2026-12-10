@@ -50,10 +50,10 @@ class UpcomingRowsModelTest {
     private fun watching(id: String, videoId: String) = LibraryEntry(id, "series", "N", null, false, false, videoId, 1, 0, now - 1000)
 
     private inner class Harness(profile: MutableStateFlow<String>, val library: MutableStateFlow<List<LibraryEntry>>,
-        source: SeriesMetaSource? = null, arranged: Boolean = false) {
+        source: SeriesMetaSource? = null, arranged: Boolean = false, zone: () -> ZoneId = { this@UpcomingRowsModelTest.zone }) {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined).also { scopes += it }
         val env = ContentFilterEnv(TvShellDriver.standInCore(), scope, null)
-        val upcoming = UpcomingRowsTransform(source = { source }, clock = { now }, zone = { zone }, settleMs = 0, homeWaitMs = 0,
+        val upcoming = UpcomingRowsTransform(source = { source }, clock = { now }, zone = zone, settleMs = 0, homeWaitMs = 0,
             profiles = { profile }, libraries = { library })
         val live = (listOf<HomeRowsTransform>(upcoming) + if (arranged) listOf(HomeRowsArrangement) else emptyList()).map { it.create(env) }
         val snapshots = MutableStateFlow(CoreSnapshot())
@@ -84,6 +84,21 @@ class UpcomingRowsModelTest {
         library.value = listOf(watching("tt0000001", "tt0000001:2:6"))
         h.await("the row goes") { h.names() == listOf("a", "b") }
         assertNull(HomeCardBadges.of(mine.key, "tt0000001"))
+    }
+
+    @Test fun theNewEpisodesAreWorkedOutOffTheMainThread() {
+        store.write("p1", ScheduleCache(mapOf("tt0000001" to schedule("tt0000001", "Severance", "2026-12-09"))))
+        val main = android.os.Looper.getMainLooper().thread
+        val onMain = java.util.concurrent.atomic.AtomicInteger()
+        val calls = java.util.concurrent.atomic.AtomicInteger()
+        val library = MutableStateFlow(listOf(watching("tt0000001", "tt0000001:2:5")))
+        val h = Harness(MutableStateFlow("p1"), library, zone = { calls.incrementAndGet(); if (Thread.currentThread() == main) onMain.incrementAndGet(); zone })
+        h.await("the row shows") { h.names() == listOf("New episodes", "a", "b") }
+        // Playback moves the library on, many times.
+        repeat(5) { i -> library.value = listOf(watching("tt0000001", "tt0000001:2:5").copy(positionMs = i + 1L)) }
+        h.await("the row goes once watched") { library.value = listOf(watching("tt0000001", "tt0000001:2:6")); h.names() == listOf("a", "b") }
+        assertTrue(calls.get() > 0)
+        assertEquals("work done on the main thread", 0, onMain.get())
     }
 
     @Test fun aProfileSwitchShowsTheOtherPersonsScheduleOrNone() {

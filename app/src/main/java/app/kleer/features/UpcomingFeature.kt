@@ -36,6 +36,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -128,7 +129,12 @@ internal class UpcomingRowsTransform(
 
         init {
             HomeRowLabels.register(KEY, SOURCE, "New episodes")
-            env.scope.launch { (libraries?.invoke(env) ?: env.core.state.map { it.library }).distinctUntilChanged().collect { library.value = it } }
+            // The core's state changes several times a second (during playback too): comparing libraries and working out
+            // the new episodes happen off the main thread; only the finished row is handed back.
+            env.scope.launch {
+                (libraries?.invoke(env) ?: env.core.state.map { it.library }).distinctUntilChanged().flowOn(Dispatchers.Default)
+                    .collect { library.value = it }
+            }
             env.scope.launch {
                 (profiles?.invoke(env) ?: env.profileIds()).collectLatest { profile ->
                     // The previous person's schedule goes at once.
@@ -143,7 +149,7 @@ internal class UpcomingRowsTransform(
             env.scope.launch {
                 combine(cache, library) { c, library ->
                     c?.let { UpcomingSchedule.newEpisodes(it, library, clock(), zone()) }.orEmpty()
-                }.distinctUntilChanged().collect { fresh ->
+                }.distinctUntilChanged().flowOn(Dispatchers.Default).collect { fresh ->
                     // Short enough for a TV card's badge; the day it aired is on the Upcoming page.
                     HomeCardBadges.set(FeatureRows.AddonKey + ":" + KEY, fresh.associate { it.seriesId to "New ${it.episode.label}" })
                     row.value = fresh.takeIf { it.isNotEmpty() }?.let { list ->

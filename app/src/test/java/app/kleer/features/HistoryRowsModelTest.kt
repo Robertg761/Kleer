@@ -37,13 +37,14 @@ class HistoryRowsModelTest {
         listOf(HistoryRow(HistoryPicks.Keys[0], name, "", (1..10).map { item("$prefix$it") })))
 
     /** Builds a different row each time, and counts builds. */
-    private class Source : PickSource {
-        var described = 0
+    private class Source(val offline: Boolean = false) : PickSource {
+        @Volatile var described = 0
         override fun knows(id: String) = true
-        override suspend fun describe(type: String, id: String): MediaItem { described++
+        override suspend fun describe(type: String, id: String): MediaItem? { described++
+            if (offline) return null
             return MediaItem(id, type, "Seed $id", "https://p", payload = kotlinx.serialization.json.buildJsonObject {
                 put("id", kotlinx.serialization.json.JsonPrimitive(id)); put("genres", kotlinx.serialization.json.buildJsonArray { add(kotlinx.serialization.json.JsonPrimitive("Drama")) }) }) }
-        override suspend fun popular(type: String, genre: String) = (1..12).map { i ->
+        override suspend fun popular(type: String, genre: String) = if (offline) emptyList() else (1..12).map { i ->
             MediaItem("new-$type-$i", type, "New $i", "https://p/$i", payload = kotlinx.serialization.json.buildJsonObject {
                 put("genres", kotlinx.serialization.json.buildJsonArray { add(kotlinx.serialization.json.JsonPrimitive("Drama")) }) }) }
     }
@@ -109,6 +110,23 @@ class HistoryRowsModelTest {
         // A fresh cache is not rebuilt again.
         Thread.sleep(300)
         assertEquals(0, next.source.described)
+    }
+
+    @Test fun offlineTheSavedRowsStayAndAreTriedAgainNextStart() {
+        store.write("p1", cached("Because you watched Dune", "x").copy(builtAt = 0))   // stale: rebuilt in the background
+        val h = Harness(MutableStateFlow("p1"), Source(offline = true))
+        h.await("the cached row shows") { "Because you watched Dune" in h.names() }
+        val deadline = System.currentTimeMillis() + 5_000
+        while (h.source.described == 0 && System.currentTimeMillis() < deadline) Thread.sleep(20)
+        assertTrue("the rebuild was tried", h.source.described > 0)
+        Thread.sleep(500)
+        val kept = store.read("p1")!!
+        assertEquals("nothing answered: the old cache is not replaced", 0L, kept.builtAt)
+        assertEquals(listOf("Because you watched Dune"), kept.rows.map { it.name })
+        // Back online at the next start: rebuilt then.
+        val next = Harness(MutableStateFlow("p1"))
+        next.await("the rebuilt cache") { store.read("p1")?.builtAt != 0L }
+        assertTrue(store.read("p1")!!.rows.isNotEmpty())
     }
 
     @Test fun theHomeRowsPageOrdersAndHidesHistoryRows() {
