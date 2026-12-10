@@ -154,4 +154,34 @@ class AutoSkipperTest {
         skipper.play(50_000, 130_000, jumps)
         assertEquals(listOf(intro), jumps)
     }
+
+    /** Review 92-2: a chapter (or any place the viewer chose) at or just before a part leaves that part to them. */
+    @Test fun aPlaceChosenJustBeforeAPartLeavesItToTheViewer() {
+        val skipper = AutoSkipper()
+        skipper.observe(10_000, episode.copy(segments = listOf(intro)))
+        // "Opening" chapter half a second before the database's intro.
+        skipper.choseToWatch(59_500, episode)
+        val jumps = mutableListOf<SkipSegment>()
+        skipper.play(59_500, 125_000, jumps)
+        assertTrue("not jumped past", jumps.isEmpty())
+        assertTrue("the Skip button is offered instead", skipper.offersButton(intro))
+    }
+
+    @Test fun aPlaceChosenInsideAPartLeavesItToTheViewer() {
+        val skipper = AutoSkipper()
+        skipper.choseToWatch(90_000, episode)
+        assertNull(skipper.observe(90_000, episode))
+        assertNull(skipper.observe(90_500, episode))
+        assertTrue(skipper.offersButton(intro))
+    }
+
+    @Test fun aPlaceChosenWellBeforeAPartStillSkipsIt() {
+        val skipper = AutoSkipper()
+        skipper.choseToWatch(46_000, episode) // just past the recap, fourteen seconds before the intro
+        assertFalse(skipper.offersButton(recap))
+        assertFalse(skipper.offersButton(intro))
+        val jumps = mutableListOf<SkipSegment>()
+        skipper.play(46_000, 130_000, jumps)
+        assertEquals(listOf(intro), jumps)
+    }
 }

@@ -525,6 +525,15 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
         controller.seekTo(segment.endMs)
         return true
     }
+    /**
+     * The viewer chose to watch from [positionMs] (a chapter): an intro or recap there, or starting a moment later, is
+     * theirs, with the Skip button instead of a jump ([AutoSkipper.choseToWatch]). The Chapters list calls this once
+     * the stacks are joined.
+     */
+    @Suppress("UNUSED") fun watchFrom(positionMs: Long) {
+        autoSkipper.choseToWatch(positionMs, skips.value)
+        controller.seekTo(positionMs)
+    }
     var skippedNote by remember { mutableStateOf<SkipNote?>(null) }
     AutoSkipEffect(autoSkipping, autoSkipper, ticking, { skips.value }, { input.gesture.previewMs != null }) { segment ->
         if (skip(segment)) skippedNote = SkipNote(segment.kind)
