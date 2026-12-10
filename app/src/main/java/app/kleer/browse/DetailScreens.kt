@@ -57,6 +57,8 @@ internal sealed interface DetailRow {
     data class Episode(val video: VideoInfo) : DetailRow { override val key = "episode:${video.id}" }
     data object About : DetailRow { override val key = "about" }
     data object More : DetailRow { override val key = "more" }
+    /** A feature module's row of posters (app.kleer.features.TitleShelf). */
+    data class Shelf(val shelfKey: String) : DetailRow { override val key = "shelf:$shelfKey" }
 }
 
 /** The season of the episode in progress (or up next), when the title has more than one season. */
@@ -73,13 +75,15 @@ private fun visibleEpisodes(media: MediaItem, season: Int?): List<VideoInfo> {
     return regular + specials
 }
 
-internal fun detailRows(media: MediaItem?, season: Int?, about: Boolean = false, more: Boolean = false): List<DetailRow> = buildList {
+internal fun detailRows(media: MediaItem?, season: Int?, about: Boolean = false, more: Boolean = false,
+    shelves: List<String> = emptyList()): List<DetailRow> = buildList {
     add(DetailRow.Hero)
     if (media != null && media.videos.isNotEmpty()) {
         add(DetailRow.EpisodesHeader)
         if (media.videos.any { it.season != null }) add(DetailRow.Seasons)
         visibleEpisodes(media, season).forEach { add(DetailRow.Episode(it)) }
     }
+    shelves.forEach { add(DetailRow.Shelf(it)) }
     if (about) add(DetailRow.About)
     if (more) add(DetailRow.More)
 }
@@ -90,6 +94,7 @@ private fun rowKeyFor(focusKey: String): String = when {
     focusKey.startsWith("episode:") -> focusKey
     focusKey.startsWith("more:") -> DetailRow.More.key
     focusKey.startsWith("cast:") -> DetailRow.About.key
+    focusKey.startsWith("shelf:") -> "shelf:" + focusKey.removePrefix("shelf:").substringBefore(':')
     else -> DetailRow.Hero.key
 }
 
@@ -162,7 +167,10 @@ private val TvDetailPeek = 64.dp
     val focusToRestore = focus
     val similar = remember(media, state.catalogRows) { media?.let { similarTitles(it, state.catalogRows) }.orEmpty() }
     val about = media != null && hasAboutContent(media)
-    val rows = remember(media, season, about, similar.isNotEmpty()) { detailRows(media, season, about, similar.isNotEmpty()) }
+    // Feature modules' rows of posters (a film's series): they arrive below what is focused and never take focus.
+    val shelves = app.kleer.features.featureTitleShelves(media)
+    val shelfKeys = shelves.map { it.key }
+    val rows = remember(media, season, about, similar.isNotEmpty(), shelfKeys) { detailRows(media, season, about, similar.isNotEmpty(), shelfKeys) }
 
     // A settled load with no title is held as a skeleton until the core reports a failure or a grace period passes,
     // so the one or two frames between "loading ended" and "title arrived" never flash an error.
@@ -184,6 +192,7 @@ private val TvDetailPeek = 64.dp
 
     var previousSeason by remember { mutableStateOf(season) }
     val similarNow by rememberUpdatedState(similar)
+    val shelvesNow by rememberUpdatedState(shelves)
     LaunchedEffect(media?.id, entry?.canResume, season) {
         if (media != null) {
             val visibleVideos = visibleEpisodes(media, season)
@@ -203,13 +212,14 @@ private val TvDetailPeek = 64.dp
                 }
                 addAll(visibleVideos.map { "episode:${it.id}" })
                 if (television) addAll(similarNow.map(::similarFocusKey))
+                if (television) shelvesNow.forEach { shelf -> addAll(shelf.cards.map { shelfFocusKey(shelf, it) }) }
                 if (television && onPerson != null) addAll(media.cast.map(::castFocusKey))
                 // A feature module's button (app.kleer.features.TitleAction) that opened a page Back returns from.
                 if (television && focusToRestore.startsWith(app.kleer.features.TitleActionFocusPrefix) &&
                     focusToRestore in app.kleer.features.DrawnTitleButtons) add(focusToRestore)
             }
             val target = if (!initializedFocus) primaryFocus else focusToRestore.takeIf { it in valid } ?: primaryFocus
-            val current = detailRows(media, season, about, similarNow.isNotEmpty())
+            val current = detailRows(media, season, about, similarNow.isNotEmpty(), shelvesNow.map { it.key })
             val itemIndex = current.indexOfFirst { it.key == rowKeyFor(target) }.coerceAtLeast(0)
             // Switching season on a phone keeps the reading position; only TV needs the chip scrolled back into view.
             val seasonOnly = initializedFocus && season != previousSeason
@@ -265,7 +275,7 @@ private val TvDetailPeek = 64.dp
                             if (current == 0 && item != null) HeroContent(item, entry, model, { focus }, { focus = it }, onClearProgress, onQuickPlay,
                                 onStreams, expanded, { expanded = !expanded }, onChooseEpisodes = if (television) ({
                                     val first = visibleEpisodes(item, season).firstOrNull()
-                                    val header = detailRows(item, season, about, similar.isNotEmpty()).indexOfFirst { it is DetailRow.EpisodesHeader }
+                                    val header = detailRows(item, season, about, similar.isNotEmpty(), shelfKeys).indexOfFirst { it is DetailRow.EpisodesHeader }
                                     if (first != null && header >= 0) scope.launch {
                                         listState.scrollToItem(header)
                                         focus = "episode:${first.id}"
@@ -385,6 +395,9 @@ private val TvDetailPeek = 64.dp
                     DetailRow.About -> media?.let { AboutSection(it, Modifier.padding(top = 12.dp).animateItem()
                         .tvReadingStop(enabled = aboutIsLastStop(rows) && (onPerson == null || it.cast.isEmpty())),
                         onPerson = onPerson, focus = { focus }, onFocused = { focus = it }) }
+                    is DetailRow.Shelf -> shelves.firstOrNull { it.key == row.shelfKey }?.let { shelf ->
+                        FeatureShelfRow(shelf, state.library, { focus }, { focus = it }, onOpenTitle, hPad, Modifier.padding(top = 12.dp).animateItem())
+                    }
                     DetailRow.More -> MoreLikeThis(similar, { focus }, { focus = it }, onOpenTitle, hPad,
                         Modifier.padding(top = 12.dp).animateItem())
                 }
@@ -421,6 +434,7 @@ private val TvDetailPeek = 64.dp
         Column(readable, verticalArrangement = Arrangement.spacedBy(10.dp)) {
             TitleBlock(media.name, media.logo)
             MetadataLine(metaFacts(media))
+            app.kleer.features.FeatureTitleFacts(media)
             val seasonCount = media.videos.mapNotNull { it.season }.filter { it > 0 }.distinct().size
             if (media.videos.isNotEmpty()) CinemaText(buildString {
                 append(media.videos.size).append(if (media.videos.size == 1) " episode" else " episodes")
@@ -589,7 +603,8 @@ internal fun watchedIcon(watched: Boolean) = if (watched) Icons.Default.Check el
 @Composable fun StreamPickerScreen(state: BrowseUiState, model: BrowseViewModel, onBack: () -> Unit,
     onSelect: (SelectedStream) -> Unit, onSetupProvider: () -> Unit, backLabel: String = "Back to details") {
     val television = LocalTelevision.current
-    val ranked = remember(state.streams, state.details?.country) { rankedSources(state.streams, wantedLanguages(state.details?.country)) }
+    val preferences = SourcePreferencesRuntime.observed()
+    val ranked = remember(state.streams, state.details?.country, preferences) { rankedSources(state.streams, wantedLanguages(state.details?.country), preferences) }
     fun provider(group: StreamGroup) = state.addons.firstOrNull { it.key == group.addonKey }?.displayName ?: "Unknown addon"
     // The best match owns first focus on every visit, so one press of OK plays; Back is the fallback. Not saved
     // across visits: row keys are provider positions, which a refresh reorders, so a saved key lands mid-list.
