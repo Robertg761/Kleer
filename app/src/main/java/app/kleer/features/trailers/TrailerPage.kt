@@ -1,9 +1,8 @@
 package app.kleer.features.trailers
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,7 +24,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -38,6 +37,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -81,7 +81,10 @@ internal object TrailerPage : FeaturePane {
         val title = env.state.details?.name ?: "Trailer"
         val engine = TrailerEngines.current()
         var version by remember { mutableIntStateOf(0) } // bumps on every session change, to redraw
-        var lastKeyAt by remember { mutableLongStateOf(System.currentTimeMillis()) }
+        // Kleer's bar: shown on any key or tap, hidden 3 s after the last one while playing (Compose's clock, not the wall's).
+        var barShown by remember { mutableStateOf(true) }
+        var poke by remember { mutableIntStateOf(0) }
+        fun showBar() { barShown = true; poke++ }
         var session: TrailerSession? = null
         val player = engine?.rememberPlayer { event -> session?.let { it.on(event, System.currentTimeMillis()); version++ } }
         val live = remember(player) { player?.let { TrailerSession(ids, it) } }
@@ -109,9 +112,8 @@ internal object TrailerPage : FeaturePane {
         if (live == null || player == null) { Box(Modifier.fillMaxSize().background(Color.Black)); return }
 
         val phase = live.phase.also { version }
-        val now = System.currentTimeMillis().also { version }
-        val overlay = phase != Phase.Playing || now - lastKeyAt < OverlayHideMs
-        LaunchedEffect(lastKeyAt, phase) { if (phase == Phase.Playing) { delay(OverlayHideMs); version++ } }
+        val overlay = phase != Phase.Playing || barShown
+        LaunchedEffect(poke, phase) { if (phase == Phase.Playing) { delay(OverlayHideMs); barShown = false } }
         val band = if (tv) 76.dp else 96.dp
 
         Box(Modifier.fillMaxSize().background(Color.Black)
@@ -119,7 +121,7 @@ internal object TrailerPage : FeaturePane {
             .semantics { contentDescription = "Trailer of $title" }
             .onKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) return@onKeyEvent event.key == Key.Back || event.key in remoteKeys
-                lastKeyAt = System.currentTimeMillis()
+                showBar()
                 val key = when (event.key) {
                     Key.DirectionCenter, Key.Enter, Key.NumPadEnter, Key.MediaPlayPause, Key.Spacebar -> TrailerKey.Ok
                     Key.DirectionLeft, Key.MediaRewind -> TrailerKey.Left
@@ -130,14 +132,17 @@ internal object TrailerPage : FeaturePane {
                 live.press(key); version++
                 key != TrailerKey.Other
             }
-            .clickable(remember { MutableInteractionSource() }, indication = null) {
-                // A tap shows the bar, or hides it when it shows while playing.
-                lastKeyAt = if (overlay && phase == Phase.Playing) 0L else System.currentTimeMillis(); version++
-            }) {
-            engine.Surface(player, Modifier.fillMaxSize().padding(bottom = if (overlay) band else 0.dp))
+            ) {
+            val videoArea = Modifier.fillMaxSize().padding(bottom = if (overlay) band else 0.dp)
+            engine.Surface(player, videoArea)
+            // Taps never reach YouTube's player (no logo or end-screen link to leave by): an invisible, non-focusable
+            // layer takes them. A tap shows the bar, or hides it when it shows while playing.
+            Box(videoArea.pointerInput(Unit) { detectTapGestures {
+                if (overlay && live.phase == Phase.Playing) barShown = false else showBar()
+            } })
             if (phase == Phase.Loading) CircularProgressIndicator(Modifier.align(Alignment.Center).size(48.dp), color = CinemaColors.Accent)
-            if (overlay) TrailerBar(live, title, tv, Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(band),
-                onPlayPause = { live.playPause(); lastKeyAt = System.currentTimeMillis(); version++ },
+            if (overlay) TrailerBar(live.phase, live.positionMs.also { version }, live.durationMs, title, tv, Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(band),
+                onPlayPause = { live.playPause(); showBar(); version++ },
                 onClose = { live.back(); version++ })
         }
     }
@@ -145,25 +150,24 @@ internal object TrailerPage : FeaturePane {
     private val remoteKeys = setOf(Key.DirectionCenter, Key.Enter, Key.DirectionLeft, Key.DirectionRight, Key.MediaPlayPause)
 }
 
-@Composable private fun TrailerBar(session: TrailerSession, title: String, tv: Boolean, modifier: Modifier,
+@Composable private fun TrailerBar(phase: Phase, positionMs: Long, duration: Long, title: String, tv: Boolean, modifier: Modifier,
     onPlayPause: () -> Unit, onClose: () -> Unit) {
     Column(modifier.background(Color.Black).padding(horizontal = if (tv) 48.dp else 16.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        val duration = session.durationMs
-        val progress = if (duration > 0) (session.positionMs.toFloat() / duration).coerceIn(0f, 1f) else 0f
+        val progress = if (duration > 0) (positionMs.toFloat() / duration).coerceIn(0f, 1f) else 0f
         LinearProgressIndicator(progress = { progress }, Modifier.fillMaxWidth().height(3.dp),
             color = CinemaColors.Accent, trackColor = Color.White.copy(alpha = 0.2f))
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             if (!tv) {
                 // Touch only: a remote uses OK and Back. Not focusable for a remote: the page keeps focus.
-                IconButton(onPlayPause, Modifier.semantics { contentDescription = if (session.phase == Phase.Playing) "Pause" else "Play" }) {
-                    if (session.phase == Phase.Playing) Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                IconButton(onPlayPause, Modifier.semantics { contentDescription = if (phase == Phase.Playing) "Pause" else "Play" }) {
+                    if (phase == Phase.Playing) Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                         repeat(2) { Box(Modifier.size(5.dp, 18.dp).background(CinemaColors.TextPrimary)) }
                     } else Icon(Icons.Default.PlayArrow, null, tint = CinemaColors.TextPrimary)
                 }
             }
             CinemaText(title, Modifier.weight(1f), style = CinemaStyle.LabelM, color = CinemaColors.TextPrimary, maxLines = 1)
-            CinemaText("${clock(session.positionMs)} / ${clock(duration)}", style = CinemaStyle.LabelM,
+            CinemaText("${clock(positionMs)} / ${clock(duration)}", style = CinemaStyle.LabelM,
                 color = CinemaColors.TextSecondary, tabular = true)
             if (!tv) IconButton(onClose) { Icon(Icons.Default.Close, "Close trailer", tint = CinemaColors.TextPrimary) }
         }

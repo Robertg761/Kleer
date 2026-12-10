@@ -59,7 +59,9 @@ internal object YouTubeWebEngine : TrailerEngine {
         view.isFocusable = false; view.isFocusableInTouchMode = false
         view.keepScreenOn = true // while the page shows; the view goes with it
         view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-        view.visibility = View.INVISIBLE // shown once the player reports PLAYING: never a white flash
+        // Transparent (not INVISIBLE: Chromium treats a hidden WebView as a hidden page and may hold back its media and
+        // timers) until the player reports PLAYING; Kleer's black page and loading circle show through. Never a white flash.
+        view.alpha = 0f
         view.settings.apply {
             javaScriptEnabled = true
             mediaPlaybackRequiresUserGesture = false
@@ -79,7 +81,7 @@ internal object YouTubeWebEngine : TrailerEngine {
         }
         view.webChromeClient = WebChromeClient()
         val main = Handler(Looper.getMainLooper())
-        view.addJavascriptInterface(Bridge { event -> main.post { if (event is PlayerEvent.State && event.code == 1) view.visibility = View.VISIBLE; events(event) } }, "KleerBridge")
+        view.addJavascriptInterface(Bridge { event -> main.post { if (event is PlayerEvent.State && event.code == 1) view.alpha = 1f; events(event) } }, "KleerBridge")
         val player = WebPlayer(view)
         players[player] = view
         return player
@@ -114,7 +116,7 @@ internal object YouTubeWebEngine : TrailerEngine {
         private var released = false
         override fun load(youTubeId: String) {
             if (released || !youTubeId.matches(Regex("[A-Za-z0-9_-]{11}"))) return
-            view.visibility = View.INVISIBLE
+            view.alpha = 0f
             view.loadDataWithBaseURL("$BaseUrl/", hostPage(youTubeId, BaseUrl), "text/html", "utf-8", null)
         }
         override fun play() = js("play()")
