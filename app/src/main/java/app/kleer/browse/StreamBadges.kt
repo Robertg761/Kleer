@@ -38,7 +38,9 @@ import app.kleer.ui.*
     /** The languages the release says it carries (ISO 639-1); empty when it says nothing ([parseReleaseLanguages]). */
     val languages: Set<String> = emptySet(),
     /** It claims several languages without naming them all: "MULTi", "Dual Audio". */
-    val multiLanguage: Boolean = false) {
+    val multiLanguage: Boolean = false,
+    /** Remux, Blu-ray or WEB, when the name says so ([parseReleaseKind]). */
+    val releaseKind: ReleaseKind? = null) {
     val resolutionLabel: String? get() = resolution?.let { if (it >= 2160) "4K" else "${it}p" }
     /** 0 unknown, 1 SD, 2 720p, 3 1080p, 4 1440p, 5 4K. */
     val resolutionRank: Int get() = when {
@@ -134,7 +136,7 @@ internal fun parseStreamQuality(text: String): StreamQuality {
         dualLayerDolbyVision = dolbyVision && dualLayerPattern.containsMatchIn(text),
         needsDownload = needsDownload, lowQuality = lowQualityPattern.containsMatchIn(text),
         audio = parseStreamAudio(text), interpolated = interpolatedPattern.containsMatchIn(text), tiny = tiny, sizeBytes = bytes,
-        languages = spoken.declared, multiLanguage = spoken.multi)
+        languages = spoken.declared, multiLanguage = spoken.multi, releaseKind = parseReleaseKind(text))
 }
 
 /**
@@ -142,7 +144,9 @@ internal fun parseStreamQuality(text: String): StreamQuality {
  * made for another market than the viewer's and the title's own ([foreignRelease]).
  */
 internal class RankedSource(val group: StreamGroup, val index: Int, val stream: StreamDescriptor, val display: StreamDisplay,
-    val foreign: Boolean = false) {
+    val foreign: Boolean = false,
+    /** Above the viewer's quality ceiling or size limit ([SourcePreferences]): Play takes it only when nothing fits. */
+    val outsideLimits: Boolean = false) {
     val key: String get() = "${group.key}:$index"
 }
 
@@ -198,18 +202,21 @@ private val sourceOrder = compareByDescending<RankedSource> { sourceTier(it.disp
  * downloaded; inside each, releases in a language the viewer wants before those made for another market, and the
  * highest resolution first. Ties keep provider and arrival order. [wanted]: the viewer's languages and the title's own
  * ([wantedLanguages]); a language most of the sources declare is the title's too ([commonLanguages]).
+ * [preferences]: the viewer's quality ceiling, size limit and preferred kind of release; their full order of rules is
+ * on [SourcePreferences]. At their defaults the order is the one above, unchanged.
  */
-internal fun rankedSources(groups: List<StreamGroup>, wanted: Set<String> = wantedLanguages()): List<RankedSource> {
+internal fun rankedSources(groups: List<StreamGroup>, wanted: Set<String> = wantedLanguages(),
+    preferences: SourcePreferences = SourcePreferencesRuntime.live()): List<RankedSource> {
     val playable = groups.flatMap { group ->
         group.streams.mapIndexedNotNull { index, stream ->
             describeStream(stream).takeIf { it.playable }?.let { RankedSource(group, index, stream, it) }
         }
     }
-    if (wanted.isEmpty() || playable.none { it.display.quality.languages.isNotEmpty() }) return playable.sortedWith(sourceOrder)
+    if (wanted.isEmpty() || playable.none { it.display.quality.languages.isNotEmpty() }) return orderSources(playable, preferences, sourceOrder)
     val accepted = wanted + commonLanguages(playable.map { it.display.quality })
     return playable.map { source ->
         if (foreignRelease(source.display.quality, accepted)) RankedSource(source.group, source.index, source.stream, source.display, true) else source
-    }.sortedWith(sourceOrder)
+    }.let { orderSources(it, preferences, sourceOrder) }
 }
 
 /**
@@ -259,11 +266,13 @@ internal fun tooSmallFor(sizeBytes: Long?, runtimeMs: Long?): Boolean =
 
 private class BadgeSpec(val text: String, val tone: BadgeTone, val icon: ImageVector? = null)
 
-private fun badgeSpecs(display: StreamDisplay, foreign: Boolean): List<BadgeSpec> = buildList {
+private fun badgeSpecs(display: StreamDisplay, foreign: Boolean, outside: Boolean): List<BadgeSpec> = buildList {
     val q = display.quality
     if (q.instant) add(BadgeSpec("Instant", BadgeTone.Accent, KleerIcons.Bolt))
     // Why a sharp release sits low in the list: it was made for another market.
     if (foreign) languageLabel(q.languages)?.let { add(BadgeSpec(it, BadgeTone.Outline)) }
+    // Why a source the viewer's own limits leave out is listed low: shown only when a limit is set.
+    if (outside) add(BadgeSpec("Above your limit", BadgeTone.Outline))
     if (q.needsDownload) add(BadgeSpec("Needs download", BadgeTone.Outline))
     if (q.lowQuality) add(BadgeSpec("Cam", BadgeTone.Outline))
     q.resolutionLabel?.let { add(BadgeSpec(it, BadgeTone.Neutral)) }
@@ -280,6 +289,10 @@ private fun badgeSpecs(display: StreamDisplay, foreign: Boolean): List<BadgeSpec
         "Direct video" -> add(BadgeSpec("Direct", BadgeTone.Outline))
     }
 }
+
+/** The badges' words for [display], in order: what the list shows. */
+internal fun sourceBadgeTexts(display: StreamDisplay, foreign: Boolean, outside: Boolean): List<String> =
+    badgeSpecs(display, foreign, outside).map { it.text }
 
 /** Badge that stays legible on the white focus fill of a TV row ([onLight]). */
 @Composable private fun SourceBadge(spec: BadgeSpec, onLight: Boolean) {
@@ -300,8 +313,8 @@ private fun badgeSpecs(display: StreamDisplay, foreign: Boolean): List<BadgeSpec
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable internal fun SourceBadges(display: StreamDisplay, modifier: Modifier = Modifier, onLight: Boolean = false,
-    foreign: Boolean = false) {
-    val specs = badgeSpecs(display, foreign)
+    foreign: Boolean = false, outside: Boolean = false) {
+    val specs = badgeSpecs(display, foreign, outside)
     if (specs.isEmpty()) return
     FlowRow(modifier, horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         specs.forEach { SourceBadge(it, onLight) }
@@ -351,12 +364,12 @@ internal fun sourceDescription(display: StreamDisplay, provider: String, context
             listOfNotNull(display.release, compatibilityNote(source)).takeIf { it.isNotEmpty() }?.let {
                 CinemaText(it.joinToString("  ·  "), style = CinemaStyle.Caption, color = secondary, maxLines = 1)
             }
-            SourceBadges(display, Modifier.heightIn(max = 22.dp).clipToBounds(), onLight = focusedTv, foreign = source.foreign)
+            SourceBadges(display, Modifier.heightIn(max = 22.dp).clipToBounds(), onLight = focusedTv, foreign = source.foreign, outside = source.outsideLimits)
         } else Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             CinemaText(display.headline, style = CinemaStyle.TitleS, color = primary, maxLines = 2)
             // The file's own name: with one addon every row carries the same headline, and this is what tells them apart.
             display.release?.let { CinemaText(it, style = CinemaStyle.Caption, color = secondary, maxLines = 2) }
-            SourceBadges(display, onLight = focusedTv, foreign = source.foreign)
+            SourceBadges(display, onLight = focusedTv, foreign = source.foreign, outside = source.outsideLimits)
             compatibilityNote(source)?.let { CinemaText(it, style = CinemaStyle.Caption, color = secondary, maxLines = 2) }
             CinemaText(provider, style = CinemaStyle.Caption, color = secondary, maxLines = 1)
         }
@@ -380,7 +393,7 @@ internal fun sourceDescription(display: StreamDisplay, provider: String, context
         if (tv) listOfNotNull(display.release, compatibilityNote(source)).takeIf { it.isNotEmpty() }?.let {
             CinemaText(it.joinToString("  ·  "), style = CinemaStyle.BodyS, color = CinemaColors.TextTertiary, maxLines = 1)
         } else display.release?.let { CinemaText(it, style = CinemaStyle.BodyS, color = CinemaColors.TextTertiary, maxLines = 2) }
-        SourceBadges(display, if (tv) Modifier.heightIn(max = 22.dp).clipToBounds() else Modifier, foreign = source.foreign)
+        SourceBadges(display, if (tv) Modifier.heightIn(max = 22.dp).clipToBounds() else Modifier, foreign = source.foreign, outside = source.outsideLimits)
         if (!tv) {
             compatibilityNote(source)?.let { CinemaText(it, style = CinemaStyle.BodyS, color = CinemaColors.TextTertiary, maxLines = 2) }
             CinemaText(provider, style = CinemaStyle.Caption, color = CinemaColors.TextTertiary, maxLines = 1)

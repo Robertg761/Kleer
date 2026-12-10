@@ -54,6 +54,21 @@ _Avoid_: plugins, sources
 A one-time copy of a person's Stremio library, watch history and addons into their Kleer account, for people switching from Stremio. It never keeps the two in step afterwards.
 _Avoid_: Stremio sync, migration
 
+## Sources
+
+**Source preferences**
+The viewer's quality ceiling, size limit and preferred kind of release on one device. They shape what Play picks by itself (Play, Resume, Next episode, the switch to another source after a failure), never a source the viewer picks from the list. Soft: when nothing fits, Play takes the closest source.
+_Avoid_: source filter, quality filter
+
+**Quality ceiling**
+The highest resolution Play picks by itself ("Highest quality" in Settings): No limit, 4K, 1080p or 720p.
+
+**Size limit**
+The largest file Play picks by itself ("Largest file" in Settings), one choice with a number for films and a smaller one for episodes. A source whose size is not known is never held against it.
+
+**Release kind**
+What a release's name says it was made from: Remux, Blu-ray or WEB. The preferred one ("Preferred release" in Settings) wins between sources of the same resolution.
+
 ## Relationships
 
 - A **Kleer account** can be signed in on many devices; a device is signed in to at most one **Kleer account**, or is a **Guest**.
