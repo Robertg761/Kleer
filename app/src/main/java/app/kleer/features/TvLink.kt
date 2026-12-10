@@ -120,7 +120,7 @@ internal object TvLink {
             val tvId = ownId(env.secrets)
             val handler = TvLinkCommands(env.playback.nowPlaying, name)
             val created = TvLinkServer(env.scope, tvId, { name }, phones = { phones(env.secrets) },
-                remember = { peer -> val list = LinkPeers.add(phones(env.secrets), peer); env.secrets.set(PhonesSecret, LinkPeers.encode(list)); pairedPhones.value = list.size },
+                remember = { peer -> val list = LinkPeers.add(phones(env.secrets), peer); runCatching { env.secrets.set(PhonesSecret, LinkPeers.encode(list)) }; pairedPhones.value = list.size },
                 confirm = { phoneName, code -> confirmOnTv(phoneName, code) },
                 onCommand = { withContext(Dispatchers.Main) { handler.handle(it) } })
             val port = runCatching { withContext(Dispatchers.IO) { created.start() } }.getOrNull() ?: return@launch
@@ -152,7 +152,9 @@ internal object TvLink {
     }
 
     /** This device's link id: random, made once, kept with the secrets. */
-    suspend fun ownId(store: SecretStore): String = store.get(OwnIdSecret) ?: TvLinkProtocol.b64(TvLinkProtocol.nonce(12)).also { store.set(OwnIdSecret, it) }
+    /** When it cannot be stored (no Keystore), it lasts this run only: phones pair again after a restart. */
+    suspend fun ownId(store: SecretStore): String = runCatching { store.get(OwnIdSecret) }.getOrNull()
+        ?: TvLinkProtocol.b64(TvLinkProtocol.nonce(12)).also { id -> runCatching { store.set(OwnIdSecret, id) } }
 
     fun deviceName(context: Context): String =
         runCatching { Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME) }.getOrNull()?.takeIf { it.isNotBlank() }
