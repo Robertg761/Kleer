@@ -46,6 +46,8 @@ class TvHideWatchedTest {
         tv.awaitFocus(expected, 200)
     }
     private fun showing(name: String) = compose.onAllNodes(hasText(name) or hasContentDescription(name)).fetchSemanticsNodes().isNotEmpty()
+    /** The Library's count: "6 titles" with Film 2, "5 of 6" without it. */
+    private fun counted(text: String) = compose.onAllNodes(hasText(text, substring = true)).fetchSemanticsNodes().isNotEmpty()
 
     @Test fun offHomeIsAsBefore() {
         tv.start(core())
@@ -86,11 +88,11 @@ class TvHideWatchedTest {
         press(KEYCODE_DPAD_LEFT, "Home")
         repeat(2) { tv.press(KEYCODE_DPAD_DOWN, 500) }
         press(KEYCODE_DPAD_CENTER, "All", 2_000)
-        assertTrue(showing("Film 2"))
+        assertTrue(counted("6 titles"))
         repeat(4) { tv.press(KEYCODE_DPAD_RIGHT, 400) }
         assertEquals("Unwatched", tv.focused())
         press(KEYCODE_DPAD_CENTER, "Unwatched", 1_200)
-        assertFalse(showing("Film 2"))
+        assertTrue(counted("5 of 6"))
         assertTrue(settings.get(libraryUnwatchedKey(GuestProfileId), false))
         shot("library-unwatched")
         // Down into the grid and Up back to the selected type chip, as before.
@@ -100,11 +102,11 @@ class TvHideWatchedTest {
         tv.press(KEYCODE_BACK, 1_500)
         tv.awaitFocus("Library", 200)
         press(KEYCODE_DPAD_CENTER, "All", 2_000)
-        assertFalse(showing("Film 2"))
+        assertTrue(counted("5 of 6"))
         // Off again: the finished film is back.
         repeat(4) { tv.press(KEYCODE_DPAD_RIGHT, 400) }
         press(KEYCODE_DPAD_CENTER, "Unwatched", 1_200)
-        assertTrue(showing("Film 2"))
+        assertTrue(counted("6 titles"))
     }
 
     @Test fun eachProfileHasItsOwnSwitch() {
