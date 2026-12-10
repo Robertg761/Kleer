@@ -1,0 +1,223 @@
+package app.kleer.features
+
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material3.Switch
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import app.kleer.browse.rankedSources
+import app.kleer.core.CoreCommand
+import app.kleer.core.CoreFacade
+import app.kleer.core.MediaItem
+import app.kleer.core.VideoInfo
+import app.kleer.settings.AppSettings
+import app.kleer.settings.collectAsState
+import app.kleer.ui.ButtonSize
+import app.kleer.ui.ButtonVariant
+import app.kleer.ui.CinemaButton
+import app.kleer.ui.CinemaListRow
+import app.kleer.ui.EmptyState
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.io.File
+
+internal fun downloadsKey() = stringPreferencesKey("phone_downloads")
+/** Off: downloads wait for Wi-Fi (an unmetered network). Device-wide. */
+internal val downloadOverMobileKey = booleanPreferencesKey("download_over_mobile_data")
+
+/** Plays a finished download in Kleer's player. Not wired yet: see the report (no local-file mode in PlaybackController). */
+internal fun interface DownloadPlayer {
+    fun play(env: FeatureEnv, record: DownloadRecord, file: File): Boolean
+    companion object { @Volatile var current: DownloadPlayer = DownloadPlayer { _, _, _ -> false } }
+}
+
+/** The process's downloads: the store, the system's transfers, and starting one. */
+internal object PhoneDownloads {
+    @Volatile var transfers: Transfers? = null
+    @Volatile var store: DownloadStore? = null
+    /** Bumped when the list changes, so the Downloads page redraws. */
+    val changes = MutableStateFlow(0)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    fun install(settings: AppSettings, transfers: Transfers) {
+        this.transfers = transfers
+        store = DownloadStore({ settings.get(downloadsKey()) }, { settings.set(downloadsKey(), it) })
+    }
+
+    /** Once per process, off the main thread: orphan files and records are put right. */
+    fun reconcileAtStart(settings: AppSettings) {
+        scope.launch {
+            settings.awaitLoaded()
+            val s = store ?: return@launch; val t = transfers ?: return@launch
+            withContext(Dispatchers.IO) { s.reconcile(t) }
+            changes.value++
+        }
+    }
+
+    fun refresh(core: CoreFacade, settings: AppSettings) {
+        val s = store ?: return; val t = transfers ?: return
+        s.refresh(t) { expired -> scope.launch { start(core, settings, expired, again = true) } }
+        changes.value++
+    }
+
+    /**
+     * Picks the source (the one Play would start when it is a direct link), asks for its link now, and hands it to
+     * the system. Answers the words to show.
+     */
+    suspend fun start(core: CoreFacade, settings: AppSettings, record: DownloadRecord, again: Boolean = false): String {
+        val s = store ?: return "Downloads aren't available"
+        val t = transfers ?: return "Downloads aren't available"
+        var snapshot = core.state.value
+        fun groups() = snapshot.streams.filter { it.type == record.type && it.videoId == record.videoId }
+        if (again || groups().isEmpty() || groups().any { it.loading }) {
+            core.dispatchWithResult(CoreCommand.LoadStreams(record.type, record.metaId, record.videoId, forceReload = again))
+            snapshot = withTimeoutOrNull(15_000) { core.state.first { st ->
+                val g = st.streams.filter { it.type == record.type && it.videoId == record.videoId }
+                st.selectedVideoId == record.videoId && g.isNotEmpty() && g.none { it.loading } } } ?: core.state.value
+        }
+        val source = downloadableSource(rankedSources(groups()), null) { true }
+        if (source == null) {
+            if (again) s.update(record.key) { it.copy(state = DownloadState.Failed, reason = "The source's link expired") }
+            changes.value++
+            return "This source can't be downloaded"
+        }
+        val size = source.display.quality.sizeBytes
+        if (!hasRoomFor(size, withContext(Dispatchers.IO) { t.freeBytes() })) return "Not enough space on the phone"
+        val url = downloadUrl(source.stream)!!
+        val name = DownloadRecord.fileNameFor(record.key, url.substringBefore('?').substringAfterLast('.', "").takeIf { it.length in 2..4 })
+        val mobile = settings.get(downloadOverMobileKey, false)
+        val id = withContext(Dispatchers.IO) {
+            t.deleteFile(name)
+            t.enqueue(TransferRequest(url, downloadHeaders(source.stream).orEmpty(), name, record.title, record.episodeLabel, mobile))
+        }
+        if (id < 0) return "The download could not start"
+        s.put(record.copy(fileName = name, systemId = id, state = DownloadState.Queued, reason = null, bytes = 0,
+            totalBytes = size ?: -1, createdAt = if (record.createdAt > 0) record.createdAt else System.currentTimeMillis()))
+        changes.value++
+        return if (mobile) "Downloading ${record.title}" else "Downloading ${record.title} over Wi-Fi"
+    }
+
+    fun begin(env: FeatureEnv, type: String, media: MediaItem, episode: VideoInfo?) {
+        val videoId = episode?.id ?: media.id
+        val label = episode?.let { e -> if (e.season != null && e.episode != null) "S${e.season} E${e.episode} · ${e.title}" else e.title }
+        val record = DownloadRecord(DownloadRecord.keyOf(type, media.id, videoId), type, media.id, videoId, media.name, label,
+            media.poster, "", -1, DownloadState.Queued)
+        scope.launch { env.showMessage(start(env.core, env.settings, record)) }
+    }
+
+    fun retry(env: FeatureEnv, record: DownloadRecord) {
+        scope.launch { env.showMessage(start(env.core, env.settings, record.copy(attempts = 0))) }
+    }
+
+    fun remove(key: String) {
+        val s = store ?: return; val t = transfers ?: return
+        val r = s.get(key) ?: return
+        scope.launch(Dispatchers.IO) {
+            if (r.systemId >= 0) t.remove(r.systemId)
+            t.deleteFile(r.fileName)
+            s.remove(key)
+            changes.value++
+        }
+    }
+
+    fun removeAll() = store?.all()?.forEach { remove(it.key) }
+}
+
+/** A film's "Download" button on phones. */
+internal object DownloadTitleAction : TitleAction {
+    override val key = "download"
+    override val placement = Placement.PhoneOnly
+    @Composable override fun button(target: TitleTarget, env: FeatureEnv): TitleButton? {
+        if (target.media.type != "movie" || PhoneDownloads.store == null) return null
+        return TitleButton("Download", Icons.Default.ArrowDownward, "Download ${target.media.name} to watch offline") {
+            PhoneDownloads.begin(env, "movie", target.media, null)
+        }
+    }
+}
+
+/** An episode's "Download" line in its hold sheet on phones. */
+internal object DownloadEpisodeAction : EpisodeAction {
+    override val key = "download-episode"
+    override val placement = Placement.PhoneOnly
+    override fun action(series: MediaItem, episode: VideoInfo, env: FeatureEnv): EpisodeActionItem? {
+        val store = PhoneDownloads.store ?: return null
+        if (store.get(DownloadRecord.keyOf("series", series.id, episode.id)) != null) return null
+        return EpisodeActionItem("Download") { PhoneDownloads.begin(env, "series", series, episode) }
+    }
+}
+
+/** The Library's "Downloads" button on phones (hidden on TV). */
+@Composable internal fun DownloadsLibraryButton(modifier: Modifier = Modifier) {
+    val env = LocalFeatureHost.current?.env ?: return
+    if (env.television || PhoneDownloads.store == null) return
+    CinemaButton("Downloads", { env.openPane(DownloadsPane.id) }, modifier, variant = ButtonVariant.Ghost, size = ButtonSize.Compact)
+}
+
+/** The Downloads section: what is kept on this phone. */
+internal object DownloadsPane : FeaturePane {
+    override val id = "downloads"
+    @Composable override fun Content(env: FeaturePaneEnv) {
+        val tick by PhoneDownloads.changes.collectAsState()
+        var poll by remember { mutableIntStateOf(0) }
+        LaunchedEffect(Unit) { while (true) { withContext(Dispatchers.IO) { PhoneDownloads.store?.let { PhoneDownloads.refresh(env.core, env.settings) } }; poll++; delay(1_000) } }
+        val store = PhoneDownloads.store
+        val list = remember(tick, poll) { store?.all().orEmpty() }
+        val used = remember(tick, poll) { store?.usedBytes() ?: 0 }
+        FeaturePaneScaffold("Downloads", env, subtitle = if (list.isEmpty()) null else "${sizeWords(used)} used on this phone") {
+            if (list.isEmpty()) item(key = "empty") {
+                EmptyState("Nothing downloaded yet", "On a film's page choose Download, or hold an episode and choose Download.")
+            } else {
+                item(key = "offline-note") {
+                    EmptyState("Watch without a connection", "Subtitles inside the file work offline. Subtitles from addons need a connection.")
+                }
+                items(list, key = { it.key }) { record ->
+                    val name = listOfNotNull(record.title, record.episodeLabel).joinToString(" · ")
+                    CinemaListRow(name, Modifier.widthIn(max = 640.dp).fillMaxWidth(), supporting = downloadStatusWords(record), onClick = {
+                        when (record.state) {
+                            DownloadState.Done -> {
+                                val file = PhoneDownloads.transfers?.fileOf(record.fileName)
+                                if (file == null || !DownloadPlayer.current.play(env, record, file)) env.showMessage("Kleer's player can't play downloads yet")
+                            }
+                            DownloadState.Failed -> PhoneDownloads.retry(env, record)
+                            else -> Unit
+                        }
+                    })
+                    CinemaButton(if (record.state == DownloadState.Failed) "Remove" else "Remove download", { PhoneDownloads.remove(record.key) },
+                        variant = ButtonVariant.Ghost, size = ButtonSize.Compact)
+                }
+                item(key = "remove-all") {
+                    CinemaButton("Remove all downloads", { PhoneDownloads.removeAll() }, variant = ButtonVariant.Ghost, size = ButtonSize.Compact)
+                }
+            }
+        }
+    }
+}
+
+
+/** The "Download over mobile data" row for this lane's Settings card (phones only). */
+@Composable internal fun DownloadOverMobileRow(env: SettingsSlotEnv) {
+    if (env.television) return
+    val on by env.settings.collectAsState(downloadOverMobileKey, false)
+    CinemaListRow("Download over mobile data", supporting = if (on) "On" else "Off: downloads wait for Wi-Fi",
+        role = Role.Switch, trailing = { Switch(on, null) }, onClick = { env.settings.set(downloadOverMobileKey, !on) })
+}
