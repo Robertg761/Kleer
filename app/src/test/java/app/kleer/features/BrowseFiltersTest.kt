@@ -25,7 +25,7 @@ class BrowseFiltersTest {
         CatalogRow("new", "addon", "movie", "new", "New", listOf(c), false))
 
     /** Hides the titles whose ids are in [hidden], while [active]. */
-    private class HideIds : ContentFilter, LiveContentFilter {
+    private class HideIds(override val appliesToSearch: Boolean = true) : ContentFilter, LiveContentFilter {
         override fun create(env: ContentFilterEnv) = this
         override val active = MutableStateFlow(true)
         val changed = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
@@ -35,10 +35,11 @@ class BrowseFiltersTest {
         override fun hides(item: MediaItem): Boolean { asked++; return item.id in hidden }
     }
 
-    private class Harness(filter: LiveContentFilter?) {
+    private class Harness(filters: List<LiveContentFilter>) {
+        constructor(filter: LiveContentFilter?) : this(listOfNotNull(filter))
         val source = MutableStateFlow(CoreSnapshot())
         val model = BrowseViewModel(source, { }, CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
-            contentFilters = if (filter == null) BrowseFilters.None else BrowseFilters(listOf(filter)))
+            contentFilters = if (filters.isEmpty()) BrowseFilters.None else BrowseFilters(filters))
         val state get() = model.state.value
     }
 
@@ -70,6 +71,50 @@ class BrowseFiltersTest {
         filter.changed.tryEmit(Unit)
         assertEquals(listOf(listOf("b", "c"), listOf("c")), ids(h.state.catalogRows))
         assertEquals(listOf(listOf("b")), ids(h.state.searchRows))
+    }
+
+    /** Search's trending suggestions as the Search screen draws them. */
+    private fun trending(h: Harness) = h.state.searchTrendingRows ?: h.state.catalogRows
+
+    @Test fun aFilterThatStaysOutOfSearchLeavesSearchResultsAndTrendingUntouched() {
+        val filter = HideIds(appliesToSearch = false)
+        val h = Harness(filter)
+        h.model.openHome()
+        h.source.value = CoreSnapshot(catalogRows = home)
+        // Home is still filtered; trending is Home's rows as the core gave them.
+        assertEquals(listOf(listOf("a", "c"), listOf("c")), ids(h.state.catalogRows))
+        assertEquals(listOf(listOf("a", "b", "c"), listOf("c")), ids(trending(h)))
+
+        h.model.search("query")
+        val results = listOf(CatalogRow("s", "addon", "movie", "search", "Results", listOf(b, a), false))
+        h.source.value = CoreSnapshot(catalogRows = home, searchQuery = "query", searchRows = results)
+        assertSame(results, h.state.searchRows)
+
+        // A change of its answers still leaves Search alone.
+        filter.hidden = setOf("a", "b")
+        filter.changed.tryEmit(Unit)
+        assertSame(results, h.state.searchRows)
+        assertEquals(listOf(listOf("a", "b", "c"), listOf("c")), ids(trending(h)))
+        assertEquals(listOf(listOf("c"), listOf("c")), ids(h.state.catalogRows))
+    }
+
+    @Test fun aFilterThatAppliesToSearchStillFiltersItBesideOneThatStaysOut() {
+        val stays = HideIds(appliesToSearch = false).apply { hidden = setOf("a") }
+        val covers = HideIds().apply { hidden = setOf("b") }
+        val h = Harness(listOf(stays, covers))
+        h.model.openHome()
+        h.source.value = CoreSnapshot(catalogRows = home)
+        assertEquals(listOf(listOf("c"), listOf("c")), ids(h.state.catalogRows))
+        assertEquals(listOf(listOf("a", "c"), listOf("c")), ids(trending(h)))
+
+        h.model.search("query")
+        h.source.value = CoreSnapshot(catalogRows = home, searchQuery = "query",
+            searchRows = listOf(CatalogRow("s", "addon", "movie", "search", "Results", listOf(b, a, c), false)))
+        assertEquals(listOf(listOf("a", "c")), ids(h.state.searchRows))
+
+        // With only the default filter, trending is Home's own (filtered) rows: no second list is kept.
+        stays.active.value = false
+        assertNull(h.state.searchTrendingRows)
     }
 
     @Test fun onHomeARowWhoseTitlesAreAllHiddenIsLeftOut() {
