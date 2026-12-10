@@ -143,7 +143,9 @@ class PlaybackRequest(val selection: SelectedStream, val subtitles: List<Externa
      * Start at [resumeMs] even in the closing minutes. A saved place that near the end normally starts the video over,
      * but a restart of what was on screen a moment ago (a retry, an automatic recovery) must come back where it was.
      */
-    val exactStart: Boolean = false) {
+    val exactStart: Boolean = false,
+    /** A direct source on this device (`file://`, `content://`): read as a plain file, never over the network. */
+    val localFile: Boolean = false) {
     override fun toString() = "PlaybackRequest([private])"
 }
 interface PlaybackEngine {
@@ -265,6 +267,11 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         fun fresh() { tried.clear(); restarts = 0; switches = 0; shortSwapped = false; waitingRetries = 0; cause = null; silentStarts = 0 }
     }
     private var chain: Chain? = null
+    /** The direct source playing (or parked, failed, ended) now; null for catalog and import playback. */
+    private var direct: DirectPlayback? = null
+    private val directSourceState = MutableStateFlow<DirectSource?>(null)
+    /** The [DirectSource] the player holds, or null when it holds a catalog title, an import or nothing. */
+    val directSource: StateFlow<DirectSource?> = directSourceState.asStateFlow()
     /** Supplies another source of the same video when the current one cannot play; null when there is none. */
     var alternativeSource: ((AlternativeRequest) -> SelectedStream?)? = null
     private var healJob: Job? = null
@@ -338,7 +345,8 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         canRetryProgress = nativeLibraryFailure || pendingProgress != null)
     private fun refreshProgressStatus() { mutableState.value = withProgressStatus(mutableState.value) }
     private fun send(command: CoreCommand, token: Long = generation): CompletableDeferred<CoreCommandResult> =
-        Command(command, token, activeSelection, (command as? CoreCommand.ReportPlayback) ?: lastProgress)
+        // A direct source never reaches the core: no player load, no progress, no stop.
+        if (direct != null) CompletableDeferred(CoreCommandResult.Success) else Command(command, token, activeSelection, (command as? CoreCommand.ReportPlayback) ?: lastProgress)
             .also { commands.trySend(it) }.done
     fun updatePreferences(preferences: PlaybackPreferences) {
         ViewerLanguages.chosenAudio = preferences.options.preferredAudioLanguage
@@ -387,17 +395,32 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         launch(selection, metadata)
     }
     /**
+     * Plays [source] in this player outside the catalog ([DirectSource]): nothing is sent to the core, no addon is
+     * asked anything, and where it is goes to [DirectSource.onProgress]. Retries restart the same link; an expired
+     * link is replaced through [DirectSource.refresh].
+     */
+    fun playDirect(source: DirectSource) {
+        val stream = directStream(source.uri, source.fileName)
+        val selection = directSelection(source, stream, source.resumeMs)
+        chain = Chain(SourceChoice.PICKED, selection)
+        launch(selection, PlaybackMetadata(source.title, source.subtitle), newDirect = DirectPlayback(source, stream, source.uri))
+    }
+    /**
      * Starts [selection] within the current viewing. [startPlaying] false keeps a paused viewer paused across an automatic
      * restart; [recovery] says why Kleer is starting it by itself; [exact] starts at the given place even near the end.
      */
     private fun launch(selection: SelectedStream, metadata: PlaybackMetadata?, startPlaying: Boolean = true,
-        recovery: PlaybackRecovery? = null, exact: Boolean = false, keepSleepTimer: Boolean = false) {
+        recovery: PlaybackRecovery? = null, exact: Boolean = false, keepSleepTimer: Boolean = false, newDirect: DirectPlayback? = null) {
         // A retry of the same stream keeps its one automatic audio-output restart spent.
         val sameStream = activeSelection?.stream === selection.stream
         if (!sameStream) { audioRestarted = false; storageRestartedAtMs = null; titleResumeMs = selection.resumeMs.coerceAtLeast(0) }
         // Restarting the same source (retry, automatic restart, parked resume) keeps the sleep timer, and so does a
         // source Kleer started in place of one that failed.
         clear(endService = false, keepSleepTimer = sameStream || keepSleepTimer)
+        // A restart of a direct source (same stream) stays direct; anything else is not.
+        direct = newDirect ?: direct?.takeIf { it.stream === selection.stream }
+        directSourceState.value = direct?.source
+        val directNow = direct
         playedThisStart = false
         resetWatch()
         chain?.playedMs = 0
@@ -407,7 +430,7 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         val token = generation
         val payload = selection.stream.payload
         val kind = classifyStream(selection.stream)
-        val failure = when {
+        val failure = if (directNow != null) null else when {
             kind == PlaybackSourceKind.USENET -> PlaybackFailure.UNSUPPORTED_NZB
             kind != PlaybackSourceKind.DIRECT && kind != PlaybackSourceKind.TORRENT -> PlaybackFailure.UNSUPPORTED_SOURCE
             selection.metaId == null && selection.type != "movie" -> PlaybackFailure.MISSING_IDENTITY
@@ -447,7 +470,8 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
                 created.setSubtitleInset(subtitleInsetPx)
                 if (generation != token || engine !== created) return@launch
                 val request = PlaybackRequest(selection, streamSubtitles(selection.stream), mutableState.value.positionMs,
-                    desiredPlaying, mutableState.value.preferences.options, metadata, keepLoading = backgroundHold, exactStart = exact)
+                    desiredPlaying, mutableState.value.preferences.options, metadata, keepLoading = backgroundHold, exactStart = exact,
+                    localFile = directNow?.let { isLocalUri(it.uri) } == true)
                 val applied = EngineOptions(request.options, applying = true)
                 engineOptions = applied
                 try {
@@ -458,7 +482,8 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
                 if (generation != token || engine !== created) return@launch
                 applyPendingOptions(created, token)
                 if (generation != token || engine !== created) return@launch
-                subtitleJob = scope.launch {
+                // A direct source asks no addon for subtitles: the file's own tracks are all it has.
+                if (directNow == null) subtitleJob = scope.launch {
                     if (generation == token && engine === created) mutableState.value = mutableState.value.copy(subtitlesSearching = true)
                     try {
                         subtitleResolver.updates(selection.type, selection.videoId, selection.stream).collect { tracks ->
@@ -471,7 +496,7 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
                     }
                 }
                 // Imports never request addon subtitles; a hash the addon supplied (or one already computed) is enough.
-                if (hints.text("videoHash") == null && known == null && selection.importedMedia == null) {
+                if (hints.text("videoHash") == null && known == null && selection.importedMedia == null && directNow == null) {
                     identityJob = scope.launch { refineSubtitles(selection, created, token, identityKey, hints.text("filename")) }
                 }
                 ticker = scope.launch {
@@ -547,6 +572,8 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
             val restartForStorage = event is EngineEvent.Failed && event.failure == PlaybackFailure.TORRENT_STORAGE &&
                 mutableState.value.positionMs - storageBaseline >= STORAGE_RESTART_PROGRESS_MS
             if (restartForStorage) storageRestartedAtMs = mutableState.value.positionMs
+            // An expired direct link: ask its owner for a fresh one, once per failure.
+            if (event is EngineEvent.Failed && refreshDirect(event.failure)) return
             // Before any error is shown: start the source again where it stopped, or another one in its place.
             if (event is EngineEvent.Failed && !restartForAudio && !restartForStorage && beginHealing(event.failure)) return
             clear(endService = true, retained = mutableState.value.copy(
@@ -569,6 +596,7 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
             desiredPlaying = true
             playedThisStart = true
             activeSelection?.let { chain?.preferred = it }
+            direct?.refreshed = false
             chain?.cause = null
             chain?.silentStarts = 0
         }
@@ -630,7 +658,7 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
     } }
     private fun shortSource(durationMs: Long, live: Boolean) = !live && isShortSource(durationMs, activeMetadata?.expectedDurationMs)
     private fun report(seek: Boolean = false, ended: Boolean = false, paused: Boolean = mutableState.value.phase != PlaybackPhase.PLAYING, token: Long = generation,
-        live: Boolean = mutableState.value.live): Deferred<CoreCommandResult>? = engine?.takeIf { it.progressReady }?.let {
+        live: Boolean = mutableState.value.live): Deferred<CoreCommandResult>? = if (direct != null) reportDirect(ended, live) else engine?.takeIf { it.progressReady }?.let {
         // A sample or placeholder clip playing under this title would overwrite the real video's saved place and
         // length, and playing it through would mark the title watched. Nothing about it is saved.
         if (shortSource(it.durationMs, live)) return@let null
@@ -647,6 +675,40 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         val report = CoreCommand.ReportPlayback(position, duration, paused, asSeek, ended && !live)
         lastProgress = report
         send(report, token)
+    }
+    /** A direct source's place goes to its owner, never to the core. */
+    private fun reportDirect(ended: Boolean, live: Boolean): Deferred<CoreCommandResult>? {
+        val current = direct ?: return null
+        val playing = engine?.takeIf { it.progressReady } ?: return null
+        if (live) return null
+        val progress = DirectProgress(current.source.stableId, playing.positionMs.coerceAtLeast(0), playing.durationMs.coerceAtLeast(0), ended)
+        try { current.source.onProgress(progress) } catch (_: Exception) { }
+        return null
+    }
+    /** The link of a direct source expired: get a fresh one and carry on where it stopped. False: show the failure. */
+    private fun refreshDirect(failure: PlaybackFailure): Boolean {
+        val current = direct ?: return false
+        val refresh = current.source.refresh ?: return false
+        if ((failure != PlaybackFailure.EXPIRED && failure != PlaybackFailure.NOT_MEDIA) || current.refreshed || current.source.local) return false
+        current.refreshed = true
+        val wasPlaying = desiredPlaying
+        val before = mutableState.value
+        clear(endService = true, retained = before.copy(phase = if (wasPlaying) PlaybackPhase.RESOLVING else PlaybackPhase.PAUSED,
+            failure = null, playWhenReady = wasPlaying, recovery = PlaybackRecovery.RESTARTING, reconnecting = false,
+            subtitleLoading = false, subtitlesSearching = false, sourceStatus = null, warnings = emptyList()))
+        val token = generation
+        healJob = scope.launch {
+            val fresh = try { refresh() } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { null }
+            if (generation != token) return@launch
+            if (fresh == null) { surface(failure, token); return@launch }
+            healJob = null
+            val stream = directStream(fresh, current.source.fileName)
+            current.stream = stream
+            current.uri = fresh
+            launch(directSelection(current.source, stream, mutableState.value.positionMs), activeMetadata, startPlaying = desiredPlaying,
+                recovery = PlaybackRecovery.RESTARTING, exact = true, keepSleepTimer = true, newDirect = current)
+        }
+        return true
     }
     fun retryProgress() {
         val retry = pendingProgress
@@ -826,7 +888,7 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         val policy = healing ?: return false
         val current = chain ?: return false
         val provider = alternativeSource ?: return false
-        if (current.choice == SourceChoice.PICKED_SLOW || current.switches >= policy.maxSwitches) return false
+        if (current.choice == SourceChoice.PICKED_SLOW || current.switches >= policy.maxSwitches || direct != null) return false
         if (current.tried.none { it.stream === selection.stream }) current.tried += selection
         val next = try { provider(AlternativeRequest(selection, current.tried.toList(), failure, current.choice)) }
             catch (_: Exception) { null } ?: return false
@@ -1131,5 +1193,6 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         acknowledged.start()
         if (!endService) { activeSelection = null; activeMetadata = null; lastProgress = null }
         if (endService) onStopped()
+        if (endService && retained == null) { direct = null; directSourceState.value = null }
     }
 }

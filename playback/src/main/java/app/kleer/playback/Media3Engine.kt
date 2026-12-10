@@ -210,7 +210,15 @@ class Media3Engine internal constructor(
         if (generation != token) return
         val payload = request.selection.stream.payload
         try {
-            if (request.selection.importedMedia != null || classifyStream(request.selection.stream) == PlaybackSourceKind.TORRENT) {
+            if (request.localFile) {
+                // A direct source on this device (DirectSource): a plain file or content data source, no network.
+                val url = requireNotNull(payload.text("url"))
+                if (!isLocalUri(url)) { fail(token, PlaybackFailure.UNSUPPORTED_SOURCE); return }
+                val name = payload.objectValue("behaviorHints").text("filename")
+                val container = containerFromHints(url, null, name) ?: StreamContainer.PROGRESSIVE
+                createPlayer(token, Uri.parse(url), androidx.media3.datasource.DefaultDataSource.Factory(context), container, null,
+                    direct = false, nameHint = extensionHint(name))
+            } else if (request.selection.importedMedia != null || classifyStream(request.selection.stream) == PlaybackSourceKind.TORRENT) {
                 val imported = request.selection.importedMedia
                 val source = when (val origin = imported?.source) {
                     is ImportedSource.Magnet -> TorrentSource.magnet(origin.uri, imported.fileIndex)
