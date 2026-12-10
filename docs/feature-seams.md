@@ -166,7 +166,8 @@ waiting request is kept. A request for an unknown page is dropped when taken.
 ## A browse filter
 
 Hides titles from Home rows and the hero, catalog and genre pages, Search results and More like this. Never from the
-Library or Continue watching.
+Library or Continue watching. A filter that should leave Search alone (its results and its trending suggestions)
+says `override val appliesToSearch = false`; the default is true, and a safety filter (a kids limit) keeps it.
 
 ```kotlin
 object HideWatched : ContentFilter {
