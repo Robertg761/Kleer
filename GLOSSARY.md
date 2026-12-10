@@ -54,6 +54,10 @@ _Avoid_: plugins, sources
 The rows of titles on Home below the billboard, one per addon catalog (and any row Kleer adds itself). Each **Profile** can choose which show and in what order; the choice stays on the device and does not sync. Continue watching is not one of them: it always comes first.
 _Avoid_: shelves, catalogs (in the app's words), sections
 
+**History rows**
+Home rows Kleer makes from a **Profile**'s own viewing: "Because you watched <title>" and "More <genre>". Built from the installed metadata addon (Cinemeta), kept on the device per profile, never synced. A Guest or a profile with too little history gets none.
+_Avoid_: recommendations, suggestions, For you
+
 ## Switching to Kleer
 
 **Stremio import**
