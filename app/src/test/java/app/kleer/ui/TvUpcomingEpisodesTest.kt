@@ -84,7 +84,8 @@ class TvUpcomingEpisodesTest {
     @Test fun theRowShowsUnderContinueWatchingAndSeeAllOpensTheCalendar() {
         UpcomingFixtures.install()
         tv.start()
-        tv.settle(1_500)
+        // The browse model merges changes over a short window on the looper's clock before Home shows the new row.
+        repeat(30) { org.robolectric.shadows.ShadowLooper.idleMainLooper(50, java.util.concurrent.TimeUnit.MILLISECONDS); tv.settle(50) }
         val path = mutableListOf<String>()
         while (!tv.focused().contains("Severance") && path.size < 6) { tv.press(KEYCODE_DPAD_DOWN, 700); path += tv.focused() }
         assertTrue(path.toString(), tv.focused().contains("Severance"))
@@ -123,7 +124,8 @@ class TvUpcomingEpisodesTest {
     @Test fun withNothingFollowedThereIsNoRowAndTheCalendarSaysWhy() {
         UpcomingFixtures.install(withSchedule = false)
         tv.start()
-        tv.settle(1_500)
+        // The browse model merges changes over a short window on the looper's clock before Home shows the new row.
+        repeat(30) { org.robolectric.shadows.ShadowLooper.idleMainLooper(50, java.util.concurrent.TimeUnit.MILLISECONDS); tv.settle(50) }
         assertTrue(!showing("New episodes"))
         compose.runOnUiThread { FeatureInbox.open("upcoming") }
         tv.settle(1_500)
