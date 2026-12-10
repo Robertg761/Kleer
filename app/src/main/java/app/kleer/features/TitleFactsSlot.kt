@@ -32,3 +32,40 @@ internal interface TitleFactsSource {
     val target = remember(media) { TitleTarget(media, null) }
     for (line in lines) key(line.key) { line.Content(target, host.env) }
 }
+
+/**
+ * A row of posters on a title page (a film's series), between its episodes and "More like this". The page draws it
+ * like its own rows (TV focus entry and memory, Back to the card), so a module only says what is in it. A row whose
+ * answer arrives later appears below what is focused and never takes focus.
+ */
+internal interface TitleShelf {
+    /** Unique among all title shelves: letters, digits and dashes. */
+    val key: String
+    /** The row for this title, or null for none (drawn as nothing, costing nothing). Composable so it can look up. */
+    @Composable fun shelf(target: TitleTarget, env: FeatureEnv): FeatureShelf?
+}
+
+/** What a [TitleShelf] shows. [key] is its [TitleShelf.key]. */
+internal class FeatureShelf(val key: String, val heading: String, val cards: List<ShelfCard>)
+
+/**
+ * One poster. [current]: this page's own title (marked, not openable). Opening any other opens its title page.
+ * [caption] is a short line under the name (a year).
+ */
+internal class ShelfCard(val type: String, val id: String, val name: String, val poster: String?, val caption: String?,
+    val current: Boolean = false)
+
+/** A [FeatureModule] that adds title shelves implements this as well; shelves show in module order, then list order. */
+internal interface TitleShelvesSource {
+    val titleShelves: List<TitleShelf>
+}
+
+/** The modules' shelves for [media] that have something to show now. Empty outside the shell. */
+@Composable internal fun featureTitleShelves(media: MediaItem?): List<FeatureShelf> {
+    val host = LocalFeatureHost.current ?: return emptyList()
+    if (media == null) return emptyList()
+    val shelves = FeatureRegistry.modules.flatMap { (it as? TitleShelvesSource)?.titleShelves.orEmpty() }
+    if (shelves.isEmpty()) return emptyList()
+    val target = remember(media) { TitleTarget(media, null) }
+    return shelves.mapNotNull { shelf -> key(shelf.key) { shelf.shelf(target, host.env) }?.takeIf { it.cards.isNotEmpty() } }
+}
