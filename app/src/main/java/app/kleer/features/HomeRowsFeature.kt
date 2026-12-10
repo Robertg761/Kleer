@@ -37,6 +37,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 
 /** What the "Home rows" page and the arrangement share while the page shows. */
@@ -92,7 +93,7 @@ internal object HomeRowsPage : FeaturePane {
     @Composable override fun Content(env: FeaturePaneEnv) {
         DisposableEffect(Unit) {
             HomeRowsSession.watching.update { it + 1 }
-            onDispose { HomeRowsSession.watching.update { it - 1 } }
+            onDispose { if (HomeRowsSession.watching.updateAndGet { it - 1 } == 0) HomeRowsSession.offered.value = null }
         }
         val profile = env.rememberProfileId()
         val key = remember(profile) { homeRowsKey(profile) }
