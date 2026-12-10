@@ -315,4 +315,62 @@ class QuickPlayControllerTest {
             assertNull(h.controller.state.value.result!!.selection)
         }
     }
+
+    // Source preferences (SourcePreferences): Play, the next episode and the alternative after a failure honour them;
+    // the source played last and a source picked by hand do not.
+    private fun withPreferences(prefs: SourcePreferences, block: () -> Unit) {
+        SourcePreferencesRuntime.bind(app.kleer.settings.AppSettings.inMemory().also { SourcePreferences.store(it, prefs) })
+        try { block() } finally { SourcePreferencesRuntime.bind(null) }
+    }
+    private val sharp get() = file("a", "[RD⚡] Comet 2160p", "Show.S01E02.2160p.WEB-DL.mkv")
+    private val plain get() = file("a", "[RD⚡] Comet 1080p", "Show.S01E02.1080p.WEB-DL.mkv")
+
+    @Test fun playHonoursTheQualityCeiling() = withPreferences(SourcePreferences(ceiling = QualityCeiling.FHD)) {
+        Harness().use { h ->
+            h.start()
+            val wanted = plain
+            h.ready(listOf(group("a", listOf(sharp, wanted))))
+            assertSame(wanted, h.controller.state.value.result!!.selection!!.stream)
+        }
+    }
+
+    @Test fun theNextEpisodeHonoursTheSizeLimitAndKeepsTheSameRelease() = withPreferences(SourcePreferences(size = SizeLimit.MEDIUM)) {
+        Harness().use { h ->
+            val big = file("a", "[RD⚡] Comet 1080p", "Show.S01E02.1080p.BluRay.mkv", "💾 9 GB")
+            val small = file("a", "[RD⚡] Comet 1080p", "Show.S01E02.1080p.WEB-DL.HDR.mkv", "💾 3 GB")
+            h.start(over = true, binge = "comet|gone")
+            h.ready(listOf(group("a", listOf(big, small))))
+            assertSame(small, h.controller.state.value.result!!.selection!!.stream)
+            // The previous episode's release is kept, though it is over the limit: the viewer's own earlier choice.
+            h.start(over = true, binge = "comet|" + "Show.S01E02.1080p.BluRay.mkv".hashCode())
+            h.ready(listOf(group("a", listOf(small, big))))
+            assertEquals(big.payload, h.controller.state.value.result!!.selection!!.stream.payload)
+        }
+    }
+
+    @Test fun theSourcePlayedLastIsStartedAgainWhateverTheLimits() = withPreferences(SourcePreferences(ceiling = QualityCeiling.HD)) {
+        Harness().use { h ->
+            h.played(sharp)
+            h.start()
+            val again = sharp
+            h.ready(listOf(group("a", listOf(plain, again))))
+            assertSame(again, h.controller.state.value.result!!.selection!!.stream)
+        }
+    }
+
+    @Test fun theAlternativeAfterAFailureAndTheListFollowThePreferencesButAHandPickIsNotChanged() =
+        withPreferences(SourcePreferences(ceiling = QualityCeiling.FHD)) {
+            val uhd = sharp; val fhd = plain
+            val hd = file("a", "[RD⚡] Comet 720p", "Show.S01E02.720p.WEB-DL.mkv")
+            val groups = listOf(group("a", listOf(uhd, fhd, hd)))
+            // The list shows everything, in Play's order, the sharper one marked.
+            val listed = rankedSources(groups, emptySet())
+            assertEquals(listOf(fhd, hd, uhd), listed.map { it.stream })
+            assertEquals(listOf(false, false, true), listed.map { it.outsideLimits })
+            // After Play's choice fails, the next within the ceiling; never the 4K one first.
+            assertSame(hd, alternativeSource(groups, fhd, emptyList(), null, wanted = emptySet())!!.stream)
+            // A 4K source the viewer picked by hand is how it was picked: what is started is exactly that stream.
+            assertEquals(SourceChoicePicked, pickedChoice(uhd))
+        }
+    private val SourceChoicePicked = app.kleer.playback.SourceChoice.PICKED
 }

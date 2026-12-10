@@ -43,6 +43,8 @@ data class PlaybackOptions(
     val subtitlesEnabled: Boolean = true,
     val subtitleSize: SubtitleSize = SubtitleSize.SYSTEM,
     val subtitleStyle: SubtitleStyle = SubtitleStyle.SYSTEM,
+    /** Lift dialogue and even out loud scenes (see ClearerVoicesDsp). A preference about the room, not the video. */
+    val clearerVoices: Boolean = false,
 ) {
     init {
         require(speed.isFinite() && speed > 0f) { "Playback speed must be positive and finite" }
@@ -57,11 +59,16 @@ data class PlaybackPreferences(
     val progressiveSeeking: Boolean = true,
     val timeDisplay: TimeDisplay = TimeDisplay.ELAPSED_TOTAL,
     val preferredAddonKey: String? = null,
-    /** Offer "Skip intro" and "Skip recap" in series, from community timestamp databases. Off: nothing is looked up. */
-    val skipIntros: Boolean = true,
+    /** "Skip intro" and "Skip recap" in series, from community timestamp databases: off, a button, or by themselves. */
+    val skipIntros: IntroSkipMode = IntroSkipMode.BUTTON,
+    /** Coming back after a long pause starts this much earlier ([ResumeRewind]); 0 is off. */
+    val resumeRewindMs: Long = ResumeRewind.DEFAULT_MS,
+    /** With subtitles Off, a short skip back shows them until playback passes that place ([SkipBackSubtitles]). */
+    val subtitlesOnSkipBack: Boolean = true,
 ) {
     init {
         require(seekStepMs in supportedSeekStepsMs) { "Unsupported playback seek step" }
+        require(resumeRewindMs in ResumeRewind.CHOICES) { "Unsupported resume rewind" }
         require(preferredAddonKey == null || addonIdentity.matches(preferredAddonKey)) { "Invalid preferred provider identity" }
     }
 }
