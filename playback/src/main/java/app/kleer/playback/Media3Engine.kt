@@ -832,7 +832,8 @@ class Media3Engine internal constructor(
                 .groupBy { describe(group.getTrackFormat(it), kind).copy(bitrate = -1, width = -1, height = -1, frameRate = -1f) }
                 .map { (description, indices) ->
                     Triple(trackLabel(description), PlaybackTrack("$groupIndex:${indices.joinToString(",")}", "",
-                        indices.any(group::isTrackSelected), normalizePlaybackLanguage(description.language)), Unit)
+                        indices.any(group::isTrackSelected), normalizePlaybackLanguage(description.language),
+                        channels = if (kind == TrackKind.AUDIO) group.getTrackFormat(indices.first()).channelCount.coerceAtLeast(0) else 0), Unit)
                 }
         }
         val labels = disambiguateLabels(entries.map { it.first })

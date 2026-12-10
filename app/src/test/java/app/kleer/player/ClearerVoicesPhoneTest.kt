@@ -10,6 +10,7 @@ import app.kleer.core.*
 import app.kleer.playback.*
 import app.kleer.ui.CLEARER_VOICES
 import app.kleer.ui.CLEARER_VOICES_ON
+import app.kleer.ui.CLEARER_VOICES_STEREO
 import app.kleer.ui.ClearerVoicesSettingRow
 import app.kleer.ui.KleerTheme
 import kotlinx.coroutines.*
@@ -63,7 +64,7 @@ class ClearerVoicesPhoneTest {
             compose.waitForIdle()
             assertTrue(controller.state.value.preferences.options.clearerVoices)
             assertTrue(engine.applied.last().clearerVoices)
-            compose.onNodeWithText(CLEARER_VOICES_ON).assertExists()
+            compose.onNodeWithText("$CLEARER_VOICES_ON. $CLEARER_VOICES_STEREO").assertExists()
             compose.onNode(hasText(CLEARER_VOICES) and hasClickAction()).performScrollTo().performClick()
             compose.waitForIdle()
             assertFalse(controller.state.value.preferences.options.clearerVoices)
@@ -78,10 +79,10 @@ class ClearerVoicesPhoneTest {
         var on by mutableStateOf(false)
         compose.setContent { KleerTheme(false) { ClearerVoicesSettingRow(on) { on = !on } } }
         compose.onNodeWithText(CLEARER_VOICES).assertIsDisplayed()
-        compose.onNodeWithText("Off · for TV speakers at low volume").assertIsDisplayed()
+        compose.onNodeWithText("Off · $CLEARER_VOICES_STEREO").assertIsDisplayed()
         compose.onNode(hasText(CLEARER_VOICES) and hasClickAction()).performClick()
         compose.waitForIdle()
         assertTrue(on)
-        compose.onNodeWithText(CLEARER_VOICES_ON).assertIsDisplayed()
+        compose.onNodeWithText("$CLEARER_VOICES_ON. $CLEARER_VOICES_STEREO").assertIsDisplayed()
     }
 }

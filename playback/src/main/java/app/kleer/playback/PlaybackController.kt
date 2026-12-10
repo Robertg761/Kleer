@@ -67,7 +67,9 @@ private const val SHORT_SOURCE_MAX_MS = 10 * 60_000L
 fun isShortSource(durationMs: Long, expectedDurationMs: Long?): Boolean = expectedDurationMs != null && expectedDurationMs > 0 &&
     durationMs in 1..minOf(expectedDurationMs / 5, SHORT_SOURCE_MAX_MS)
 enum class TorrentPlaybackStatus { FINDING_PEERS, BUFFERING, READY, STALLED, PAUSED }
-data class PlaybackTrack(val id: String, val label: String, val selected: Boolean = false, val language: String? = null)
+data class PlaybackTrack(val id: String, val label: String, val selected: Boolean = false, val language: String? = null,
+    /** Audio channels when the engine knows them, else 0. */
+    val channels: Int = 0)
 data class PlaybackState(val phase: PlaybackPhase = PlaybackPhase.IDLE, val positionMs: Long = 0,
     val durationMs: Long = 0, val audio: List<PlaybackTrack> = emptyList(), val subtitles: List<PlaybackTrack> = emptyList(),
     val failure: PlaybackFailure? = null, val progressFailure: CoreErrorCategory? = null, val canRetryProgress: Boolean = false,
