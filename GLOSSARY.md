@@ -45,7 +45,7 @@ The titles a person has saved to come back to.
 _Avoid_: My list, watchlist, saved
 
 **Finished title**
-A movie with a **Watched mark** and no **Watch progress**, or a series with a **Watched mark** and no episode waiting to be continued. "Hide watched titles" leaves these out of Home and catalogs; the Library's "Unwatched" filter shows every title that is not finished.
+A movie with a **Watched mark** and no **Watch progress**, or a series with a **Watched mark** and no episode waiting to be continued. The Library's Watched tick, its "Unwatched" filter and "Surprise me" use this meaning. "Hide watched titles" is stricter for a series: it leaves out finished films, and a finished series only when the app also knows no released episode is still unwatched (until episode lists can tell, every series stays on Home and catalogs).
 _Avoid_: seen, completed, done
 
 **Installed addons**

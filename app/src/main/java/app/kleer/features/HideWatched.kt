@@ -18,6 +18,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.flatMapLatest
@@ -34,7 +35,7 @@ internal object HideWatchedTitles : ContentFilter {
     @OptIn(ExperimentalCoroutinesApi::class)
     override fun create(env: ContentFilterEnv): LiveContentFilter = HideWatchedFilter(env.scope,
         env.profileIds().flatMapLatest { env.settings.flow(hideWatchedKey(it), false) },
-        env.core.state.map { it.library })
+        env.core.state.map { it.library }, SeriesNews.changes)
 }
 
 /**
@@ -44,7 +45,7 @@ internal object HideWatchedTitles : ContentFilter {
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 internal class HideWatchedFilter(scope: CoroutineScope, switch: Flow<Boolean>, library: Flow<List<LibraryEntry>>,
-    work: CoroutineDispatcher = Dispatchers.Default) : LiveContentFilter {
+    seriesNews: Flow<Int> = flowOf(0), work: CoroutineDispatcher = Dispatchers.Default) : LiveContentFilter {
     private val finished = MutableStateFlow(emptySet<String>())
     override val active = MutableStateFlow(false)
     override val changes: Flow<Unit> = finished.drop(1).map { }
@@ -59,7 +60,8 @@ internal class HideWatchedFilter(scope: CoroutineScope, switch: Flow<Boolean>, l
             switch.distinctUntilChanged().flatMapLatest { on ->
                 if (!on) flowOf(false to emptySet())
                 // The projection keeps the same list instance while the library is unchanged.
-                else library.distinctUntilChanged { a, b -> a === b }.map { true to WatchedTitles.finishedIds(it) }.flowOn(work)
+                else combine(library.distinctUntilChanged { a, b -> a === b }, seriesNews) { list, _ -> list }
+                    .map { true to WatchedTitles.finishedIds(it) }.flowOn(work)
             }.collect { (on, ids) ->
                 // The set first, so the switch turning on never shows a list worked against the last profile's set.
                 finished.value = ids
@@ -78,7 +80,7 @@ internal object BrowsingSettings : SettingsSlot {
         val profile = env.rememberProfileId()
         val on by env.settings.collectAsState(hideWatchedKey(profile), false)
         SettingsCard("Browsing", footer = "For this profile. Your Library and Continue watching still show everything.") {
-            CinemaListRow("Hide watched titles", supporting = if (on) "Finished titles are left out of Home and catalogs" else "Off",
+            CinemaListRow("Hide watched titles", supporting = if (on) "Films you have watched, and series you are caught up on, are left out of Home and catalogs" else "Off",
                 icon = KleerIcons.VisibilityOff, role = Role.Switch, trailing = { Switch(on, null) },
                 onClick = { env.settings.set(hideWatchedKey(profile), !on) })
         }

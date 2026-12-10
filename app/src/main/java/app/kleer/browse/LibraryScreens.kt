@@ -113,14 +113,17 @@ internal fun LibraryEntry.caption(): String = when {
     // Left alone, focus jumped to the first poster on screen, a row or more away from where the viewer was.
     val posterKeys = visible.map { "open:${it.type}:${it.id}" }
     val resumeKeys = saved.filter { it.canResume }.map { "cw:${it.type}:${it.id}" }
-    val savedKeys = saved.map { "open:${it.type}:${it.id}" }
-    val seenKeys = remember { object { var posters = posterKeys; var resumes = resumeKeys } }
+    val view = "$filter|$sort|${unwatched.on}"
+    val seenKeys = remember { object { var posters = posterKeys; var resumes = resumeKeys; var view = view } }
     if (tv) LaunchedEffect(posterKeys, resumeKeys) {
         val posters = seenKeys.posters; val resumes = seenKeys.resumes
         seenKeys.posters = posterKeys; seenKeys.resumes = resumeKeys
+        // A chip or the sort changed the view: not a title leaving it.
+        val sameView = view == seenKeys.view; seenKeys.view = view
         val gone = opener
         when {
-            gone.startsWith("open:") && gone in posters && gone !in savedKeys ->
+            // Gone from the view: taken out of the Library, or marked watched while "Unwatched" is on.
+            gone.startsWith("open:") && gone in posters && gone !in posterKeys && sameView ->
                 (posterKeys.getOrNull(posters.indexOf(gone)) ?: posterKeys.lastOrNull())?.let { focus = it }
             gone.startsWith("cw:") && gone in resumes && gone !in resumeKeys ->
                 (resumeKeys.getOrNull(resumes.indexOf(gone)) ?: resumeKeys.lastOrNull() ?: posterKeys.firstOrNull())?.let { focus = it }
