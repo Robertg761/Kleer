@@ -91,8 +91,11 @@ internal class RealDebridLibrary(private val api: (String) -> RealDebridApi = { 
 internal object RealDebridKeys {
     @Volatile var forTests: (suspend (FeatureEnv) -> String?)? = null
 
-    suspend fun find(env: FeatureEnv): String? = forTests?.invoke(env) ?: fromAddons(env.core)
-        ?: RealDebridKey.normalize(runCatching { env.secrets.get(RealDebridKey.SECRET) }.getOrNull())
+    /** Whether the last look found a key: lets the Library draw its button at once (TV focus can return to it). */
+    @Volatile var known: Boolean = false
+
+    suspend fun find(env: FeatureEnv): String? = (forTests?.invoke(env) ?: fromAddons(env.core)
+        ?: RealDebridKey.normalize(runCatching { env.secrets.get(RealDebridKey.SECRET) }.getOrNull())).also { known = it != null }
 
     /** The installed addons last looked at, and what they gave: asked again only when the addons change. */
     private var looked: Pair<List<String>, String?>? = null
@@ -127,7 +130,7 @@ internal fun problemWords(problem: RealDebridProblem): Pair<String, String> = wh
 /** In the Library, beside its chips: opens the section. Draws nothing for a viewer without a key. */
 @Composable internal fun RealDebridLibraryButton(modifier: Modifier = Modifier) {
     val env = LocalFeatureHost.current?.env ?: return
-    val hasKey by produceState(false, env) { value = RealDebridKeys.find(env) != null }
+    val hasKey by produceState(RealDebridKeys.known, env) { value = RealDebridKeys.find(env) != null }
     if (!hasKey) return
     CinemaButton("Real-Debrid", { env.openPane(RealDebridPane.id) }, modifier, variant = ButtonVariant.Ghost, size = ButtonSize.Compact)
 }
