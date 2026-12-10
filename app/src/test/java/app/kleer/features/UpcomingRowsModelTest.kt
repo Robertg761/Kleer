@@ -51,7 +51,9 @@ class UpcomingRowsModelTest {
 
     private inner class Harness(profile: MutableStateFlow<String>, val library: MutableStateFlow<List<LibraryEntry>>,
         source: SeriesMetaSource? = null, arranged: Boolean = false, zone: () -> ZoneId = { this@UpcomingRowsModelTest.zone }) {
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined).also { scopes += it }
+        // The main looper, as in the app (a browse model's scope): with Unconfined the rows' collectors resume on the
+        // background thread their flowOn used and race the main thread over Home's rows.
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate).also { scopes += it }
         val env = ContentFilterEnv(TvShellDriver.standInCore(), scope, null)
         val upcoming = UpcomingRowsTransform(source = { source }, clock = { now }, zone = zone, settleMs = 0, homeWaitMs = 0,
             profiles = { profile }, libraries = { library })
@@ -59,11 +61,14 @@ class UpcomingRowsModelTest {
         val snapshots = MutableStateFlow(CoreSnapshot())
         val model = BrowseViewModel(snapshots, { }, scope, contentFilters = BrowseFilters(emptyList(), live))
         val rows get() = model.state.value.catalogRows
-        init { kotlinx.coroutines.runBlocking { env.settings.awaitLoaded() }; model.openHome(); snapshots.value = CoreSnapshot(catalogRows = home) }
+        init {
+            val deadline = System.currentTimeMillis() + 5_000
+            while (!env.settings.loaded.value && System.currentTimeMillis() < deadline) { org.robolectric.shadows.ShadowLooper.idleMainLooper(50, java.util.concurrent.TimeUnit.MILLISECONDS); Thread.sleep(5) }
+            model.openHome(); snapshots.value = CoreSnapshot(catalogRows = home) }
         fun names() = rows.map { it.name }
         fun await(what: String, check: () -> Boolean) {
             val deadline = System.currentTimeMillis() + 5_000
-            while (!check() && System.currentTimeMillis() < deadline) { org.robolectric.shadows.ShadowLooper.idleMainLooper(); Thread.sleep(20) }
+            while (!check() && System.currentTimeMillis() < deadline) { org.robolectric.shadows.ShadowLooper.idleMainLooper(50, java.util.concurrent.TimeUnit.MILLISECONDS); Thread.sleep(20) }
             assertTrue(what + ": " + names(), check())
         }
     }
