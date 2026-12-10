@@ -57,7 +57,7 @@ _Avoid_: Stremio sync, migration
 ## Sources
 
 **Source preferences**
-The viewer's quality ceiling, size limit and preferred kind of release on one device. They shape what Play picks by itself (Play, Resume, Next episode, the switch to another source after a failure), never a source the viewer picks from the list. Soft: when nothing fits, Play takes the closest source.
+The viewer's quality ceiling, size limit and preferred kind of release on one device. They shape what Play picks by itself (Play, Resume, Next episode, the switch to another source after a failure), never a source the viewer picks from the list. Soft: when nothing fits, Play takes the closest source. They never outrank how soon a source starts, the viewer's languages, or the release a series is already being watched in (its binge group), and Resume keeps the source the video was last played from.
 _Avoid_: source filter, quality filter
 
 **Quality ceiling**

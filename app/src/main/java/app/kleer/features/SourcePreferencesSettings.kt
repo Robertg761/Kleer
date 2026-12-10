@@ -19,7 +19,9 @@ internal object SourcePreferenceNames {
     const val SIZE = "Largest file"
     const val KIND = "Preferred release"
     const val NO_PREFERENCE = "No preference"
-    const val FOOTER = "Used when Play picks a source by itself. The source list still shows everything."
+    const val FOOTER = "Used when Play picks a source by itself. A source that starts at once still comes before " +
+        "a slower one inside your limits, and a series you are already watching keeps its release. " +
+        "The source list still shows everything."
 }
 
 /** The viewer's source preferences ([SourcePreferences]): three choices, each a sheet of radio rows. */

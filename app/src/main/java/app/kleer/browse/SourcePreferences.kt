@@ -11,27 +11,38 @@ import app.kleer.settings.AppSettings
 
 /**
  * The kind of release a source's name says it is, for the viewer's preferred kind ([SourcePreferences.kind]). Only
- * the well-known scene tags are read: "REMUX"/"BDRemux", "BluRay"/"Blu-ray"/"BDRip"/"BRRip", "WEB-DL"/"WEBRip"/"WEB".
+ * the well-known scene tags are read: "REMUX"/"BDRemux", "BluRay"/"Blu-ray"/"BDRip"/"BRRip"/"BR-Rip", anime's "BD"
+ * before a resolution ("BD 1080p"), "WEB-DL"/"WEBRip", and a bare "WEB" only after a resolution on the same line
+ * ("1080p.WEB.h264"; not "DARK.WEB.S01E01" or an addon called "WEB Player"). A full disc ("COMPLETE.BLURAY", "BD50",
+ * "BDMV") is not a Blu-ray release here: it is left unrecognised.
  */
 enum class ReleaseKind(val label: String) { REMUX("Remux"), BLURAY("Blu-ray"), WEB("WEB") }
 
 private val remuxPattern = Regex("""(?<![\p{L}\p{N}])(?:bd|uhd)?remux(?![\p{L}\p{N}])""", RegexOption.IGNORE_CASE)
-private val bluRayPattern = Regex("""(?<![\p{L}\p{N}])(?:blu[\s._-]?ray|bdrip|brrip)(?![\p{L}\p{N}])""", RegexOption.IGNORE_CASE)
+private val bluRayPattern = Regex("""(?<![\p{L}\p{N}])(?:blu[\s._-]?ray|bd[\s._-]?rip|br[\s._-]?rip)(?![\p{L}\p{N}])""", RegexOption.IGNORE_CASE)
+/** Anime's "(BD 1080p HEVC)": a bare "BD" in capitals right before a resolution. */
+private val bareBdPattern = Regex("""(?<![\p{L}\p{N}])BD[\s._-]?(?:2160p|1080p|720p|576p|480p)(?![\p{L}\p{N}])""")
+private val fullDiscPattern = Regex("""(?<![\p{L}\p{N}])(?:complete[\s._-]+(?:uhd[\s._-]+)?blu[\s._-]?ray|bd(?:25|50|66|100)|bdmv)(?![\p{L}\p{N}])""", RegexOption.IGNORE_CASE)
 private val webPattern = Regex("""(?<![\p{L}\p{N}])web[\s._-]?(?:dl|rip)(?![\p{L}\p{N}])""", RegexOption.IGNORE_CASE)
-/** A bare "WEB" counts only in capitals, as release names write it ("1080p.WEB.h264"); "web" in prose does not. */
-private val bareWebPattern = Regex("""(?<![\p{L}\p{N}])WEB(?![\p{L}\p{N}])""")
+/**
+ * A bare "WEB" ("1080p.WEB.h264", "2160p.Web.x265") counts only after a resolution on the same line, where release
+ * names put it; "web" in prose, a title word ("DARK.WEB.S01E01") or an addon's name ("WEB Player") does not.
+ */
+private val bareWebPattern = Regex("""(?<![\p{L}\p{N}])(?i:2160p|1440p|1080p|720p|576p|480p|4k|uhd)(?![\p{L}\p{N}])[^\n]*?(?<![\p{L}\p{N}])(?:WEB|Web)(?![\p{L}\p{N}])""")
 
 /** What kind of release [text] names, or null when it names none. A remux is also a Blu-ray release: Remux wins. */
 internal fun parseReleaseKind(text: String): ReleaseKind? = when {
     remuxPattern.containsMatchIn(text) -> ReleaseKind.REMUX
-    bluRayPattern.containsMatchIn(text) -> ReleaseKind.BLURAY
+    fullDiscPattern.containsMatchIn(text) -> null
+    bluRayPattern.containsMatchIn(text) || bareBdPattern.containsMatchIn(text) -> ReleaseKind.BLURAY
     webPattern.containsMatchIn(text) || bareWebPattern.containsMatchIn(text) -> ReleaseKind.WEB
     else -> null
 }
 
 /** Highest quality Play picks by itself. [rank] is [StreamQuality.resolutionRank]'s scale; null: no limit. */
 enum class QualityCeiling(val label: String, val rank: Int?) {
-    NONE("No limit", null), UHD("4K", 5), FHD("1080p", 3), HD("720p", 2)
+    // No "4K": nothing above it is recognised, so it would limit nothing. A stored "UHD" reads as No limit.
+    NONE("No limit", null), FHD("1080p", 3), HD("720p", 2)
 }
 
 /**
@@ -44,25 +55,32 @@ enum class SizeLimit(val label: String, val filmBytes: Long?, val episodeBytes: 
     MEDIUM("Films 20 GB, episodes 5 GB", 20 * GB, 5 * GB),
     SMALL("Films 8 GB, episodes 2 GB", 8 * GB, 2 * GB),
     SMALLEST("Films 4 GB, episodes 1 GB", 4 * GB, 1 * GB);
-    fun bytesFor(type: String): Long? = if (type == "series") episodeBytes else filmBytes
+    /** The limit for a title of [type]: a film's for "movie" and any type not known to have episodes. */
+    fun bytesFor(type: String): Long? = if (type in episodic) episodeBytes else filmBytes
 }
+private val episodic = setOf("series", "anime", "tv", "channel")
 private const val GB = 1_000_000_000L
 
 /**
  * The viewer's source preferences on this device, as one value: what Play picks by itself, never what the viewer picks
  * from the source list. Read it with [current] (settings given) or [SourcePreferencesRuntime.live] (the ranking's own).
  *
- * The order Play ranks sources in ([rankedSources]) when any preference is set:
- * 1. How soon it starts ([sourceTier]): instant, then other links and torrents, then ones that must be downloaded.
- * 2. What a source is: a real release in a language the viewer wants, then one made for another market
- *    ([RankedSource.foreign]), then a cinema recording, then a file far too small to be the title. So a release in the
- *    viewer's language over the limits still comes before a foreign one inside them.
- * 3. Inside the quality ceiling and the size limit before outside them. A source of unknown resolution or size is
- *    inside. Outside, the closest comes first: the least above the ceiling, then the least over the size limit.
- * 4. Higher resolution first.
- * 5. The preferred kind of release first (so it decides between sources of the same resolution, never for a lower one).
- * 6. Today's picture score ([sourceScore]): HDR, codec, seeders. Ties keep provider and arrival order.
- * With every preference at its default the order is exactly the one Play used before preferences existed.
+ * The order Play ranks sources in ([rankedSources]) when any preference is set: today's order, with the preferences
+ * applied only inside each run of sources today's order already puts side by side with the same start speed
+ * ([sourceTier]) and the same penalties (made for another market ([RankedSource.foreign]), a cinema recording, a file
+ * far too small to be the title). So a preference never lifts a source over one it does not outrank today across those
+ * penalties: a foreign release or a recording stays exactly where today's order puts it among the others.
+ * Inside a run:
+ * 1. Inside the quality ceiling and the size limit before outside them. Inside, a size that is known comes before an
+ *    unknown one (a size the source does not print is not guessed, whatever its resolution or kind). A source of
+ *    unknown resolution counts as inside the ceiling. Outside, the closest comes first: the least above the ceiling,
+ *    then the least over the size limit.
+ * 2. Higher resolution first.
+ * 3. The preferred kind of release first (so it decides between sources of the same resolution, never for a lower one).
+ * 4. Today's picture score ([sourceScore]): HDR, codec, seeders. Ties keep today's order.
+ * The size is the stream's own file size when the addon gives it (behaviorHints.videoSize: the file, not a season
+ * pack), otherwise the largest the text prints. Episodes get the episode limit when the title's type has episodes.
+ * With every preference at a value that limits nothing the order is exactly the one Play used before preferences existed.
  *
  * After ranking, [bestSource] still keeps a series on the previous episode's release (its binge group) when that is
  * as quick to start, and the source a video was last played from ([rememberedSource]) is still started again first:
@@ -117,50 +135,66 @@ internal object SourcePreferencesRuntime {
     }
 }
 
-/** True when [source] is inside [prefs]' quality ceiling and size limit for a title of [type]. */
-internal fun SourcePreferences.allows(quality: StreamQuality, type: String): Boolean =
-    overCeiling(quality) == 0 && overSize(quality, type) == 0L
+/** True when a source of [quality] and [bytes] is inside [prefs]' quality ceiling and size limit for a title of [type]. */
+internal fun SourcePreferences.allows(quality: StreamQuality, type: String, bytes: Long? = quality.sizeBytes): Boolean =
+    overCeiling(quality) == 0 && overSize(bytes, type).let { it == null || it == 0L }
 
 private fun SourcePreferences.overCeiling(quality: StreamQuality): Int =
     ceiling.rank?.let { (quality.resolutionRank - it).coerceAtLeast(0) } ?: 0
 
-private fun SourcePreferences.overSize(quality: StreamQuality, type: String): Long {
+/** How far [bytes] is over the size limit: 0 inside (or no limit), null unknown. */
+private fun SourcePreferences.overSize(bytes: Long?, type: String): Long? {
     val limit = size.bytesFor(type) ?: return 0
-    val bytes = quality.sizeBytes ?: return 0 // An unknown size never rules a source out.
-    return (bytes - limit).coerceAtLeast(0)
+    return bytes?.let { (it - limit).coerceAtLeast(0) }
 }
 
-/** Step 2 of [SourcePreferences]' order: 0 a real release in a wanted language, 1 foreign, 2 a cam, 3 tiny. */
-private fun standing(source: RankedSource): Int {
+/** The stream's own file size as its addon states it (behaviorHints.videoSize), else the largest size its text prints. */
+internal fun fileBytes(source: RankedSource): Long? =
+    ((source.stream.payload["behaviorHints"] as? kotlinx.serialization.json.JsonObject)?.get("videoSize")
+        as? kotlinx.serialization.json.JsonPrimitive)?.content?.toLongOrNull()?.takeIf { it > 0 }
+        ?: source.display.quality.sizeBytes
+
+/** The penalties today's score gives: a run of sources side by side in today's order with equal ones is reordered. */
+private fun penalties(source: RankedSource): Int {
     val q = source.display.quality
-    return when { q.tiny -> 3; q.lowQuality -> 2; source.foreign -> 1; else -> 0 }
+    return (if (source.foreign) 1 else 0) or (if (q.lowQuality) 2 else 0) or (if (q.tiny) 4 else 0)
 }
 
 /** Ranking keys worked out once per source, not once per comparison. */
-private class Keyed(val source: RankedSource, val tier: Int, val standing: Int, val overRank: Int, val overBytes: Long,
+private class Keyed(val source: RankedSource, val tier: Int, val penalties: Int, val overRank: Int, val overBytes: Long?,
     val resolution: Int, val preferred: Boolean, val score: Int) {
-    val outside: Boolean get() = overRank > 0 || overBytes > 0
+    val outside: Boolean get() = overRank > 0 || (overBytes ?: 0) > 0
+    /** 0 known inside, 1 unknown, 2 known outside. */
+    val sizeState: Int get() = when { overBytes == null -> 1; overBytes > 0 -> 2; else -> 0 }
 }
 
-private val preferredOrder = compareByDescending<Keyed> { it.tier }.thenBy { it.standing }.thenBy { it.outside }
-    .thenBy { it.overRank }.thenBy { it.overBytes }.thenByDescending { it.resolution }
-    .thenByDescending { it.preferred }.thenByDescending { it.score }
+private val preferredOrder = compareBy<Keyed> { it.outside }.thenBy { it.overRank }.thenBy { it.sizeState }
+    .thenBy { it.overBytes ?: 0 }.thenByDescending { it.resolution }.thenByDescending { it.preferred }
+    .thenByDescending { it.score }
 
 /**
  * [playable] in [prefs]' order (see [SourcePreferences]); sources outside the limits come back marked
- * ([RankedSource.outsideLimits]) for the list's badge. With default preferences, [today] decides alone.
+ * ([RankedSource.outsideLimits]) for the list's badge. [today] is today's order: with default preferences it decides
+ * alone, otherwise it is the base the preferences reorder runs of.
  */
 internal fun orderSources(playable: List<RankedSource>, prefs: SourcePreferences, today: Comparator<RankedSource>): List<RankedSource> {
-    if (prefs.isDefault) return playable.sortedWith(today)
-    val keyed = ArrayList<Keyed>(playable.size)
-    for (source in playable) {
+    val base = playable.sortedWith(today)
+    if (prefs.isDefault) return base
+    val keyed = base.map { source ->
         val q = source.display.quality
-        keyed += Keyed(source, sourceTier(source.display), standing(source), prefs.overCeiling(q),
-            prefs.overSize(q, source.group.type), q.resolutionRank, prefs.kind != null && q.releaseKind == prefs.kind,
-            sourceScore(source.display, source.foreign))
+        Keyed(source, sourceTier(source.display), penalties(source), prefs.overCeiling(q),
+            prefs.overSize(fileBytes(source), source.group.type), q.resolutionRank,
+            prefs.kind != null && q.releaseKind == prefs.kind, sourceScore(source.display, source.foreign))
     }
-    keyed.sortWith(preferredOrder)
-    return keyed.map { key ->
+    val ordered = ArrayList<Keyed>(keyed.size)
+    var start = 0
+    while (start < keyed.size) {
+        var end = start + 1
+        while (end < keyed.size && keyed[end].tier == keyed[start].tier && keyed[end].penalties == keyed[start].penalties) end++
+        ordered += keyed.subList(start, end).sortedWith(preferredOrder) // Stable: ties keep today's order.
+        start = end
+    }
+    return ordered.map { key ->
         val s = key.source
         if (key.outside) RankedSource(s.group, s.index, s.stream, s.display, s.foreign, outsideLimits = true) else s
     }

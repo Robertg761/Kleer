@@ -15,9 +15,12 @@ import org.junit.Test
 class SourcePreferencesTest {
     private val english = setOf("en")
     private var links = 0
-    private fun s(name: String, description: String = "", binge: String? = null) = StreamDescriptor("a", buildJsonObject {
+    private fun s(name: String, description: String = "", binge: String? = null, videoSize: Long? = null) = StreamDescriptor("a", buildJsonObject {
         put("name", name); put("description", description); put("url", "https://fixture.invalid/${links++}")
-        if (binge != null) putJsonObject("behaviorHints") { put("bingeGroup", binge) }
+        if (binge != null || videoSize != null) putJsonObject("behaviorHints") {
+            if (binge != null) put("bingeGroup", binge)
+            if (videoSize != null) put("videoSize", videoSize)
+        }
     })
     private fun film(vararg streams: StreamDescriptor) = listOf(StreamGroup("a", "film", "movie", streams.toList(), false))
     private fun episode(vararg streams: StreamDescriptor) = listOf(StreamGroup("a", "show:1:1", "series", streams.toList(), false))
@@ -115,7 +118,7 @@ class SourcePreferencesTest {
         assertEquals(listOf(fhd, hd), order(film(uhd, fhd, hd), SourcePreferences(ceiling = QualityCeiling.FHD)).take(2))
     }
 
-    @Test fun aSizeLimitHasOneNumberForFilmsAndAnotherForEpisodesAndAnUnknownSizeFits() {
+    @Test fun aSizeLimitHasOneNumberForFilmsAndAnotherForEpisodesAndAnUnknownSizeComesAfterTheKnownInside() {
         val big = s("[RD⚡] 1080p", "Film.1080p.BluRay 30 GB"); val mid = s("[RD⚡] 1080p", "Film.1080p.WEB-DL 12 GB")
         val small = s("[RD⚡] 1080p", "Film.1080p.WEB-DL 3 GB"); val unknown = s("[RD⚡] 1080p", "Film.1080p.WEB-DL")
         val prefs = SourcePreferences(size = SizeLimit.MEDIUM) // films 20 GB, episodes 5 GB
@@ -180,7 +183,7 @@ class SourcePreferencesTest {
     @Test fun preferencesRoundTripThroughTheDevicesSettings() {
         val settings = AppSettings.inMemory()
         assertEquals(SourcePreferences.Default, SourcePreferences.current(settings))
-        val chosen = SourcePreferences(QualityCeiling.UHD, SizeLimit.SMALLEST, ReleaseKind.WEB)
+        val chosen = SourcePreferences(QualityCeiling.FHD, SizeLimit.SMALLEST, ReleaseKind.WEB)
         SourcePreferences.store(settings, chosen)
         assertEquals(chosen, SourcePreferences.current(settings))
         assertSame("cached while nothing changed", SourcePreferences.current(settings), SourcePreferences.current(settings))
@@ -188,6 +191,10 @@ class SourcePreferencesTest {
         assertTrue(settings.values.value.asMap().isEmpty())
         settings.set(SourcePreferences.CeilingKey, "8K")
         assertEquals("an unknown stored value reads as the default", SourcePreferences.Default, SourcePreferences.current(settings))
+        // Review A5: "4K" limited nothing and is gone; a stored one reads as No limit, so Play's order is today's.
+        settings.set(SourcePreferences.CeilingKey, "UHD")
+        assertEquals(SourcePreferences.Default, SourcePreferences.current(settings))
+        assertEquals(listOf("No limit", "1080p", "720p"), QualityCeiling.entries.map { it.label })
     }
 
     @Test fun theListMarksSourcesOutsideTheLimitsOnlyWhenALimitIsSet() {
@@ -208,5 +215,97 @@ class SourcePreferencesTest {
         val started = System.nanoTime()
         repeat(20) { rankedSources(film(*many.toTypedArray()), english, prefs) }
         assertTrue((System.nanoTime() - started) / 20 < 50_000_000)
+    }
+
+    // Review A1: the reviewer's probe lists, kept. A preference reorders sources only among those today's order puts side
+    // by side with the same start speed and the same penalties; nothing crosses a foreign, cam or tiny-file penalty.
+    private val cinemaOnly = listOf(s("Torrentio\n720p", "Film.2024.720p.HDCAM.ENGLISH.mkv\n👤 50 💾 1.4 GB"),
+        s("Torrentio\n720p", "Film.2024.720p.HDTS.ENGLISH.mkv\n👤 40 💾 1.3 GB"),
+        s("Torrentio\n1080p", "Film.2024.1080p.HDCAM.HINDI.WEB.mkv\n👤 90 💾 2.1 GB"))
+    private val camAgainstForeign = listOf(s("Torrentio\n1080p", "Film.2024.1080p.HDCAM.ENGLISH.mkv\n👤 50 💾 2 GB"),
+        s("Torrentio\n720p", "Film.2024.720p.HINDI.WEB-DL.mkv\n👤 50 💾 1 GB"))
+    private val everyPreference = QualityCeiling.entries.flatMap { c -> SizeLimit.entries.flatMap { z ->
+        (ReleaseKind.entries + listOf(null)).map { k -> SourcePreferences(c, z, k) } } }
+
+    @Test fun aPreferenceNeverLiftsASourceAcrossTodaysLanguageCamOrTinyFilePenalties() {
+        assertEquals("an English recording, not the Hindi one", cinemaOnly[0],
+            order(film(*cinemaOnly.toTypedArray()), SourcePreferences(kind = ReleaseKind.WEB)).first())
+        assertEquals(cinemaOnly[0], order(film(*cinemaOnly.toTypedArray()), SourcePreferences(ceiling = QualityCeiling.FHD)).first())
+        assertEquals("today the larger English cam wins: it still does", camAgainstForeign[0],
+            order(film(*camAgainstForeign.toTypedArray()), SourcePreferences(kind = ReleaseKind.WEB, size = SizeLimit.SMALLEST)).first())
+        fun penalties(r: RankedSource) = Triple(r.foreign, r.display.quality.lowQuality, r.display.quality.tiny)
+        for (list in listOf(fixtures, cinemaOnly, camAgainstForeign, fixtures + cinemaOnly + camAgainstForeign))
+            for (groups in listOf(film(*list.toTypedArray()), episode(*list.reversed().toTypedArray())))
+                for (prefs in everyPreference) {
+                    val base = rankedSourcesToday(groups, english)
+                    val ranked = rankedSources(groups, english, prefs)
+                    assertEquals(base.toSet(), ranked.map { it.stream }.toSet())
+                    for (i in ranked.indices) for (j in i + 1 until ranked.size) {
+                        val a = ranked[i]; val b = ranked[j]
+                        if (penalties(a) != penalties(b) || sourceTier(a.display) != sourceTier(b.display))
+                            assertTrue("$prefs: ${a.stream.payload["description"]} over ${b.stream.payload["description"]}",
+                                base.indexOf(a.stream) < base.indexOf(b.stream))
+                    }
+                }
+    }
+
+    // Review A5: a value that limits nothing is today's order, byte for byte.
+    @Test fun preferencesThatLimitNothingKeepTodaysOrderExactly() {
+        val settings = AppSettings.inMemory()
+        settings.set(SourcePreferences.CeilingKey, "UHD")
+        SourcePreferencesRuntime.bind(settings)
+        for (list in listOf(fixtures, cinemaOnly + camAgainstForeign)) {
+            val groups = film(*list.toTypedArray())
+            assertEquals(rankedSourcesToday(groups, english), rankedSources(groups, english).map { it.stream })
+            assertTrue(rankedSources(groups, english).none { it.outsideLimits })
+        }
+    }
+
+    // Review A2: an unknown size is neither inside nor outside; never excluded, never guessed from its kind.
+    @Test fun anUnknownSizeRanksAfterTheKnownInsideAndBeforeTheKnownOutside() {
+        val remux = s("[RD⚡] 2160p", "Film.2160p.UHD.BluRay.REMUX.HEVC.TrueHD.mkv")
+        val web = s("[RD⚡] 1080p", "Film.1080p.WEB-DL 6 GB")
+        val over = s("[RD⚡] 1080p", "Film.1080p.BluRay 12 GB")
+        val prefs = SourcePreferences(size = SizeLimit.SMALL) // films 8 GB
+        val ranked = rankedSources(film(remux, over, web), english, prefs)
+        assertEquals(listOf(web, remux, over), ranked.map { it.stream })
+        assertEquals("unknown is not marked", listOf(false, false, true), ranked.map { it.outsideLimits })
+        // Only unknown sizes: today's order among them, the 4K remux first.
+        assertSame(remux, order(film(s("[RD⚡] 1080p", "Film.1080p.WEB-DL"), remux), prefs).first())
+    }
+
+    // Review A6: the stream's own size (behaviorHints.videoSize) over a pack's printed size; the title's type decides.
+    @Test fun theSizeLimitUsesTheFilesOwnSizeAndTheTitlesType() {
+        val prefs = SourcePreferences(size = SizeLimit.SMALL) // episodes 2 GB
+        val inPack = s("[RD⚡] 1080p", "Show.S01.1080p.WEB-DL\nShow.S01E03.1080p.WEB-DL.mkv\n💾 45 GB", videoSize = 1_400_000_000)
+        val single = s("[RD⚡] 1080p", "Show.S01E03.1080p.WEB-DL.mkv\n💾 2.5 GB")
+        assertEquals(listOf(inPack, single), order(episode(single, inPack), prefs))
+        // The pack's size without the file's: over, as before (the text gives nothing better).
+        val packOnly = s("[RD⚡] 1080p", "Show.S01.1080p.WEB-DL\n💾 45 GB")
+        assertEquals(listOf(single, packOnly), order(episode(packOnly, single), prefs))
+        // A double episode and a special are episodes too: over the limit, the closest first.
+        val double = s("[RD⚡] 1080p", "Show.S01E01-E02.1080p.WEB-DL.mkv 3 GB")
+        val special = s("[RD⚡] 1080p", "Show.S00E01.1080p.WEB-DL.mkv 1.8 GB")
+        assertEquals(listOf(special, single, double), order(episode(double, single, special), prefs))
+        // Anime and TV have episodes; a film of another type gets the film number.
+        val anime = listOf(StreamGroup("a", "kitsu:1:3", "anime", listOf(single, special), false))
+        assertEquals(listOf(special, single), rankedSources(anime, english, prefs).map { it.stream })
+        val other = listOf(StreamGroup("a", "x", "other", listOf(single, special), false))
+        assertTrue(rankedSources(other, english, prefs).none { it.outsideLimits })
+    }
+
+    // Review A7: unambiguous names are read; ambiguous ones stay unrecognised.
+    @Test fun releaseKindMisreadsTheReviewFound() {
+        assertEquals(ReleaseKind.BLURAY, parseReleaseKind("[Group] Show - 01 (BD 1080p HEVC)"))
+        assertEquals(ReleaseKind.BLURAY, parseReleaseKind("Film.720p.BR-Rip.x264"))
+        assertEquals(ReleaseKind.BLURAY, parseReleaseKind("Film.1080p.BD-Rip"))
+        assertEquals(ReleaseKind.WEB, parseReleaseKind("Film.2160p.Web.x265"))
+        assertEquals(ReleaseKind.WEB, parseReleaseKind("[RD+] Comet\nFilm.1080p.WEB.h264"))
+        assertNull("a title word", parseReleaseKind("DARK.WEB.S01E01.720p.HDTV"))
+        assertNull("an addon's name", parseReleaseKind("[RD+] WEB Player\n1080p"))
+        assertNull("a full disc", parseReleaseKind("Film.2019.COMPLETE.BLURAY-GROUP"))
+        assertNull("a full disc", parseReleaseKind("Film.2019.1080p.BD50"))
+        assertNull("a bare BD with no resolution beside it", parseReleaseKind("Show BD Box"))
+        assertNull("web in prose after a resolution", parseReleaseKind("1080p, found on the web"))
     }
 }
