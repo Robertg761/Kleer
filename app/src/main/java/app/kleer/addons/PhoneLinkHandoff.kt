@@ -32,7 +32,9 @@ internal fun SendFromPhoneAction(television: Boolean, form: HandoffForm.Link, ti
         result = null
         val host = PhoneHandoffServer.localAddress()
         if (host == null) { phone = PhoneLink.NoNetwork; return }
-        val handoff = PhoneHandoffServer(scope, form = form, onSubmit = { submission ->
+        // Listens on the home-network address the QR code names only (not every interface: mobile data, VPN, IPv6).
+        val bind = runCatching { java.net.InetAddress.getByName(host) }.getOrNull()
+        val handoff = PhoneHandoffServer(scope, form = form, bindAddress = bind, onSubmit = { submission ->
             val link = submission.link.trim()
             val reply = if (link.isEmpty()) HandoffReply(false, form.empty)
                 else { withContext(Dispatchers.Main) { latest(link) }; HandoffReply(true, "Sent. Pick up the remote and carry on on the TV.") }

@@ -1,0 +1,47 @@
+{
+ "meta": {
+  "id": "tt0903747",
+  "type": "series",
+  "name": "Breaking Bad",
+  "poster": "https://images.metahub.space/poster/small/tt0903747/img",
+  "status": "Ended",
+  "videos": [
+   {
+    "id": "tt0903747:0:1",
+    "name": "Good Cop Bad Cop",
+    "season": 0,
+    "number": 1,
+    "episode": 1,
+    "firstAired": "2009-02-18T05:00:00.000Z",
+    "released": "2009-02-18T05:00:00.000Z"
+   },
+   {
+    "id": "tt0903747:5:14",
+    "name": "Ozymandias",
+    "season": 5,
+    "number": 14,
+    "episode": 14,
+    "firstAired": "2013-09-16T05:00:00.000Z",
+    "released": "2013-09-16T05:00:00.000Z"
+   },
+   {
+    "id": "tt0903747:5:15",
+    "name": "Granite State",
+    "season": 5,
+    "number": 15,
+    "episode": 15,
+    "firstAired": "2013-09-23T05:00:00.000Z",
+    "released": "2013-09-23T05:00:00.000Z"
+   },
+   {
+    "id": "tt0903747:5:16",
+    "name": "Felina",
+    "season": 5,
+    "number": 16,
+    "episode": 16,
+    "firstAired": "2013-09-30T05:00:00.000Z",
+    "released": "2013-09-30T05:00:00.000Z"
+   }
+  ]
+ }
+}

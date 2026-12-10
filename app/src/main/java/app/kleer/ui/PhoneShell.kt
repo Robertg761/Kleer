@@ -305,7 +305,7 @@ import app.kleer.features.FeatureToast
                 val selection = result.selection
                 if (selection != null) {
                     val look = loadingLook()
-                    imports.clearPlayback(); player.play(selection, playbackMetadata(model.state.value.details, selection), SourceChoice.AUTOMATIC)
+                    imports.clearPlayback(); player.play(selection, playbackMetadata(model.state.value.details, selection), SourceChoice.AUTOMATIC, resuming = true)
                     handOver(look) { pane = "player" }
                 }
                 else if (model.state.value.details != null) { streamsBack = if (preparationBack == "root" || preparationBack in app.kleer.features.FeaturePaneRoutes) preparationBack else "details"; pane = "streams" }
@@ -663,6 +663,35 @@ import app.kleer.features.FeatureToast
         if (television) { personLanding = name.trim(); contentMemory.last = null }
         pane = "root"
     }
+    // Asked from outside the app: a result chosen in the TV's own search, or "search for / play X on Kleer". A title
+    // opens as from the TV's Continue watching row; "play X" shows Search for X, then the title X names (Back returns
+    // to those results). See app.kleer.platform.
+    LaunchedEffect(Unit) { app.kleer.platform.receivePlatformRequests { request ->
+        if (request is app.kleer.platform.PlatformRequest.OpenTitle && pane == "player" && !imports.hasPlayback &&
+            model.state.value.metaId == request.id) return@receivePlatformRequests
+        quick.cancel()
+        if (pane == "player" || pane == "preparing") { if (imports.hasPlayback) returnImport() else player.stop() }
+        personReturn = null; personTrail = emptyList()
+        when (request) {
+            is app.kleer.platform.PlatformRequest.OpenTitle -> open(request.type, request.id)
+            is app.kleer.platform.PlatformRequest.Search, is app.kleer.platform.PlatformRequest.PlayBest -> {
+                val query = (request as? app.kleer.platform.PlatformRequest.Search)?.query
+                    ?: (request as app.kleer.platform.PlatformRequest.PlayBest).query
+                titleOrigin = null; titleTrail = emptyList()
+                section = "Search"
+                model.search(query)
+                if (television) { personLanding = query; contentMemory.last = null }
+                pane = "root"
+                if (request is app.kleer.platform.PlatformRequest.PlayBest) {
+                    val match = app.kleer.platform.awaitPlayMatch(query, model.state)
+                    if (match != null && section == "Search" && pane == "root" && model.state.value.query == query) {
+                        open(match.type, match.id)
+                        titleOrigin = "Search\n$query"
+                    }
+                }
+            }
+        }
+    } }
     fun navigate(name: String) {
         quick.cancel()
         personReturn = null; titleOrigin = null
@@ -804,6 +833,7 @@ import app.kleer.features.FeatureToast
                         onPreviousEpisode = { previousEpisode(state.details, state.videoId)?.let { video ->
                             state.details?.let { beginQuick(it.type, it.id, video.id, startOver = true, bingeGroup = player.currentBingeGroup) }
                         } })
+                    NextEpisodePrefetchEffect(quick.nextEpisode, player, state.details, state.videoId, enabled = !imports.hasPlayback)
                     handoff?.let { look ->
                         // The player's own words and its focused Cancel, so the fade shows no second chip or button.
                         PlayerPreparingLayer(look.backdrop, look.logo, look.title, look.episode, LOADING_STATUS, {},
@@ -821,7 +851,7 @@ import app.kleer.features.FeatureToast
                                 LaunchedEffect(Unit) { if (television) runCatching { cancelFocus.requestFocus() } }
                                 // Cancel is the screen's only control, so on a TV it is drawn focused from the first frame:
                                 // from the player (Next episode) focus lands a frame or two after the screen appears.
-                                PlayerPreparingLayer(look.backdrop, look.logo, look.title, look.episode, FINDING_SOURCE_STATUS, ::back,
+                                PlayerPreparingLayer(look.backdrop, look.logo, look.title, look.episode, if (quickState.prepared) LOADING_STATUS else FINDING_SOURCE_STATUS, ::back,
                                     cancelFocus, interactive = !isExiting(), pictureInPicture = pictureInPicture,
                                     cancelLooksFocused = television)
                             }
@@ -852,7 +882,7 @@ import app.kleer.features.FeatureToast
                                         player.updatePreferences(player.state.value.preferences.copy(preferredAddonKey = addonKey))
                                     }
                                     playbackOrigin = "streams"
-                                    imports.clearPlayback(); player.play(selection, playbackMetadata(shown.details, selection), pickedChoice(selection.stream)); throughBlack { pane = "player" } }, onSetupProvider = { openAddons("streams") },
+                                    imports.clearPlayback(); player.play(selection, playbackMetadata(shown.details, selection), pickedChoice(selection.stream), resuming = true); throughBlack { pane = "player" } }, onSetupProvider = { openAddons("streams") },
                                     backLabel = if (frozenWhileExiting(streamsBack).let { it == "root" || it in app.kleer.features.FeaturePaneRoutes }) "Back" else "Back to details") }
                             }
                             else -> if (television) Box(Modifier.fillMaxSize().onPreviewKeyEvent { userKeyed = true; false }) {
@@ -867,6 +897,9 @@ import app.kleer.features.FeatureToast
                                     } else false
                                 }, onFocusWithin = { railHasFocus = it }, contentFocus = contentFocus, modifier = Modifier.zIndex(1f),
                                     onItemFocused = { name -> railItem = name; if (name != "Home" && name != "Profile") userKeyed = true })
+                                // Home's landing below stops once this pane is leaving: the leaving copy is inert, and a
+                                // request into it took focus off the page that opened (a title opened from outside Kleer).
+                                val leaving by rememberUpdatedState(LocalPaneExiting.current)
                                 LaunchedEffect(Unit) {
                                     // Focus state left over from the previous visit to this pane says nothing about this one.
                                     contentHasFocus = false
@@ -890,12 +923,12 @@ import app.kleer.features.FeatureToast
                                         // on a placeholder, and when the loaded hero replaces it the window hands focus to
                                         // the first focusable, the rail.
                                         try {
-                                            while (attempts++ < 150 && !userKeyed) {
+                                            while (attempts++ < 150 && !userKeyed && !leaving) {
                                                 if (!contentHasFocus) runCatching { contentFocus.requestFocus() }
                                                 delay(100)
                                             }
                                         } finally { rootEntering = false }
-                                        if (!contentHasFocus && !railHasFocus && !userKeyed) runCatching { railFocus.getValue(section).requestFocus() }
+                                        if (!contentHasFocus && !railHasFocus && !userKeyed && !leaving) runCatching { railFocus.getValue(section).requestFocus() }
                                     } else if (section != "Settings" || settingsReturn == null) railFocus.getValue(section).requestFocus()
                                 }
                                 Box(Modifier.fillMaxSize().focusProperties {

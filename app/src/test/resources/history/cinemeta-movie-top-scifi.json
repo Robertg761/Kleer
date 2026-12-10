@@ -1,0 +1,1028 @@
+{
+"metas": [
+{
+"id": "tt34890576",
+"type": "movie",
+"name": "Clayface",
+"poster": "https://images.metahub.space/poster/small/tt34890576/img",
+"genres": [
+"Horror",
+"Sci-Fi",
+"Thriller"
+],
+"imdbRating": "7.4",
+"director": [
+"James Watkins"
+],
+"cast": [
+"Tom Rhys Harries",
+"Tim Faraday",
+"Naomi Todd"
+],
+"releaseInfo": "2026"
+},
+{
+"id": "tt21285562",
+"type": "movie",
+"name": "The Dog Stars",
+"poster": "https://images.metahub.space/poster/small/tt21285562/img",
+"genres": [
+"Action",
+"Sci-Fi",
+"Thriller"
+],
+"imdbRating": "6.2",
+"director": [
+"Ridley Scott"
+],
+"cast": [
+"Jacob Elordi",
+"Margaret Qualley",
+"Josh Brolin"
+],
+"releaseInfo": "2026"
+},
+{
+"id": "tt1392170",
+"type": "movie",
+"name": "The Hunger Games",
+"poster": "https://images.metahub.space/poster/small/tt1392170/img",
+"genres": [
+"Action",
+"Adventure",
+"Sci-Fi"
+],
+"imdbRating": "7.2",
+"director": [
+"Gary Ross"
+],
+"cast": [
+"Jennifer Lawrence",
+"Josh Hutcherson",
+"Liam Hemsworth"
+],
+"releaseInfo": "2012"
+},
+{
+"id": "tt12042730",
+"type": "movie",
+"name": "Project Hail Mary",
+"poster": "https://images.metahub.space/poster/small/tt12042730/img",
+"genres": [
+"Adventure",
+"Comedy",
+"Sci-Fi"
+],
+"imdbRating": "8.2",
+"director": [
+"Phil Lord",
+"Christopher Miller"
+],
+"cast": [
+"Ryan Gosling",
+"Sandra H\u00fcller",
+"James Ortiz"
+],
+"releaseInfo": "2026"
+},
+{
+"id": "tt10545296",
+"type": "movie",
+"name": "The Hunger Games: The Ballad of Songbirds & Snakes",
+"poster": "https://images.metahub.space/poster/small/tt10545296/img",
+"genres": [
+"Action",
+"Adventure",
+"Sci-Fi"
+],
+"imdbRating": "6.6",
+"director": [
+"Francis Lawrence"
+],
+"cast": [
+"Rachel Zegler",
+"Tom Blyth",
+"Viola Davis"
+],
+"releaseInfo": "2023"
+},
+{
+"id": "tt27165187",
+"type": "movie",
+"name": "The End of Oak Street",
+"poster": "https://images.metahub.space/poster/small/tt27165187/img",
+"genres": [
+"Action",
+"Adventure",
+"Mystery"
+],
+"imdbRating": "6.5",
+"director": [
+"David Robert Mitchell"
+],
+"cast": [
+"Anne Hathaway",
+"Ewan McGregor",
+"Maisy Stella"
+],
+"releaseInfo": "2026"
+},
+{
+"id": "tt26657236",
+"type": "movie",
+"name": "Backrooms",
+"poster": "https://images.metahub.space/poster/small/tt26657236/img",
+"genres": [
+"Horror",
+"Sci-Fi",
+"Thriller"
+],
+"imdbRating": "6.7",
+"director": [
+"Kane Parsons"
+],
+"cast": [
+"Chiwetel Ejiofor",
+"Renate Reinsve",
+"Mark Duplass"
+],
+"releaseInfo": "2026"
+},
+{
+"id": "tt15047880",
+"type": "movie",
+"name": "Disclosure Day",
+"poster": "https://images.metahub.space/poster/small/tt15047880/img",
+"genres": [
+"Action",
+"Mystery",
+"Sci-Fi"
+],
+"imdbRating": "6.4",
+"director": [
+"Steven Spielberg"
+],
+"cast": [
+"Emily Blunt",
+"Josh O&apos;Connor",
+"Colin Firth"
+],
+"releaseInfo": "2026"
+},
+{
+"id": "tt0816692",
+"type": "movie",
+"name": "Interstellar",
+"poster": "https://images.metahub.space/poster/small/tt0816692/img",
+"genres": [
+"Adventure",
+"Sci-Fi"
+],
+"imdbRating": "8.7",
+"director": [
+"Christopher Nolan"
+],
+"cast": [
+"Matthew McConaughey",
+"Anne Hathaway",
+"Jessica Chastain"
+],
+"releaseInfo": "2014"
+},
+{
+"id": "tt0482571",
+"type": "movie",
+"name": "The Prestige",
+"poster": "https://images.metahub.space/poster/small/tt0482571/img",
+"genres": [
+"Drama",
+"Mystery",
+"Sci-Fi"
+],
+"imdbRating": "8.5",
+"director": [
+"Christopher Nolan"
+],
+"cast": [
+"Christian Bale",
+"Hugh Jackman",
+"Scarlett Johansson"
+],
+"releaseInfo": "2006"
+},
+{
+"id": "tt10676052",
+"type": "movie",
+"name": "The Fantastic Four: First Steps",
+"poster": "https://images.metahub.space/poster/small/tt10676052/img",
+"genres": [
+"Action",
+"Adventure",
+"Sci-Fi"
+],
+"imdbRating": "6.8",
+"director": [
+"Matt Shakman"
+],
+"cast": [
+"Pedro Pascal",
+"Vanessa Kirby",
+"Ebon Moss-Bachrach"
+],
+"releaseInfo": "2025"
+},
+{
+"id": "tt1951265",
+"type": "movie",
+"name": "The Hunger Games: Mockingjay - Part 1",
+"poster": "https://images.metahub.space/poster/small/tt1951265/img",
+"genres": [
+"Action",
+"Adventure",
+"Sci-Fi"
+],
+"imdbRating": "6.6",
+"director": [
+"Francis Lawrence"
+],
+"cast": [
+"Jennifer Lawrence",
+"Josh Hutcherson",
+"Liam Hemsworth"
+],
+"releaseInfo": "2014"
+},
+{
+"id": "tt1375666",
+"type": "movie",
+"name": "Inception",
+"poster": "https://images.metahub.space/poster/small/tt1375666/img",
+"genres": [
+"Adventure",
+"Sci-Fi",
+"Thriller"
+],
+"imdbRating": "8.8",
+"director": [
+"Christopher Nolan"
+],
+"cast": [
+"Leonardo DiCaprio",
+"Joseph Gordon-Levitt",
+"Elliot Page"
+],
+"releaseInfo": "2010"
+},
+{
+"id": "tt0083658",
+"type": "movie",
+"name": "Blade Runner",
+"poster": "https://images.metahub.space/poster/small/tt0083658/img",
+"genres": [
+"Action",
+"Drama",
+"Sci-Fi"
+],
+"imdbRating": "8.1",
+"director": [
+"Ridley Scott"
+],
+"cast": [
+"Harrison Ford",
+"Rutger Hauer",
+"Sean Young"
+],
+"releaseInfo": "1982"
+},
+{
+"id": "tt1951266",
+"type": "movie",
+"name": "The Hunger Games: Mockingjay - Part 2",
+"poster": "https://images.metahub.space/poster/small/tt1951266/img",
+"genres": [
+"Action",
+"Adventure",
+"Sci-Fi"
+],
+"imdbRating": "6.6",
+"director": [
+"Francis Lawrence"
+],
+"cast": [
+"Jennifer Lawrence",
+"Josh Hutcherson",
+"Liam Hemsworth"
+],
+"releaseInfo": "2015"
+},
+{
+"id": "tt0120903",
+"type": "movie",
+"name": "X-Men",
+"poster": "https://images.metahub.space/poster/small/tt0120903/img",
+"genres": [
+"Action",
+"Adventure",
+"Sci-Fi"
+],
+"imdbRating": "7.3",
+"director": [
+"Bryan Singer"
+],
+"cast": [
+"Patrick Stewart",
+"Hugh Jackman",
+"Ian McKellen"
+],
+"releaseInfo": "2000"
+},
+{
+"id": "tt6723592",
+"type": "movie",
+"name": "Tenet",
+"poster": "https://images.metahub.space/poster/small/tt6723592/img",
+"genres": [
+"Action",
+"Sci-Fi",
+"Thriller"
+],
+"imdbRating": "7.3",
+"director": [
+"Christopher Nolan"
+],
+"cast": [
+"John David Washington",
+"Robert Pattinson",
+"Elizabeth Debicki"
+],
+"releaseInfo": "2020"
+},
+{
+"id": "tt12300742",
+"type": "movie",
+"name": "Bugonia",
+"poster": "https://images.metahub.space/poster/small/tt12300742/img",
+"genres": [
+"Comedy",
+"Crime",
+"Sci-Fi"
+],
+"imdbRating": "7.4",
+"director": [
+"Yorgos Lanthimos"
+],
+"cast": [
+"Emma Stone",
+"Jesse Plemons",
+"Aidan Delbis"
+],
+"releaseInfo": "2025"
+},
+{
+"id": "tt4154756",
+"type": "movie",
+"name": "Avengers: Infinity War",
+"poster": "https://images.metahub.space/poster/small/tt4154756/img",
+"genres": [
+"Action",
+"Adventure",
+"Sci-Fi"
+],
+"imdbRating": "8.4",
+"director": [
+"Anthony Russo",
+"Joe Russo"
+],
+"cast": [
+"Robert Downey Jr.",
+"Chris Hemsworth",
+"Mark Ruffalo"
+],
+"releaseInfo": "2018"
+},
+{
+"id": "tt0848228",
+"type": "movie",
+"name": "The Avengers",
+"poster": "https://images.metahub.space/poster/small/tt0848228/img",
+"genres": [
+"Action",
+"Sci-Fi"
+],
+"imdbRating": "8.0",
+"director": [
+"Joss Whedon"
+],
+"cast": [
+"Robert Downey Jr.",
+"Chris Evans",
+"Scarlett Johansson"
+],
+"releaseInfo": "2012"
+},
+{
+"id": "tt0133093",
+"type": "movie",
+"name": "The Matrix",
+"poster": "https://images.metahub.space/poster/small/tt0133093/img",
+"genres": [
+"Action",
+"Sci-Fi"
+],
+"imdbRating": "8.7",
+"director": [
+"Lana Wachowski",
+"Lilly Wachowski"
+],
+"cast": [
+"Keanu Reeves",
+"Laurence Fishburne",
+"Carrie-Anne Moss"
+],
+"releaseInfo": "1999"
+},
+{
+"id": "tt15940132",
+"type": "movie",
+"name": "War Machine",
+"poster": "https://images.metahub.space/poster/small/tt15940132/img",
+"genres": [
+"Action",
+"Sci-Fi",
+"Thriller"
+],
+"imdbRating": "6.3",
+"director": [
+"Patrick Hughes"
+],
+"cast": [
+"Alan Ritchson",
+"Stephan James",
+"Blake Richardson"
+],
+"releaseInfo": "2026"
+},
+{
+"id": "tt32141377",
+"type": "movie",
+"name": "28 Years Later: The Bone Temple",
+"poster": "https://images.metahub.space/poster/small/tt32141377/img",
+"genres": [
+"Horror",
+"Sci-Fi",
+"Thriller"
+],
+"imdbRating": "7.2",
+"director": [
+"Nia DaCosta"
+],
+"cast": [
+"Jack O&apos;Connell",
+"Alfie Williams",
+"Connor Newall"
+],
+"releaseInfo": "2026"
+},
+{
+"id": "tt2543164",
+"type": "movie",
+"name": "Arrival",
+"poster": "https://images.metahub.space/poster/small/tt2543164/img",
+"genres": [
+"Drama",
+"Mystery",
+"Sci-Fi"
+],
+"imdbRating": "7.9",
+"director": [
+"Denis Villeneuve"
+],
+"cast": [
+"Amy Adams",
+"Jeremy Renner",
+"Forest Whitaker"
+],
+"releaseInfo": "2016"
+},
+{
+"id": "tt5950044",
+"type": "movie",
+"name": "Superman",
+"poster": "https://images.metahub.space/poster/small/tt5950044/img",
+"genres": [
+"Action",
+"Adventure",
+"Sci-Fi"
+],
+"imdbRating": "7.0",
+"director": [
+"James Gunn"
+],
+"cast": [
+"David Corenswet",
+"Rachel Brosnahan",
+"Nicholas Hoult"
+],
+"releaseInfo": "2025"
+},
+{
+"id": "tt0290334",
+"type": "movie",
+"name": "X2: X-Men United",
+"poster": "https://images.metahub.space/poster/small/tt0290334/img",
+"genres": [
+"Action",
+"Sci-Fi",
+"Thriller"
+],
+"imdbRating": "7.4",
+"director": [
+"Bryan Singer"
+],
+"cast": [
+"Patrick Stewart",
+"Hugh Jackman",
+"Halle Berry"
+],
+"releaseInfo": "2003"
+},
+{
+"id": "tt2395427",
+"type": "movie",
+"name": "Avengers: Age of Ultron",
+"poster": "https://images.metahub.space/poster/small/tt2395427/img",
+"genres": [
+"Action",
+"Adventure",
+"Sci-Fi"
+],
+"imdbRating": "7.3",
+"director": [
+"Joss Whedon"
+],
+"cast": [
+"Robert Downey Jr.",
+"Chris Evans",
+"Mark Ruffalo"
+],
+"releaseInfo": "2015"
+},
+{
+"id": "tt0088763",
+"type": "movie",
+"name": "Back to the Future",
+"poster": "https://images.metahub.space/poster/small/tt0088763/img",
+"genres": [
+"Adventure",
+"Comedy",
+"Sci-Fi"
+],
+"imdbRating": "8.5",
+"director": [
+"Robert Zemeckis"
+],
+"cast": [
+"Michael J. Fox",
+"Christopher Lloyd",
+"Lea Thompson"
+],
+"releaseInfo": "1985"
+},
+{
+"id": "tt0107290",
+"type": "movie",
+"name": "Jurassic Park",
+"poster": "https://images.metahub.space/poster/small/tt0107290/img",
+"genres": [
+"Adventure",
+"Sci-Fi"
+],
+"imdbRating": "8.2",
+"director": [
+"Steven Spielberg"
+],
+"cast": [
+"Sam Neill",
+"Laura Dern",
+"Jeff Goldblum"
+],
+"releaseInfo": "1993"
+},
+{
+"id": "tt1483013",
+"type": "movie",
+"name": "Oblivion",
+"poster": "https://images.metahub.space/poster/small/tt1483013/img",
+"genres": [
+"Action",
+"Adventure",
+"Sci-Fi"
+],
+"imdbRating": "7.0",
+"director": [
+"Joseph Kosinski"
+],
+"cast": [
+"Tom Cruise",
+"Morgan Freeman",
+"Andrea Riseborough"
+],
+"releaseInfo": "2013"
+},
+{
+"id": "tt0087182",
+"type": "movie",
+"name": "Dune",
+"poster": "https://images.metahub.space/poster/small/tt0087182/img",
+"genres": [
+"Action",
+"Adventure",
+"Sci-Fi"
+],
+"imdbRating": "6.2",
+"director": [
+"David Lynch"
+],
+"cast": [
+"Kyle MacLachlan",
+"Virginia Madsen",
+"Francesca Annis"
+],
+"releaseInfo": "1984"
+},
+{
+"id": "tt2250912",
+"type": "movie",
+"name": "Spider-Man: Homecoming",
+"poster": "https://images.metahub.space/poster/small/tt2250912/img",
+"genres": [
+"Action",
+"Adventure",
+"Sci-Fi"
+],
+"imdbRating": "7.4",
+"director": [
+"Jon Watts"
+],
+"cast": [
+"Tom Holland",
+"Michael Keaton",
+"Robert Downey Jr."
+],
+"releaseInfo": "2017"
+},
+{
+"id": "tt0103064",
+"type": "movie",
+"name": "Terminator 2: Judgment Day",
+"poster": "https://images.metahub.space/poster/small/tt0103064/img",
+"genres": [
+"Action",
+"Adventure",
+"Sci-Fi"
+],
+"imdbRating": "8.6",
+"director": [
+"James Cameron"
+],
+"cast": [
+"Arnold Schwarzenegger",
+"Linda Hamilton",
+"Edward Furlong"
+],
+"releaseInfo": "1991"
+},
+{
+"id": "tt0338013",
+"type": "movie",
+"name": "Eternal Sunshine of the Spotless Mind",
+"poster": "https://images.metahub.space/poster/small/tt0338013/img",
+"genres": [
+"Drama",
+"Romance",
+"Sci-Fi"
+],
+"imdbRating": "8.3",
+"director": [
+"Michel Gondry"
+],
+"cast": [
+"Jim Carrey",
+"Kate Winslet",
+"Tom Wilkinson"
+],
+"releaseInfo": "2004"
+},
+{
+"id": "tt0371746",
+"type": "movie",
+"name": "Iron Man",
+"poster": "https://images.metahub.space/poster/small/tt0371746/img",
+"genres": [
+"Action",
+"Adventure",
+"Sci-Fi"
+],
+"imdbRating": "7.9",
+"director": [
+"Jon Favreau"
+],
+"cast": [
+"Robert Downey Jr.",
+"Gwyneth Paltrow",
+"Terrence Howard"
+],
+"releaseInfo": "2008"
+},
+{
+"id": "tt0145487",
+"type": "movie",
+"name": "Spider-Man",
+"poster": "https://images.metahub.space/poster/small/tt0145487/img",
+"genres": [
+"Action",
+"Adventure",
+"Sci-Fi"
+],
+"imdbRating": "7.4",
+"director": [
+"Sam Raimi"
+],
+"cast": [
+"Tobey Maguire",
+"Kirsten Dunst",
+"Willem Dafoe"
+],
+"releaseInfo": "2002"
+},
+{
+"id": "tt0458339",
+"type": "movie",
+"name": "Captain America: The First Avenger",
+"poster": "https://images.metahub.space/poster/small/tt0458339/img",
+"genres": [
+"Action",
+"Adventure",
+"Sci-Fi"
+],
+"imdbRating": "6.9",
+"director": [
+"Joe Johnston"
+],
+"cast": [
+"Chris Evans",
+"Hugo Weaving",
+"Samuel L. Jackson"
+],
+"releaseInfo": "2011"
+},
+{
+"id": "tt0084787",
+"type": "movie",
+"name": "The Thing",
+"poster": "https://images.metahub.space/poster/small/tt0084787/img",
+"genres": [
+"Horror",
+"Mystery",
+"Sci-Fi"
+],
+"imdbRating": "8.2",
+"director": [
+"John Carpenter"
+],
+"cast": [
+"Kurt Russell",
+"Wilford Brimley",
+"Keith David"
+],
+"releaseInfo": "1982"
+},
+{
+"id": "tt0088247",
+"type": "movie",
+"name": "The Terminator",
+"poster": "https://images.metahub.space/poster/small/tt0088247/img",
+"genres": [
+"Action",
+"Adventure",
+"Sci-Fi"
+],
+"imdbRating": "8.1",
+"director": [
+"James Cameron"
+],
+"cast": [
+"Arnold Schwarzenegger",
+"Linda Hamilton",
+"Michael Biehn"
+],
+"releaseInfo": "1984"
+},
+{
+"id": "tt0078748",
+"type": "movie",
+"name": "Alien",
+"poster": "https://images.metahub.space/poster/small/tt0078748/img",
+"genres": [
+"Sci-Fi"
+],
+"imdbRating": "8.4",
+"director": [
+"Ridley Scott"
+],
+"cast": [
+"Sigourney Weaver",
+"Tom Skerritt",
+"John Hurt"
+],
+"releaseInfo": "1979"
+},
+{
+"id": "tt1877832",
+"type": "movie",
+"name": "X-Men: Days of Future Past",
+"poster": "https://images.metahub.space/poster/small/tt1877832/img",
+"genres": [
+"Action",
+"Adventure",
+"Sci-Fi"
+],
+"imdbRating": "7.9",
+"director": [
+"Bryan Singer"
+],
+"cast": [
+"Patrick Stewart",
+"Ian McKellen",
+"Hugh Jackman"
+],
+"releaseInfo": "2014"
+},
+{
+"id": "tt0319262",
+"type": "movie",
+"name": "The Day After Tomorrow",
+"poster": "https://images.metahub.space/poster/small/tt0319262/img",
+"genres": [
+"Action",
+"Adventure",
+"Sci-Fi"
+],
+"imdbRating": "6.5",
+"director": [
+"Roland Emmerich"
+],
+"cast": [
+"Dennis Quaid",
+"Jake Gyllenhaal",
+"Emmy Rossum"
+],
+"releaseInfo": "2004"
+},
+{
+"id": "tt1270798",
+"type": "movie",
+"name": "X-Men: First Class",
+"poster": "https://images.metahub.space/poster/small/tt1270798/img",
+"genres": [
+"Action",
+"Sci-Fi"
+],
+"imdbRating": "7.7",
+"director": [
+"Matthew Vaughn"
+],
+"cast": [
+"James McAvoy",
+"Michael Fassbender",
+"Jennifer Lawrence"
+],
+"releaseInfo": "2011"
+},
+{
+"id": "tt1431045",
+"type": "movie",
+"name": "Deadpool",
+"poster": "https://images.metahub.space/poster/small/tt1431045/img",
+"genres": [
+"Action",
+"Comedy",
+"Sci-Fi"
+],
+"imdbRating": "8.0",
+"director": [
+"Tim Miller"
+],
+"cast": [
+"Ryan Reynolds",
+"Morena Baccarin",
+"T.J. Miller"
+],
+"releaseInfo": "2016"
+},
+{
+"id": "tt39143902",
+"type": "movie",
+"name": "Leviticus",
+"poster": "https://images.metahub.space/poster/small/tt39143902/img",
+"genres": [
+"Horror",
+"Romance",
+"Sci-Fi"
+],
+"imdbRating": "6.4",
+"director": [
+"Adrian Chiarella"
+],
+"cast": [
+"Tyallah Bullock",
+"Stacy Clausen",
+"Joe Bird"
+],
+"releaseInfo": "2026"
+},
+{
+"id": "tt14107334",
+"type": "movie",
+"name": "The Running Man",
+"poster": "https://images.metahub.space/poster/small/tt14107334/img",
+"genres": [
+"Action",
+"Adventure",
+"Sci-Fi"
+],
+"imdbRating": "6.3",
+"director": [
+"Edgar Wright"
+],
+"cast": [
+"Glen Powell",
+"Alyssa Benn",
+"Sienna Benn"
+],
+"releaseInfo": "2025"
+},
+{
+"id": "tt26584495",
+"type": "movie",
+"name": "Companion",
+"poster": "https://images.metahub.space/poster/small/tt26584495/img",
+"genres": [
+"Sci-Fi",
+"Thriller"
+],
+"imdbRating": "6.9",
+"director": [
+"Drew Hancock"
+],
+"cast": [
+"Sophie Thatcher",
+"Jack Quaid",
+"Lukas Gage"
+],
+"releaseInfo": "2025"
+},
+{
+"id": "tt1790864",
+"type": "movie",
+"name": "The Maze Runner",
+"poster": "https://images.metahub.space/poster/small/tt1790864/img",
+"genres": [
+"Action",
+"Mystery",
+"Sci-Fi"
+],
+"imdbRating": "6.8",
+"director": [
+"Wes Ball"
+],
+"cast": [
+"Dylan O&apos;Brien",
+"Kaya Scodelario",
+"Will Poulter"
+],
+"releaseInfo": "2014"
+},
+{
+"id": "tt1392190",
+"type": "movie",
+"name": "Mad Max: Fury Road",
+"poster": "https://images.metahub.space/poster/small/tt1392190/img",
+"genres": [
+"Action",
+"Adventure",
+"Sci-Fi"
+],
+"imdbRating": "8.1",
+"director": [
+"George Miller"
+],
+"cast": [
+"Tom Hardy",
+"Charlize Theron",
+"Nicholas Hoult"
+],
+"releaseInfo": "2015"
+}
+]
+}
