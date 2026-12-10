@@ -202,6 +202,21 @@ internal class SimklSender(private val accounts: SimklAccounts, private val outb
     }
 }
 
+/**
+ * A profile switch replaces the core's library while the old profile is still the current one (the core signs in as
+ * the new profile first; the profile list follows a moment later), so the diff of that snapshot is the other
+ * profile's history, not a change. Changes are kept only when the profile that made them still watches [holdMs]
+ * later; otherwise they are dropped (the next snapshot, under the new profile, is only remembered).
+ */
+internal class SimklSwitchGuard(private val current: () -> String, private val sleep: suspend (Long) -> Unit = { delay(it) },
+    private val holdMs: Long = 3_000) {
+    suspend fun keep(profile: String, changes: List<SimklChange>): List<SimklChange> {
+        if (changes.isEmpty()) return changes
+        sleep(holdMs)
+        return if (current() == profile) changes else emptyList()
+    }
+}
+
 /** Wires it up from `onStart`: library changes → [SimklWatchedDiff] → [SimklOutbox] → [SimklSender]. */
 internal object SimklSync {
     @Volatile private var outbox: SimklOutbox? = null
@@ -225,6 +240,7 @@ internal object SimklSync {
         val sender = SimklSender(accounts, outbox).also { this.sender = it }
         SimklWatchlistRuntime.cache = SimklWatchlistCache(env.context.filesDir).also { it.start(env, accounts) }
         val diff = SimklWatchedDiff()
+        val switches = SimklSwitchGuard(env::profileId)
         env.scope.launch {
             // Nothing at all happens without a client id.
             if (accounts.clientId() == null) accounts.changes.first { accounts.clientId() != null }
@@ -232,10 +248,13 @@ internal object SimklSync {
             combine(env.core.state, env.profileIds()) { s, p -> Triple(s.library, s.details, p) }
                 .distinctUntilChanged { a, b -> a.first === b.first && a.second === b.second && a.third == b.third }
                 .collect { (library, details, profile) ->
-                    val changes = diff.next(profile, library, details, System.currentTimeMillis())
-                    if (changes.isEmpty()) return@collect
+                    val seen = diff.next(profile, library, details, System.currentTimeMillis())
+                    if (seen.isEmpty()) return@collect
                     // Only connected profiles queue anything.
                     if (accounts.grant(profile) == null) return@collect
+                    // Never another profile's library, seen under this one's id during a switch.
+                    val changes = switches.keep(profile, seen)
+                    if (changes.isEmpty()) return@collect
                     withContext(Dispatchers.IO) { outbox.add(changes) }
                     sender.wake.value++
                 }

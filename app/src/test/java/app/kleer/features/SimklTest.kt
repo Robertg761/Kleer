@@ -200,6 +200,38 @@ class SimklSignInTest {
         assertTrue(server.requests.isEmpty())
     }
 
+    @Test fun aDisconnectDuringARefreshStaysDisconnectedAndARefreshRestartsNothing() = runBlocking {
+        val asked = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val release = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val server = object : SimklTransport {
+            override suspend fun send(method: String, url: String, headers: Map<String, String>, body: String?, contentType: String?): SimklResponse {
+                if (url.contains("/oauth2/token")) { asked.complete(Unit); release.await(); return SimklResponse(200, TokensJson.replace("at-fixture", "at-new")) }
+                return SimklResponse(200, "{}")
+            }
+        }
+        val accounts = SimklAccounts(SecretStore.inMemory(), builtInClientId = "cid", transport = server, now = { 0L })
+        accounts.save("p1", SimklGrant("at-old", "rt", expiresAt = 1_000, name = null))
+        val before = accounts.changes.value
+        val refreshing = async(Dispatchers.Default) { accounts.token("p1") }
+        asked.await()
+        val disconnecting = async(Dispatchers.Default) { accounts.disconnect("p1") }
+        release.complete(Unit)
+        refreshing.await(); disconnecting.await()
+        assertNull(accounts.grant("p1"))
+        // Only the disconnect told the sender and the watchlist to look again, not the refresh.
+        assertEquals(before + 1, accounts.changes.value)
+    }
+
+    @Test fun aSignInLeftWhileItsCodeShowsDoesNotKeepShowingIt() {
+        val accounts = SimklAccounts(SecretStore.inMemory(), builtInClientId = "cid", transport = StandInSimkl())
+        accounts.setStatus("p1", SimklStatus.ShowingCode("CODE", "https://simkl.com/pin", "https://simkl.com/pin?user_code=CODE", 0))
+        accounts.abandonSignIn("p1")
+        assertEquals(SimklStatus.NotConnected, accounts.status("p1").value)
+        accounts.setStatus("p1", SimklStatus.Connected("g"))
+        accounts.abandonSignIn("p1")
+        assertEquals(SimklStatus.Connected("g"), accounts.status("p1").value)
+    }
+
     @Test fun accountsKeepOneGrantPerProfileAndRefreshNearExpiry() = runBlocking {
         val server = StandInSimkl().apply { answer("/oauth2/token", SimklResponse(200, TokensJson.replace("at-fixture", "at-new"))) }
         var now = 0L
@@ -332,6 +364,24 @@ class SimklWatchedDiffTest {
         assertEquals(listOf(2, 3), all.map { it.mark.episode }); assertTrue(all.all { it.add })
         val off = diff.next("p", lib, series("tt0000100", true, false, true), 9)
         assertEquals(listOf(SimklMark("tt0000100", 1, 2, 9) to false), off.map { it.mark to it.add })
+    }
+
+    @Test fun aProfileSwitchNeverSendsOneProfilesLibraryAsTheOthersChanges() = runBlocking {
+        val diff = SimklWatchedDiff()
+        val mine = listOf(entry("tt0000001", "movie", watched = true), entry("tt0000002", "movie"))
+        val theirs = listOf(entry("tt0000001", "movie"), entry("tt0000002", "movie", watched = true))
+        diff.next("a", mine, null, 5)
+        // The core already holds b's library while a is still the profile in use: the diff looks like changes of a's.
+        val seen = diff.next("a", theirs, null, 5)
+        assertEquals(2, seen.size)
+        var current = "a"
+        val guard = SimklSwitchGuard({ current }, sleep = { current = "b" })
+        assertTrue(guard.keep("a", seen).isEmpty())
+        assertTrue(diff.next("b", theirs, null, 5).isEmpty())
+        // A real change, with no switch after it, is kept.
+        val real = diff.next("b", listOf(entry("tt0000001", "movie", watched = true), entry("tt0000002", "movie", watched = true)), null, 5)
+        assertEquals(real, SimklSwitchGuard({ "b" }, sleep = { }).keep("b", real))
+        assertEquals(1, real.size)
     }
 
     @Test fun anEpisodeFinishedInThePlayerAwayFromItsPage() {

@@ -110,9 +110,10 @@ internal class SimklAccounts(private val secrets: SecretStore, private val built
     suspend fun api(): SimklApi? = clientId()?.let { SimklApi(it, transport) }
 
     suspend fun grant(profile: String): SimklGrant? = SimklGrant.decode(secrets.get(grantName(profile)))
-    suspend fun save(profile: String, grant: SimklGrant?) {
+    /** [notify] false: the same connection with a fresh token (a refresh), which must not restart the sender or the watchlist. */
+    suspend fun save(profile: String, grant: SimklGrant?, notify: Boolean = true) {
         secrets.set(grantName(profile), grant?.encode())
-        changes.value++
+        if (notify) changes.value++
     }
 
     /** Reads what the card should show now. */
@@ -133,10 +134,16 @@ internal class SimklAccounts(private val secrets: SecretStore, private val built
         val api = api() ?: return null
         when (val answer = api.refresh(grant.refresh)) {
             is TokenAnswer.Tokens -> grant.copy(access = answer.access, refresh = answer.refresh ?: grant.refresh,
-                expiresAt = now() + answer.expiresInSeconds * 1000).also { save(profile, it) }.access
+                expiresAt = now() + answer.expiresInSeconds * 1000).also { save(profile, it, notify = false) }.access
             TokenAnswer.Rejected, TokenAnswer.Expired, TokenAnswer.BadClient -> { signedOut(profile); null }
             else -> grant.access   // offline: try the old one, a 401 will tell
         }
+    }
+
+    /** A sign-in stopped before it ended (its page closed): back to what the card showed before, never a dead code. */
+    fun abandonSignIn(profile: String) {
+        val now = status(profile).value
+        if (now is SimklStatus.ShowingCode || now == SimklStatus.Starting) setStatus(profile, SimklStatus.NotConnected)
     }
 
     /** Simkl answered 401: forget the grant and offer "Connect again". */
@@ -146,8 +153,8 @@ internal class SimklAccounts(private val secrets: SecretStore, private val built
     }
 
     suspend fun disconnect(profile: String) {
-        val grant = grant(profile)
-        save(profile, null)
+        // Under the refresh lock: a refresh running now would otherwise save its new token after this and reconnect.
+        val grant = refreshLock.withLock { grant(profile).also { save(profile, null) } }
         setStatus(profile, if (clientId() == null) SimklStatus.NoClientId else SimklStatus.NotConnected)
         grant?.let { g -> api()?.revoke(g.refresh ?: g.access) }
     }
