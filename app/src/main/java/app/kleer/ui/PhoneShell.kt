@@ -347,7 +347,9 @@ import app.kleer.features.FeatureToast
     }
     fun resume(entry: LibraryEntry) {
         if (entry.type == "other" && entry.id.startsWith("kleer-import:")) {
-            if (app.kleer.features.kids.KidsGate.refusesTool()) return pane = "imports"; imports.reopen(entry.id) }
+            if (app.kleer.features.kids.KidsGate.refusesTool()) return
+            pane = "imports"; imports.reopen(entry.id)
+        }
         else beginQuick(entry.type, entry.id, entry.videoId ?: entry.id)
     }
     fun clearProgress(entry: LibraryEntry) {
