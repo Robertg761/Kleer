@@ -97,7 +97,7 @@ import app.kleer.ui.*
 import java.util.Date
 import kotlinx.coroutines.delay
 
-private enum class PlayerSelector { SETTINGS, TRACKS, SUBTITLE_LANGUAGE, SLEEP, SPEED, PICTURE, SEEK, TIME, SYNC, EPISODES }
+private enum class PlayerSelector { SETTINGS, TRACKS, SUBTITLE_LANGUAGE, SLEEP, SPEED, PICTURE, SEEK, TIME, SYNC, EPISODES, SOUND_SYNC, CHAPTERS }
 private fun PlaybackState.canChooseSpeed(): Boolean =
     phase !in setOf(PlaybackPhase.IDLE, PlaybackPhase.FAILED, PlaybackPhase.ENDED) &&
         ((!capabilitiesKnown && phase == PlaybackPhase.RESOLVING) || canSetSpeed)
@@ -277,10 +277,11 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
         selector = kind
     }
     fun closeAll(restore: Boolean = true) {
-        if (selector == PlayerSelector.SYNC) showControls()
+        if (selector == PlayerSelector.SYNC || selector == PlayerSelector.SOUND_SYNC) showControls()
         restoreFocus = if (restore) when (selector) {
-            PlayerSelector.TRACKS, PlayerSelector.SUBTITLE_LANGUAGE, PlayerSelector.SYNC -> PlayerSelector.TRACKS
+            PlayerSelector.TRACKS, PlayerSelector.SUBTITLE_LANGUAGE, PlayerSelector.SYNC, PlayerSelector.SOUND_SYNC -> PlayerSelector.TRACKS
             PlayerSelector.EPISODES -> PlayerSelector.EPISODES
+            PlayerSelector.CHAPTERS -> PlayerSelector.CHAPTERS
             else -> PlayerSelector.SETTINGS
         } else null
         restoreSubtitleLanguage = null
@@ -417,7 +418,7 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
         TimeDisplay.FINISH_TIME -> trailingLabel()
     }
     // Keep subtitles above the visible controls (and back at the bottom once they hide).
-    val syncOpen = selector == PlayerSelector.SYNC
+    val syncOpen = selector == PlayerSelector.SYNC || selector == PlayerSelector.SOUND_SYNC
     val bottomShown = controlsVisible && active && !preparing
     LaunchedEffect(bottomShown, controlsLocked, pictureInPicture, controlsHeightPx, syncOpen) {
         controller.setSubtitleInset(if (bottomShown && !controlsLocked && !pictureInPicture && !syncOpen) controlsHeightPx else 0)
@@ -472,7 +473,7 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
     // Skip intro / Skip recap: where this episode's opening and recap are, from the community databases. One state for
     // the screen's life (not keyed), so the derived values below always read the current answer.
     val skips = remember { mutableStateOf(SkipSegments.NONE) }
-    val skipsWanted = state.preferences.skipIntros && skipLookup != null && !state.live
+    val skipsWanted = state.preferences.skipIntros != IntroSkipMode.OFF && skipLookup != null && !state.live
     val latestFindSkips by rememberUpdatedState(findSkips)
     LaunchedEffect(skipLookup, state.sourceGeneration, skipsWanted) {
         skips.value = SkipSegments.NONE
@@ -482,12 +483,17 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
         while (controller.state.value.knownDuration() == null && waited < 5_000) { delay(250); waited += 250 }
         skips.value = latestFindSkips(key, controller.state.value.knownDuration())
     }
+    val autoSkipping by rememberUpdatedState(state.preferences.skipIntros == IntroSkipMode.AUTOMATIC)
+    val currentAutoSkipper = remember(skipLookup) { AutoSkipper() }
+    val autoSkipper by rememberUpdatedState(currentAutoSkipper)
     // The part being played now, if it can be skipped. Derived, so the ticking position only reaches the screen when
     // the answer changes (into a segment, out of it).
     val skipNow by remember { derivedStateOf {
         val now = ticking.value
         if (now.live || now.phase !in setOf(PlaybackPhase.PLAYING, PlaybackPhase.PAUSED, PlaybackPhase.BUFFERING)) null
         else skips.value.at(input.gesture.previewMs ?: now.positionMs)
+            // Skipping by themselves: no button for a part that is about to be jumped past (AutoSkip.kt).
+            ?.takeIf { !autoSkipping || autoSkipper.offersButton(it) }
     } }
     // Back puts the floating button away for that segment; it is still offered in the controls.
     var skipDismissed by remember { mutableStateOf<SkipSegment?>(null) }
@@ -513,11 +519,27 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
     // at once, as everywhere else in it (issue #65).
     BackHandler(television && creditsNext && !controlsVisible && !pictureInPicture && selector == null) { creditsDismissedFor = state.sourceGeneration }
     /** Jump past [segment]; playback carries on from where it ends. */
-    fun skip(segment: SkipSegment) {
-        if (!controller.state.value.canSeekRelative()) return
+    fun skip(segment: SkipSegment): Boolean {
+        if (!controller.state.value.canSeekRelative()) return false
         skipDismissed = segment
+        autoSkipper.skipped(segment)
         controller.seekTo(segment.endMs)
+        return true
     }
+    /**
+     * The viewer chose to watch from [positionMs] (a chapter): an intro or recap there, or starting a moment later, is
+     * theirs, with the Skip button instead of a jump ([AutoSkipper.choseToWatch]). The Chapters list calls this once
+     * the stacks are joined.
+     */
+    @Suppress("UNUSED") fun watchFrom(positionMs: Long) {
+        autoSkipper.choseToWatch(positionMs, skips.value)
+        controller.seekTo(positionMs)
+    }
+    var skippedNote by remember { mutableStateOf<SkipNote?>(null) }
+    AutoSkipEffect(autoSkipping, autoSkipper, ticking, { skips.value }, { input.gesture.previewMs != null }) { segment ->
+        if (skip(segment)) skippedNote = SkipNote(segment.kind)
+    }
+    LaunchedEffect(skippedNote) { if (skippedNote != null) { delay(AutoSkipper.NOTE_MS); skippedNote = null } }
     // The floating Skip button: over the picture while the part plays, until it is used or put away with Back. On a
     // television it is OK's job while it shows (as on other streaming apps); with the controls up it moves into them.
     val skipFloating = started && skipNow != null && skipNow != skipDismissed && !controlsLocked && !pictureInPicture && selector == null &&
@@ -779,7 +801,9 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                     .clip(CinemaShapes.Pill).background(Color.Black.copy(alpha = .6f)).padding(horizontal = 16.dp, vertical = 8.dp),
                     style = CinemaStyle.LabelL)
             }
-            if (syncOpen && !pictureInPicture) {
+            if (selector == PlayerSelector.SOUND_SYNC && !pictureInPicture)
+                SoundTimingStrip(controller, state, gutter, { closeAll() }, Modifier.align(Alignment.TopCenter))
+            if (selector == PlayerSelector.SYNC && !pictureInPicture) {
                 // Non-modal: the subtitles being adjusted stay visible below the strip.
                 val syncFocus = remember { FocusRequester() }
                 LaunchedEffect(Unit) { try { syncFocus.requestFocus() } catch (_: IllegalStateException) {} }
@@ -1094,6 +1118,9 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                                     if (nextEpisodeLabel != null && state.phase != PlaybackPhase.ENDED)
                                         PlayerIconButton(KleerIcons.SkipNext, "Next episode", onNextEpisode,
                                             named("Next episode · $nextEpisodeLabel"), size = 40.dp, iconSize = 20.dp)
+                                    if (state.chapters.isNotEmpty()) PlayerIconButton(ChapterIcon, CHAPTERS,
+                                        { open(PlayerSelector.CHAPTERS) }, Modifier.focusRequester(launcherFocus.getValue(PlayerSelector.CHAPTERS))
+                                            .then(named(CHAPTERS)), size = 40.dp, iconSize = 20.dp)
                                     PlayerIconButton(KleerIcons.Subtitles, "Audio & subtitles", { open(PlayerSelector.TRACKS) },
                                         Modifier.focusRequester(launcherFocus.getValue(PlayerSelector.TRACKS)).then(named("Audio & subtitles")),
                                         size = 40.dp, iconSize = 20.dp)
@@ -1203,6 +1230,8 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                                 // The preparing layer owns the only Cancel until the first picture arrives.
                                 if (started && state.phase == PlaybackPhase.BUFFERING)
                                     PlayerPill("Cancel", Icons.Default.Close, onChooseSource, quiet = true, size = pillSize)
+                                if (state.chapters.isNotEmpty()) PlayerPill(CHAPTERS, ChapterIcon, { open(PlayerSelector.CHAPTERS) },
+                                    Modifier.focusRequester(launcherFocus.getValue(PlayerSelector.CHAPTERS)), size = pillSize)
                                 PlayerPill("Audio & subtitles", KleerIcons.Subtitles, { open(PlayerSelector.TRACKS) },
                                     Modifier.focusRequester(launcherFocus.getValue(PlayerSelector.TRACKS)), size = pillSize)
                                 PlayerPill("Playback settings", KleerIcons.Tune, { open(PlayerSelector.SETTINGS) },
@@ -1233,6 +1262,20 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                 }
             }
 
+            // "Skipped intro", where the button was: words only, never focused, gone in a few seconds.
+            // Hidden while the floating Skip button is up (it sits in the same place). The lift above the controls only
+            // exists while a note is on screen, and is read when placing, so showing the controls recomposes nothing.
+            val heldNote = rememberHeld(skippedNote?.takeIf { !pictureInPicture && selector == null && !creditsNext && !skipFloating })
+            AnimatedVisibility(skippedNote != null && !pictureInPicture && selector == null && !creditsNext && !skipFloating && heldNote != null,
+                Modifier.align(Alignment.BottomEnd).padding(if (television) 48.dp else 20.dp),
+                enter = fadeIn(motion.tween(Motion.Medium, easing = Motion.Decelerate)),
+                exit = fadeOut(motion.tween(Motion.Short, easing = Motion.Linear))) {
+                val noteLift = androidx.compose.animation.core.animateIntAsState(
+                    if (bottomShown && !controlsLocked) controlsHeightPx else 0, motion.tween(Motion.Medium), label = "note lift")
+                heldNote?.let { note -> SkippedNote(note.kind, television,
+                    Modifier.offset { androidx.compose.ui.unit.IntOffset(0, -noteLift.value) }) }
+            }
+
             // Drawn before the panel but above the hidden-controls layer, so it can be tapped or focused.
             if (creditsNext && !controlsVisible && !controlsLocked && !pictureInPicture && selector == null) {
                 PlayerPill("Next episode", KleerIcons.SkipNext, onNextEpisode, Modifier.align(Alignment.BottomEnd).padding(24.dp)
@@ -1240,7 +1283,7 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
             }
 
             if (!pictureInPicture) {
-                val held = rememberHeld(selector?.takeIf { it != PlayerSelector.SYNC })
+                val held = rememberHeld(selector?.takeIf { it != PlayerSelector.SYNC && it != PlayerSelector.SOUND_SYNC })
                 val side = television || maxWidth > maxHeight
                 // Dim and dismiss layer. Pointer-only, so it never joins focus traversal. A television has nothing to tap,
                 // and leaves the picture as it is beside the menu.
@@ -1293,6 +1336,7 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                                     subtitleLanguageFocus = subtitleLanguageFocus, clearSubtitleRestore = { restoreSubtitleLanguage = null },
                                     onOpenSubtitleLanguage = ::openSubtitleLanguage,
                                     onOpenSync = { selector = PlayerSelector.SYNC; controlsVisible = false },
+                                    onOpenSoundSync = { selector = PlayerSelector.SOUND_SYNC; controlsVisible = false },
                                     compactControls = compact, onStopPlayback = onStopPlayback, previousEpisodeLabel = previousEpisodeLabel,
                                     onPreviousEpisode = onPreviousEpisode, skipAvailable = skipLookup != null)
                             }
@@ -1359,6 +1403,7 @@ private fun PlayerPanelBody(kind: PlayerSelector, controller: PlaybackController
     onAccept: ((PlaybackPreferences) -> PlaybackPreferences) -> Unit, onLock: () -> Unit,
     subtitleLanguage: String?, restoreSubtitleLanguage: String?, subtitleLanguageFocus: FocusRequester,
     clearSubtitleRestore: () -> Unit, onOpenSubtitleLanguage: (String) -> Unit, onOpenSync: () -> Unit,
+    onOpenSoundSync: () -> Unit,
     compactControls: Boolean, onStopPlayback: (() -> Unit)?,
     previousEpisodeLabel: String?, onPreviousEpisode: () -> Unit, skipAvailable: Boolean) {
     val currentChoiceFocus = remember(kind) { FocusRequester() }
@@ -1388,15 +1433,17 @@ private fun PlayerPanelBody(kind: PlayerSelector, controller: PlaybackController
         PlayerSelector.TRACKS -> "Audio & subtitles"
         PlayerSelector.SUBTITLE_LANGUAGE -> "Subtitles · ${subtitleLanguage.orEmpty()}"
         PlayerSelector.SYNC -> "Subtitle timing"
+        PlayerSelector.SOUND_SYNC -> SOUND_TIMING
         PlayerSelector.SLEEP -> "Sleep timer"
         PlayerSelector.SPEED -> PlaybackSettingNames.SPEED
         PlayerSelector.PICTURE -> PlaybackSettingNames.PICTURE
         PlayerSelector.SEEK -> PlaybackSettingNames.SKIP_STEP
         PlayerSelector.TIME -> PlaybackSettingNames.TIME
         PlayerSelector.EPISODES -> "Episodes"
+        PlayerSelector.CHAPTERS -> CHAPTERS
     }
     PlayerPanelPage(title, when (kind) {
-        PlayerSelector.SETTINGS, PlayerSelector.TRACKS -> "Close"
+        PlayerSelector.SETTINGS, PlayerSelector.TRACKS, PlayerSelector.CHAPTERS -> "Close"
         PlayerSelector.SUBTITLE_LANGUAGE -> "Back to Audio & subtitles"
         else -> "Back to settings"
     }, onClose, fill = side, modifier = if (side) Modifier.fillMaxSize() else Modifier.fillMaxWidth()) {
@@ -1421,13 +1468,10 @@ private fun PlayerPanelBody(kind: PlayerSelector, controller: PlaybackController
                     Modifier.focusRequester(launcherFocus.getValue(PlayerSelector.SEEK)), icon = KleerIcons.Forward)
                 PanelRow("${PlaybackSettingNames.TIME} · ${state.preferences.timeDisplay.label()}", { onOpen(PlayerSelector.TIME) },
                     Modifier.focusRequester(launcherFocus.getValue(PlayerSelector.TIME)), icon = KleerIcons.Timer)
-                if (skipAvailable) {
-                    val skipping = state.preferences.skipIntros
-                    PanelSwitchRow("Skip intro button", skipping, {
-                        val current = controller.state.value.preferences
-                        controller.updatePreferences(current.copy(skipIntros = !current.skipIntros))
-                    }, icon = KleerIcons.FastForward)
-                }
+                if (skipAvailable) PanelRow("$INTROS_SETTING · ${state.preferences.skipIntros.label()}", {
+                    val current = controller.state.value.preferences
+                    controller.updatePreferences(current.copy(skipIntros = current.skipIntros.next()))
+                }, icon = KleerIcons.FastForward, opens = false)
                 PanelRow("Sleep timer · ${sleepRemaining?.let { "${sleepLeft(it)} left" } ?: "Off"}", { onOpen(PlayerSelector.SLEEP) },
                     Modifier.focusRequester(launcherFocus.getValue(PlayerSelector.SLEEP)), icon = KleerIcons.Bedtime, enabled = active)
                 if (!television && active) PanelRow("Lock controls", onLock, icon = Icons.Default.Lock, opens = false)
@@ -1440,7 +1484,7 @@ private fun PlayerPanelBody(kind: PlayerSelector, controller: PlaybackController
                 PanelRow("Stop playback", { onCloseAll(false); (onStopPlayback ?: onChooseSource)() }, icon = KleerIcons.Stop, opens = false)
             }
             PlayerSelector.TRACKS -> TracksPage(controller, state, wide, ::focusCurrent, onCloseAll, restoreSubtitleLanguage,
-                subtitleLanguageFocus, onOpenSubtitleLanguage, onOpenSync)
+                subtitleLanguageFocus, onOpenSubtitleLanguage, onOpenSync, onOpenSoundSync)
             PlayerSelector.SUBTITLE_LANGUAGE -> {
                 // The live list, not the grouped one: it grows while addons answer and survives regrouping.
                 val variants = subtitleVariants(state.subtitles, subtitleLanguage)
@@ -1456,8 +1500,11 @@ private fun PlayerPanelBody(kind: PlayerSelector, controller: PlaybackController
                     variants.isEmpty() -> PanelNote("These subtitles are no longer offered for this video.")
                 }
             }
-            PlayerSelector.SYNC -> Unit // Rendered as a non-modal strip over the video.
+            PlayerSelector.SYNC, PlayerSelector.SOUND_SYNC -> Unit // Rendered as a non-modal strip over the video.
             PlayerSelector.EPISODES -> Unit // The episode picker is its own page (EpisodePicker).
+            PlayerSelector.CHAPTERS -> ChapterChoices(state.chapters, controller.state.value.positionMs, ::focusCurrent) { startMs ->
+                controller.seekTo(startMs); onCloseAll(true)
+            }
             PlayerSelector.SLEEP -> {
                 CinemaText("Pause playback after a while. Stopping or changing videos clears this timer.",
                     Modifier.padding(horizontal = 8.dp, vertical = 4.dp), style = CinemaStyle.BodyM, color = CinemaColors.TextSecondary)
@@ -1500,6 +1547,15 @@ private fun PlayerPanelBody(kind: PlayerSelector, controller: PlaybackController
                     val current = controller.state.value.preferences
                     controller.updatePreferences(current.copy(progressiveSeeking = !current.progressiveSeeking))
                 }, supporting = "Hold left or right to speed up")
+                // Its own choice, kept beside the other seeking settings; each press moves to the next length.
+                PanelRow("$REWIND_SETTING · ${rewindLabel(state.preferences.resumeRewindMs)}", {
+                    val current = controller.state.value.preferences
+                    controller.updatePreferences(current.copy(resumeRewindMs = nextRewind(current.resumeRewindMs)))
+                }, supporting = REWIND_HINT, opens = false)
+                PanelSwitchRow(SKIP_BACK_SUBTITLES_SETTING, state.preferences.subtitlesOnSkipBack, {
+                    val current = controller.state.value.preferences
+                    controller.updatePreferences(current.copy(subtitlesOnSkipBack = !current.subtitlesOnSkipBack))
+                }, supporting = "When subtitles are off")
             }
             PlayerSelector.TIME -> TimeDisplay.entries.forEach { display ->
                 val selected = state.preferences.timeDisplay == display
@@ -1513,7 +1569,8 @@ private fun PlayerPanelBody(kind: PlayerSelector, controller: PlaybackController
 @Composable
 private fun ColumnScope.TracksPage(controller: PlaybackController, state: PlaybackState, wide: Boolean,
     focusCurrent: (Boolean) -> Modifier, onCloseAll: (Boolean) -> Unit, restoreSubtitleLanguage: String?,
-    subtitleLanguageFocus: FocusRequester, onOpenSubtitleLanguage: (String) -> Unit, onOpenSync: () -> Unit) {
+    subtitleLanguageFocus: FocusRequester, onOpenSubtitleLanguage: (String) -> Unit, onOpenSync: () -> Unit,
+    onOpenSoundSync: () -> Unit) {
     val options = state.preferences.options
     val audioRows = remember(state.audio) { LanguageNames.rows(state.audio) }
     val subtitleRows = remember(state.subtitles) { LanguageNames.rows(state.subtitles) }
@@ -1542,6 +1599,9 @@ private fun ColumnScope.TracksPage(controller: PlaybackController, state: Playba
             PanelRow(row.title, { controller.selectAudio(row.track.id); onCloseAll(true) },
                 focusCurrent(row.track.selected), selected = row.track.selected)
         }
+        if (state.audio.isNotEmpty()) PanelRow("$SOUND_TIMING · ${soundDelayLabel(state.soundDelayMs)}", onOpenSoundSync,
+            icon = KleerIcons.Timer)
+        ClearerVoicesPanelRow(controller, options.clearerVoices, state.soundPassthrough)
     }
     val subtitles: @Composable ColumnScope.() -> Unit = {
         PanelSection("Subtitles")

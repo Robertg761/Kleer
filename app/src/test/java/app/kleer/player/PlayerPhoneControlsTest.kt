@@ -246,6 +246,20 @@ abstract class PlayerPhoneControlsBase(private val shots: String) {
         compose.onNodeWithText("Skip intro").assertDoesNotExist()
     }
 
+    @Test fun anIntroSkippedByItselfLeavesANoteAboveTheControls() = withPlayer(introSkip = IntroSkipMode.AUTOMATIC,
+        skips = SkipSegments(listOf(SkipSegment(SkipKind.INTRO, START_MS - 30_000L, START_MS + 60_000L)))) { f ->
+        assertEquals(listOf(START_MS + 60_000L), f.engine.seeks)
+        val note = compose.onNodeWithText("Skipped intro").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        compose.onNodeWithText("Skip intro").assertDoesNotExist()
+        val settings = compose.onNodeWithText("Playback settings").fetchSemanticsNode().boundsInRoot
+        assertTrue("The note (${note.bottom}) sits above the bottom controls (${settings.top})", note.bottom <= settings.top)
+        compose.onNode(hasText("Skipped intro") and hasClickAction()).assertDoesNotExist()
+        shot("22-skipped-intro")
+        compose.mainClock.advanceTimeBy(AutoSkipper.NOTE_MS + 500)
+        compose.onNodeWithText("Skipped intro").assertDoesNotExist()
+        assertEquals(0, f.engine.pauses)
+    }
+
     private fun shot(name: String) {
         val dir = System.getProperty("kleer.shots") ?: return
         compose.waitForIdle()
@@ -264,12 +278,14 @@ abstract class PlayerPhoneControlsBase(private val shots: String) {
     internal class Fixture(val controller: PlaybackController, val engine: Engine)
 
     private fun withPlayer(seasons: List<PlayerSeason> = fixtureSeasons(), nextEpisodeLabel: String? = "S1 · E4 · Call Me Red",
-        onNext: () -> Unit = {}, onPlayEpisode: (String) -> Unit = {}, skips: SkipSegments? = null, test: (Fixture) -> Unit) {
+        onNext: () -> Unit = {}, onPlayEpisode: (String) -> Unit = {}, skips: SkipSegments? = null,
+        introSkip: IntroSkipMode = IntroSkipMode.BUTTON, test: (Fixture) -> Unit) {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         val engine = Engine()
         lateinit var controller: PlaybackController
         compose.runOnUiThread {
             controller = PlaybackController(scope, { engine }, { CoreCommandResult.Success })
+            controller.updatePreferences(controller.state.value.preferences.copy(skipIntros = introSkip))
             controller.play(SelectedStream("series", "phone-fixture", StreamDescriptor("fixture",
                 buildJsonObject { put("url", "https://fixture.invalid/video") }), 0, "phone-fixture-show"))
         }
