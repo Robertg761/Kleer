@@ -418,7 +418,8 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         // source Kleer started in place of one that failed.
         clear(endService = false, keepSleepTimer = sameStream || keepSleepTimer)
         // A restart of a direct source (same stream) stays direct; anything else is not.
-        direct = newDirect ?: direct?.takeIf { it.stream === selection.stream }
+        // A selection made for this direct source (an older link of it too) never becomes a catalog start.
+        direct = newDirect ?: direct?.takeIf { it.stream === selection.stream || selection.videoId == directSelectionId(it.source) }
         directSourceState.value = direct?.source
         val directNow = direct
         playedThisStart = false
@@ -705,7 +706,10 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
             val stream = directStream(fresh, current.source.fileName)
             current.stream = stream
             current.uri = fresh
-            launch(directSelection(current.source, stream, mutableState.value.positionMs), activeMetadata, startPlaying = desiredPlaying,
+            val selection = directSelection(current.source, stream, mutableState.value.positionMs)
+            // "Try again" goes back to the fresh link: the expired one would start as a catalog stream.
+            chain?.preferred = selection
+            launch(selection, activeMetadata, startPlaying = desiredPlaying,
                 recovery = PlaybackRecovery.RESTARTING, exact = true, keepSleepTimer = true, newDirect = current)
         }
         return true

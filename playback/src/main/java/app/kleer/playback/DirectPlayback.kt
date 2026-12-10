@@ -46,5 +46,7 @@ internal fun directStream(uri: String, fileName: String?): StreamDescriptor = St
     if (fileName != null) putJsonObject("behaviorHints") { put("filename", fileName) }
 })
 
+internal fun directSelectionId(source: DirectSource) = "kleer-direct:" + source.stableId
+
 internal fun directSelection(source: DirectSource, stream: StreamDescriptor, resumeMs: Long): SelectedStream =
-    SelectedStream("movie", "kleer-direct:" + source.stableId, stream, resumeMs.coerceAtLeast(0))
+    SelectedStream("movie", directSelectionId(source), stream, resumeMs.coerceAtLeast(0))
