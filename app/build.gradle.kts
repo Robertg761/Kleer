@@ -23,8 +23,11 @@ android {
             ?: version.split('.').map { it.toInt() }.let { (major, minor, patch) -> major * 1_000_000 + minor * 1_000 + patch }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += (System.getenv("KLEER_ABIS") ?: "arm64-v8a,armeabi-v7a,x86_64").split(",") }
+        // Simkl's client id (feature 19): never committed. -Pkleer.simklClientId=… or KLEER_SIMKL_CLIENT_ID; empty: paste it in Settings.
+        val simklClientId = (findProperty("kleer.simklClientId") as String?) ?: System.getenv("KLEER_SIMKL_CLIENT_ID") ?: ""
+        buildConfigField("String", "SIMKL_CLIENT_ID", "\"" + simklClientId.filter { it.isLetterOrDigit() || it == '-' || it == '_' } + "\"")
     }
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
     buildTypes { release {
@@ -140,5 +143,5 @@ tasks.withType<Test>().configureEach {
     // Robolectric's native graphics have no Linux arm64 build; the rendered checks run on x86_64 and macOS hosts.
     if (System.getProperty("os.name").startsWith("Linux") && System.getProperty("os.arch") in setOf("aarch64", "arm64"))
         exclude("**/PlayerTvOverlayTest*", "**/PlayerPhone*Test*", "**/TvHomeFocusTest*", "**/TvNavigationTest*", "**/TvPersonSearchTest*", "**/TvProfilesTest*", "**/PhoneProfilesTest*",
-            "**/PersistenceBannerTest*", "**/UpdateSheetLayoutTest*", "**/PhoneDetailTest*", "**/TvReviewFixesTest*", "**/TvIssueFixesTest*", "**/TvBackNavigationTest*", "**/PhoneIssueFixesTest*", "**/TvFeatureSeamsTest*", "**/PhoneFeatureSeamsTest*", "**/TvViewingStatsTest*", "**/PhoneViewingStatsTest*")
+            "**/PersistenceBannerTest*", "**/UpdateSheetLayoutTest*", "**/PhoneDetailTest*", "**/TvReviewFixesTest*", "**/TvIssueFixesTest*", "**/TvBackNavigationTest*", "**/PhoneIssueFixesTest*", "**/TvFeatureSeamsTest*", "**/PhoneFeatureSeamsTest*", "**/TvViewingStatsTest*", "**/PhoneViewingStatsTest*", "**/SimklSettingsCardTest*")
 }
