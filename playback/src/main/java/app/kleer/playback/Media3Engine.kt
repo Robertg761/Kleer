@@ -160,6 +160,7 @@ class Media3Engine internal constructor(
     private var liveReconnects = 0
     private var lastLiveReconnectMs = 0L
     private var exactStart = false
+    private var restartJudgedFromMs: Long? = null
     /** Bytes the player has received from a direct source; written on loader threads. */
     private val received = java.util.concurrent.atomic.AtomicLong()
     private val receivedCounter = object : androidx.media3.datasource.TransferListener {
@@ -202,6 +203,7 @@ class Media3Engine internal constructor(
         metadata = request.metadata
         preparation.reset(request.resumeMs, request.playWhenReady)
         exactStart = request.exactStart
+        restartJudgedFromMs = request.restartJudgedFromMs
         received.set(0)
         options = request.options
         applyVideoFit()
@@ -625,7 +627,8 @@ class Media3Engine internal constructor(
         }
         val duration = window.durationMs.takeIf { it != C.TIME_UNSET && it > 0 } ?: return
         val position = created.currentPosition
-        if (position > 0 && !exactStart && shouldRestartFrom(position, duration)) {
+        // A start set a few seconds before where the viewer left is judged from where they left.
+        if (position > 0 && !exactStart && shouldRestartFrom(maxOf(position, restartJudgedFromMs ?: 0), duration)) {
             created.seekTo(0)
             preparation.seekTo(0)
             events?.invoke(EngineEvent.StartPosition(0))

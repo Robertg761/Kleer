@@ -12,6 +12,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -45,11 +46,26 @@ internal class AutoSkipper {
     /** While skipping by themselves, the Skip button is only offered for a part that has had its one jump. */
     fun offersButton(segment: SkipSegment): Boolean = segment.kind in handled
 
-    /** The viewer pressed Skip: that part has been dealt with. */
-    fun skipped(segment: SkipSegment) { if (segment.kind !in handled) handled += segment.kind }
+    /**
+     * That part has been dealt with: skipped by itself, or the viewer pressed Skip. Playback lands on its end, and that
+     * jump is not the viewer's seek: a part that starts there (a recap straight into the intro) counts as played into.
+     */
+    fun skipped(segment: SkipSegment) {
+        if (segment.kind !in handled) handled += segment.kind
+        lastMs = segment.endMs
+        adopting = false
+    }
+
+    /**
+     * The choice became "Skip by themselves" while this episode was already on screen. The part being played then is
+     * the viewer's (they are watching it): it gets the button, not a jump. Settled at the first look that knows the
+     * parts, since turning the choice on can ask the databases again.
+     */
+    fun switchedOn() { lastMs = null; adopting = true }
+    private var adopting = false
 
     /** A new viewing of the same episode (Replay after the end): every part may be skipped once more. */
-    fun reset() { handled.clear(); lastMs = null }
+    fun reset() { handled.clear(); lastMs = null; adopting = false }
 
     /**
      * Playback is playing at [positionMs]. Returns the part to jump past now, if any. [rewoundFromMs]: playback was
@@ -60,6 +76,11 @@ internal class AutoSkipper {
     fun observe(positionMs: Long, segments: SkipSegments, rewoundFromMs: Long? = null): SkipSegment? {
         val previous = lastMs
         lastMs = positionMs
+        if (adopting && segments.segments.isNotEmpty()) {
+            adopting = false
+            segments.at(positionMs)?.let { if (it.kind !in handled) handled += it.kind }
+            return null
+        }
         val segment = segments.at(positionMs) ?: return null
         if (segment.kind in handled) return null
         handled += segment.kind
@@ -89,8 +110,14 @@ internal class SkipNote(val kind: SkipKind)
 @Composable internal fun AutoSkipEffect(enabled: Boolean, skipper: AutoSkipper, playback: State<PlaybackState>,
     segments: () -> SkipSegments, previewing: () -> Boolean, jump: (SkipSegment) -> Unit) {
     val latestJump by rememberUpdatedState(jump)
+    // Whether this effect has run before for this episode: if so, being enabled now means the choice was switched on
+    // while the episode was on screen, which is not a start inside a part (no jump for what is being watched).
+    val ranBefore = remember(skipper) { booleanArrayOf(false) }
     LaunchedEffect(enabled, skipper) {
+        val switchedOn = ranBefore[0]
+        ranBefore[0] = true
         if (!enabled) return@LaunchedEffect
+        if (switchedOn) skipper.switchedOn()
         // Also looks again when the databases answer, which can be a few seconds into playback.
         snapshotFlow { playback.value.let { Look(it.positionMs, it.phase, it.live, segments(), it.rewoundFromMs) } }.collect { look ->
             if (look.phase == PlaybackPhase.ENDED) skipper.reset()

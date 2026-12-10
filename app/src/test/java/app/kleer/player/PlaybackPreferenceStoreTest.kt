@@ -88,7 +88,7 @@ class PlaybackPreferenceStoreTest {
         }
     }
 
-    @Test fun theIntroChoiceRoundTripsAndWinsOverTheOldSwitch() = runBlocking<Unit> {
+    @Test fun theIntroChoiceRoundTripsAndAnOlderBuildsLaterSwitchWins() = runBlocking<Unit> {
         val file = File(temporary.root, "intro-mode.preferences_pb")
         withDataStore(file) { dataStore ->
             val store = DataStorePlaybackPreferenceStore(dataStore)
@@ -103,9 +103,19 @@ class PlaybackPreferenceStoreTest {
             val store = DataStorePlaybackPreferenceStore(dataStore)
             store.save(PlaybackPreferences(skipIntros = IntroSkipMode.OFF)).getOrThrow()
             assertEquals(false, dataStore.data.first()[booleanPreferencesKey("playback_skip_intros")])
-            // An older build switched it back on after this one chose: the three-way key still wins.
+            // An older build switched it back on after this one chose: the switch is the newer word.
             dataStore.edit { it[booleanPreferencesKey("playback_skip_intros")] = true }
+            assertEquals(IntroSkipMode.BUTTON, store.load().getOrThrow().skipIntros)
+        }
+        withDataStore(file) { dataStore ->
+            val store = DataStorePlaybackPreferenceStore(dataStore)
+            store.save(PlaybackPreferences(skipIntros = IntroSkipMode.AUTOMATIC)).getOrThrow()
+            // An older build turned the switch off ("nothing is looked up"): it stays off when this build comes back.
+            dataStore.edit { it[booleanPreferencesKey("playback_skip_intros")] = false }
             assertEquals(IntroSkipMode.OFF, store.load().getOrThrow().skipIntros)
+            // Agreeing keys keep the three-way choice.
+            store.save(PlaybackPreferences(skipIntros = IntroSkipMode.AUTOMATIC)).getOrThrow()
+            assertEquals(IntroSkipMode.AUTOMATIC, store.load().getOrThrow().skipIntros)
         }
     }
 

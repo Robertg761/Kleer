@@ -142,23 +142,22 @@ class ResumeRewindTest {
         assertEquals(300_000L, s.engines.last().request!!.resumeMs)
     }
 
-    @Test fun playAfterALongPauseStepsBackOnce() = runTest {
+    /**
+     * The player is still alive after the pause (not parked): Play carries on from where it is. Media3 keeps no back
+     * buffer here, so a step back would throw away what is buffered and make the viewer wait.
+     */
+    @Test fun playAfterALongPauseWithThePlayerStillThereDoesNotSeekBack() = runTest {
         val s = setup()
         s.controller.play(selection(0), resuming = true); runCurrent()
         val engine = s.engines.single()
         engine.positionMs = 600_000
         s.controller.pause(); runCurrent()
-        s.clock[0] += 61_000
+        s.clock[0] += 10 * 60_000
         s.controller.resume(); runCurrent()
-        assertEquals(listOf(595_000L), engine.seeks)
+        assertTrue(engine.seeks.isEmpty())
+        assertEquals(1, s.engines.size)
         assertEquals(PlaybackPhase.PLAYING, s.controller.state.value.phase)
-        assertEquals(600_000L, s.controller.state.value.rewoundFromMs)
-        // A short pause right after: Play carries on where it is.
-        s.controller.pause(); runCurrent()
-        s.clock[0] += 5_000
-        s.controller.resume(); runCurrent()
-        assertEquals(listOf(595_000L), engine.seeks)
-        assertTrue("reports ${s.reports}", s.reports.filter { it > 0 }.all { it >= 600_000L })
+        assertNull(s.controller.state.value.rewoundFromMs)
     }
 
     @Test fun aShortPauseOrASeekDuringThePauseDoesNotRewind() = runTest {
@@ -200,5 +199,89 @@ class ResumeRewindTest {
         s.controller.play(selection(49 * 60_000L), resuming = true); runCurrent()
         s.engines.single().listener(EngineEvent.StartPosition(0)); runCurrent()
         assertNull(s.controller.state.value.rewoundFromMs)
+    }
+
+    // Saved Watch progress never moves back (the reviewer's five scenarios).
+
+    private fun TestScope.resumeAt20Minutes(s: Setup): Engine {
+        s.controller.play(selection(1_200_000), resuming = true); runCurrent()
+        return s.engines.last().also { assertEquals(1_195_000L, it.request!!.resumeMs) }
+    }
+
+    @Test fun leavingInsideTheReplayedSecondsKeepsTheSavedPlace() = runTest {
+        val s = setup()
+        resumeAt20Minutes(s)
+        s.engines.last().positionMs = 1_197_000
+        s.controller.stop(); runCurrent()
+        assertTrue("reports ${s.reports}", s.reports.isNotEmpty() && s.reports.all { it >= 1_200_000L })
+    }
+
+    @Test fun repeatedShortVisitsNeverWalkTheSavedPlaceBack() = runTest {
+        val s = setup()
+        var saved = 1_200_000L
+        repeat(3) {
+            s.controller.play(selection(saved), resuming = true); runCurrent()
+            s.engines.last().positionMs = s.engines.last().request!!.resumeMs + 2_000
+            s.controller.stop(); runCurrent()
+            assertEquals(1_200_000L, s.reports.last())
+            saved = s.reports.last()
+            s.clock[0] += 10 * 60_000
+        }
+    }
+
+    @Test fun aParkedRestartThenBackKeepsTheSavedPlace() = runTest {
+        val s = setup()
+        s.controller.play(selection(0), resuming = true); runCurrent()
+        s.engines.single().positionMs = 600_000
+        s.controller.pause(); runCurrent()
+        s.controller.park(); runCurrent()
+        s.clock[0] += 61_000
+        s.controller.resume(); runCurrent()
+        assertEquals(595_000L, s.engines.last().request!!.resumeMs)
+        s.engines.last().positionMs = 596_000
+        s.controller.stop(); runCurrent()
+        assertTrue("reports ${s.reports}", s.reports.filter { it > 0 }.all { it >= 600_000L })
+    }
+
+    @Test fun choosingASourceInsideTheReplayedSecondsStartsWhereTheViewerLeft() = runTest {
+        val s = setup()
+        resumeAt20Minutes(s)
+        s.engines.last().positionMs = 1_197_000
+        assertEquals(1_200_000L, s.controller.stopForSourcePicker()); runCurrent()
+        assertTrue("reports ${s.reports}", s.reports.all { it >= 1_200_000L })
+    }
+
+    @Test fun aRetryInsideTheReplayedSecondsKeepsTheFloor() = runTest {
+        val s = setup()
+        resumeAt20Minutes(s)
+        s.engines.last().positionMs = 1_196_000
+        s.engines.last().listener(EngineEvent.Failed(PlaybackFailure.NETWORK)); runCurrent()
+        assertEquals(PlaybackPhase.FAILED, s.controller.state.value.phase)
+        s.controller.retry(); runCurrent()
+        assertEquals(2, s.engines.size)
+        assertEquals(1_200_000L, s.controller.state.value.rewoundFromMs)
+        s.engines.last().positionMs = 1_197_000
+        s.controller.stop(); runCurrent()
+        assertTrue("reports ${s.reports}", s.reports.all { it >= 1_200_000L })
+    }
+
+    @Test fun aViewerSeekBackOrAnotherVideoDropsTheFloor() = runTest {
+        val s = setup()
+        resumeAt20Minutes(s)
+        s.controller.seekTo(1_000_000); runCurrent()
+        assertEquals(1_000_000L, s.reports.last())
+        s.clock[0] += 10 * 60_000
+        resumeAt20Minutes(s)
+        s.clock[0] += 10 * 60_000
+        s.controller.play(selection(0, video = "tt9", meta = "tt9")); runCurrent()
+        s.engines.last().positionMs = 3_000
+        s.controller.pause(); runCurrent()
+        assertEquals(3_000L, s.reports.last())
+    }
+
+    @Test fun nearTheEndIsJudgedFromTheSavedPlace() = runTest {
+        val s = setup()
+        resumeAt20Minutes(s)
+        assertEquals(1_200_000L, s.engines.last().request!!.restartJudgedFromMs)
     }
 }
