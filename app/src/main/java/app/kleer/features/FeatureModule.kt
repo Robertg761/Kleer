@@ -163,6 +163,11 @@ internal interface LiveContentFilter {
     val changes: Flow<Unit> get() = emptyFlow()
     /** Called on the main thread for every title of every list while active: keep it quick, read only memory. */
     fun hides(item: MediaItem): Boolean
+    /**
+     * False: Search (its results and its trending suggestions) is left alone; Home, catalog pages and More like this
+     * are still filtered. Keep the default (true) for a safety filter (a kids limit), which must also cover Search.
+     */
+    val appliesToSearch: Boolean get() = true
 }
 
 /** What a filter or a Home rows transform can read. [scope] lives as long as the browse model; collect in it. */

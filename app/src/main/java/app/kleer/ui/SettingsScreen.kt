@@ -203,9 +203,13 @@ import app.kleer.update.UpdatePhase
         ChoiceRow(PlaybackSettingNames.SUBTITLE_STYLE, prefs.options.subtitleStyle, SubtitleStyle.entries.map { it.label() to it }, KleerIcons.Tune) { value ->
             update { it.copy(options = it.options.copy(subtitleStyle = value)) }
         }
-        CinemaListRow("Skip intro button", supporting = if (prefs.skipIntros) "In series, when the intro or recap is known"
-            else "Off · nothing is looked up", icon = KleerIcons.FastForward, role = Role.Switch,
-            trailing = { Switch(prefs.skipIntros, null) }, onClick = { update { it.copy(skipIntros = !it.skipIntros) } })
+        ChoiceRow(INTROS_SETTING, prefs.skipIntros, app.kleer.playback.IntroSkipMode.entries.map { it.label() to it }, KleerIcons.FastForward) { value ->
+            update { it.copy(skipIntros = value) }
+        }
+        ChoiceRow(REWIND_SETTING, prefs.resumeRewindMs, app.kleer.playback.ResumeRewind.CHOICES.map { rewindLabel(it) to it },
+            KleerIcons.Replay) { value -> update { it.copy(resumeRewindMs = value) } }
+        ChoiceRow(SKIP_BACK_SUBTITLES_SETTING, prefs.subtitlesOnSkipBack, listOf("On" to true, "Off" to false),
+            KleerIcons.Subtitles) { value -> update { it.copy(subtitlesOnSkipBack = value) } }
         ChoiceRow(PlaybackSettingNames.SKIP_STEP, prefs.seekStepMs, (SkipSteps + prefs.seekStepMs).distinct().sorted().map { skipStepLabel(it) to it },
             KleerIcons.Forward) { value -> update { it.copy(seekStepMs = value) } }
         ChoiceRow(PlaybackSettingNames.TIME, prefs.timeDisplay, TimeDisplay.entries.map { it.label() to it }, KleerIcons.Timer) { value ->
@@ -216,5 +220,6 @@ import app.kleer.update.UpdatePhase
         ChoiceRow(PlaybackSettingNames.PICTURE, prefs.options.videoFit, VideoFit.entries.map { it.label() to it }, KleerIcons.AspectRatio) { value ->
             update { it.copy(options = it.options.copy(videoFit = value)) }
         }
+        ClearerVoicesSettingRow(prefs.options.clearerVoices) { update { it.copy(options = it.options.copy(clearerVoices = !it.options.clearerVoices)) } }
     }
 }
