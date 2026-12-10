@@ -35,6 +35,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import app.kleer.account.AccountRuntime
+import app.kleer.playback.PlaybackPhase
 import app.kleer.settings.GuestProfileId
 import app.kleer.ui.CinemaColors
 import app.kleer.ui.CinemaListRow
@@ -99,17 +100,16 @@ internal object ViewingStatsPage : FeaturePane {
             totals = withContext(Dispatchers.IO) {
                 val log = ViewingLog.get(context)
                 val today = ViewingStatsSources.today()
-                ViewingStatsMath.totals(entries, log.entries(profile), log.since(today.toEpochDay().toInt()), today,
-                    ViewingStatsSources.zone(), topCount = 40)
+                ViewingStatsMath.totals(entries, log.entries(profile), log.since(today.toEpochDay().toInt()), today, topCount = 40)
             }
         }
-        val top = totals?.topTitles
-        LaunchedEffect(profile, top) {
-            val titles = top ?: return@LaunchedEffect
+        val genreTitles = totals?.genreTitles
+        LaunchedEffect(profile, genreTitles) {
+            val titles = genreTitles ?: return@LaunchedEffect
             val cache = GenreCache.get(context)
             withContext(Dispatchers.IO) {
                 known = cache.known()
-                cache.resolve(titles.map { it.type to it.id }) { known = it }
+                cache.resolve(titles.map { it.type to it.id }, { env.playback.state.value.phase == PlaybackPhase.IDLE }) { known = it }
             }
         }
         val tv = LocalTelevision.current
@@ -121,7 +121,7 @@ internal object ViewingStatsPage : FeaturePane {
                 item(key = "loading") { CinemaText("Counting…", muted = true, style = CinemaStyle.BodyL) }
                 return@FeaturePaneScaffold
             }
-            if (t.allTime <= 0 && t.filmsFinished == 0 && t.episodesFinished == 0 && t.thisYear.ms <= 0) {
+            if (t.empty) {
                 item(key = "empty") {
                     Box(Modifier.widthIn(max = 640.dp).fillMaxWidth().then(rememberFocusOnAppear(tv)).tvReadingStop().semantics(mergeDescendants = true) { }) {
                         StatCard("Nothing watched yet") {
@@ -136,9 +136,14 @@ internal object ViewingStatsPage : FeaturePane {
                     .then(restorationFocus("summary", { focus }) { focus = it }).tvReadingStop().semantics(mergeDescendants = true) { }) {
                     StatCard("Time watched") {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                            Figure("All time", ViewingStatsMath.words(t.allTime), Modifier.weight(1f))
-                            Figure("This year", ViewingStatsMath.words(t.thisYear.ms, t.thisYear.estimated), Modifier.weight(1f))
-                            Figure("This month", ViewingStatsMath.words(t.thisMonth.ms, t.thisMonth.estimated), Modifier.weight(1f))
+                            Figure(ViewingStatsMath.loggedLabel(t), ViewingStatsMath.words(t.logged), Modifier.weight(1f))
+                            Figure(ViewingStatsMath.monthLabel(t), ViewingStatsMath.words(t.thisMonth), Modifier.weight(1f))
+                            Figure(ViewingStatsMath.yearLabel(t), ViewingStatsMath.words(t.thisYear), Modifier.weight(1f))
+                        }
+                        if (t.filmMs + t.seriesMs > 0) {
+                            CinemaText("Films ${ViewingStatsMath.words(t.filmMs)} · Series ${ViewingStatsMath.words(t.seriesMs)}",
+                                muted = true, style = CinemaStyle.BodyM)
+                            Bar((t.filmMs.toFloat() / (t.filmMs + t.seriesMs)).coerceIn(0f, 1f))
                         }
                     }
                 }
@@ -150,25 +155,18 @@ internal object ViewingStatsPage : FeaturePane {
                             Figure("Films", t.filmsFinished.toString(), Modifier.weight(1f))
                             Figure("Episodes", t.episodesFinished.toString(), Modifier.weight(1f))
                         }
-                        if (t.filmMs + t.seriesMs > 0) {
-                            CinemaText("Films ${ViewingStatsMath.words(t.filmMs)} · Series ${ViewingStatsMath.words(t.seriesMs)}",
-                                muted = true, style = CinemaStyle.BodyM)
-                            Bar((t.filmMs.toFloat() / (t.filmMs + t.seriesMs)).coerceIn(0f, 1f))
-                        }
                     }
                 }
             }
-            val genres = ViewingStatsMath.genres(t.topTitles, known)
+            val genres = ViewingStatsMath.genres(t.genreTitles, known)
             if (genres.isNotEmpty()) item(key = "genres") {
                 Box(Modifier.widthIn(max = 640.dp).fillMaxWidth().then(restorationFocus("genres", { focus }) { focus = it }).tvReadingStop().semantics(mergeDescendants = true) { }) {
                     StatCard("Top genres") {
                         genres.forEach { g ->
-                            Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) { contentDescription = "${g.name}, ${ViewingStatsMath.words(g.ms)}" },
+                            // A share only: the weight behind it is an estimate until the log has a month of data.
+                            Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) { contentDescription = g.name },
                                 verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Row(Modifier.fillMaxWidth()) {
-                                    CinemaText(g.name, Modifier.weight(1f), style = CinemaStyle.BodyL)
-                                    CinemaText(ViewingStatsMath.words(g.ms), muted = true, style = CinemaStyle.BodyM)
-                                }
+                                CinemaText(g.name, style = CinemaStyle.BodyL)
                                 Bar(g.share)
                             }
                         }
@@ -195,12 +193,12 @@ internal object ViewingStatsPage : FeaturePane {
                                 (if (tv) Modifier.focusRequester(own).then(if (index == 0) Modifier.focusRequester(first) else Modifier)
                                     .onFocusChanged { if (it.isFocused) last[0] = own } else Modifier)
                                     .then(restorationFocus("title:${title.id}", { focus }) { focus = it }),
-                                caption = ViewingStatsMath.words(title.ms), showTitle = true)
+                                caption = title.caption, showTitle = true)
                         }
                     }
                 }
             }
-            if (!t.review.empty) item(key = "year") {
+            if (!t.review.empty || t.review.partial) item(key = "year") {
                 val r = t.review
                 Box(Modifier.widthIn(max = 640.dp).fillMaxWidth().then(restorationFocus("year", { focus }) { focus = it }).tvReadingStop().semantics(mergeDescendants = true) { }) {
                     StatCard("Your ${r.year}") {
@@ -208,14 +206,16 @@ internal object ViewingStatsPage : FeaturePane {
                             Line("Busiest month", "${java.time.Month.of(month).getDisplayName(TextStyle.FULL, Locale.getDefault())} · ${ViewingStatsMath.words(ms)}")
                         }
                         r.longestDay?.let { (day, ms) -> Line("Longest day", "${day.format(DayFormat)} · ${ViewingStatsMath.words(ms)}") }
-                        r.topSeries?.let { Line("Most watched series", "${it.name} · ${ViewingStatsMath.words(it.ms)}") }
+                        r.topSeries?.let { Line("Most watched series", "${it.name} · ${ViewingStatsMath.words(it.weight)}") }
                         r.firstTitle?.let { (day, title) -> Line("First of the year", "${title.name} · ${day.format(DayFormat)}") }
+                        // The log began this year: say so rather than hide the year.
+                        if (r.partial) CinemaText(YearFillsIn, muted = true, style = CinemaStyle.BodyM)
                     }
                 }
             }
             item(key = "note") {
                 Box(Modifier.widthIn(max = 640.dp).fillMaxWidth().then(restorationFocus("note", { focus }) { focus = it }).tvReadingStop().semantics(mergeDescendants = true) { }) {
-                    CinemaText(note(t), Modifier.padding(horizontal = 4.dp), style = CinemaStyle.BodyS, color = CinemaColors.TextTertiary)
+                    CinemaText(ViewingStatsMath.note(t), Modifier.padding(horizontal = 4.dp), style = CinemaStyle.BodyS, color = CinemaColors.TextTertiary)
                 }
             }
         }
@@ -224,13 +224,7 @@ internal object ViewingStatsPage : FeaturePane {
 
 private val DayFormat: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH)
 
-/** The plain words under the page: where each number comes from, and what is estimated. */
-internal fun note(t: ViewingTotals): String {
-    val since = t.since.format(DayFormat)
-    val dated = if (t.thisYear.estimated || t.thisMonth.estimated) "Counted on this device since $since; earlier viewing is estimated."
-        else "Dates are counted on this device since $since."
-    return "$dated Time watched in all and titles finished come from your synced history. Your stats stay with your profile."
-}
+internal const val YearFillsIn = "Your year fills in as you watch."
 
 @Composable private fun StatCard(title: String, content: @Composable () -> Unit) {
     SettingsCard(title) { Column(Modifier.padding(if (LocalTelevision.current) 4.dp else 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) { content() } }

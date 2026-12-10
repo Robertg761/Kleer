@@ -16,6 +16,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.drop
+import app.kleer.playback.PlaybackPhase
+import app.kleer.playback.PlaybackState
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -62,6 +65,19 @@ internal object TvLink {
     val pairedTvs = MutableStateFlow<List<LinkPeer>>(emptyList())
     /** TV: how many phones are paired. */
     val pairedPhones = MutableStateFlow(0)
+    /** TV: the paired phones, kept in memory (read once from the secrets; a command never touches the Keystore). */
+    @Volatile private var phoneList: List<LinkPeer> = emptyList()
+    /** TV: pairing is possible only until this time (millis), set while the "Pair a phone" page is open. */
+    @Volatile private var pairingOpenUntil = 0L
+    const val PairingWindowMs = 2 * 60_000L
+    internal var clock: () -> Long = System::currentTimeMillis
+
+    /** TV: the viewer opened "Pair a phone"; phones may ask to pair for [PairingWindowMs]. */
+    fun openPairing() { pairingOpenUntil = clock() + PairingWindowMs }
+    /** TV: the pairing page closed; a `PAIR` is dropped silently again. */
+    fun closePairing() { pairingOpenUntil = 0L; pairing.value?.answer?.complete(false); pairing.value = null }
+    fun pairingOpen() = clock() < pairingOpenUntil
+    fun pairingClosesAt() = pairingOpenUntil
     /** TV: the pairing waiting for OK. */
     val pairing = MutableStateFlow<PairRequest?>(null)
     /** TV: the text a phone types into Search, newest last. */
@@ -74,15 +90,43 @@ internal object TvLink {
     fun unpaired(found: List<FoundTv>, paired: List<LinkPeer>) = found.filter { tv -> paired.none { it.id == tv.id } }
 
     private var server: TvLinkServer? = null
+    private var starting = false
+    private var generation = 0
     private var foreground = 0
+    private var discoveryUsers = 0
+    private var discovering = false
+    private var env: FeatureStartEnv? = null
+
+    /** Drops a play, open or search a phone left waiting (for "Who's watching?"). */
+    fun dropHeld() {
+        if (FeatureInbox.pending.value?.id in setOf(TvCommandPaneId, TvSearchPaneId)) FeatureInbox.clear()
+    }
+
+    /**
+     * Phone: discovery runs only while something that shows TVs is on screen (a title page, "Your TV") and Kleer is
+     * in the foreground. Call [releaseDiscovery] when it leaves. Main thread.
+     */
+    fun holdDiscovery() { discoveryUsers++; updateDiscovery() }
+    fun releaseDiscovery() { discoveryUsers = (discoveryUsers - 1).coerceAtLeast(0); updateDiscovery() }
+    private fun updateDiscovery() {
+        val want = foreground > 0 && discoveryUsers > 0 && env?.television == false
+        if (want && !discovering) { discovering = true; discovery?.discover { found.value = it } }
+        else if (!want && discovering) { discovering = false; discovery?.stopDiscovery(); found.value = emptyList() }
+    }
 
     fun start(env: FeatureStartEnv) {
         val store = env.secrets
         secrets = store
         env.scope.launch {
             pairedTvs.value = LinkPeers.decode(runCatching { store.get(TvsSecret) }.getOrNull())
-            pairedPhones.value = LinkPeers.decode(runCatching { store.get(PhonesSecret) }.getOrNull()).size
+            phoneList = LinkPeers.decode(runCatching { store.get(PhonesSecret) }.getOrNull())
+            pairedPhones.value = phoneList.size
         }
+        if (env.television) env.scope.launch {
+            // A held command belongs to the profile that was watching: a switch drops it (see TvLinkCommands).
+            runCatching { env.profileIds().drop(1).collect { dropHeld() } }
+        }
+        this.env = env
         val app = env.context as? Application ?: return
         if (discovery == null) discovery = NsdLinkDiscovery(app)
         if (remote == null) remote = SocketTvRemote(env.scope)
@@ -101,45 +145,80 @@ internal object TvLink {
     }
 
     private fun resume(env: FeatureStartEnv) {
-        if (env.television) startTv(env)
-        else discovery?.discover { found.value = it }
+        if (env.television) startTv(env) else updateDiscovery()
     }
 
     private fun pause() {
+        generation++
         server?.stop(); server = null
         discovery?.stopAdvertising()
-        discovery?.stopDiscovery()
-        found.value = emptyList()
-        pairing.value?.answer?.complete(false); pairing.value = null
+        updateDiscovery()
+        closePairing()
     }
 
+    /** Main thread. Never two servers: a start that finishes after Kleer left the foreground stops what it made. */
     private fun startTv(env: FeatureStartEnv) {
-        if (server != null) return
+        if (server != null || starting) return
+        starting = true
+        val started = generation
         val name = deviceName(env.context)
         env.scope.launch {
-            val tvId = ownId(env.secrets)
-            val handler = TvLinkCommands(env.playback.nowPlaying, name)
-            val created = TvLinkServer(env.scope, tvId, { name }, phones = { phones(env.secrets) },
-                remember = { peer -> val list = LinkPeers.add(phones(env.secrets), peer); runCatching { env.secrets.set(PhonesSecret, LinkPeers.encode(list)) }; pairedPhones.value = list.size },
-                confirm = { phoneName, code -> confirmOnTv(phoneName, code) },
-                onCommand = { withContext(Dispatchers.Main) { handler.handle(it) } })
-            val port = runCatching { withContext(Dispatchers.IO) { created.start() } }.getOrNull() ?: return@launch
-            server = created
+            var created: TvLinkServer? = null
+            var port: Int? = null
+            var tvId = ""
+            try {
+                tvId = ownId(env.secrets)
+                val handler = TvLinkCommands(env.playback.state, name)
+                val address = withContext(Dispatchers.IO) { homeAddress() }
+                if (address != null) {
+                    created = TvLinkServer(tvId, { name }, phones = { phoneList },
+                        remember = { peer -> rememberPhone(env.secrets, peer) },
+                        pairingOpen = ::pairingOpen,
+                        confirm = { phoneName, code -> confirmOnTv(phoneName, code) },
+                        onCommand = { withContext(Dispatchers.Main) { handler.handle(it) } },
+                        bindAddress = address)
+                    port = runCatching { withContext(Dispatchers.IO) { created.start() } }.getOrNull()
+                }
+            } finally { starting = false }
+            val server0 = created ?: return@launch
+            if (port == null) return@launch
+            if (generation != started || foreground <= 0 || server != null) {
+                server0.stop()
+                if (foreground > 0 && server == null) startTv(env)
+                return@launch
+            }
+            server = server0
             discovery?.advertise(name, tvId, port)
         }
     }
 
+    /**
+     * The address the TV listens on: a private (site-local) IPv4 address of a network that is up, so the link is
+     * never reachable from outside the home through a public IPv6 address. None: the link stays off.
+     */
+    fun homeAddress(): InetAddress? = runCatching {
+        java.net.NetworkInterface.getNetworkInterfaces().toList()
+            .filter { it.isUp && !it.isLoopback && !it.isVirtual }
+            .flatMap { it.inetAddresses.toList() }
+            .firstOrNull { it is java.net.Inet4Address && it.isSiteLocalAddress }
+    }.getOrNull()
+
+    private suspend fun rememberPhone(store: SecretStore, peer: LinkPeer) {
+        val list = LinkPeers.add(phoneList, peer)
+        phoneList = list
+        runCatching { store.set(PhonesSecret, LinkPeers.encode(list)) }
+        pairedPhones.value = list.size
+    }
+
+    /** The pairing page is open (the server checked); it shows the phone's name and code until answered. */
     private suspend fun confirmOnTv(phoneName: String, code: String): Boolean {
         val request = PairRequest(phoneName, code, CompletableDeferred())
         pairing.value?.answer?.complete(false)
         pairing.value = request
-        FeatureInbox.open(TvPairPaneId)
         return try { request.answer.await() } finally { pairing.compareAndSet(request, null) }
     }
 
-    suspend fun phones(store: SecretStore): List<LinkPeer> = LinkPeers.decode(runCatching { store.get(PhonesSecret) }.getOrNull())
-
-    suspend fun forgetPhones() { secrets?.set(PhonesSecret, null); pairedPhones.value = 0 }
+    suspend fun forgetPhones() { phoneList = emptyList(); secrets?.set(PhonesSecret, null); pairedPhones.value = 0 }
 
     suspend fun rememberTv(tv: LinkPeer) {
         val list = LinkPeers.add(pairedTvs.value, tv, max = 4)
@@ -162,6 +241,8 @@ internal object TvLink {
 
     internal fun resetForTests() {
         server?.stop(); server = null; discovery = null; remote = null; secrets = null; foreground = 0
+        starting = false; discoveryUsers = 0; discovering = false; env = null; phoneList = emptyList(); pairingOpenUntil = 0L
+        clock = System::currentTimeMillis
         found.value = emptyList(); pairedTvs.value = emptyList(); pairedPhones.value = 0; pairing.value = null; search.value = null
     }
 }
@@ -258,25 +339,55 @@ internal class NsdLinkDiscovery(context: Context) : LinkDiscovery {
     }
 }
 
-/** The TV's answer to each command: what to open, through the inbox, as if done with the remote. */
-internal class TvLinkCommands(private val nowPlaying: StateFlow<*>, private val tvName: String,
-    private val waitMs: Long = 1_500) {
+/**
+ * The TV's answer to each command: what to open, through the inbox, as if done with the remote.
+ *
+ * While the player is open (playing, paused, buffering or starting) every command but a ping is refused at once,
+ * from [playback], and nothing is queued: a search would type over the film, a play would replace it. Otherwise the
+ * request goes to the inbox; if "Who's watching?" holds it, it waits at most [holdMs] and is dropped on a profile
+ * switch ([TvLink.dropHeld]).
+ */
+internal class TvLinkCommands(private val playback: StateFlow<PlaybackState>, private val tvName: String,
+    private val waitMs: Long = 1_500, private val holdMs: Long = 60_000) {
+
+    companion object {
+        /**
+         * The gate every phone command passes before anything is opened, played or typed on the TV. Return null to
+         * allow it, or the refusal the phone shows. Default: allow everything.
+         *
+         * For the PIN and kids lane: set this once (for example in your module's `onStart`) to check the profile
+         * watching on the TV now, e.g. refuse a [TvCommand.Play] or [TvCommand.Open] of a title the active profile may
+         * not see, or every command while a kids profile is active. It runs on the main thread and must be quick.
+         * A request already held for "Who's watching?" is dropped when the profile changes, so it never starts
+         * under a profile this gate did not see.
+         */
+        @Volatile var commandGate: (TvCommand) -> TvReply? = { null }
+
+        /** The phases in which the player is open on the TV. */
+        private val PlayerOpen = setOf(PlaybackPhase.RESOLVING, PlaybackPhase.BUFFERING, PlaybackPhase.PLAYING, PlaybackPhase.PAUSED)
+    }
+
     suspend fun handle(command: TvCommand): TvReply {
+        if (command == TvCommand.Ping) return TvReply(true, "Connected to $tvName")
+        commandGate(command)?.let { return it }
+        if (playback.value.phase in PlayerOpen) return TvReply(false, when (command) {
+            is TvCommand.Search -> "$tvName is playing something."
+            else -> "Stop what is playing on $tvName first."
+        })
         val argument = when (command) {
-            TvCommand.Ping -> return TvReply(true, "Connected to $tvName")
+            TvCommand.Ping -> null
             is TvCommand.Open -> "o|${command.type}|${command.id}"
             is TvCommand.Play -> "p|${command.type}|${command.id}|${command.videoId ?: command.id}"
             is TvCommand.Search -> { TvLink.search.value = command; null }
         }
         val paneId = if (command is TvCommand.Search) TvSearchPaneId else TvCommandPaneId
         if (command is TvCommand.Search && TvSearchPage.showing) return TvReply(true, "Typing on $tvName")
-        FeatureInbox.open(paneId, argument)
+        FeatureInbox.open(paneId, argument, holdMs)
         val request = FeatureInbox.pending.value
         var waited = 0L
         while (FeatureInbox.pending.value === request && request != null && waited < waitMs) { delay(50); waited += 50 }
         if (FeatureInbox.pending.value === request && request != null) {
-            return TvReply(false, if (nowPlaying.value != null) "$tvName is playing something. It starts when that is stopped there."
-                else "Choose who's watching on $tvName first. It starts then.")
+            return TvReply(false, "Choose who's watching on $tvName first. It starts then, within a minute.")
         }
         return TvReply(true, when (command) {
             is TvCommand.Play -> "Playing on $tvName"

@@ -2,7 +2,6 @@ package app.kleer.features
 
 import app.kleer.core.LibraryEntry
 import java.time.LocalDate
-import java.time.ZoneOffset
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -10,58 +9,76 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ViewingStatsMathTest {
-    private val zone = ZoneOffset.UTC
     private val today = LocalDate.of(2026, 12, 10)
     private val h = 3_600_000L
     private fun day(date: LocalDate) = date.toEpochDay().toInt()
-    private fun at(date: LocalDate) = date.atStartOfDay(zone).toInstant().toEpochMilli() + 12 * h
-    private fun entry(id: String, type: String, ms: Long, last: LocalDate?, times: Int = 0, videos: Int = 0, name: String = id) =
+    private fun entry(id: String, type: String, overall: Long, current: Long = 0, times: Int = 0, field: String? = null, name: String = id) =
         LibraryEntry(id, type, name, "https://img.test/$id.jpg", true, times > 0, null, 0, 0,
-            lastWatchedAt = last?.let(::at) ?: 0, overallWatchedMs = ms, timesWatched = times, watchedVideos = videos)
+            lastWatched = "2026-12-09T12:00:00Z", overallWatchedMs = overall, timeWatchedMs = current, timesWatched = times, watchedField = field)
 
+    // Show C: 10 episodes of 1 h watched through; the core's overall counts all but the last twice (19 h).
     private val library = listOf(
-        entry("tt1", "movie", 2 * h, LocalDate.of(2026, 12, 9), times = 1, name = "Film A"),
-        entry("tt2", "movie", h / 2, LocalDate.of(2026, 3, 1), times = 0, name = "Film B"),
-        entry("tt3", "series", 10 * h, LocalDate.of(2026, 12, 10), times = 12, videos = 9, name = "Show C"),
-        entry("tt4", "series", 3 * h, LocalDate.of(2025, 6, 1), times = 4, videos = 0, name = "Show D"),
-        entry("saved", "movie", 0, null),
+        entry("tt1", "movie", 2 * h, times = 1, name = "Film A"),
+        entry("tt2", "movie", 3 * h, times = 2, name = "Film B"),
+        entry("tt3", "series", 19 * h, current = h, times = 10, field = "c9", name = "Show C"),
+        entry("tt4", "series", 7 * h, current = h, times = 4, name = "Show D"),
+        entry("saved", "movie", 0),
     )
+    private val counts = mapOf("c9" to 9)
+    private fun totals(log: List<ViewingLogEntry> = emptyList(), since: LocalDate = today) =
+        ViewingStatsMath.totals(library, log, day(since), today, count = { counts[it] ?: 0 })
 
-    @Test fun totalsFromTheSyncedHistory() {
-        val t = ViewingStatsMath.totals(library, emptyList(), day(today), today, zone)
-        assertEquals(15 * h + h / 2, t.allTime)
-        assertEquals(1, t.filmsFinished)
+    @Test fun hoursComeOnlyFromTheLogAndCountsFromTheHistory() {
+        val t = totals()
+        // Nothing logged yet: no hour is taken from the synced history.
+        assertEquals(0L, t.logged); assertEquals(0L, t.thisMonth); assertEquals(0L, t.thisYear)
+        assertEquals("None yet", ViewingStatsMath.words(t.logged))
+        assertEquals(2, t.filmsFinished)
         // Watched marks first; a series without readable marks falls back to its finished count.
         assertEquals(9 + 4, t.episodesFinished)
-        assertEquals(2 * h + h / 2, t.filmMs)
-        assertEquals(13 * h, t.seriesMs)
-        assertEquals(listOf("tt3", "tt4", "tt1", "tt2"), t.topTitles.map { it.id })
+        assertFalse(t.empty)
     }
 
-    @Test fun beforeTheLogDatedTotalsAreEstimatedAndSaySo() {
-        // The log began today: this year is estimated from "last watched" dates.
-        val t = ViewingStatsMath.totals(library, emptyList(), day(today), today, zone)
-        assertTrue(t.thisYear.estimated)
-        // tt1 (9 Dec) and tt2 (1 Mar) were last watched this year before the log; tt3 today is not before it.
-        assertEquals(2 * h + h / 2, t.thisYear.ms)
-        assertTrue(t.thisMonth.estimated)
-        assertEquals(2 * h, t.thisMonth.ms)
-        assertTrue(note(t).contains("Counted on this device since 10 Dec 2026; earlier viewing is estimated."))
-        assertTrue(ViewingStatsMath.words(t.thisYear.ms, true).startsWith("About"))
+    @Test fun mostWatchedUsesTheCorrectedEstimateAndShowsCountsNotHours() {
+        val t = totals()
+        // Show C: (19 + 1) / 2 = 10 h, Show D: (7 + 1) / 2 = 4 h, Film B 3 h, Film A 2 h. Uncorrected, D (7) would lead B.
+        assertEquals(listOf("tt3", "tt4", "tt2", "tt1"), t.topTitles.map { it.id })
+        assertEquals(10 * h, t.topTitles[0].weight)
+        assertEquals(listOf("9 episodes", "4 episodes", "Watched 2 times", "Watched"), t.topTitles.map { it.caption })
+        assertTrue(t.topTitles.none { it.caption.orEmpty().contains(" h") })
     }
 
-    @Test fun withAFullLogDatedTotalsAreExact() {
-        val since = LocalDate.of(2025, 12, 1)
+    @Test fun periodsComeFromTheLogAndSayWhereTheLogBegan() {
+        val since = LocalDate.of(2026, 11, 20)
+        val log = listOf(
+            ViewingLogEntry(day(LocalDate.of(2026, 11, 22)), "movie", "tt2", h / 2),
+            ViewingLogEntry(day(LocalDate.of(2026, 12, 2)), "series", "tt3", 3 * h),
+            ViewingLogEntry(day(LocalDate.of(2026, 12, 9)), "movie", "tt1", 2 * h),
+        )
+        val t = totals(log, since)
+        assertEquals(5 * h + h / 2, t.logged)
+        assertEquals(5 * h, t.thisMonth)
+        assertEquals(5 * h + h / 2, t.thisYear)
+        assertEquals(2 * h + h / 2, t.filmMs); assertEquals(3 * h, t.seriesMs)
+        assertEquals("Since 20 Nov 2026", ViewingStatsMath.loggedLabel(t))
+        assertEquals("This month", ViewingStatsMath.monthLabel(t))
+        assertEquals("This year, since 20 Nov", ViewingStatsMath.yearLabel(t))
+        val fresh = totals(emptyList(), today)
+        assertEquals("This month, since 10 Dec", ViewingStatsMath.monthLabel(fresh))
+        assertEquals("This year, since 10 Dec", ViewingStatsMath.yearLabel(fresh))
+        assertTrue(ViewingStatsMath.note(t).startsWith("Hours are real playing time on this device since 20 Nov 2026."))
+    }
+
+    @Test fun withAFullLogTheYearIsComplete() {
         val log = listOf(
             ViewingLogEntry(day(LocalDate.of(2026, 1, 3)), "movie", "tt2", h / 2),
             ViewingLogEntry(day(LocalDate.of(2026, 12, 2)), "series", "tt3", 3 * h),
             ViewingLogEntry(day(LocalDate.of(2026, 12, 9)), "movie", "tt1", 2 * h),
             ViewingLogEntry(day(LocalDate.of(2025, 12, 20)), "series", "tt3", h),
         )
-        val t = ViewingStatsMath.totals(library, log, day(since), today, zone)
-        assertFalse(t.thisYear.estimated); assertFalse(t.thisMonth.estimated)
-        assertEquals(5 * h + h / 2, t.thisYear.ms)
-        assertEquals(5 * h, t.thisMonth.ms)
+        val t = totals(log, LocalDate.of(2025, 12, 1))
+        assertEquals("This year", ViewingStatsMath.yearLabel(t))
+        assertEquals(5 * h + h / 2, t.thisYear)
         val r = t.review
         assertEquals(12 to 5 * h, r.busiestMonth)
         assertEquals(LocalDate.of(2026, 12, 2) to 3 * h, r.longestDay)
@@ -69,37 +86,45 @@ class ViewingStatsMathTest {
         assertEquals(LocalDate.of(2026, 1, 3), r.firstTitle!!.first)
         assertEquals("Film B", r.firstTitle!!.second.name)
         assertFalse(r.partial)
-        assertTrue(note(t).startsWith("Dates are counted on this device since 1 Dec 2025."))
     }
 
-    @Test fun aYearTheLogDidNotCoverHidesItsFirstTitleAndEmptyPartsHide() {
+    @Test fun aYearTheLogDidNotCoverIsPartialNotHidden() {
         val log = listOf(ViewingLogEntry(day(today), "movie", "tt1", h))
-        val t = ViewingStatsMath.totals(library, log, day(LocalDate.of(2026, 11, 1)), today, zone)
-        assertNull(t.review.firstTitle)
-        assertNull(t.review.topSeries)
-        assertTrue(t.review.partial)
-        val empty = ViewingStatsMath.totals(library, emptyList(), day(today), today, zone).review
-        assertTrue(empty.empty)
+        val r = totals(log, LocalDate.of(2026, 11, 1)).review
+        assertNull(r.firstTitle)
+        assertNull(r.topSeries)
+        assertTrue(r.partial)
+        val fresh = totals().review
+        assertTrue(fresh.empty); assertTrue(fresh.partial)
     }
 
-    @Test fun topGenresAreWeightedByTimeWatched() {
-        val top = ViewingStatsMath.totals(library, emptyList(), day(today), today, zone).topTitles
-        val genres = ViewingStatsMath.genres(top, mapOf("tt3" to listOf("Drama", "Crime"), "tt1" to listOf("Comedy", "Drama"),
-            "tt2" to emptyList()))
-        assertEquals(listOf("Drama", "Crime", "Comedy"), genres.map { it.name })
-        assertEquals(12 * h, genres[0].ms)
-        assertEquals(1f, genres[0].share)
-        assertTrue(ViewingStatsMath.genres(top, emptyMap()).isEmpty())
-        val many = ViewingStatsMath.genres(top, mapOf("tt3" to listOf("a", "b", "c", "d", "e", "f", "g")))
-        assertEquals(5, many.size)
+    @Test fun genresFollowTheEstimateUntilTheLogHasAMonthThenTheLog() {
+        val known = mapOf("tt3" to listOf("Drama", "Crime"), "tt1" to listOf("Comedy", "Drama"), "tt2" to listOf("Comedy"))
+        val early = totals(listOf(ViewingLogEntry(day(today), "movie", "tt1", 9 * h)), today.minusDays(5))
+        assertFalse(early.genresFromLog)
+        // Estimates: Drama 10 + 2, Crime 10, Comedy 2 + 3.
+        assertEquals(listOf("Drama", "Crime", "Comedy"), ViewingStatsMath.genres(early.genreTitles, known).map { it.name })
+        val later = totals(listOf(ViewingLogEntry(day(today), "movie", "tt1", 9 * h), ViewingLogEntry(day(today), "series", "tt3", h)),
+            today.minusDays(ViewingStatsMath.GENRES_FROM_LOG_DAYS.toLong()))
+        assertTrue(later.genresFromLog)
+        // The log: Comedy 9, Drama 9 + 1, Crime 1.
+        assertEquals(listOf("Drama", "Comedy", "Crime"), ViewingStatsMath.genres(later.genreTitles, known).map { it.name })
+        assertTrue(ViewingStatsMath.note(later).endsWith("top genres from your hours here."))
+        assertEquals(5, ViewingStatsMath.genres(early.genreTitles, mapOf("tt3" to listOf("a", "b", "c", "d", "e", "f", "g"))).size)
+    }
+
+    @Test fun watchedMarksAreCountedOncePerField() {
+        val before = WatchedCounts.counted
+        WatchedCounts.of("tt1:1:4:4:eJzjBgAADAAM"); WatchedCounts.of("tt1:1:4:4:eJzjBgAADAAM")
+        assertEquals(3, WatchedCounts.of("tt1:1:4:4:eJzjBgAADAAM"))
+        assertEquals(before + 1, WatchedCounts.counted)
     }
 
     @Test fun timeInWords() {
+        assertEquals("None yet", ViewingStatsMath.words(0))
         assertEquals("Under a minute", ViewingStatsMath.words(30_000))
-        assertEquals("None yet", ViewingStatsMath.words(0, estimated = true))
         assertEquals("45 min", ViewingStatsMath.words(45 * 60_000L))
         assertEquals("2 h", ViewingStatsMath.words(2 * h))
         assertEquals("12 h 5 min", ViewingStatsMath.words(12 * h + 5 * 60_000L))
-        assertEquals("About 12 h", ViewingStatsMath.words(12 * h + 5 * 60_000L, estimated = true))
     }
 }

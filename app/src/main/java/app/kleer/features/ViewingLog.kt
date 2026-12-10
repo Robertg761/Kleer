@@ -17,8 +17,9 @@ internal data class ViewingLogEntry(val day: Int, val type: String, val id: Stri
  * lines (the oldest go first); a profile file untouched for [orphanDays] days (a profile removed elsewhere, a Guest
  * history from long ago) is deleted, and at most [maxProfiles] files are kept (the least recently written go).
  *
- * Memory changes at once ([add]); [flush] writes changed profiles (atomically: a temporary file, then a rename). Call
- * [flush], [entries] (first read) and [prune] off the main thread.
+ * Memory changes at once ([add]); [flush] writes changed profiles (atomically: a temporary file synced to the disk,
+ * then a rename). Every call reads or writes files: call them all off the main thread (the recorder credits through
+ * the IO dispatcher, and the current profile's file is [preload]ed on IO).
  */
 internal class ViewingLog(private val dir: File, private val keepDays: Int = 800, private val maxEntries: Int = 4000,
     private val orphanDays: Int = 400, private val maxProfiles: Int = 12) {
@@ -35,6 +36,7 @@ internal class ViewingLog(private val dir: File, private val keepDays: Int = 800
 
     @Synchronized fun add(profile: String, day: Int, type: String, id: String, ms: Long) {
         if (ms <= 0 || id.isEmpty() || id.any { it == '\t' || it == '\n' || it == '\r' } || type.any { it == '\t' || it == '\n' }) return
+        onTouch?.invoke("add")
         val lines = load(profile)
         val key = day to id
         val before = lines[key]
@@ -44,6 +46,12 @@ internal class ViewingLog(private val dir: File, private val keepDays: Int = 800
     }
 
     @Synchronized fun entries(profile: String): List<ViewingLogEntry> = load(profile).values.toList()
+
+    /** Reads [profile]'s file into memory if it is not there yet (on IO, at start and on a profile change). */
+    @Synchronized fun preload(profile: String) { load(profile) }
+
+    /** Tests: told the thread each time a file is read or a credit added ("read" or "add"). */
+    @Volatile internal var onTouch: ((String) -> Unit)? = null
 
     /**
      * Writes every profile changed since the last flush. The lines are copied under the lock and written outside it,
@@ -64,7 +72,11 @@ internal class ViewingLog(private val dir: File, private val keepDays: Int = 800
                 }
                 val target = fileOf(profile)
                 val temp = File(dir, target.name + ".tmp")
-                val written = runCatching { temp.writeText(text); temp.renameTo(target) || run { target.delete(); temp.renameTo(target) } }.getOrDefault(false)
+                // Synced to the disk before the rename, so a TV unplugged at that moment keeps the old file or the new.
+                val written = runCatching {
+                    java.io.FileOutputStream(temp).use { out -> out.write(text.toByteArray()); out.fd.sync() }
+                    temp.renameTo(target) || run { target.delete(); temp.renameTo(target) }
+                }.getOrDefault(false)
                 if (!written) synchronized(this) { dirty += profile }
             }
         }
@@ -99,6 +111,7 @@ internal class ViewingLog(private val dir: File, private val keepDays: Int = 800
     private fun load(profile: String): LinkedHashMap<Pair<Int, String>, ViewingLogEntry> = profiles.getOrPut(profile) {
         val lines = LinkedHashMap<Pair<Int, String>, ViewingLogEntry>()
         val file = fileOf(profile)
+        if (file.isFile) onTouch?.invoke("read")
         if (file.isFile) runCatching {
             file.useLines { all ->
                 all.drop(1).forEach { line ->
