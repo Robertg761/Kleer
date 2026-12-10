@@ -69,7 +69,8 @@ class TvHistoryRowsTest {
 
     @Test fun theHistoryRowShowsBelowTheFirstRowAndFocusStaysOnTheBillboard() {
         tv.start()
-        tv.settle(1_500)
+        // The browse model merges changes over a short window on the looper's clock before Home shows the new row.
+        repeat(30) { org.robolectric.shadows.ShadowLooper.idleMainLooper(50, java.util.concurrent.TimeUnit.MILLISECONDS); tv.settle(50) }
         // The billboard still has focus (start() waited on it), and still shows the first addon row's titles.
         assertTrue(tv.focused(), tv.focused().startsWith("More info about Film"))
         // Down: Continue watching, then the first addon row, then the history row.
