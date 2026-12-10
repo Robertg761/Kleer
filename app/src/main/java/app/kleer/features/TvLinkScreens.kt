@@ -138,7 +138,8 @@ internal object TvSearchPage : FeaturePane {
 /** TV Settings: how many phones are paired, and "Forget paired phones". Hidden with none. */
 internal object TvLinkTvSettings : SettingsSlot {
     override val id = "tv-link-phones"
-    @Composable override fun shows(env: SettingsSlotEnv): Boolean = env.television && TvLink.pairedPhones.collectAsState().value > 0
+    @Composable override fun shows(env: SettingsSlotEnv): Boolean = env.television && TvLink.pairedPhones.collectAsState().value > 0 &&
+        !app.kleer.features.kids.KidsMode.rememberActive(env)
     @Composable override fun Content(env: SettingsSlotEnv) {
         val count by TvLink.pairedPhones.collectAsState()
         val scope = rememberCoroutineScope()

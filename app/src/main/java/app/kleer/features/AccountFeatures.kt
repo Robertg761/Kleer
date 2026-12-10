@@ -10,8 +10,8 @@ import kotlinx.coroutines.withContext
 
 /** Account lane: account, profiles and sign-in. */
 internal object AccountFeatures : FeatureModule {
-    override val settings: List<SettingsSlot> = listOf(ViewingStatsSettings, TvLinkTvSettings, TvLinkPhoneSettings, SimklSettings)
-    override val panes: List<FeaturePane> = listOf(ViewingStatsPage, TvCommandPage, TvPairPage, TvSearchPage, PhoneTvPage)
+    override val settings: List<SettingsSlot> = listOf(ViewingStatsSettings, TvLinkTvSettings, TvLinkPhoneSettings, SimklSettings, app.kleer.features.kids.KidsSettings)
+    override val panes: List<FeaturePane> = listOf(ViewingStatsPage, TvCommandPage, TvPairPage, TvSearchPage, PhoneTvPage, app.kleer.features.kids.ProfileLockPage)
     override val titleActions: List<TitleAction> = listOf(PlayOnTvAction)
     override val episodeActions: List<EpisodeAction> = listOf(PlayEpisodeOnTv)
     override val homeRows: List<HomeRowsTransform> = listOf(SimklWatchlistRow)

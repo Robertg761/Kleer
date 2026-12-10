@@ -72,7 +72,12 @@ internal data class ServiceProfileGuard(val pinHash: String?, val kids: Boolean,
 
 /** The profiles screen's PIN gate, answered from this device's [ProfileGuard]. */
 internal class GuardLock(private val guard: ProfileGuard, private val clock: () -> Long = System::currentTimeMillis) : app.kleer.account.ProfileLock {
-    override fun needsPin(profile: String) = guard.hasPin(profile)
+    override fun pinFor(target: String, current: String?, main: String?): String? = when {
+        guard.hasPin(target) -> target
+        // Out of a kids profile only with the main profile's PIN (when one is set), unless going to another kids profile.
+        current != null && current != target && guard.isKids(current) && !guard.isKids(target) && main != null && guard.hasPin(main) -> main
+        else -> null
+    }
     override suspend fun check(profile: String, pin: String): String? =
         guard.check(profile, pin).let { if (it == PinResult.Right) null else pinMessage(it, clock()) }
 }

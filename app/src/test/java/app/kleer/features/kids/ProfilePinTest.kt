@@ -62,7 +62,13 @@ class ProfilePinTest {
         assertEquals(PinResult.Wrong(4), guard.check("p1", "1111"))
         assertEquals(PinResult.Right, guard.check("p1", "2468"))
         val lock = GuardLock(guard) { now }
-        assertTrue(lock.needsPin("p1")); assertFalse(lock.needsPin("p2"))
+        assertEquals("p1", lock.pinFor("p1", "p2", "p0")); assertEquals(null, lock.pinFor("p2", "p1", "p0"))
+        // Leaving a kids profile asks the main profile's PIN once it has one.
+        guard.setKids("p3", true)
+        assertEquals(null, lock.pinFor("p2", "p3", "p0"))
+        guard.setPin("p0", "9999")
+        assertEquals("p0", lock.pinFor("p2", "p3", "p0"))
+        assertEquals("p1", lock.pinFor("p1", "p3", "p0"))
         assertEquals(null, lock.check("p1", "2468"))
         assertEquals("Wrong PIN. 4 tries left.", lock.check("p1", "0000"))
         guard.setPin("p1", null)

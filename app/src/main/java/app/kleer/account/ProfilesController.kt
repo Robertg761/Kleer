@@ -45,7 +45,7 @@ data class ProfilesUiState(val list: ProfileList = ProfileList(emptyList(), null
     /** The device's profile was deleted on another device: it has to pick one before going on. */
     val mustChoose get() = list.profiles.isNotEmpty() && list.currentProfile == null
     /** Back on "Who's watching?" has nowhere in the app to go: it leaves the app, as on the big streaming apps. */
-    val backLeavesApp get() = step == ProfilesStep.Choose && !busy && (gate || mustChoose)
+    val backLeavesApp get() = step == ProfilesStep.Choose && !busy && pinFor == null && (gate || mustChoose)
 
     companion object { const val MAX_PROFILES = 6 }
 }
@@ -113,8 +113,10 @@ class ProfilesController(private val scope: CoroutineScope, private val sync: Ac
         if (mutable.value.busy || mutable.value.pinFor != null) return
         val now = mutable.value
         // Asked when switching TO a protected profile, and at start for the profile used last (nobody is watching yet).
-        if (lock.needsPin(id) && (now.list.current != id || now.gate)) {
-            val profile = now.list.profiles.firstOrNull { it.id == id } ?: return
+        // Leaving a kids profile asks the main profile's PIN instead (when the target has none of its own).
+        val asks = if (now.list.current != id || now.gate) lock.pinFor(id, now.list.current, now.list.profiles.firstOrNull { it.main }?.id) else null
+        if (asks != null) {
+            val profile = now.list.profiles.firstOrNull { it.id == asks } ?: return
             afterPin = { proceed(id, beforeSwitch, onChosen) }
             mutable.update { it.copy(pinFor = profile, pinMessage = null, message = null) }
             return
@@ -225,12 +227,13 @@ class ProfilesController(private val scope: CoroutineScope, private val sync: Ac
  * account package does not depend on how PINs are stored (app.kleer.features.kids).
  */
 interface ProfileLock {
-    fun needsPin(profile: String): Boolean
+    /** Whose PIN switching from [current] to [target] needs ([main] is the main profile), or null for none. */
+    fun pinFor(target: String, current: String?, main: String?): String?
     /** Null when [pin] is right; otherwise the words to show (wrong, or locked out for a while). */
     suspend fun check(profile: String, pin: String): String?
 
     object None : ProfileLock {
-        override fun needsPin(profile: String) = false
+        override fun pinFor(target: String, current: String?, main: String?): String? = null
         override suspend fun check(profile: String, pin: String): String? = null
     }
 }
