@@ -17,11 +17,15 @@ import kotlinx.serialization.json.putJsonObject
  * [fileName]: the file's name, when known; it helps tell the file's format.
  * [refresh]: asked for a fresh link when the link has expired (the server answers 401, 403, 404 or 410), at most once
  * per failure; null (or a null answer) shows the failure.
+ * [catalog]: the catalog title and video this file is, when the feature knows it (a download of a film or an episode),
+ * so observers of [PlaybackController.nowPlaying] (the viewing log) count it as that title; still nothing reaches the core.
+ * Null: a file with no known title (a Real-Debrid file), named by [stableId] under [DIRECT_ID_PREFIX].
  */
 class DirectSource(val uri: String, val title: String, val subtitle: String? = null, val resumeMs: Long = 0,
     val stableId: String, val fileName: String? = null,
     val onProgress: (DirectProgress) -> Unit = {},
-    val refresh: (suspend () -> String?)? = null) {
+    val refresh: (suspend () -> String?)? = null,
+    val catalog: NowPlaying? = null) {
     /** A file on this device, read with a plain file data source rather than over the network. */
     val local: Boolean get() = isLocalUri(uri)
     override fun toString() = "DirectSource([private])"
@@ -46,7 +50,10 @@ internal fun directStream(uri: String, fileName: String?): StreamDescriptor = St
     if (fileName != null) putJsonObject("behaviorHints") { put("filename", fileName) }
 })
 
-internal fun directSelectionId(source: DirectSource) = "kleer-direct:" + source.stableId
+internal fun directSelectionId(source: DirectSource) = DIRECT_ID_PREFIX + source.stableId
+
+/** What a direct source with no [DirectSource.catalog] title is named by in [PlaybackController.nowPlaying]. */
+const val DIRECT_ID_PREFIX = "kleer-direct:"
 
 internal fun directSelection(source: DirectSource, stream: StreamDescriptor, resumeMs: Long): SelectedStream =
     SelectedStream("movie", directSelectionId(source), stream, resumeMs.coerceAtLeast(0))

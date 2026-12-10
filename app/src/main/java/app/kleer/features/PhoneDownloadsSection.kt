@@ -63,7 +63,7 @@ internal fun downloadSource(record: DownloadRecord, file: File, store: DownloadS
         fileName = file.name, onProgress = { at ->
             store.position(at.stableId, if (at.ended && at.durationMs > 0) at.durationMs else at.positionMs, at.durationMs)
             changed()
-        })
+        }, catalog = app.kleer.playback.NowPlaying(record.type, record.metaId, record.videoId))
 
 /** The process's downloads: the store, the system's transfers, and starting one. */
 internal object PhoneDownloads {
