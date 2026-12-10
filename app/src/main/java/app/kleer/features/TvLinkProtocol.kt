@@ -201,7 +201,9 @@ internal class LinkLines(val socket: Socket, private val clock: () -> Long = Sys
     @Volatile var idleMs: Int = 20_000
 
     /** The next line, or null at the end, on a line too long, at the deadline or after [idleMs] of silence. */
-    fun read(): String? = try {
+    fun read(): String? = try { readBounded() } catch (_: java.io.IOException) { null }
+
+    private fun readBounded(): String? {
         val buffer = ByteArrayOutputStream(128)
         while (true) {
             val left = deadline - clock()
@@ -213,7 +215,7 @@ internal class LinkLines(val socket: Socket, private val clock: () -> Long = Sys
             if (buffer.size() >= MaxLine) return null
             buffer.write(b)
         }
-        buffer.toString(Charsets.UTF_8.name()).removeSuffix("\r")
-    } catch (_: java.io.IOException) { null }
+        return buffer.toString(Charsets.UTF_8.name()).removeSuffix("\r")
+    }
     fun write(line: String) { out.write((line + "\n").toByteArray(Charsets.UTF_8)); out.flush() }
 }
