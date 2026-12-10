@@ -129,6 +129,45 @@ class TvRealDebridTest {
         assertEquals(null, player?.directSource?.value)
     }
 
+    /** Where the player left a file comes back on its row and as the place the next play starts from. */
+    @Test fun aFileLeftPartWayResumesThereAndItsRowSaysSo() {
+        RealDebridKeys.forTests = { key }
+        var player: app.kleer.playback.PlaybackController? = null
+        RealDebridPlayer.current = RealDebridPlayer { env, source -> player = env.playback; RealDebridPlayer.Direct.play(env, source) }
+        toLibraryChips()
+        var presses = 0
+        while (tv.focused() != "Real-Debrid" && presses++ < 10) tv.press(KEYCODE_DPAD_RIGHT, 400)
+        tv.press(KEYCODE_DPAD_CENTER, 2_000)
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Show Season 1", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        presses = 0
+        while (!tv.focused().contains("Show Season 1") && presses++ < 5) tv.press(KEYCODE_DPAD_DOWN, 400)
+        tv.press(KEYCODE_DPAD_CENTER, 2_000)
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Show S01E02", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        presses = 0
+        while (!tv.focused().contains("S01E02") && presses++ < 5) tv.press(KEYCODE_DPAD_DOWN, 400)
+        tv.press(KEYCODE_DPAD_CENTER, 2_500)
+        val first = requireNotNull(player?.directSource?.value)
+        assertEquals(0L, first.resumeMs)
+        // The player tells the page where the file is (as it does on pause, seek and every few seconds).
+        first.onProgress(app.kleer.playback.DirectProgress(first.stableId, 754_000, 2_400_000, ended = false))
+        tv.press(KEYCODE_BACK, 2_500)
+        tv.awaitFocusWhere { it.contains("Show S01E02") }
+        assertTrue(tv.focused(), tv.focused().contains("Resumes at 12:34"))
+        shot("real-debrid-resume")
+        tv.press(KEYCODE_DPAD_CENTER, 2_500)
+        val again = requireNotNull(player?.directSource?.value)
+        assertEquals(754_000L, again.resumeMs)
+        assertEquals(first.stableId, again.stableId)
+        // Played to the end: the row says Watched, and the next play starts at the beginning.
+        again.onProgress(app.kleer.playback.DirectProgress(again.stableId, 2_390_000, 2_400_000, ended = true))
+        tv.press(KEYCODE_BACK, 2_500)
+        tv.awaitFocusWhere { it.contains("Show S01E02") }
+        assertTrue(tv.focused(), tv.focused().contains("Watched"))
+        tv.press(KEYCODE_DPAD_CENTER, 2_500)
+        assertEquals(0L, player?.directSource?.value?.resumeMs)
+        tv.press(KEYCODE_BACK, 2_500)
+    }
+
     @Test fun aRejectedKeySaysSo() {
         RealDebridKeys.forTests = { key }
         status = 401
