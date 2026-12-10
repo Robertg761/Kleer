@@ -115,6 +115,8 @@ class PhoneHandoffServer(
                 val reply = try { onSubmit(submission) } catch (cancelled: CancellationException) { throw cancelled }
                     catch (_: Exception) { HandoffReply(false, "Something went wrong on the TV. Try again.") }
                 if (reply.done) {
+                    // Nothing more is let in before the phone reads this answer: the next request finds the page gone.
+                    runCatching { socket?.close() }
                     respond(output, 200, page("All set", "<p class=ok>${escape(reply.message)}</p><p>You can close this page and pick up the remote.</p>"))
                     stop()
                 } else respond(output, 200, form(reply.message))
