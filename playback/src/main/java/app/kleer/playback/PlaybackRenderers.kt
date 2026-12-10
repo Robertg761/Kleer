@@ -73,7 +73,11 @@ internal fun isBitstreamAudio(sampleMimeType: String?): Boolean = sampleMimeType
 internal class KleerRenderersFactory(context: Context, private val pcmOnly: Boolean,
     private val subtitleDelay: SubtitleDelay = SubtitleDelay(),
     /** Read on the playback thread: decode Dolby Vision as its base layer (see [KleerVideoRenderer]). */
-    private val dolbyVisionBaseLayerOnly: (codecs: String?) -> Boolean = { false }) : DefaultRenderersFactory(context) {
+    private val dolbyVisionBaseLayerOnly: (codecs: String?) -> Boolean = { false },
+    /** Read on the playback thread: the viewer's sound timing (see [SoundDelaySink]). */
+    private val soundDelay: SoundDelay = SoundDelay(),
+    /** Read on the playback thread: the Clearer voices setting (see [ClearerVoicesProcessor]). */
+    private val clearerVoices: ClearerVoicesSwitch = ClearerVoicesSwitch()) : DefaultRenderersFactory(context) {
     init {
         // Fall back to another (often software) decoder when the preferred hardware decoder cannot start.
         setEnableDecoderFallback(true)
@@ -100,12 +104,25 @@ internal class KleerRenderersFactory(context: Context, private val pcmOnly: Bool
         out += defaults.filterNot { it is MediaCodecVideoRenderer }
     }
 
-    override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink? {
-        if (!pcmOnly) return super.buildAudioSink(context, enableFloatOutput, enableAudioTrackPlaybackParams)
-        // No Context: the sink keeps the stereo PCM capabilities instead of following HDMI/ARC reports.
+    override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink {
+        // Both the platform and the FFmpeg audio renderers write to this one sink.
+        val voices = ClearerVoicesProcessor(clearerVoices)
+        return SoundDelaySink(ClearerVoicesSink(buildDefaultAudioSink(context, enableFloatOutput, enableAudioTrackPlaybackParams, voices),
+            voices), soundDelay)
+    }
+
+    /**
+     * Media3's own sink, as DefaultRenderersFactory builds it, with the Clearer voices processor in its chain
+     * (inactive, so left out of the chain, while the setting is off).
+     */
+    private fun buildDefaultAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean,
+        voices: ClearerVoicesProcessor): AudioSink {
+        // pcmOnly: no Context, so the sink keeps the stereo PCM capabilities instead of following HDMI/ARC reports.
         @Suppress("DEPRECATION")
-        return DefaultAudioSink.Builder().setAudioCapabilities(AudioCapabilities.DEFAULT_AUDIO_CAPABILITIES)
-            .setEnableFloatOutput(enableFloatOutput).setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams).build()
+        val builder = if (pcmOnly) DefaultAudioSink.Builder().setAudioCapabilities(AudioCapabilities.DEFAULT_AUDIO_CAPABILITIES)
+            else DefaultAudioSink.Builder(context)
+        return builder.setEnableFloatOutput(enableFloatOutput).setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+            .setAudioProcessors(arrayOf(voices)).build()
     }
 }
 

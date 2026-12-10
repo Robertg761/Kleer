@@ -53,6 +53,11 @@ internal class TrailerSession(private val ids: List<String>, private val player:
     /** Set once: the page should close (Back, the end of the trailer, or nothing left to try). */
     var closed: Close? = null; private set
     private var loadedAt = 0L
+    /**
+     * The app went to the background before a trailer started: the next one to start (this one, or the one after it if
+     * this one fails) is paused the moment it starts, so it is never heard behind the viewer. OK plays it on return.
+     */
+    private var held = false
 
     enum class Close { Back, Ended, NothingPlayed }
 
@@ -78,7 +83,7 @@ internal class TrailerSession(private val ids: List<String>, private val player:
         when (event) {
             PlayerEvent.Ready -> Unit
             is PlayerEvent.State -> when (event.code) {
-                1 -> phase = Phase.Playing
+                1 -> if (held) { held = false; player.pause(); phase = Phase.Paused } else phase = Phase.Playing
                 2 -> if (phase != Phase.Loading) phase = Phase.Paused
                 0 -> if (phase != Phase.Loading) { phase = Phase.Ended; closed = Close.Ended }
             }
@@ -110,7 +115,14 @@ internal class TrailerSession(private val ids: List<String>, private val player:
     fun back() { closed = Close.Back }
 
     /** The app went to the background: pause, never play on behind the viewer. */
-    fun background() { if (phase == Phase.Playing) { player.pause(); phase = Phase.Paused } }
+    fun background() {
+        when (phase) {
+            Phase.Playing -> { player.pause(); phase = Phase.Paused }
+            // Still loading: YouTube's player starts on its own once ready, so hold it to be paused when it does.
+            Phase.Loading -> held = true
+            else -> Unit
+        }
+    }
 
     companion object { const val StartTimeoutMs = 8_000L }
 }

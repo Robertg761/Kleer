@@ -20,6 +20,13 @@ import okhttp3.Response
 internal const val OPEN_SUBTITLES_CHUNK = 65_536
 
 /**
+ * Tag for a request Kleer makes in the background on the player's client. The player's resolved-link cache
+ * (ResolvedUrlCache in SecureHttp.kt) gives it the cached link when there is one, and never clears, replaces or
+ * re-resolves that link because of such a request. Declared here because the desktop build leaves SecureHttp.kt out.
+ */
+internal object BackgroundRead
+
+/**
  * The OpenSubtitles hash subtitle addons match files by, with the file size. [filename] is the file's
  * own name when known. Never logged: it identifies what is playing.
  */
@@ -82,7 +89,7 @@ internal suspend fun httpVideoIdentity(client: OkHttpClient, url: String, sizeHi
 /** Like Media3's OkHttpDataSource: an explicit Range and Accept-Encoding: identity (addons cannot set either). */
 private suspend fun rangeChunk(client: OkHttpClient, url: String, start: Long): RangeChunk? {
     val request = Request.Builder().url(url).get().header("Range", "bytes=$start-${start + OPEN_SUBTITLES_CHUNK - 1}")
-        .header("Accept-Encoding", "identity").build()
+        .header("Accept-Encoding", "identity").tag(BackgroundRead::class.java, BackgroundRead).build()
     return client.newCall(request).readResponse { call, response ->
         val type = response.header("Content-Type")?.substringBefore(';')?.trim()?.lowercase(Locale.ROOT)
         val encoding = response.header("Content-Encoding")?.trim()?.lowercase(Locale.ROOT)

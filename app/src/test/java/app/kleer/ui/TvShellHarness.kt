@@ -151,6 +151,12 @@ internal class TvShellDriver(private val compose: AndroidComposeTestRule<Activit
             }
         }
 
+        /** A saved title with a Watched mark and nothing to resume. */
+        fun finished(id: String, type: String, name: String, modified: String = "2026-10-01T05:00:00Z") = buildJsonObject {
+            put("_id", id); put("type", type); put("name", name); put("_mtime", modified); put("_ctime", "2026-01-01T00:00:00Z")
+            put("state", buildJsonObject { put("timeOffset", 0L); put("duration", 0L); put("timesWatched", 1) })
+        }
+
         /** [seasons] seasons of [perSeason] episodes (two of eight by default), with ids "<series>:<season>:<episode>". */
         fun episodes(id: String, seasons: Int = 2, perSeason: Int = 8) = buildJsonArray {
             for (season in 1..seasons) for (episode in 1..perSeason) add(buildJsonObject {
@@ -173,7 +179,11 @@ internal class TvShellDriver(private val compose: AndroidComposeTestRule<Activit
         /** Search rows as an addon answers them: titles carrying the query, or for [PERSON] her credits and one documentary. */
         fun searchAnswer(query: String): List<JsonObject> =
             if (query.trim().equals(PERSON, ignoreCase = true)) listOf(found("movie", personMovies + "$PERSON: A Life"), found("series", personSeries))
+            else if (query.trim().equals(EXACT, ignoreCase = true)) listOf(found("movie", listOf("$EXACT Again", EXACT, "Return to $EXACT")))
             else listOf(found("movie", List(18) { "$query ${it + 1}" }))
+
+        /** A title search whose answer holds the title itself, second, among near ones ("found-movie-1"). */
+        const val EXACT = "Harbor Lights"
 
         /**
          * A core whose model is this document: four shelves, five titles in progress, whichever title's page was asked
@@ -190,6 +200,8 @@ internal class TvShellDriver(private val compose: AndroidComposeTestRule<Activit
             cast: List<String> = emptyList(),
             /** The library's titles carry a viewing history (time watched, times finished, last watched). */
             history: Boolean = false,
+            /** More library items, keyed by their "_id" (see [watching], [finished]). */
+            library: List<JsonObject> = emptyList(),
             /** Every title page carries these YouTube ids as its trailers (`trailerStreams`). */
             trailers: List<String> = emptyList()): CoreFacade {
             var model = buildJsonObject {
@@ -222,6 +234,7 @@ internal class TvShellDriver(private val compose: AndroidComposeTestRule<Activit
                     put("w5", watching("w5", "series", "Nocturne", "w5:1:1", 5, "2026-11-09T05:00:00Z"))
                     // Show 1 in progress at [showAt] (a video id "top-series-0:<season>:<episode>").
                     showAt?.let { put("top-series-0", watching("top-series-0", "series", "Show 1", it, 5, "2026-11-01T05:00:00Z")) }
+                    library.forEach { put(it["_id"]!!.jsonPrimitive.content, it) }
                 }) })
             }
             fun page(path: JsonObject): JsonObject {

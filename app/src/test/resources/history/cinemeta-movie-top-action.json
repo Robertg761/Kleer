@@ -1,0 +1,1047 @@
+{
+"metas": [
+{
+"id": "tt33764258",
+"type": "movie",
+"name": "The Odyssey",
+"poster": "https://images.metahub.space/poster/small/tt33764258/img",
+"genres": [
+"Action",
+"Adventure",
+"Drama"
+],
+"imdbRating": "8.4",
+"director": [
+"Christopher Nolan"
+],
+"cast": [
+"Matt Damon",
+"Tom Holland",
+"Anne Hathaway"
+],
+"releaseInfo": "2026"
+},
+{
+"id": "tt21285562",
+"type": "movie",
+"name": "The Dog Stars",
+"poster": "https://images.metahub.space/poster/small/tt21285562/img",
+"genres": [
+"Action",
+"Sci-Fi",
+"Thriller"
+],
+"imdbRating": "6.2",
+"director": [
+"Ridley Scott"
+],
+"cast": [
+"Jacob Elordi",
+"Margaret Qualley",
+"Josh Brolin"
+],
+"releaseInfo": "2026"
+},
+{
+"id": "tt22084616",
+"type": "movie",
+"name": "Spider-Man: Brand New Day",
+"poster": "https://images.metahub.space/poster/small/tt22084616/img",
+"genres": [
+"Action",
+"Adventure"
+],
+"imdbRating": "8.0",
+"director": [
+"Destin Daniel Cretton"
+],
+"cast": [
+"Tom Holland",
+"Zendaya",
+"Mark Ruffalo"
+],
+"releaseInfo": "2026"
+},
+{
+"id": "tt1392170",
+"type": "movie",
+"name": "The Hunger Games",
+"poster": "https://images.metahub.space/poster/small/tt1392170/img",
+"genres": [
+"Action",
+"Adventure",
+"Sci-Fi"
+],
+"imdbRating": "7.2",
+"director": [
+"Gary Ross"
+],
+"cast": [
+"Jennifer Lawrence",
+"Josh Hutcherson",
+"Liam Hemsworth"
+],
+"releaseInfo": "2012"
+},
+{
+"id": "tt1160419",
+"type": "movie",
+"name": "Dune",
+"poster": "https://images.metahub.space/poster/small/tt1160419/img",
+"genres": [
+"Action",
+"Adventure",
+"Drama"
+],
+"imdbRating": "8.0",
+"director": [
+"Denis Villeneuve"
+],
+"cast": [
+"Timoth\u00e9e Chalamet",
+"Rebecca Ferguson",
+"Zendaya"
+],
+"releaseInfo": "2021"
+},
+{
+"id": "tt12003946",
+"type": "movie",
+"name": "Violent Night",
+"poster": "https://images.metahub.space/poster/small/tt12003946/img",
+"genres": [
+"Action",
+"Comedy",
+"Thriller"
+],
+"imdbRating": "6.7",
+"director": [
+"Tommy Wirkola"
+],
+"cast": [
+"David Harbour",
+"John Leguizamo",
+"Beverly D&apos;Angelo"
+],
+"releaseInfo": "2022"
+},
+{
+"id": "tt7526136",
+"type": "movie",
+"name": "Heart of the Beast",
+"poster": "https://images.metahub.space/poster/small/tt7526136/img",
+"genres": [
+"Action",
+"Adventure",
+"Drama"
+],
+"imdbRating": "7.1",
+"director": [
+"David Ayer"
+],
+"cast": [
+"Brad Pitt",
+"J.K. Simmons",
+"Anna Lambe"
+],
+"releaseInfo": "2026"
+},
+{
+"id": "tt10545296",
+"type": "movie",
+"name": "The Hunger Games: The Ballad of Songbirds & Snakes",
+"poster": "https://images.metahub.space/poster/small/tt10545296/img",
+"genres": [
+"Action",
+"Adventure",
+"Sci-Fi"
+],
+"imdbRating": "6.6",
+"director": [
+"Francis Lawrence"
+],
+"cast": [
+"Rachel Zegler",
+"Tom Blyth",
+"Viola Davis"
+],
+"releaseInfo": "2023"
+},
+{
+"id": "tt27165187",
+"type": "movie",
+"name": "The End of Oak Street",
+"poster": "https://images.metahub.space/poster/small/tt27165187/img",
+"genres": [
+"Action",
+"Adventure",
+"Mystery"
+],
+"imdbRating": "6.5",
+"director": [
+"David Robert Mitchell"
+],
+"cast": [
+"Anne Hathaway",
+"Ewan McGregor",
+"Maisy Stella"
+],
+"releaseInfo": "2026"
+},
+{
+"id": "tt32213169",
+"type": "movie",
+"name": "Way of the Warrior Kid",
+"poster": "https://images.metahub.space/poster/small/tt32213169/img",
+"genres": [
+"Action",
+"Adventure",
+"Comedy"
+],
+"imdbRating": "",
+"director": [
+"McG"
+],
+"cast": [
+"Chris Pratt",
+"Linda Cardellini",
+"Jude Hill"
+],
+"releaseInfo": "2026"
+},
+{
+"id": "tt15239678",
+"type": "movie",
+"name": "Dune: Part Two",
+"poster": "https://images.metahub.space/poster/small/tt15239678/img",
+"genres": [
+"Action",
+"Adventure",
+"Drama"
+],
+"imdbRating": "8.4",
+"director": [
+"Denis Villeneuve"
+],
+"cast": [
+"Timoth\u00e9e Chalamet",
+"Zendaya",
+"Rebecca Ferguson"
+],
+"releaseInfo": "2024"
+},
+{
+"id": "tt34379051",
+"type": "movie",
+"name": "By Any Means",
+"poster": "https://images.metahub.space/poster/small/tt34379051/img",
+"genres": [
+"Action",
+"Crime",
+"Thriller"
+],
+"imdbRating": "",
+"director": [
+"Elegance Bratton"
+],
+"cast": [
+"Mark Wahlberg",
+"Giancarlo Esposito",
+"Yahya Abdul-Mateen II"
+],
+"releaseInfo": "2026"
+},
+{
+"id": "tt1951264",
+"type": "movie",
+"name": "The Hunger Games: Catching Fire",
+"poster": "https://images.metahub.space/poster/small/tt1951264/img",
+"genres": [
+"Action",
+"Adventure",
+"Romance"
+],
+"imdbRating": "7.5",
+"director": [
+"Francis Lawrence"
+],
+"cast": [
+"Jennifer Lawrence",
+"Josh Hutcherson",
+"Liam Hemsworth"
+],
+"releaseInfo": "2013"
+},
+{
+"id": "tt0095016",
+"type": "movie",
+"name": "Die Hard",
+"poster": "https://images.metahub.space/poster/small/tt0095016/img",
+"genres": [
+"Action",
+"Thriller"
+],
+"imdbRating": "8.2",
+"director": [
+"John McTiernan"
+],
+"cast": [
+"Bruce Willis",
+"Alan Rickman",
+"Bonnie Bedelia"
+],
+"releaseInfo": "1988"
+},
+{
+"id": "tt14948432",
+"type": "movie",
+"name": "Red One",
+"poster": "https://images.metahub.space/poster/small/tt14948432/img",
+"genres": [
+"Action",
+"Adventure",
+"Comedy"
+],
+"imdbRating": "6.2",
+"director": [
+"Jake Kasdan"
+],
+"cast": [
+"Dwayne Johnson",
+"Chris Evans",
+"Lucy Liu"
+],
+"releaseInfo": "2024"
+},
+{
+"id": "tt27369017",
+"type": "movie",
+"name": "Hope",
+"poster": "https://images.metahub.space/poster/small/tt27369017/img",
+"genres": [
+"Action",
+"Drama",
+"Horror"
+],
+"imdbRating": "6.9",
+"director": [
+"Na Hong-jin"
+],
+"cast": [
+"Hwang Jung-min",
+"Zo In-sung",
+"Hoyeon"
+],
+"releaseInfo": "2026"
+},
+{
+"id": "tt31349844",
+"type": "movie",
+"name": "Runner",
+"poster": "https://images.metahub.space/poster/small/tt31349844/img",
+"genres": [
+"Action",
+"Comedy",
+"Thriller"
+],
+"imdbRating": "6.6",
+"director": [
+"Scott Waugh"
+],
+"cast": [
+"Alan Ritchson",
+"Owen Wilson",
+"Rodrigo Santoro"
+],
+"releaseInfo": "2026"
+},
+{
+"id": "tt1856101",
+"type": "movie",
+"name": "Blade Runner 2049",
+"poster": "https://images.metahub.space/poster/small/tt1856101/img",
+"genres": [
+"Action",
+"Drama",
+"Mystery"
+],
+"imdbRating": "8.0",
+"director": [
+"Denis Villeneuve"
+],
+"cast": [
+"Harrison Ford",
+"Ryan Gosling",
+"Ana de Armas"
+],
+"releaseInfo": "2017"
+},
+{
+"id": "tt15047880",
+"type": "movie",
+"name": "Disclosure Day",
+"poster": "https://images.metahub.space/poster/small/tt15047880/img",
+"genres": [
+"Action",
+"Mystery",
+"Sci-Fi"
+],
+"imdbRating": "6.4",
+"director": [
+"Steven Spielberg"
+],
+"cast": [
+"Emily Blunt",
+"Josh O&apos;Connor",
+"Colin Firth"
+],
+"releaseInfo": "2026"
+},
+{
+"id": "tt0120737",
+"type": "movie",
+"name": "The Lord of the Rings: The Fellowship of the Ring",
+"poster": "https://images.metahub.space/poster/small/tt0120737/img",
+"genres": [
+"Adventure",
+"Drama",
+"Fantasy"
+],
+"imdbRating": "8.9",
+"director": [
+"Peter Jackson"
+],
+"cast": [
+"Elijah Wood",
+"Ian McKellen",
+"Orlando Bloom"
+],
+"releaseInfo": "2001"
+},
+{
+"id": "tt0468569",
+"type": "movie",
+"name": "The Dark Knight",
+"poster": "https://images.metahub.space/poster/small/tt0468569/img",
+"genres": [
+"Crime",
+"Thriller"
+],
+"imdbRating": "9.1",
+"director": [
+"Christopher Nolan"
+],
+"cast": [
+"Christian Bale",
+"Heath Ledger",
+"Aaron Eckhart"
+],
+"releaseInfo": "2008"
+},
+{
+"id": "tt4154796",
+"type": "movie",
+"name": "Avengers: Endgame",
+"poster": "https://images.metahub.space/poster/small/tt4154796/img",
+"genres": [
+"Action",
+"Adventure",
+"Sci-Fi"
+],
+"imdbRating": "8.4",
+"director": [
+"Anthony Russo",
+"Joe Russo"
+],
+"cast": [
+"Robert Downey Jr.",
+"Chris Evans",
+"Mark Ruffalo"
+],
+"releaseInfo": "2019"
+},
+{
+"id": "tt27681354",
+"type": "movie",
+"name": "In the Grey",
+"poster": "https://images.metahub.space/poster/small/tt27681354/img",
+"genres": [
+"Action",
+"Crime",
+"Thriller"
+],
+"imdbRating": "6.3",
+"director": [
+"Guy Ritchie"
+],
+"cast": [
+"Henry Cavill",
+"Jake Gyllenhaal",
+"Eiza Gonz\u00e1lez"
+],
+"releaseInfo": "2026"
+},
+{
+"id": "tt10676052",
+"type": "movie",
+"name": "The Fantastic Four: First Steps",
+"poster": "https://images.metahub.space/poster/small/tt10676052/img",
+"genres": [
+"Action",
+"Adventure",
+"Sci-Fi"
+],
+"imdbRating": "6.8",
+"director": [
+"Matt Shakman"
+],
+"cast": [
+"Pedro Pascal",
+"Vanessa Kirby",
+"Ebon Moss-Bachrach"
+],
+"releaseInfo": "2025"
+},
+{
+"id": "tt20969586",
+"type": "movie",
+"name": "Thunderbolts*",
+"poster": "https://images.metahub.space/poster/small/tt20969586/img",
+"genres": [
+"Action",
+"Adventure",
+"Crime"
+],
+"imdbRating": "7.1",
+"director": [
+"Jake Schreier"
+],
+"cast": [
+"Florence Pugh",
+"Sebastian Stan",
+"Julia Louis-Dreyfus"
+],
+"releaseInfo": "2025"
+},
+{
+"id": "tt1951265",
+"type": "movie",
+"name": "The Hunger Games: Mockingjay - Part 1",
+"poster": "https://images.metahub.space/poster/small/tt1951265/img",
+"genres": [
+"Action",
+"Adventure",
+"Sci-Fi"
+],
+"imdbRating": "6.6",
+"director": [
+"Francis Lawrence"
+],
+"cast": [
+"Jennifer Lawrence",
+"Josh Hutcherson",
+"Liam Hemsworth"
+],
+"releaseInfo": "2014"
+},
+{
+"id": "tt1375666",
+"type": "movie",
+"name": "Inception",
+"poster": "https://images.metahub.space/poster/small/tt1375666/img",
+"genres": [
+"Adventure",
+"Sci-Fi",
+"Thriller"
+],
+"imdbRating": "8.8",
+"director": [
+"Christopher Nolan"
+],
+"cast": [
+"Leonardo DiCaprio",
+"Joseph Gordon-Levitt",
+"Elliot Page"
+],
+"releaseInfo": "2010"
+},
+{
+"id": "tt36983905",
+"type": "movie",
+"name": "The Uprising",
+"poster": "https://images.metahub.space/poster/small/tt36983905/img",
+"genres": [
+"Action",
+"Drama",
+"History"
+],
+"imdbRating": "",
+"director": [
+"Paul Greengrass"
+],
+"cast": [
+"Andrew Garfield",
+"Jamie Bell",
+"Stephen Dillane"
+],
+"releaseInfo": "2026"
+},
+{
+"id": "tt0083658",
+"type": "movie",
+"name": "Blade Runner",
+"poster": "https://images.metahub.space/poster/small/tt0083658/img",
+"genres": [
+"Action",
+"Drama",
+"Sci-Fi"
+],
+"imdbRating": "8.1",
+"director": [
+"Ridley Scott"
+],
+"cast": [
+"Harrison Ford",
+"Rutger Hauer",
+"Sean Young"
+],
+"releaseInfo": "1982"
+},
+{
+"id": "tt1951266",
+"type": "movie",
+"name": "The Hunger Games: Mockingjay - Part 2",
+"poster": "https://images.metahub.space/poster/small/tt1951266/img",
+"genres": [
+"Action",
+"Adventure",
+"Sci-Fi"
+],
+"imdbRating": "6.6",
+"director": [
+"Francis Lawrence"
+],
+"cast": [
+"Jennifer Lawrence",
+"Josh Hutcherson",
+"Liam Hemsworth"
+],
+"releaseInfo": "2015"
+},
+{
+"id": "tt28014327",
+"type": "movie",
+"name": "Mayday",
+"poster": "https://images.metahub.space/poster/small/tt28014327/img",
+"genres": [
+"Action",
+"Adventure",
+"Comedy"
+],
+"imdbRating": "6.8",
+"director": [
+"John Francis Daley",
+"Jonathan Goldstein"
+],
+"cast": [
+"Ryan Reynolds",
+"Kenneth Branagh",
+"Marcin Dorocinski"
+],
+"releaseInfo": "2026"
+},
+{
+"id": "tt31193180",
+"type": "movie",
+"name": "Sinners",
+"poster": "https://images.metahub.space/poster/small/tt31193180/img",
+"genres": [
+"Horror"
+],
+"imdbRating": "7.5",
+"director": [
+"Ryan Coogler"
+],
+"cast": [
+"Michael B. Jordan",
+"Jack O&apos;Connell",
+"Hailee Steinfeld"
+],
+"releaseInfo": "2025"
+},
+{
+"id": "tt10794054",
+"type": "movie",
+"name": "The Weight",
+"poster": "https://images.metahub.space/poster/small/tt10794054/img",
+"genres": [
+"Action"
+],
+"imdbRating": "",
+"director": [
+"Leo Scherman"
+],
+"cast": [],
+"releaseInfo": "2020"
+},
+{
+"id": "tt0427340",
+"type": "movie",
+"name": "Masters of the Universe",
+"poster": "https://images.metahub.space/poster/small/tt0427340/img",
+"genres": [
+"Action",
+"Adventure",
+"Fantasy"
+],
+"imdbRating": "6.4",
+"director": [
+"Travis Knight"
+],
+"cast": [
+"Nicholas Galitzine",
+"Camila Mendes",
+"Idris Elba"
+],
+"releaseInfo": "2026"
+},
+{
+"id": "tt35856037",
+"type": "movie",
+"name": "Your Mother Your Mother Your Mother",
+"poster": "https://images.metahub.space/poster/small/tt35856037/img",
+"genres": [
+"Action",
+"Crime",
+"Drama"
+],
+"imdbRating": "",
+"director": [
+"Bassam Tariq"
+],
+"cast": [
+"Giancarlo Esposito",
+"Mahershala Ali",
+"John Cho"
+],
+"releaseInfo": "2026"
+},
+{
+"id": "tt0120903",
+"type": "movie",
+"name": "X-Men",
+"poster": "https://images.metahub.space/poster/small/tt0120903/img",
+"genres": [
+"Action",
+"Adventure",
+"Sci-Fi"
+],
+"imdbRating": "7.3",
+"director": [
+"Bryan Singer"
+],
+"cast": [
+"Patrick Stewart",
+"Hugh Jackman",
+"Ian McKellen"
+],
+"releaseInfo": "2000"
+},
+{
+"id": "tt0113277",
+"type": "movie",
+"name": "Heat",
+"poster": "https://images.metahub.space/poster/small/tt0113277/img",
+"genres": [
+"Action",
+"Crime",
+"Drama"
+],
+"imdbRating": "8.3",
+"director": [
+"Michael Mann"
+],
+"cast": [
+"Al Pacino",
+"Robert De Niro",
+"Val Kilmer"
+],
+"releaseInfo": "1995"
+},
+{
+"id": "tt6263850",
+"type": "movie",
+"name": "Deadpool & Wolverine",
+"poster": "https://images.metahub.space/poster/small/tt6263850/img",
+"genres": [
+"Action",
+"Adventure",
+"Comedy"
+],
+"imdbRating": "7.5",
+"director": [
+"Shawn Levy"
+],
+"cast": [
+"Ryan Reynolds",
+"Hugh Jackman",
+"Emma Corrin"
+],
+"releaseInfo": "2024"
+},
+{
+"id": "tt6723592",
+"type": "movie",
+"name": "Tenet",
+"poster": "https://images.metahub.space/poster/small/tt6723592/img",
+"genres": [
+"Action",
+"Sci-Fi",
+"Thriller"
+],
+"imdbRating": "7.3",
+"director": [
+"Christopher Nolan"
+],
+"cast": [
+"John David Washington",
+"Robert Pattinson",
+"Elizabeth Debicki"
+],
+"releaseInfo": "2020"
+},
+{
+"id": "tt35866986",
+"type": "movie",
+"name": "How to Rob a Bank",
+"poster": "https://images.metahub.space/poster/small/tt35866986/img",
+"genres": [
+"Action",
+"Crime",
+"Thriller"
+],
+"imdbRating": "",
+"director": [
+"David Leitch"
+],
+"cast": [
+"Nicholas Hoult",
+"Tati Gabrielle",
+"John C. Reilly"
+],
+"releaseInfo": "2026"
+},
+{
+"id": "tt36583977",
+"type": "movie",
+"name": "Forgotten Island",
+"poster": "https://images.metahub.space/poster/small/tt36583977/img",
+"genres": [
+"Animation",
+"Action",
+"Adventure"
+],
+"imdbRating": "7.7",
+"director": [
+"Joel Crawford",
+"Januel P. Mercado"
+],
+"cast": [
+"Dave Franco",
+"Jenny Slate",
+"Manny Jacinto"
+],
+"releaseInfo": "2026"
+},
+{
+"id": "tt1341338",
+"type": "movie",
+"name": "Good Luck, Have Fun, Don't Die",
+"poster": "https://images.metahub.space/poster/small/tt1341338/img",
+"genres": [
+"Action",
+"Adventure",
+"Comedy"
+],
+"imdbRating": "7.0",
+"director": [
+"Gore Verbinski"
+],
+"cast": [
+"Sam Rockwell",
+"Juno Temple",
+"Haley Lu Richardson"
+],
+"releaseInfo": "2026"
+},
+{
+"id": "tt10872600",
+"type": "movie",
+"name": "Spider-Man: No Way Home",
+"poster": "https://images.metahub.space/poster/small/tt10872600/img",
+"genres": [
+"Action",
+"Adventure",
+"Fantasy"
+],
+"imdbRating": "8.1",
+"director": [
+"Jon Watts"
+],
+"cast": [
+"Tom Holland",
+"Zendaya",
+"Benedict Cumberbatch"
+],
+"releaseInfo": "2021"
+},
+{
+"id": "tt1877830",
+"type": "movie",
+"name": "The Batman",
+"poster": "https://images.metahub.space/poster/small/tt1877830/img",
+"genres": [
+"Action",
+"Crime",
+"Mystery"
+],
+"imdbRating": "7.8",
+"director": [
+"Matt Reeves"
+],
+"cast": [
+"Robert Pattinson",
+"Zo\u00eb Kravitz",
+"Jeffrey Wright"
+],
+"releaseInfo": "2022"
+},
+{
+"id": "tt0172495",
+"type": "movie",
+"name": "Gladiator",
+"poster": "https://images.metahub.space/poster/small/tt0172495/img",
+"genres": [
+"Action",
+"Adventure",
+"Drama"
+],
+"imdbRating": "8.5",
+"director": [
+"Ridley Scott"
+],
+"cast": [
+"Russell Crowe",
+"Joaquin Phoenix",
+"Connie Nielsen"
+],
+"releaseInfo": "2000"
+},
+{
+"id": "tt32642706",
+"type": "movie",
+"name": "The Rip",
+"poster": "https://images.metahub.space/poster/small/tt32642706/img",
+"genres": [
+"Action",
+"Crime",
+"Drama"
+],
+"imdbRating": "6.7",
+"director": [
+"Joe Carnahan"
+],
+"cast": [
+"Matt Damon",
+"Ben Affleck",
+"Steven Yeun"
+],
+"releaseInfo": "2026"
+},
+{
+"id": "tt5177120",
+"type": "movie",
+"name": "The Ministry of Ungentlemanly Warfare",
+"poster": "https://images.metahub.space/poster/small/tt5177120/img",
+"genres": [
+"Action",
+"Comedy",
+"War"
+],
+"imdbRating": "6.8",
+"director": [
+"Guy Ritchie"
+],
+"cast": [
+"Henry Cavill",
+"Alan Ritchson",
+"Alex Pettyfer"
+],
+"releaseInfo": "2024"
+},
+{
+"id": "tt4154756",
+"type": "movie",
+"name": "Avengers: Infinity War",
+"poster": "https://images.metahub.space/poster/small/tt4154756/img",
+"genres": [
+"Action",
+"Adventure",
+"Sci-Fi"
+],
+"imdbRating": "8.4",
+"director": [
+"Anthony Russo",
+"Joe Russo"
+],
+"cast": [
+"Robert Downey Jr.",
+"Chris Hemsworth",
+"Mark Ruffalo"
+],
+"releaseInfo": "2018"
+},
+{
+"id": "tt30825738",
+"type": "movie",
+"name": "Star Wars: The Mandalorian and Grogu",
+"poster": "https://images.metahub.space/poster/small/tt30825738/img",
+"genres": [
+"Action",
+"Adventure",
+"Family"
+],
+"imdbRating": "6.7",
+"director": [
+"Jon Favreau"
+],
+"cast": [
+"Pedro Pascal",
+"Brendan Wayne",
+"Lateef Crowder"
+],
+"releaseInfo": "2026"
+},
+{
+"id": "tt9376612",
+"type": "movie",
+"name": "Shang-Chi and the Legend of the Ten Rings",
+"poster": "https://images.metahub.space/poster/small/tt9376612/img",
+"genres": [
+"Action",
+"Adventure",
+"Fantasy"
+],
+"imdbRating": "7.3",
+"director": [
+"Destin Daniel Cretton"
+],
+"cast": [
+"Simu Liu",
+"Awkwafina",
+"Tony Leung Chiu-wai"
+],
+"releaseInfo": "2021"
+}
+]
+}

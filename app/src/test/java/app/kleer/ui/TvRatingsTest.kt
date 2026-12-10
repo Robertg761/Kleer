@@ -4,7 +4,6 @@ import android.view.KeyEvent.*
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.semantics.getOrNull
 import app.kleer.features.keys.KeyCheck
 import app.kleer.features.keys.Service
 import java.net.HttpURLConnection
@@ -14,7 +13,6 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
-import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -32,8 +30,9 @@ class TvRatingsTest {
     private val tv = TvShellDriver(compose)
     private val setup = RatingsTestSetup()
 
-    @Before fun install() = setup.install()
-    @After fun tearDown() { tv.close(); setup.tearDown() }
+    // The phone hand-off page is served on loopback: this test runs the same with or without a home network.
+    @Before fun install() { setup.install(); app.kleer.addons.PhoneHandoffServer.addressForTests = "127.0.0.1" }
+    @After fun tearDown() { tv.close(); setup.tearDown(); app.kleer.addons.PhoneHandoffServer.addressForTests = null; app.kleer.addons.PhoneHandoffServer.urlForTests = null }
 
     private fun showing(text: String, substring: Boolean = true) =
         compose.onAllNodesWithText(text, substring = substring).fetchSemanticsNodes().isNotEmpty()
@@ -107,10 +106,14 @@ class TvRatingsTest {
         assertTrue(tv.focused(), tv.focused().contains("Send from phone"))
         tv.press(KEYCODE_DPAD_CENTER, 2_000)
         assertTrue(showing("Send a key from your phone", substring = false))
-        // When this machine has a home-network address the page is live: post a key to it as a phone would.
-        val url = compose.onAllNodesWithText("http://", substring = true).fetchSemanticsNodes()
-            .firstNotNullOfOrNull { node: androidx.compose.ui.semantics.SemanticsNode -> node.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.Text)?.joinToString { it.text } }
-        assumeTrue("No home-network address here: the page could not be served", url != null)
+        // The page is live (served on loopback, see install()): post a key to it as a phone would.
+        // The page starts off the main thread (a socket and the QR code), then the dialog shows it. Its address is
+        // read from the server: on screen every link is redacted ("[private address]", SafeDiagnostics.displayText).
+        val shown = System.currentTimeMillis() + 10_000
+        while (!showing("Waiting for your phone") && System.currentTimeMillis() < shown) tv.settle(100)
+        assertTrue("The QR dialog is waiting for the phone", showing("Waiting for your phone"))
+        val url = app.kleer.addons.PhoneHandoffServer.urlForTests
+        assertTrue("The page is served", url != null)
         val local = URL(url!!).let { URL("http", "127.0.0.1", it.port, it.path) }
         // Posted from another thread: the TV side hands the key to the main thread, which this test drives.
         var reply: String? = null; var status = 0
