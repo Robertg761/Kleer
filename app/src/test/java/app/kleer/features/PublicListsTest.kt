@@ -237,7 +237,8 @@ class PublicListsTest {
             listOf(ListTitle("tt0903747", "series", "Breaking Bad", null, 1396)))))
         val h = Harness()
         h.env.settings.set(publicListsKey(h.env.profileId()), PublicLists.encodeSaved(listOf(SavedList(mdb, "Top watched"), SavedList(tmdb, "Oscar winners"))))
-        h.await("the MDBList list is read and shows; the TMDB one waits for a key") { h.names() == listOf("Top watched", "a", "b") }
+        // The row shows (loading) before its titles arrive: wait for them too.
+        h.await("the MDBList list is read and shows; the TMDB one waits for a key") { h.names() == listOf("Top watched", "a", "b") && h.rows[0].items.size == 5 }
         assertEquals(5, h.rows[0].items.size)
         runBlocking { h.env.serviceKeys.set(Service.Tmdb, "0123456789abcdef0123456789abcdef") }
         h.await("with a key the TMDB list shows") { h.names() == listOf("Top watched", "Oscar winners", "a", "b") }
