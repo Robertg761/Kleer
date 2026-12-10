@@ -37,12 +37,20 @@ internal object YouTubeWebEngine : TrailerEngine {
     const val BaseUrl = "https://app.kleer"
     @Volatile private var known: Boolean? = null
 
-    /** Whether a WebView can be made here: some TV builds ship without one, and making one can then throw. */
+    /**
+     * Whether this device has a WebView: some TV builds ship without one. Asked of the system only, without making a
+     * WebView: this runs while a title page draws its buttons, and the first WebView of a run loads Chromium (hundreds
+     * of milliseconds on a TV). One that still cannot be made later fails in [create], and the page says so.
+     */
     fun available(context: Context): Boolean = known ?: run {
         val has = context.packageManager.hasSystemFeature(PackageManager.FEATURE_WEBVIEW) &&
-            runCatching { WebView(context).destroy(); true }.getOrElse { error -> Log.w("Kleer", "No WebView: ${error.javaClass.simpleName}"); false }
+            runCatching { WebView.getCurrentWebViewPackage() != null }
+                .getOrElse { error -> Log.w("Kleer", "No WebView: ${error.javaClass.simpleName}"); false }
         known = has; has
     }
+
+    /** Tests: forget what [available] found. */
+    @androidx.annotation.VisibleForTesting internal fun forgetAvailability() { known = null }
 
     private val players = java.util.WeakHashMap<TrailerPlayer, WebView>()
 
