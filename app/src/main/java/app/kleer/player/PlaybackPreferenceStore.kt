@@ -105,12 +105,17 @@ class DataStorePlaybackPreferenceStore(private val dataStore: DataStore<Preferen
 }
 
 /**
- * The intros and recaps choice. The three-way key wins when present; before it existed the choice was a switch, whose
- * on was the button and off was off, so someone who never picks again keeps exactly what they had.
+ * The intros and recaps choice. Before the three-way key existed the choice was a switch, whose on was the button and
+ * off was off, so someone who never picks again keeps exactly what they had. This build always writes both in step, so
+ * when they disagree an older build changed the switch later: the switch is the newer word and is followed (on keeps
+ * the three-way choice if it was on, else the button).
  */
-internal fun introSkipMode(stored: Any?, legacySwitch: Any?): IntroSkipMode? =
-    IntroSkipMode.entries.firstOrNull { it.name == stored }
-        ?: (legacySwitch as? Boolean)?.let { if (it) IntroSkipMode.BUTTON else IntroSkipMode.OFF }
+internal fun introSkipMode(stored: Any?, legacySwitch: Any?): IntroSkipMode? {
+    val mode = IntroSkipMode.entries.firstOrNull { it.name == stored }
+    val legacy = (legacySwitch as? Boolean)?.let { if (it) IntroSkipMode.BUTTON else IntroSkipMode.OFF }
+    if (mode == null || legacy == null) return mode ?: legacy
+    return if ((mode != IntroSkipMode.OFF) == (legacy != IntroSkipMode.OFF)) mode else legacy
+}
 
 /** The application owns a single instance per file and keeps its scope alive while in use. */
 internal fun createPlaybackPreferenceDataStore(
