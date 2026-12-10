@@ -177,6 +177,7 @@ internal fun LibraryEntry.caption(): String = when {
                         LibraryFilters.forEach { label -> CinemaChip(label, filter == label, { filter = label },
                             if (tv) Modifier.focusRequester(chipFocus.getValue(label)) else Modifier) }
                         app.kleer.features.LibraryUnwatchedChip(unwatched)
+                        app.kleer.features.RealDebridLibraryButton(if (tv) restorationFocus("real-debrid", { focus }) { focus = it } else Modifier)
                         // TV: the row ends at its last button. Right used to drop to a poster in the grid below.
                         // TV: Right from Sort goes to Surprise me also when it wrapped onto a line of its own.
                         val surpriseFocus = remember { FocusRequester() }

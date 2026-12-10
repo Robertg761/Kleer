@@ -4,4 +4,5 @@ package app.kleer.features
 internal object LibraryFeatures : FeatureModule {
     override val settings: List<SettingsSlot> = listOf(BrowsingSettings)
     override val filters: List<ContentFilter> = listOf(HideWatchedTitles)
+    override val panes: List<FeaturePane> = listOf(RealDebridPane, RealDebridKeyPane)
 }
