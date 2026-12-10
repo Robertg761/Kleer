@@ -29,7 +29,7 @@ class TvPlatformRequestTest {
     private val tv = TvShellDriver(compose)
     private val dispatched = mutableListOf<String>()
     @Before fun clearInbox() { PlatformInbox.pending.value?.let(PlatformInbox::consume) }
-    @After fun closeCore() { tv.close(); clearInbox() }
+    @After fun closeCore() { tv.close(); closeLater?.close(); TvShellDriver.forgetSharedPlayer(); clearInbox() }
 
     private fun core() = TvShellDriver.standInCore(dispatched = dispatched)
 
@@ -45,20 +45,31 @@ class TvPlatformRequestTest {
     private fun fieldText() = compose.onNodeWithTag("search-field").fetchSemanticsNode().config
         .getOrNull(SemanticsProperties.EditableText)?.text
 
+    /** A title page has just opened, with the remote on its Play button, as after OK on one of Home's cards. */
+    private fun awaitTitlePage() = tv.awaitFocus("Play The title's page")
+
     /**
-     * A title page has just opened, with the remote on it. Known gap (see the report): focus lands on the page's Back
-     * pill, not on Play as it does after OK on a card; asserted loosely so the gap is not hidden as a pass of Play.
+     * Kleer just started for [request]: the shell's first frame is out and Home is still placing its first focus.
+     * A TV is never in touch mode, so the window leaves it before the request is read (Robolectric's starts in it).
      */
-    private fun awaitTitlePage() {
-        val deadline = System.currentTimeMillis() + 10_000
-        while (compose.onAllNodes(androidx.compose.ui.test.hasContentDescription("Play The title's page")).fetchSemanticsNodes().isEmpty() &&
-            System.currentTimeMillis() < deadline) tv.settle(100)
-        tv.awaitFocusWhere { it == "Back" || it.startsWith("Play") }
+    @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+    private fun coldStart(request: PlatformRequest) {
+        val core = core()
+        compose.mainClock.autoAdvance = false
+        lateinit var inputMode: androidx.compose.ui.input.InputModeManager
+        compose.setContent {
+            inputMode = androidx.compose.ui.platform.LocalInputModeManager.current
+            KleerTheme(true) { TvShell(core, null, {}) }
+        }
+        compose.mainClock.advanceTimeByFrame()
+        compose.runOnUiThread { assertTrue(inputMode.requestInputMode(androidx.compose.ui.input.InputMode.Keyboard)) }
+        PlatformInbox.post(request)
+        closeLater = core
     }
+    private var closeLater: app.kleer.core.CoreFacade? = null
 
     @Test fun aResultChosenInTheTvsSearchOpensItsPageFromAColdStart() {
-        PlatformInbox.post(PlatformRequest.OpenTitle("movie", "top-movie-2"))
-        tv.start(core(), initialFocus = null)
+        coldStart(PlatformRequest.OpenTitle("movie", "top-movie-2"))
         awaitOpened("top-movie-2")
         awaitTitlePage()
         assertEquals(null, PlatformInbox.pending.value)
@@ -89,8 +100,7 @@ class TvPlatformRequestTest {
     }
 
     @Test fun searchForXFromAColdStart() {
-        PlatformInbox.post(PlatformRequest.Search("Dune"))
-        tv.start(core(), initialFocus = null)
+        coldStart(PlatformRequest.Search("Dune"))
         tv.awaitFocus("Dune 1")
         assertEquals("Dune", fieldText())
     }
@@ -108,6 +118,20 @@ class TvPlatformRequestTest {
         tv.press(KEYCODE_BACK, 2_500)
         tv.awaitFocusWhere { it.contains(TvShellDriver.EXACT) }
         assertEquals(TvShellDriver.EXACT, fieldText())
+    }
+
+    @Test fun playXFromAColdStartOpensTheTitleOnPlay() {
+        coldStart(PlatformRequest.PlayBest(TvShellDriver.EXACT))
+        awaitOpened("found-movie-1")
+        awaitTitlePage()
+    }
+
+    @Test fun aChosenTitleInProgressOpensOnResume() {
+        tv.start(core())
+        // Interstellar, twenty minutes in.
+        PlatformInbox.post(PlatformRequest.OpenTitle("movie", "w3"))
+        awaitOpened("w3")
+        tv.awaitFocus("Resume The title's page")
     }
 
     @Test fun playXWithNoTitleOfThatNameStaysOnTheResults() {

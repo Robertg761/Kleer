@@ -781,6 +781,9 @@ import app.kleer.imports.*
                                     } else false
                                 }, onFocusWithin = { railHasFocus = it }, contentFocus = contentFocus, modifier = Modifier.zIndex(1f),
                                     onItemFocused = { name -> railItem = name; if (name != "Home" && name != "Profile") userKeyed = true })
+                                // Home's landing below stops once this pane is leaving: the leaving copy is inert, and a
+                                // request into it took focus off the page that opened (a title opened from outside Kleer).
+                                val leaving by rememberUpdatedState(LocalPaneExiting.current)
                                 LaunchedEffect(Unit) {
                                     // Focus state left over from the previous visit to this pane says nothing about this one.
                                     contentHasFocus = false
@@ -804,12 +807,12 @@ import app.kleer.imports.*
                                         // on a placeholder, and when the loaded hero replaces it the window hands focus to
                                         // the first focusable, the rail.
                                         try {
-                                            while (attempts++ < 150 && !userKeyed) {
+                                            while (attempts++ < 150 && !userKeyed && !leaving) {
                                                 if (!contentHasFocus) runCatching { contentFocus.requestFocus() }
                                                 delay(100)
                                             }
                                         } finally { rootEntering = false }
-                                        if (!contentHasFocus && !railHasFocus && !userKeyed) runCatching { railFocus.getValue(section).requestFocus() }
+                                        if (!contentHasFocus && !railHasFocus && !userKeyed && !leaving) runCatching { railFocus.getValue(section).requestFocus() }
                                     } else if (section != "Settings" || settingsReturn == null) railFocus.getValue(section).requestFocus()
                                 }
                                 Box(Modifier.fillMaxSize().focusProperties {
