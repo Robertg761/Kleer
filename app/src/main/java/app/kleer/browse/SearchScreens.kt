@@ -231,12 +231,16 @@ internal fun typedSearch(typed: String, current: String): String? {
     val chooserVisible = showCatalogs && (discovering || !hasQuery)
 
     LaunchedEffect(landOnResultsFor) { if (tv && landOnResultsFor != null) { pendingResultFocus = landOnResultsFor; onLanded() } }
+    // "Play X" from outside Kleer opens the title X names as soon as the results are in, so this page can already be
+    // leaving when they arrive: focus then stays with the title's page, and Back to these results lands on the first.
+    val leaving by rememberUpdatedState(LocalPaneExiting.current)
     LaunchedEffect(pendingResultFocus, state.query, count, loading) {
         val pending = pendingResultFocus ?: return@LaunchedEffect
         if (state.query != pending) return@LaunchedEffect
         if (count > 0) {
             withFrameNanos { }
-            runCatching { firstResultFocus.requestFocus() }
+            if (leaving) sections.firstOrNull { it.items.isNotEmpty() }?.items?.firstOrNull()?.let { focus = cellKey(it) }
+            else runCatching { firstResultFocus.requestFocus() }
             pendingResultFocus = null
         } else if (!loading) {
             // Nothing to land on: stay with the query so the next keystroke is a new search.
