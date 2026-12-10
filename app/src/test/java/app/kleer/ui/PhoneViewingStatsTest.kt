@@ -73,7 +73,7 @@ class PhoneViewingStatsTest {
         shot("phone-viewing-stats")
         compose.onAllNodes(hasScrollToKeyAction()).onFirst().performScrollToKey("genres")
         settle(500)
-        assertTrue(dump(), showing("Top genres"))
+        assertTrue(dump(), showing("TOP GENRES"))
         compose.onAllNodes(hasScrollToKeyAction()).onFirst().performScrollToKey("top")
         settle(500)
         shot("phone-viewing-stats-titles")

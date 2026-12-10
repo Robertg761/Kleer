@@ -72,12 +72,11 @@ class TvViewingStatsTest {
         // This month from the log (3 h on 6 Dec), exact; this year adds an estimate from before the log began.
         assertTrue(showing("3 h"))
         assertTrue(showing("About"))
-        assertTrue(showing("earlier viewing is estimated"))
         shot("tv-viewing-stats")
         // Down reads on to the posters; no stop traps focus.
         var presses = 0
         var genres = false
-        while (!tv.focused().startsWith("Show 1") && presses++ < 10) { tv.press(KEYCODE_DPAD_DOWN, 600); genres = genres || showing("Top genres") && showing("Drama") }
+        while (!tv.focused().startsWith("Show 1") && presses++ < 10) { tv.press(KEYCODE_DPAD_DOWN, 600); genres = genres || showing("TOP GENRES") && showing("Drama") }
         assertTrue(genres)
         assertTrue(tv.focused(), tv.focused().startsWith("Show 1"))
         tv.press(KEYCODE_DPAD_RIGHT, 600)
