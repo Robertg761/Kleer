@@ -296,6 +296,8 @@ internal fun SeekControl(owner: SeekInputOwner, state: PlaybackState, modifier: 
         else shown.animateTo(fraction, tween(500, easing = LinearEasing))
     }
     val played = if (enabled) CinemaColors.Accent else CinemaColors.TextDisabled
+    // Chapter marks change only with the file or its duration, never with the position.
+    val marks = remember(state.chapters, duration) { chapterMarks(state.chapters, duration) }
     Box(modifier.fillMaxWidth().height(barHeight).onSizeChanged { widthPx = it.width }
         .semantics {
             contentDescription = "Seek position"
@@ -359,13 +361,19 @@ internal fun SeekControl(owner: SeekInputOwner, state: PlaybackState, modifier: 
             if (buffered > 0f) drawLine(CinemaColors.GlassStrong, Offset(x(0f), y), Offset(x(buffered), y), thickness, StrokeCap.Round)
             val f = shown.value
             drawLine(played, Offset(x(0f), y), Offset(x(f), y), thickness, StrokeCap.Round)
+            // Chapter starts: a short gap cut across the track, a few pixels wide.
+            if (marks.isNotEmpty()) {
+                val gap = (if (slim) 2.dp else 3.dp).toPx()
+                val reach = thickness / 2 + 1.dp.toPx()
+                for (mark in marks) drawLine(CinemaColors.Ink, Offset(x(mark), y - reach), Offset(x(mark), y + reach), gap)
+            }
             if (enabled || duration != null) {
                 val radius = (if (slim) 4.dp + 3.dp * e else 6.dp + 3.dp * e).toPx()
                 if (e > 0f) drawCircle(CinemaColors.Accent.copy(alpha = .35f * e), radius + (if (slim) 5.dp else 8.dp).toPx() * e, Offset(x(f), y))
                 drawCircle(played, radius, Offset(x(f), y))
             }
         }
-        if (previewing && duration != null) SeekBubble(formatPlaybackTime(position), fraction, engaged)
+        if (previewing && duration != null) SeekBubble(seekBubbleText(state.chapters, position), fraction, engaged)
     }
 }
 
