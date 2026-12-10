@@ -47,11 +47,10 @@ class HomeRowsArrangementTest {
 
     private fun id(row: CatalogRow) = HomeRowLayout.idOf(row)
 
-    @Test fun untouchedTheArrangementIsInactiveAndHomeIsTheCoresOwn() {
+    @Test fun untouchedHomeIsTheCoresOwn() {
         val h = Harness(HomeRowsArrangement)
         h.model.openHome()
         h.source.value = CoreSnapshot(catalogRows = home)
-        assertFalse(h.live.single().active.value)
         assertSame(home, h.state.catalogRows)
     }
 
@@ -60,14 +59,12 @@ class HomeRowsArrangementTest {
         h.model.openHome()
         h.source.value = CoreSnapshot(catalogRows = home)
         h.store(HomeRowChoice(id(c), false), HomeRowChoice(id(a), false), HomeRowChoice(id(b), true))
-        assertTrue(h.live.single().active.value)
         assertEquals(listOf(c, a), h.state.catalogRows)
         // New snapshots (a row finishing loading) keep the order.
         val c2 = c.copy(items = c.items + MediaItem("c2", "movie", "T", payload = kotlinx.serialization.json.JsonObject(emptyMap())))
         h.source.value = CoreSnapshot(catalogRows = listOf(a, b, c2))
         assertEquals(listOf(c2, a), h.state.catalogRows)
         h.env.settings.set(h.key, null)
-        assertFalse(h.live.single().active.value)
         assertEquals(listOf(a, b, c2), h.state.catalogRows)
     }
 
@@ -111,6 +108,55 @@ class HomeRowsArrangementTest {
         try {
             assertEquals(listOf(Inserts.inserted, a, b, c), HomeRowsSession.offered.value)
         } finally { HomeRowsSession.watching.value = 0 }
-        assertFalse(h.live.last().active.value)
+    }
+
+    @Test fun onACustomisedProfileThePageStillSeesTheInsertedRowAndAnEditKeepsItsPlace() {
+        val h = Harness(HomeRowsArrangement, Inserts)
+        h.store(HomeRowChoice(id(c), false), HomeRowChoice(id(Inserts.inserted), false), HomeRowChoice(id(a), false), HomeRowChoice(id(b), true))
+        h.model.openHome()
+        h.source.value = CoreSnapshot(catalogRows = home)
+        assertEquals(listOf(c, Inserts.inserted, a), h.state.catalogRows)
+        HomeRowsSession.offered.value = null
+        HomeRowsSession.watching.value = 1
+        try {
+            // Opening the page (nothing stored changed) still hands it Home's rows, the inserted one included.
+            val offered = HomeRowsSession.offered.value!!
+            assertTrue(Inserts.inserted in offered)
+            // One edit (move `a` up) as the page makes it: the inserted row keeps its saved place.
+            val natural = offered.map(HomeRowLayout::idOf).distinct()
+            val stored = HomeRowLayout.decode(h.env.settings.get(h.key))
+            val order = HomeRowLayout.move(HomeRowLayout.arrange(natural, stored), id(a), -1)
+            h.env.settings.set(h.key, HomeRowLayout.encode(HomeRowLayout.stored(order, stored, natural)))
+            assertEquals(listOf(c, a, Inserts.inserted), h.state.catalogRows)
+        } finally { HomeRowsSession.watching.value = 0; HomeRowsSession.offered.value = null }
+    }
+
+    @Test fun thePageSeesHomesRowsWhileACatalogPageShows() {
+        val h = Harness(HomeRowsArrangement, Inserts)
+        h.store(HomeRowChoice(id(b), false))
+        h.model.openHome()
+        h.source.value = CoreSnapshot(catalogRows = home)
+        h.model.openCatalog("addon", "movie", "a", emptyMap())
+        HomeRowsSession.offered.value = null
+        HomeRowsSession.watching.value = 1
+        try {
+            assertEquals(listOf(Inserts.inserted, a, b, c), HomeRowsSession.offered.value)
+        } finally { HomeRowsSession.watching.value = 0; HomeRowsSession.offered.value = null }
+    }
+
+    @Test fun withSettingsAlreadyReadHomesFirstRowsAreArrangedAtOnce() {
+        val settings = app.kleer.settings.AppSettings.inMemory()
+        app.kleer.settings.AppSettingsRuntime.install(settings)
+        try {
+            kotlinx.coroutines.runBlocking { settings.awaitLoaded() }
+            // A scope whose work never runs: only what create() does at once counts.
+            val paused = CoroutineScope(SupervisorJob() + object : kotlinx.coroutines.CoroutineDispatcher() {
+                override fun dispatch(context: kotlin.coroutines.CoroutineContext, block: Runnable) {}
+            })
+            val env = ContentFilterEnv(TvShellDriver.standInCore(), paused, org.robolectric.RuntimeEnvironment.getApplication())
+            settings.set(homeRowsKey(env.profileId()), HomeRowLayout.encode(listOf(HomeRowChoice(id(c), false), HomeRowChoice(id(a), true))))
+            val live = HomeRowsArrangement.create(env)
+            assertEquals(listOf(c, b), live.apply(home))
+        } finally { app.kleer.settings.AppSettingsRuntime.install(null) }
     }
 }

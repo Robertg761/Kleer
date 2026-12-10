@@ -27,7 +27,7 @@ internal object HomeRowLayout {
 
     fun idOf(row: CatalogRow): String =
         if (FeatureRows.isFeatureRow(row)) row.key
-        else (row.addonKey + "|" + row.type + "|" + row.catalogId).replace('\n', ' ')
+        else (row.addonKey + "|" + row.type + "|" + row.catalogId).replace('\n', ' ').replace('\r', ' ')
 
     fun decode(text: String?): List<HomeRowChoice>? {
         if (text.isNullOrBlank()) return null
@@ -71,15 +71,28 @@ internal object HomeRowLayout {
     }
 
     /**
-     * What to store after the viewer changed the rows present to [order]: [order], then the choices for rows not
-     * present now from [previous] (at most [MaxAbsent]). Null (nothing stored) when that is Home's own order with
-     * nothing hidden and nothing remembered.
+     * What to store after the viewer changed the rows present to [order]: [order], with the choices for rows not
+     * present now from [previous] (at most [MaxAbsent]) each kept in its place (right after the row it followed), so
+     * a row that is briefly missing (an inserted row still loading, an addon turned off) comes back where it was.
+     * Null (nothing stored) when that is Home's own order with nothing hidden and nothing remembered.
      */
     fun stored(order: List<HomeRowChoice>, previous: List<HomeRowChoice>?, natural: List<String>): List<HomeRowChoice>? {
         val presentIds = order.mapTo(HashSet()) { it.id }
         val absent = previous.orEmpty().filter { it.id !in presentIds }.take(MaxAbsent)
         val untouched = absent.isEmpty() && order.none { it.hidden } && order.map { it.id } == natural.distinct()
-        return if (untouched) null else order + absent
+        if (untouched) return null
+        if (absent.isEmpty()) return order
+        val keep = absent.mapTo(HashSet()) { it.id }
+        val result = order.toMutableList()
+        var after: String? = null
+        for (choice in previous.orEmpty()) when (choice.id) {
+            in keep -> {
+                result.add(if (after == null) 0 else result.indexOfFirst { it.id == after } + 1, choice)
+                after = choice.id
+            }
+            in presentIds -> after = choice.id
+        }
+        return result
     }
 
     fun toggle(order: List<HomeRowChoice>, id: String): List<HomeRowChoice> =
