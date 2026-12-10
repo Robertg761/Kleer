@@ -32,7 +32,8 @@ import kotlinx.coroutines.flow.first
  * page then keeps as it was ([BrowseViewModel]). So that list is complete first: the look waits up to [settleMs] for
  * every provider of the episode playing to have answered, and when they have not, it is not made this time and the
  * next trigger tries again. When the core already holds the next episode's listing (an earlier look), that listing is
- * ranked again rather than asked for.
+ * ranked again rather than asked for, while it is younger than [staleMs] counted from when it was loaded (or first
+ * seen by a look); an older one is loaded again by the look, never by Next episode at the last second.
  *
  * A choice older than [staleMs] (a long pause in the credits, a seek back to rewatch a scene) is not used: Next episode
  * then finds a source as it always did, and the next trigger (the player still in the episode's last minutes) looks
@@ -46,8 +47,12 @@ import kotlinx.coroutines.flow.first
  */
 class NextEpisodePrefetch internal constructor(private val scope: CoroutineScope,
     private val source: StateFlow<CoreSnapshot>,
-    /** [reuse]: the core already holds [videoId]'s listing; rank it without asking for it again. */
-    private val choose: suspend (type: String, metaId: String, videoId: String, bingeGroup: String?, reuse: Boolean) -> SelectedStream?,
+    /**
+     * [reuse]: the core already holds [videoId]'s listing and it is fresh; rank it without asking for it again.
+     * [reload]: the core holds it but it is older than [staleMs]; ask every provider again.
+     */
+    private val choose: suspend (type: String, metaId: String, videoId: String, bingeGroup: String?, reuse: Boolean,
+        reload: Boolean) -> SelectedStream?,
     private val work: CoroutineDispatcher = Dispatchers.Default,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
     private val staleMs: Long = STALE_MS,
@@ -64,8 +69,15 @@ class NextEpisodePrefetch internal constructor(private val scope: CoroutineScope
         var done = false
         var selection: SelectedStream? = null
         var doneAt = 0L
+        /** When the listing the choice is ranked from was loaded (or first seen by a look). */
+        @Volatile var listedAt: Long? = null
     }
     private var entry: Entry? = null
+    private class Listed(val metaId: String, val videoId: String, val at: Long)
+    /** When the core's listing of a next episode was last asked for by a look, or first seen by one. Kept by [clear]. */
+    @Volatile private var listed: Listed? = null
+    private fun listedAt(metaId: String, videoId: String): Long =
+        listed?.takeIf { it.metaId == metaId && it.videoId == videoId }?.at ?: clock().also { listed = Listed(metaId, videoId, it) }
     /** The listing of the episode playing did not settle in time: this look was not made. */
     private class NotYet : Exception()
 
@@ -87,11 +99,18 @@ class NextEpisodePrefetch internal constructor(private val scope: CoroutineScope
         fresh.job = scope.launch {
             val chosen = try {
                 withContext(work) {
-                    val reuse = source.value.let { it.selectedMetaId == metaId && it.selectedVideoId == videoId }
+                    val holds = source.value.let { it.selectedMetaId == metaId && it.selectedVideoId == videoId }
+                    // A listing the core already holds is ranked again only while it is fresh, counted from when it
+                    // was loaded (or first seen here); an older one is loaded again (its links may have expired).
+                    val seen = if (holds) listedAt(metaId, videoId) else null
+                    val reuse = seen != null && clock() - seen <= staleMs
                     // The page keeps the episode playing's list as it is when the core moves on: let it finish first.
-                    if (!reuse && withTimeoutOrNull(settleMs) { source.first(::settled) } == null) throw NotYet()
+                    if (!holds && withTimeoutOrNull(settleMs) { source.first(::settled) } == null) throw NotYet()
                     fresh.asking = true
-                    choose(type, metaId, videoId, bingeGroup, reuse)
+                    val askedAt = clock()
+                    if (!reuse) listed = Listed(metaId, videoId, askedAt)
+                    fresh.listedAt = if (reuse) seen!! else askedAt
+                    choose(type, metaId, videoId, bingeGroup, reuse, holds && !reuse)
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
                 catch (_: NotYet) { if (entry === fresh) entry = null; return@launch }
@@ -99,7 +118,8 @@ class NextEpisodePrefetch internal constructor(private val scope: CoroutineScope
             if (entry !== fresh) return@launch
             fresh.selection = chosen?.takeIf { it.metaId == metaId && it.videoId == videoId && it.type == type }
             fresh.done = true
-            fresh.doneAt = clock()
+            // Its age is the listing's: a choice ranked again from an old listing is not fresh.
+            fresh.doneAt = fresh.listedAt ?: clock()
             fresh.job = null
         }
     }

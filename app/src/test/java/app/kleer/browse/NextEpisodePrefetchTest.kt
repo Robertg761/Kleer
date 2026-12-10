@@ -342,6 +342,27 @@ class NextEpisodePrefetchTest {
         player.stop()
     }
 
+    // Review B2: the list the page kept for episode 1 is shown at once only while it is fresh; an older one is asked for again.
+    @Test fun theListKeptForTheEpisodePlayingIsShownOnlyWhileFresh() = Harness().use { h ->
+        val model = BrowseViewModel(h.source, { h.commands += it }, h.scope, clock = { h.now })
+        model.openDetails("series", "show")
+        h.source.value = CoreSnapshot(addons = addons, details = media, selectedMetaId = "show")
+        model.openStreams("series", e1)
+        val first = file("a", "[RD⚡] Comet 1080p", "Show.S01E01.1080p.WEB-DL.mkv")
+        h.source.value = snapshot(e1, listOf(group("a", e1, listOf(first))))
+        h.quick.nextEpisode.prepare("series", "show", e2, null)
+        h.source.value = snapshot(e2, listOf(group("a", e2, listOf(file("a", "[RD⚡] Comet 1080p", "Show.S01E02.1080p.WEB-DL.mkv")))))
+        h.commands.clear()
+        h.now += 10 * 60_000L
+        model.openStreams("series", e1)
+        assertTrue("fresh: shown as kept, nothing asked", h.loads.isEmpty())
+        assertEquals(listOf(first), model.state.value.streams.flatMap { it.streams })
+        h.now += 6 * 60_000L
+        model.openStreams("series", e1)
+        assertEquals("16 minutes old: asked for again", e1, h.loads.single().videoId)
+        assertTrue(model.state.value.streamsLoading)
+    }
+
     // Review finding 1: the page keeps episode 1's list as it is when the core moves on, so it must be complete first.
     @Test fun theLookWaitsForTheEpisodePlayingsOwnProvidersBeforeMovingTheCoreOn() = Harness().use { h ->
         val slow = group("b", e1, emptyList(), loading = true)
@@ -378,18 +399,51 @@ class NextEpisodePrefetchTest {
     }
 
     // Review finding 3: when the core already holds the next episode's listing, it is ranked again rather than given up on.
-    @Test fun aSeekBackReachingTheEndAgainAfterTheChoiceWentStaleIsPreparedFromTheListingTheCoreHolds() = Harness().use { h ->
+    // Review B1: a listing the core holds is fresh for STALE_MS from when it was loaded, not from when it was ranked again.
+    @Test fun aSeekBackReachingTheEndAgainAfterTheChoiceWentStaleLoadsTheListingAgainInTheLook() = Harness().use { h ->
         h.playingEpisodeOne(listOf(file("a", "[RD⚡] Comet 1080p", "Show.S01E01.1080p.WEB-DL.mkv", release = "x")))
         h.quick.nextEpisode.prepare("series", "show", e2, "comet|x")
         h.source.value = snapshot(e2, listOf(group("a", e2, listOf(file("a", "[RD⚡] Comet 1080p", "Show.S01E02.1080p.WEB-DL.mkv", release = "x")))))
         h.commands.clear()
         h.now += NextEpisodePrefetch.STALE_MS + 1
         h.quick.nextEpisode.prepare("series", "show", e2, "comet|x")
-        assertTrue("the listing the core holds is used, nothing is asked", h.commands.isEmpty())
+        assertTrue("the old listing is loaded again by the look", h.loads.single().forceReload)
+        assertEquals(e2, h.loads.single().videoId)
+        h.source.value = snapshot(e2, listOf(group("a", e2, listOf(file("a", "[RD⚡] Comet 1080p", "Show.S01E02.1080p.WEB-DL.mkv", release = "x")))))
+        h.commands.clear()
         h.quick.prepare("series", "show", e2, startOver = true, bingeGroup = "comet|x")
         assertTrue(h.quick.state.value.prepared)
         assertNotNull(h.quick.state.value.result!!.selection)
+        assertTrue("Next episode itself asks nothing", h.loads.isEmpty())
+    }
+
+    @Test fun aListingRankedAgainIsFreshOnlyUntilFifteenMinutesAfterItWasLoaded() = Harness().use { h ->
+        h.playingEpisodeOne(listOf(file("a", "[RD⚡] Comet 1080p", "Show.S01E01.1080p.WEB-DL.mkv", release = "x")))
+        h.quick.nextEpisode.prepare("series", "show", e2, "comet|x")
+        h.source.value = snapshot(e2, listOf(group("a", e2, listOf(file("a", "[RD⚡] Comet 1080p", "Show.S01E02.1080p.WEB-DL.mkv", release = "x")))))
+        h.now += 10 * 60_000L
+        // Another release took over: the choice is made again, from the 10 minute old listing, nothing asked.
+        h.commands.clear()
+        h.quick.nextEpisode.prepare("series", "show", e2, "comet|y")
         assertTrue(h.loads.isEmpty())
+        h.now += 6 * 60_000L
+        // 16 minutes after the listing was loaded, 6 after it was ranked again: not used, Play finds a source as before.
+        h.quick.prepare("series", "show", e2, startOver = true, bingeGroup = "comet|y")
+        assertFalse(h.quick.state.value.prepared)
+        assertTrue(h.loads.single().forceReload)
+    }
+
+    @Test fun aListingTheCoreAlreadyHeldCountsFromWhenALookFirstSawIt() = Harness().use { h ->
+        h.playingEpisodeOne(listOf(file("a", "[RD⚡] Comet 1080p", "Show.S01E01.1080p.WEB-DL.mkv", release = "x")))
+        // The core moved to episode 2 for another reason before any look; how old that listing is, is not known.
+        h.source.value = snapshot(e2, listOf(group("a", e2, listOf(file("a", "[RD⚡] Comet 1080p", "Show.S01E02.1080p.WEB-DL.mkv", release = "x")))))
+        h.commands.clear()
+        h.quick.nextEpisode.prepare("series", "show", e2, "comet|x")
+        assertTrue("first seen now: ranked as it is", h.loads.isEmpty())
+        h.quick.nextEpisode.clear()
+        h.now += NextEpisodePrefetch.STALE_MS + 1
+        h.quick.nextEpisode.prepare("series", "show", e2, "comet|x")
+        assertTrue("forgetting the choice does not make the listing young again", h.loads.single().forceReload)
     }
 
     @Test fun aSwitchToAnotherReleaseAfterTheLookIsPreparedForThatRelease() = Harness().use { h ->
@@ -416,9 +470,12 @@ class NextEpisodePrefetchTest {
         h.source.value = snapshot(e2, listOf(group("a", e2, listOf(file("a", "[RD⚡] Comet 1080p", "Show.S01E02.1080p.WEB-DL.mkv", release = "x")))))
         states.value = PlaybackState(PlaybackPhase.PAUSED, 2_601_000, 2_700_000)
         h.now += NextEpisodePrefetch.STALE_MS + 1
-        // Playing on after the pause is a new player update: the stale choice is made again from what the core holds.
+        // Playing on after the pause is a new player update: the stale choice is made again, from a listing loaded again.
+        h.commands.clear()
         states.value = PlaybackState(PlaybackPhase.PLAYING, 2_601_000, 2_700_000)
         assertEquals(3, asks)
+        assertTrue(h.loads.single().forceReload)
+        h.source.value = snapshot(e2, listOf(group("a", e2, listOf(file("a", "[RD⚡] Comet 1080p", "Show.S01E02.1080p.WEB-DL.mkv", release = "x")))))
         h.commands.clear()
         h.quick.prepare("series", "show", e2, startOver = true, bingeGroup = "comet|x")
         assertTrue(h.quick.state.value.prepared)
