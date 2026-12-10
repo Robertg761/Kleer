@@ -34,6 +34,9 @@ import app.kleer.ui.LocalTelevision
 import app.kleer.ui.PosterCard
 import app.kleer.ui.SettingsCard
 import app.kleer.ui.rememberFocusOnAppear
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.filterNotNull
@@ -61,6 +64,8 @@ internal object TvCommandPage : FeaturePane {
             val p = env.argument.orEmpty().split('|')
             // Checked when the command runs, under the profile chosen by then (a kids profile refuses what it may not show).
             if (p.size >= 3 && app.kleer.features.kids.KidsGate.refuses(p[1], p[2])) { env.back(); return@LaunchedEffect }
+            // A play's video is the title or one of its episodes, never another title under an allowed one's name.
+            if (p.size == 4 && !app.kleer.features.kids.KidsGate.videoBelongs(p[2], p[3])) { env.back(); return@LaunchedEffect }
             when {
                 p.size == 3 && p[0] == "o" -> env.openTitle(p[1], p[2])
                 p.size == 4 && p[0] == "p" -> { env.openTitle(p[1], p[2]); env.play(p[1], p[2], p[3]) }
@@ -71,25 +76,36 @@ internal object TvCommandPage : FeaturePane {
     }
 }
 
-/** TV: "Pair this phone?" with the code; OK pairs, Back or "Don't pair" refuses. */
+/**
+ * TV: "Pair a phone", opened only from Settings > Phones. While it is open (at most [TvLink.PairingWindowMs]) a phone
+ * may ask to pair; at any other time the TV ignores such a request. A request shows the phone's name and the code,
+ * with focus on "Don't pair": the viewer moves to "Pair" to accept.
+ */
 internal object TvPairPage : FeaturePane {
     override val id = TvPairPaneId
     @Composable override fun Content(env: FeaturePaneEnv) {
         val request by TvLink.pairing.collectAsState()
         val tv = LocalTelevision.current
-        DisposableEffect(request) { val r = request; onDispose { r?.answer?.complete(false) } }
-        LaunchedEffect(request) { if (request == null) { delay(300); if (TvLink.pairing.value == null) env.back() } }
-        FeaturePaneScaffold("Pair a phone", env, subtitle = request?.phoneName) {
-            val r = request ?: return@FeaturePaneScaffold
-            item(key = "code") {
+        var open by remember { mutableStateOf(true) }
+        DisposableEffect(Unit) { TvLink.openPairing(); onDispose { TvLink.closePairing() } }
+        LaunchedEffect(Unit) { delay(TvLink.PairingWindowMs); open = false }
+        FeaturePaneScaffold("Pair a phone", env, subtitle = request?.phoneName ?: "Play on this TV from your phone") {
+            val r = request
+            if (r == null) item(key = "wait") {
+                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    CinemaText(if (open) "On your phone, open a title or Settings > Your TV in Kleer and choose Connect. This page shows a code to check."
+                        else "Pairing has closed. Open Pair a phone again to pair.", style = CinemaStyle.BodyL)
+                    CinemaButton("Done", { env.back() }, rememberFocusOnAppear(tv))
+                }
+            } else item(key = "code:${r.code}") {
                 Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     CinemaText("Check that your phone shows this code:", style = CinemaStyle.BodyL)
                     CinemaText(r.code.chunked(3).joinToString(" "), style = CinemaStyle.TitleL, tabular = true)
                     CinemaText("Once paired, the phone can play titles here and type into Search. It plays with the profile watching on this TV.",
                         muted = true, style = CinemaStyle.BodyM)
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        CinemaButton("Pair", { r.answer.complete(true); env.back() }, rememberFocusOnAppear(tv), ButtonVariant.Primary)
-                        CinemaButton("Don't pair", { r.answer.complete(false); env.back() })
+                        CinemaButton("Pair", { r.answer.complete(true); env.back() }, variant = ButtonVariant.Primary)
+                        CinemaButton("Don't pair", { r.answer.complete(false); env.back() }, rememberFocusOnAppear(tv))
                     }
                 }
             }
@@ -135,16 +151,19 @@ internal object TvSearchPage : FeaturePane {
     }
 }
 
-/** TV Settings: how many phones are paired, and "Forget paired phones". Hidden with none. */
+internal const val TvPhonesCardName = "Phones"
+
+/** TV Settings, "Phones": "Pair a phone" (the only way to pair), and "Forget paired phones" while any are. */
 internal object TvLinkTvSettings : SettingsSlot {
     override val id = "tv-link-phones"
-    @Composable override fun shows(env: SettingsSlotEnv): Boolean = env.television && TvLink.pairedPhones.collectAsState().value > 0 &&
-        !app.kleer.features.kids.KidsMode.rememberActive(env)
+    @Composable override fun shows(env: SettingsSlotEnv): Boolean = env.television && !app.kleer.features.kids.KidsMode.rememberActive(env)
     @Composable override fun Content(env: SettingsSlotEnv) {
         val count by TvLink.pairedPhones.collectAsState()
         val scope = rememberCoroutineScope()
-        SettingsCard("Phones") {
-            CinemaListRow("Forget paired phones", supporting = if (count == 1) "1 phone can play here" else "$count phones can play here",
+        SettingsCard(TvPhonesCardName) {
+            CinemaListRow("Pair a phone", env.opener(TvPairPaneId), supporting = "Play here from Kleer on your phone",
+                icon = KleerIcons.Tv, onClick = { env.openPane(TvPairPaneId) })
+            if (count > 0) CinemaListRow("Forget paired phones", supporting = if (count == 1) "1 phone can play here" else "$count phones can play here",
                 icon = KleerIcons.Tv, chevron = false, onClick = { scope.launch { TvLink.forgetPhones(); env.showMessage("Paired phones forgotten") } })
         }
     }
@@ -160,6 +179,7 @@ internal object PlayOnTvAction : TitleAction {
     override val key = "play-on-tv"
     override val placement = Placement.PhoneOnly
     @Composable override fun button(target: TitleTarget, env: FeatureEnv): TitleButton? {
+        DisposableEffect(Unit) { TvLink.holdDiscovery(); onDispose { TvLink.releaseDiscovery() } }
         val found by TvLink.found.collectAsState()
         val paired by TvLink.pairedTvs.collectAsState()
         val reachable = TvLink.reachable(found, paired)
@@ -185,12 +205,14 @@ internal object PlayOnTvAction : TitleAction {
 internal object PlayEpisodeOnTv : EpisodeAction {
     override val key = "play-episode-on-tv"
     override val placement = Placement.PhoneOnly
+    /** One scope for every tap; the send outlives the sheet that closes. */
+    private val scope by lazy { CoroutineScope(SupervisorJob() + Dispatchers.Main) }
     override fun action(series: app.kleer.core.MediaItem, episode: app.kleer.core.VideoInfo, env: FeatureEnv): EpisodeActionItem? {
         val reachable = TvLink.reachable(TvLink.found.value, TvLink.pairedTvs.value)
         return when {
             reachable.isEmpty() -> null
             reachable.size == 1 -> EpisodeActionItem("Play on ${reachable[0].second.name}") {
-                kotlinx.coroutines.MainScope().launch { playOnTv(env, reachable[0].first, reachable[0].second, series.type, series.id, episode.id) }
+                scope.launch { playOnTv(env, reachable[0].first, reachable[0].second, series.type, series.id, episode.id) }
             }
             else -> EpisodeActionItem("Play on TV") { env.openPane(PhoneTvPaneId, "p|${series.type}|${series.id}|${episode.id}") }
         }
@@ -210,11 +232,13 @@ internal suspend fun playOnTv(env: FeatureEnv, tv: FoundTv, peer: LinkPeer, type
 internal object PhoneTvPage : FeaturePane {
     override val id = PhoneTvPaneId
     @Composable override fun Content(env: FeaturePaneEnv) {
+        DisposableEffect(Unit) { TvLink.holdDiscovery(); onDispose { TvLink.releaseDiscovery() } }
         val found by TvLink.found.collectAsState()
         val paired by TvLink.pairedTvs.collectAsState()
         val scope = rememberCoroutineScope()
         val reachable = TvLink.reachable(found, paired)
         val unpaired = TvLink.unpaired(found, paired)
+        var check by remember { mutableStateOf<TvLinkClient.PairResult.Paired?>(null) }
         val play = env.argument?.split('|')?.takeIf { it.size == 4 && it[0] == "p" }
         var code by remember { mutableStateOf<String?>(null) }
         var status by remember { mutableStateOf<String?>(null) }
@@ -232,7 +256,16 @@ internal object PhoneTvPage : FeaturePane {
             code?.let { shown -> item(key = "code") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     CinemaText("Check that the TV shows ${shown.chunked(3).joinToString(" ")}", style = CinemaStyle.BodyL)
-                    CinemaText("Then press OK on the remote to pair.", muted = true, style = CinemaStyle.BodyM)
+                    CinemaText("Then choose Pair on the TV.", muted = true, style = CinemaStyle.BodyM)
+                }
+            } }
+            check?.let { paired0 -> item(key = "check") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CinemaText("Does the TV show ${paired0.code.chunked(3).joinToString(" ")}?", style = CinemaStyle.BodyL)
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        CinemaButton("Yes", { check = null; scope.launch { TvLink.rememberTv(paired0.tv); status = "Connected to ${paired0.tv.name}" } }, variant = ButtonVariant.Primary)
+                        CinemaButton("No", { check = null; status = "Not connected. If the codes differ, another device may be pretending to be your TV." })
+                    }
                 }
             } }
             if (typingTv != null) item(key = "type") {
@@ -263,12 +296,12 @@ internal object PhoneTvPage : FeaturePane {
             }
             items(unpaired.size) { index ->
                 val tv = unpaired[index]
-                CinemaListRow("Connect ${tv.name}", supporting = "Pair once; the TV shows a code to check", icon = KleerIcons.Tv, onClick = {
+                CinemaListRow("Connect ${tv.name}", supporting = "First, on the TV: Settings > $TvPhonesCardName > Pair a phone", icon = KleerIcons.Tv, onClick = {
                     val remote = TvLink.remote ?: return@CinemaListRow
-                    status = "Look at ${tv.name}…"
+                    status = "Look at ${tv.name}…"; check = null
                     scope.launch {
                         when (val result = remote.pair(tv) { code = it }) {
-                            is TvLinkClient.PairResult.Paired -> { TvLink.rememberTv(result.tv); status = "Connected to ${result.tv.name}"; code = null }
+                            is TvLinkClient.PairResult.Paired -> { check = result; status = null; code = null }
                             is TvLinkClient.PairResult.Failed -> { status = result.message; code = null }
                         }
                     }

@@ -414,8 +414,11 @@ import app.kleer.features.FeatureToast
             loading != null -> FeatureReturn(pane, model.state.value.details?.type ?: model.openingType, loading, visit, titleOrigin, titleTrail)
             else -> FeatureReturn(pane, section = section.takeIf { pane == "root" })
         }
-        // The same page opened again deeper in the trail is its own visit, with its own saved state.
-        val earlier = (featureTrail.map { FeatureReturn.decode(it).pane } + pane).count { it in app.kleer.features.FeaturePaneRoutes && app.kleer.features.featurePaneBase(it) == base }
+        // The same page opened again deeper in the trail (also through a title it opened) is its own visit, with its
+        // own saved state: one past the highest visit of that page still behind.
+        val behind = featureTrail.map(FeatureReturn::decode).flatMap { listOf(it.pane, it.titleOrigin) } + pane + titleOrigin
+        val earlier = behind.filter { it != null && it in app.kleer.features.FeaturePaneRoutes && app.kleer.features.featurePaneBase(it) == base }
+            .maxOfOrNull { it!!.substringAfter('#', "0").toIntOrNull()?.plus(1) ?: 1 } ?: 0
         featureTrail = (featureTrail + from.encode()).takeLast(12)
         val route = app.kleer.features.featurePaneRoute(id, argument, earlier)
         // A fresh visit starts at the top; a return from a title it opened keeps the page as it was.
@@ -424,6 +427,8 @@ import app.kleer.features.FeatureToast
         return true
     }
     fun leaveFeaturePane() {
+        // Left for good: its saved state (scroll, focus) is dropped.
+        holder.removeState(pane)
         val to = featureTrail.lastOrNull()?.let(FeatureReturn::decode)
         featureTrail = featureTrail.dropLast(1)
         when {
@@ -592,6 +597,7 @@ import app.kleer.features.FeatureToast
         // screens it gets its own mode back at once.
         if (!inPlayback) app.kleer.playback.releaseDisplayMode()
     }
+    /** Risk for a PIN/kids gate: requests from outside (Watch Next, TV search) call this even over "Who's watching?" and leave the gate (review C1). */
     fun open(type: String, id: String) {
         // A kids profile refuses titles it may not show, whoever asked (app.kleer.features.kids.KidsGate).
         if (app.kleer.features.kids.KidsGate.refuses(type, id)) return
@@ -689,7 +695,9 @@ import app.kleer.features.FeatureToast
     LaunchedEffect(featureHost) {
         if (app.kleer.features.FeatureRegistry.modules.all { it.panes.isEmpty() }) return@LaunchedEffect
         kotlinx.coroutines.flow.combine(androidx.compose.runtime.snapshotFlow { pane }, app.kleer.features.FeatureInbox.pending) { _, request -> request }.collect { request ->
-            if (request != null && pane != "player" && pane != "preparing" && pane != "profiles") {
+            if (request != null && request.expired()) app.kleer.features.FeatureInbox.taken(request)
+            // Waits on the sources page too: a page opened over it would come back to sources for a title no longer loaded.
+            else if (request != null && pane != "player" && pane != "preparing" && pane != "profiles" && pane != "streams") {
                 app.kleer.features.FeatureInbox.taken(request)
                 openFeaturePane(request.id, request.argument)
             }

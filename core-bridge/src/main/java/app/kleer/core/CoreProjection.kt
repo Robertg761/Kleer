@@ -154,8 +154,9 @@ internal class CoreProjector {
                 !item.bool("removed"), state.long("timesWatched") > 0,
                 state.str("video_id"), state.long("timeOffset"), state.long("duration"),
                 instant(item.str("_mtime")), instant(item.str("_ctime")),
-                instant(state.str("lastWatched")), state.long("overallTimeWatched").coerceAtLeast(0),
-                state.long("timesWatched").coerceIn(0, Int.MAX_VALUE.toLong()).toInt(), WatchedVideos.count(state.str("watched")))
+                // Plain copies only: no date parsing and no bitfield inflating per item on every library change.
+                state.str("lastWatched"), state.long("overallTimeWatched").coerceAtLeast(0), state.long("timeWatched").coerceAtLeast(0),
+                state.long("timesWatched").coerceIn(0, Int.MAX_VALUE.toLong()).toInt(), state.str("watched"))
         // The core keeps items in a hash map: order by the last change so the title watched last comes first.
         }.sortedWith(compareByDescending<LibraryEntry> { it.modifiedAt }.thenBy { it.id }) }
         val (_, playerErrors) = section { error(root.obj("player").obj("metaItem").obj("content"), CoreOperation.PLAYBACK, "player-metadata") }

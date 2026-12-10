@@ -69,11 +69,11 @@ A **Profile**'s link to its own Simkl account (a separate tracking service), mad
 _Avoid_: Simkl sync, Simkl login
 
 **Viewing stats**
-A **Profile**'s page of how much they have watched: time watched, titles finished, top genres and "Your year". Totals come from the synced viewing history; anything by date comes from the **Viewing log**, and what predates it is shown as an estimate.
+A **Profile**'s page of how much they have watched: time watched, titles finished, Most watched, top genres and "Your year". Every hour figure is real playing time from the **Viewing log**, labelled with the day the log began ("Since 10 Dec 2026"); nothing before it is estimated. The synced viewing history gives only counts (films and episodes finished) and the order of Most watched (and of top genres until the log has a month of data); its overall time watched is never shown, because it counts most of a series twice.
 _Avoid_: analytics, insights, wrapped
 
 **Viewing log**
-A device's own dated record of what each **Profile** (or the **Guest**) watched, a line per title per day. It is not synced and never leaves the device.
+A device's own dated record of how long each **Profile** (or the **Guest**) played each title, a line per title per day, counted in real time while playing. It is not synced and never leaves the device, and starts empty on each device.
 _Avoid_: watch history (that is the synced one), scrobbles
 
 ## Switching to Kleer
