@@ -18,7 +18,7 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 
-/** The app's modules with a stand-in MDBList: every film of the stand-in core is Jaws, every answer the documented one. */
+/** The app's modules with a stand-in MDBList: every film of the stand-in core's Popular row, and War, is Jaws, every answer the documented one. */
 internal class RatingsTestSetup {
     val secrets = SecretStore.inMemory()
     val keys: ServiceKeys get() = ServiceKeys.of(secrets)
@@ -28,7 +28,7 @@ internal class RatingsTestSetup {
         FeatureRegistry.installForTests(null); FeatureStarter.resetForTests()
         SecretStoreRuntime.install(secrets)
         TitleFacts.resetForTests()
-        TitleFacts.testIds = { id -> if (id.startsWith("top-movie-")) "tt0073195" else null }
+        TitleFacts.testIds = { id -> if (id.startsWith("top-movie-") || id == "w1") "tt0073195" else null }
         val http = ServiceHttp { url, _ ->
             asked += url.substringBefore("apikey=")
             when {

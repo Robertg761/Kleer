@@ -58,23 +58,28 @@ class PhoneRatingsTest {
 
     private fun openFilm() {
         start()
-        compose.onAllNodes(hasClickAction() and hasContentDescription("View details for Film 1")).onFirst()
-            .performSemanticsAction(SemanticsActions.OnClick)
+        // War, first in Continue watching: the first poster a phone's Home shows (Film 1 sits further down).
+        val poster = hasClickAction() and hasContentDescription("View details for War")
+        var waited = 0
+        while (compose.onAllNodes(poster).fetchSemanticsNodes().isEmpty() && waited++ < 60) settle(100)
+        compose.onAllNodes(poster).onFirst().performSemanticsAction(SemanticsActions.OnClick)
         settle(2_500)
     }
 
-    @org.junit.Ignore("Unfinished (builder ran out of time): the rendered check does not pass yet, see the lane report") @Test fun withoutAKeyThereAreNoScores() {
+    @Test fun withoutAKeyThereAreNoScores() {
         openFilm()
         assertTrue(showing("The title's page"))
         assertFalse(showing("Rotten Tomatoes"))
+        assertTrue(compose.onAllNodes(hasContentDescription("Rotten Tomatoes", substring = true)).fetchSemanticsNodes().isEmpty())
         assertTrue(setup.asked.isEmpty())
     }
 
-    @org.junit.Ignore("Unfinished (builder ran out of time): the rendered check does not pass yet, see the lane report") @Test fun withAKeyTheScoresShow() {
+    @Test fun withAKeyTheScoresShow() {
         setup.setKey()
         openFilm()
-        assertTrue(showing("Rotten Tomatoes 97%"))
-        assertTrue(showing("Metacritic 87"))
+        // The line speaks its scores in words (its semantics are cleared and set), so it is found by what it says.
+        assertTrue(compose.onAllNodes(hasContentDescription("Rotten Tomatoes critics 97 percent", substring = true)).fetchSemanticsNodes().isNotEmpty())
+        assertTrue(compose.onAllNodes(hasContentDescription("Metacritic 87", substring = true)).fetchSemanticsNodes().isNotEmpty())
         RatingsTestSetup.shot(compose, "phone-title-ratings", ::settle)
     }
 

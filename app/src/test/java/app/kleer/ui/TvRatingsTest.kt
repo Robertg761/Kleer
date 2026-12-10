@@ -38,6 +38,9 @@ class TvRatingsTest {
     private fun showing(text: String, substring: Boolean = true) =
         compose.onAllNodesWithText(text, substring = substring).fetchSemanticsNodes().isNotEmpty()
 
+    private fun spoken(text: String) =
+        compose.onAllNodes(androidx.compose.ui.test.hasContentDescription(text)).fetchSemanticsNodes().isNotEmpty()
+
     private fun openFilm() {
         tv.start()
         tv.press(KEYCODE_DPAD_CENTER, 2_000)
@@ -49,15 +52,17 @@ class TvRatingsTest {
         tv.settle(1_500)
         assertFalse(showing("Rotten Tomatoes"))
         assertFalse(showing("Metacritic"))
+        assertFalse(spoken(SPOKEN))
         assertTrue(setup.asked.isEmpty())
         assertEquals("Play The title's page", tv.focused())
     }
 
-    @org.junit.Ignore("Unfinished (builder ran out of time): the rendered check does not pass yet, see the lane report") @Test fun withAKeyTheScoresShowAndFocusStaysOnPlay() {
+    @Test fun withAKeyTheScoresShowAndFocusStaysOnPlay() {
         setup.setKey()
         openFilm()
         tv.settle(1_500)
-        assertTrue(showing("IMDb 8.1  ·  Rotten Tomatoes 97%  ·  Audience 90%  ·  Metacritic 87", substring = false))
+        // The line speaks its scores in words (its semantics are cleared and set), so it is found by what it says.
+        assertTrue(spoken(SPOKEN))
         assertEquals("Play The title's page", tv.focused())
         assertEquals(listOf("https://api.mdblist.com/imdb/movie/tt0073195?"), setup.asked.toList())
         RatingsTestSetup.shot(compose, "tv-title-ratings", tv::settle)
@@ -72,6 +77,7 @@ class TvRatingsTest {
         openFilm()
         tv.settle(1_000)
         assertFalse(showing("Rotten Tomatoes"))
+        assertFalse(spoken(SPOKEN))
         assertTrue(setup.asked.isEmpty())
     }
 
@@ -129,5 +135,9 @@ class TvRatingsTest {
         // The one-time page is gone after use.
         val again = local.openConnection() as HttpURLConnection
         assertTrue(runCatching { again.responseCode }.map { it == 404 }.getOrDefault(true))
+    }
+
+    private companion object {
+        const val SPOKEN = "IMDb 8.1, Rotten Tomatoes critics 97 percent, Rotten Tomatoes audience 90 percent, Metacritic 87"
     }
 }
