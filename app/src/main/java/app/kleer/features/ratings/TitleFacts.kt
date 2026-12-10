@@ -106,6 +106,10 @@ internal object TitleFacts {
             inFlight[name] ?: CompletableDeferred<TitleFactsEntry?>().also { inFlight[name] = it; mine = true }
         }
         if (!mine) return waiting.await() ?: cached?.entry
+        // A lookup for the same title may have finished between the read above and now: its answer is used, not asked again.
+        store.peek(name)?.takeIf { it !== cached && isFresh(it) }?.let { fresh ->
+            synchronized(inFlight) { inFlight.remove(name) }; waiting.complete(fresh.entry); return fresh.entry
+        }
         val result = try { ask(kind, imdb, name, keys, cached) } catch (error: Throwable) { waiting.complete(cached?.entry); throw error }
             finally { synchronized(inFlight) { inFlight.remove(name) } }
         waiting.complete(result)
