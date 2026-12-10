@@ -54,34 +54,53 @@ internal sealed interface PinResult {
     data class Locked(val untilMs: Long) : PinResult
 }
 
-/**
- * Wrong tries per profile: after [MaxTries] wrong PINs in a row, no PIN is checked for [LockMs]. In memory only (a
- * restart clears it, which costs a person far longer than the lock itself).
- */
-internal class PinAttempts(private val clock: () -> Long = System::currentTimeMillis) {
-    private val wrong = HashMap<String, Int>()
-    private val lockedUntil = HashMap<String, Long>()
+/** Where [PinAttempts] keeps its counts. The app keeps them in settings, so closing Kleer does not clear a lock. */
+internal interface PinAttemptStore {
+    /** Wrong tries since the last lock, locks in a row (since the last right PIN), and the lock's end (0: none). */
+    data class Counts(val wrong: Int = 0, val locks: Int = 0, val lockedUntil: Long = 0)
+    fun read(profile: String): Counts
+    fun write(profile: String, counts: Counts)
 
-    @Synchronized fun lockedUntil(profile: String): Long? = lockedUntil[profile]?.takeIf { it > clock() }
+    class InMemory : PinAttemptStore {
+        private val map = HashMap<String, Counts>()
+        override fun read(profile: String) = map[profile] ?: Counts()
+        override fun write(profile: String, counts: Counts) { if (counts == Counts()) map.remove(profile) else map[profile] = counts }
+    }
+}
+
+/**
+ * Wrong tries per profile: after [MaxTries] wrong PINs in a row, no PIN is checked for [LockMs], and each lock after
+ * that (no right PIN between) lasts twice as long, up to [MaxLockMs]. The counts are kept in [store] (settings in the
+ * app), so closing and reopening Kleer neither clears a lock nor gives fresh tries: guessing a 4-digit PIN takes
+ * months, not an evening.
+ */
+internal class PinAttempts(private val store: PinAttemptStore = PinAttemptStore.InMemory(),
+    private val clock: () -> Long = System::currentTimeMillis) {
+
+    @Synchronized fun lockedUntil(profile: String): Long? = store.read(profile).lockedUntil.takeIf { it > clock() }
 
     /** Checks [pin] with [verify] unless the profile is locked, and counts the result. */
     @Synchronized fun attempt(profile: String, verify: () -> Boolean): PinResult {
-        lockedUntil(profile)?.let { return PinResult.Locked(it) }
-        if (verify()) { wrong.remove(profile); lockedUntil.remove(profile); return PinResult.Right }
-        val count = (wrong[profile] ?: 0) + 1
-        if (count >= MaxTries) {
-            wrong.remove(profile)
-            val until = clock() + LockMs
-            lockedUntil[profile] = until
+        val counts = store.read(profile)
+        if (counts.lockedUntil > clock()) return PinResult.Locked(counts.lockedUntil)
+        if (verify()) { store.write(profile, PinAttemptStore.Counts()); return PinResult.Right }
+        val wrong = counts.wrong + 1
+        if (wrong >= MaxTries) {
+            val locks = counts.locks + 1
+            val until = clock() + lockMs(locks)
+            store.write(profile, PinAttemptStore.Counts(0, locks, until))
             return PinResult.Locked(until)
         }
-        wrong[profile] = count
-        return PinResult.Wrong(MaxTries - count)
+        store.write(profile, counts.copy(wrong = wrong))
+        return PinResult.Wrong(MaxTries - wrong)
     }
 
     companion object {
         const val MaxTries = 5
         const val LockMs = 30_000L
+        const val MaxLockMs = 60 * 60_000L
+        /** The [locks]th lock in a row: 30 s, 1 min, 2 min, 4 min… at most an hour. */
+        fun lockMs(locks: Int): Long = if (locks >= 8) MaxLockMs else minOf(MaxLockMs, LockMs shl (locks - 1).coerceAtLeast(0))
     }
 }
 

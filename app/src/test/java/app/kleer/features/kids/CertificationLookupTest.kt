@@ -16,6 +16,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
@@ -59,6 +60,22 @@ class CertificationLookupTest {
 
     private fun lookup() = CertificationLookup(dir, keys, http) { now }
     private val ids = listOf("tt0114709", "tt0073195", "tt0078748", "tt0025100", "tt0000005", "tt9999999")
+
+    @Test fun certificationsReadFromTheDiskAtStartRefilterWithoutAskingAgain() = runBlocking {
+        lookup().request(ids.map { "movie" to it })
+        assertEquals(1, asked.size)
+        // A new start: nothing in memory, so the filter hides the title and asks; the disk has the answer.
+        val restarted = lookup()
+        assertNull(restarted.known("movie", "tt0114709"))
+        val told = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { restarted.changes.first(); told.complete(Unit) }
+        restarted.request(listOf("movie" to "tt0114709"))
+        withTimeout(2_000) { told.await() }
+        scope.cancel()
+        assertEquals(1, asked.size)
+        assertEquals("G", restarted.known("movie", "tt0114709")!!.value)
+    }
 
     @Test fun oneRequestAnswersEveryTitleAndIsKeptOnDisk() = runBlocking {
         val l = lookup()

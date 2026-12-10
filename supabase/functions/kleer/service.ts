@@ -87,9 +87,12 @@ function toProfile(r: ProfileRow, userId: string): Profile {
  * The PIN and kids fields of a profiles/save body, applied over [prev] when the body carries guardUpdatedAt and it is
  * not older than what is stored (the newer copy wins). A body without them (today's app) leaves them as they are.
  */
-function withGuard(prev: ProfileRow | undefined, row: ProfileRow, body: Record<string, unknown>): ProfileRow {
-  const at = body.guardUpdatedAt;
-  if (typeof at !== "number" || !Number.isFinite(at) || at < 0) return row;
+function withGuard(prev: ProfileRow | undefined, row: ProfileRow, body: Record<string, unknown>, now: number): ProfileRow {
+  const sent = body.guardUpdatedAt;
+  if (typeof sent !== "number" || !Number.isFinite(sent) || sent < 0) return row;
+  // Never later than the service's own clock: a device whose clock runs ahead (or a made-up time) would otherwise win
+  // over every later change, for good.
+  const at = Math.min(sent, now);
   if (prev?.guardUpdatedAt != null && at < prev.guardUpdatedAt) return row;
   const pin = body.pinHash;
   if (pin !== undefined && pin !== null && (typeof pin !== "string" || !PIN_HASH.test(pin))) throw new ApiError(2, "That PIN can't be saved");
@@ -317,11 +320,13 @@ export class SyncService {
       case "profiles/save": {
         // Create (no id) or rename/recolour (id). Any profile of the account may edit any other, like the big apps.
         const owner = await this.ownerForSession(body.authKey);
+        await this.refuseFromKidsProfile(owner);
         const profile = await this.saveProfile(owner.user, body);
         return { profile, profiles: await this.profileList(owner.user), current: owner.profile };
       }
       case "profiles/remove": {
         const owner = await this.ownerForSession(body.authKey);
+        await this.refuseFromKidsProfile(owner);
         const id = str(body, "id");
         if (id === owner.user) throw new ApiError(2, "The main profile can't be deleted");
         if (id === owner.profile) throw new ApiError(2, "Switch to another profile before deleting this one");
@@ -344,6 +349,15 @@ export class SyncService {
   }
 
   // ---- profiles ----
+
+  /**
+   * A session watching as a kids profile may not add, change or delete profiles (as in the app): otherwise it could
+   * turn its own kids setting off or take the main profile's PIN away with one call.
+   */
+  private async refuseFromKidsProfile(owner: Owner) {
+    const own = (await this.deps.store.profiles(owner.user)).find((p) => p.id === owner.profile);
+    if (own?.kids === true) throw new ApiError(2, "Profiles can't be added, changed or deleted from a kids profile.");
+  }
 
   private async profileExists(owner: Owner): Promise<boolean> {
     if (owner.profile === owner.user) return true;
@@ -376,7 +390,7 @@ export class SyncService {
     if (typeof body.id === "string") {
       const prev = all.find((r) => r.id === body.id);
       if (!prev) throw new ApiError(2, "No such profile");
-      row = withGuard(prev, { ...prev, name, color }, body);
+      row = withGuard(prev, { ...prev, name, color }, body, this.deps.now());
     } else {
       if (all.length >= MAX_PROFILES) throw new ApiError(2, `An account can have up to ${MAX_PROFILES} profiles`);
       row = {
@@ -386,7 +400,7 @@ export class SyncService {
         position: Math.max(0, ...all.map((r) => r.position)) + 1,
         createdAt: this.deps.now(),
       };
-      row = withGuard(undefined, row, body);
+      row = withGuard(undefined, row, body, this.deps.now());
     }
     await this.deps.store.putProfile(userId, row);
     return toProfile(row, userId);

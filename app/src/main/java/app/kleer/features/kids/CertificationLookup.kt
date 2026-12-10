@@ -166,6 +166,7 @@ internal class CertificationLookup(private val dir: File?, private val keys: Ser
 
     private suspend fun loadOnce() {
         if (loaded) return
+        var read = 0
         withContext(Dispatchers.IO) {
             val text = dir?.let { File(it, FileName) }?.takeIf { it.isFile }?.let { runCatching { it.readText() }.getOrNull() }
             val o = text?.let { runCatching { Json.parseToJsonElement(it) as JsonObject }.getOrNull() }
@@ -173,13 +174,15 @@ internal class CertificationLookup(private val dir: File?, private val keys: Ser
                 (o?.get("titles") as? JsonObject)?.forEach { (name, v) ->
                     val e = v as? JsonObject ?: return@forEach
                     val at = (e["t"] as? JsonPrimitive)?.longOrNull ?: return@forEach
-                    memory.putIfAbsent(name, KnownCertification((e["c"] as? JsonPrimitive)?.contentOrNull, at))
+                    if (memory.putIfAbsent(name, KnownCertification((e["c"] as? JsonPrimitive)?.contentOrNull, at)) == null) read++
                 }
                 day = (o?.get("day") as? JsonPrimitive)?.longOrNull ?: -1
                 spentToday = (o?.get("spent") as? JsonPrimitive)?.contentOrNull?.toIntOrNull() ?: 0
                 loaded = true
             }
         }
+        // Titles hidden at start only because the disk had not been read yet show now, without asking MDBList.
+        if (read > 0) answers.tryEmit(Unit)
     }
 
     private suspend fun save() {

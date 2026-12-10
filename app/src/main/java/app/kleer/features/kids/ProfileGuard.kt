@@ -17,7 +17,15 @@ import app.kleer.settings.profileKeyName
  */
 internal class ProfileGuard(private val settings: AppSettings, private val secrets: SecretStore,
     private val clock: () -> Long = System::currentTimeMillis) {
-    val attempts = PinAttempts(clock)
+    val attempts = PinAttempts(object : PinAttemptStore {
+        override fun read(profile: String) = PinAttemptStore.Counts(settings.get(wrongKey(profile), 0),
+            settings.get(locksKey(profile), 0), settings.get(lockedUntilKey(profile), 0L))
+        override fun write(profile: String, counts: PinAttemptStore.Counts) {
+            settings.set(wrongKey(profile), counts.wrong.takeIf { it > 0 })
+            settings.set(locksKey(profile), counts.locks.takeIf { it > 0 })
+            settings.set(lockedUntilKey(profile), counts.lockedUntil.takeIf { it > 0 })
+        }
+    }, clock)
 
     fun hasPin(profile: String): Boolean = settings.get(pinSetKey(profile), false)
     fun isKids(profile: String): Boolean = settings.get(kidsKey(profile), false)
@@ -62,6 +70,9 @@ internal class ProfileGuard(private val settings: AppSettings, private val secre
         fun kidsKey(profile: String) = booleanPreferencesKey(profileKeyName(profile, "kids"))
         fun limitKey(profile: String) = intPreferencesKey(profileKeyName(profile, "kids_limit"))
         fun updatedKey(profile: String) = longPreferencesKey(profileKeyName(profile, "guard_updated"))
+        fun wrongKey(profile: String) = intPreferencesKey(profileKeyName(profile, "pin_wrong"))
+        fun locksKey(profile: String) = intPreferencesKey(profileKeyName(profile, "pin_locks"))
+        fun lockedUntilKey(profile: String) = longPreferencesKey(profileKeyName(profile, "pin_locked_until"))
         /** Secret names allow letters, digits, _ and - (60 at most); profile ids are UUIDs or "guest". */
         fun secretName(profile: String) = "pin-" + profile.filter { it.isLetterOrDigit() || it == '-' || it == '_' }.take(50)
     }

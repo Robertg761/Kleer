@@ -49,6 +49,30 @@ class ProfilePinTest {
         assertEquals("Wrong PIN. 1 try left.", pinMessage(PinResult.Wrong(1), now))
     }
 
+    @Test fun locksGrowLongerAndSurviveARestartSoAPinCannotBeGuessedInAnEvening() = runBlocking {
+        val settings = AppSettings.inMemory(); val secrets = SecretStore.inMemory()
+        var now = 1_000_000L
+        ProfileGuard(settings, secrets) { now }.setPin("main", "2468")
+        fun fiveWrong(guard: ProfileGuard): PinResult { var last: PinResult? = null; repeat(5) { last = runBlocking { guard.check("main", "0000") } }; return last!! }
+        val first = fiveWrong(ProfileGuard(settings, secrets) { now })
+        assertEquals(PinResult.Locked(now + 30_000), first)
+        // Kleer closed and opened again: still locked, and no fresh tries.
+        assertTrue(ProfileGuard(settings, secrets) { now }.check("main", "2468") is PinResult.Locked)
+        now += 30_001
+        val restarted = ProfileGuard(settings, secrets) { now }
+        repeat(4) { restarted.check("main", "0000") }
+        val reopened = ProfileGuard(settings, secrets) { now }
+        // The fifth wrong try in a row, though Kleer restarted in between, locks again, for twice as long.
+        assertEquals(PinResult.Locked(now + 60_000), reopened.check("main", "1111"))
+        now += 60_001
+        assertEquals(PinResult.Locked(now + 120_000), fiveWrong(reopened))
+        assertEquals(PinAttempts.MaxLockMs, PinAttempts.lockMs(40))
+        // The right PIN ends it all: the next lock is 30 s again.
+        now += 120_001
+        assertEquals(PinResult.Right, reopened.check("main", "2468"))
+        assertEquals(PinResult.Locked(now + 30_000), fiveWrong(reopened))
+    }
+
     @Test fun theGuardStoresTheHashInSecretsAndTheFlagsInSettings() = runBlocking {
         val settings = AppSettings.inMemory(); val secrets = SecretStore.inMemory()
         var now = 10L
