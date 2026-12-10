@@ -3,6 +3,8 @@ package app.kleer.browse
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import app.kleer.core.CoreSnapshot
 import app.kleer.core.MediaItem
@@ -230,7 +232,8 @@ internal class CreditsStart(private val lookup: SkipLookup,
  * episode playing, of [details]; nothing happens for a film, the last episode, or an episode not out yet (the same
  * rule as the Next episode button). Every player update in the window asks again, which costs nothing while the choice
  * is fresh: a look that was skipped, went stale in a long pause or was made for another release is then made anew.
- * Leaving the player without starting the next episode forgets the choice.
+ * Leaving the player without starting the next episode forgets the choice. Nothing is looked for while the player holds a
+ * direct source (a Real-Debrid file, a download): [details] is then whatever title page was open before, not what plays.
  */
 @Composable internal fun NextEpisodePrefetchEffect(prefetch: NextEpisodePrefetch, player: PlaybackController,
     details: MediaItem?, videoId: String?, enabled: Boolean) {
@@ -239,9 +242,10 @@ internal class CreditsStart(private val lookup: SkipLookup,
         details?.videos?.firstOrNull { it.id == videoId }?.let { SkipLookup.of(details.type, details.id, it.season, it.episode) }
             ?.let { CreditsStart(it) }
     }
+    val direct by player.directSource.collectAsState()
     DisposableEffect(prefetch) { onDispose { prefetch.clear() } }
-    LaunchedEffect(prefetch, player, enabled, details?.type, details?.id, videoId, next?.id, credits) {
-        if (!enabled || details == null || next == null) return@LaunchedEffect
+    LaunchedEffect(prefetch, player, enabled, direct, details?.type, details?.id, videoId, next?.id, credits) {
+        if (!enabled || direct != null || details == null || next == null) return@LaunchedEffect
         lookAheadWhileDue(player.state, credits) { prefetch.prepare(details.type, details.id, next.id, player.currentBingeGroup) }
     }
 }
