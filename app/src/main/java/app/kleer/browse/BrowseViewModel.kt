@@ -40,15 +40,19 @@ class BrowseViewModel internal constructor(private val source: StateFlow<CoreSna
     private val dispatch: suspend (CoreCommand) -> Unit, private val scope: CoroutineScope,
     private val savedStateHandle: SavedStateHandle = SavedStateHandle(),
     private val recentStore: RecentSearchStore? = null,
+    private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
     contentFilters: app.kleer.features.BrowseFilters = app.kleer.features.BrowseFilters.None,
     private val dispatchMembership: (suspend (CoreCommand.SetLibraryMembership) -> CoreCommandResult)? = null) : ViewModel() {
+    /** The video this page last asked the core for the sources of, and when ([openStreams]'s kept list is that old). */
+    private var listed: Pair<String, Long>? = null
+    private fun asked(metaId: String, videoId: String) { listed = "$metaId/$videoId" to clock() }
     constructor(core: CoreFacade, savedStateHandle: SavedStateHandle = SavedStateHandle(), recentStore: RecentSearchStore? = null) :
         this(core.state, core::dispatch, CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate), savedStateHandle,
             recentStore, dispatchMembership = core::dispatchWithResult)
     /** The app's own: with the feature modules' browse filters ([app.kleer.features.ContentFilter]). */
     internal constructor(core: CoreFacade, savedStateHandle: SavedStateHandle, recentStore: RecentSearchStore?, context: android.content.Context) :
         this(core.state, core::dispatch, CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate), savedStateHandle,
-            recentStore, app.kleer.features.FeatureRegistry.browseFilters(core, context), core::dispatchWithResult)
+            recentStore, contentFilters = app.kleer.features.FeatureRegistry.browseFilters(core, context), dispatchMembership = core::dispatchWithResult)
     private fun restoredCatalog(): CatalogSelection? {
         val addon = savedStateHandle.get<String>("browse.catalog.addon") ?: return null
         val type = savedStateHandle.get<String>("browse.catalog.type") ?: return null
@@ -103,6 +107,7 @@ class BrowseViewModel internal constructor(private val source: StateFlow<CoreSna
                 val videoId = restored.videoId
                 if (videoId != null && awaitMetadata(type, metaId)) {
                     if (generation == routeGeneration && state.value.metaId == metaId && state.value.videoId == videoId) {
+                        asked(metaId, videoId)
                         dispatchAndProject(CoreCommand.LoadStreams(type, metaId, videoId))
                     }
                 }
@@ -267,9 +272,21 @@ class BrowseViewModel internal constructor(private val source: StateFlow<CoreSna
         startNavigation()
         resumeOverride = null
         val cached = source.value.takeIf { it.selectedMetaId == meta.id && it.selectedVideoId == videoId && it.details?.type == type }
+        // The list this page kept for the video while the core looked ahead at the next episode: shown as it is, as
+        // the core's own copy was before, rather than asked for again; only while it is as fresh as a prepared next
+        // episode's (NextEpisodePrefetch.STALE_MS from when it was asked for); an older one is asked for again.
+        val fresh = listed?.let { (video, at) -> video == "${meta.id}/$videoId" && clock() - at <= NextEpisodePrefetch.STALE_MS } == true
+        val kept = state.value.takeIf { fresh && cached == null && source.value.selectedMetaId == meta.id && it.videoId == videoId && it.metaId == meta.id && !it.streamsLoading &&
+            it.streams.isNotEmpty() && it.streams.all { group -> group.type == type && group.videoId == videoId } }
+        if (kept != null) {
+            mutableState.value = kept.copy(loading = false, message = null)
+            persistSelection()
+            return
+        }
         mutableState.value = state.value.copy(videoId = videoId,
             streams = cached?.streams.orEmpty().filter { it.type == type && it.videoId == videoId }, loading = cached?.streamsLoading ?: true, streamsLoading = cached?.streamsLoading ?: true, message = null)
         persistSelection()
+        asked(meta.id, videoId)
         send(CoreCommand.LoadStreams(type, meta.id, videoId))
     }
     fun retryStreams() {
@@ -288,6 +305,7 @@ class BrowseViewModel internal constructor(private val source: StateFlow<CoreSna
                 if (generation != routeGeneration || !awaitMetadata(type, metaId, priorFailure)) return@launch
             }
             if (generation == routeGeneration && state.value.metaId == metaId && state.value.videoId == video) {
+                asked(metaId, video)
                 dispatchAndProject(CoreCommand.LoadStreams(type, metaId, video, forceReload = true))
             }
         }

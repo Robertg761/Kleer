@@ -55,6 +55,7 @@ internal class FeatureHost(val television: Boolean, val core: CoreFacade, privat
     var back: () -> Unit = {}
     var openTitle: (type: String, id: String) -> Unit = { _, _ -> }
     var play: (type: String, metaId: String, videoId: String) -> Unit = { _, _, _ -> }
+    var playDirect: (app.kleer.playback.DirectSource) -> Unit = {}
     var state: () -> BrowseUiState = { model.state.value }
 
     /** The message [FeatureEnv.showMessage] put up, shown by [FeatureToast]. */
@@ -85,6 +86,7 @@ internal class FeatureHost(val television: Boolean, val core: CoreFacade, privat
         override fun back() = this@FeatureHost.back()
         override fun openTitle(type: String, id: String) = this@FeatureHost.openTitle(type, id)
         override fun play(type: String, metaId: String, videoId: String) = this@FeatureHost.play(type, metaId, videoId)
+        override fun playDirect(source: app.kleer.playback.DirectSource) = this@FeatureHost.playDirect(source)
     }
 
     fun settingsEnv(slotId: String, rows: FeatureSettingsFocus): SettingsSlotEnv = object : Env(), SettingsSlotEnv {

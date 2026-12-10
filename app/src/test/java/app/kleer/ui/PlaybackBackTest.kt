@@ -108,4 +108,12 @@ class PlaybackBackTest {
         assertNull(playerBackTarget("root", importPlayback = false, failed = true, hasDetails = true))
         assertNull(playerBackTarget("root", importPlayback = true, failed = false, hasDetails = true))
     }
+    @Test fun backOrStopFromADirectSourceReturnsToTheFeaturePageThatStartedIt() {
+        app.kleer.features.FeatureRegistry.installForTests(null)
+        val page = app.kleer.features.featurePaneRoute("real-debrid", "AAA", 1)
+        assertEquals(page, directBackTarget(page))
+        // A page no module has any more, or a shell screen: Home.
+        assertEquals("root", directBackTarget(app.kleer.features.featurePaneRoute("gone-page")))
+        assertEquals("root", directBackTarget("details"))
+    }
 }

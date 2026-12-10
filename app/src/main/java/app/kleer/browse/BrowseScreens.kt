@@ -828,7 +828,8 @@ internal enum class ShelfPhase { Loading, Content, Error, Empty }
                                 items(items, key = { it.type + it.id }) { media ->
                                     PosterCard(media.name, media.poster, { onOpen(media.type, media.id) },
                                         restoreFocus("${row.key}:${media.id}", focusKey, onFocus),
-                                        width = posterWidth, showTitle = showTitle, onFocus = { focused -> if (focused) onPosterFocus(media) })
+                                        width = posterWidth, showTitle = showTitle, badge = app.kleer.features.HomeCardBadges.of(row.key, media.id),
+                                        onFocus = { focused -> if (focused) onPosterFocus(media) })
                                 }
                                 if (onMore != null && television) item(key = "see-all") {
                                     // Remembered like a poster, so Back from the catalog it opened lands here again.
