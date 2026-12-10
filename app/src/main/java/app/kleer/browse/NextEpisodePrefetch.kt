@@ -36,8 +36,10 @@ import kotlinx.coroutines.flow.first
  *
  * A choice older than [staleMs] (a long pause in the credits, a seek back to rewatch a scene) is not used: Next episode
  * then finds a source as it always did, and the next trigger (the player still in the episode's last minutes) looks
- * again. So is a choice still being made when it is asked for, one made for another release group than the one
- * playing then, and one made under other ranking inputs ([rankingFingerprint]: the viewer's languages, the addons on).
+ * again. So is one made for another release group than the one playing then, one made under other ranking inputs
+ * ([rankingFingerprint]: the viewer's languages, the addons on), and a look still waiting for the episode playing's
+ * providers. A look already asking for the next episode's listing is joined: Next episode waits for its answer rather
+ * than asking from zero. A choice taken stays until its Play is done ([release]), so a second press finds it again.
  * Leaving the player without starting it forgets it ([QuickPlayController.cancel], [NextEpisodePrefetchEffect]).
  *
  * Main thread only, apart from [choose] and the wait for the listing to settle, which run on [work].
@@ -57,6 +59,8 @@ class NextEpisodePrefetch internal constructor(private val scope: CoroutineScope
     }
     private class Entry(val target: Target, val startedAt: Long, val inputs: Any?) {
         var job: Job? = null
+        /** Past the wait for the episode playing's providers: the next episode's listing is being asked for. */
+        @Volatile var asking = false
         var done = false
         var selection: SelectedStream? = null
         var doneAt = 0L
@@ -86,6 +90,7 @@ class NextEpisodePrefetch internal constructor(private val scope: CoroutineScope
                     val reuse = source.value.let { it.selectedMetaId == metaId && it.selectedVideoId == videoId }
                     // The page keeps the episode playing's list as it is when the core moves on: let it finish first.
                     if (!reuse && withTimeoutOrNull(settleMs) { source.first(::settled) } == null) throw NotYet()
+                    fresh.asking = true
                     choose(type, metaId, videoId, bingeGroup, reuse)
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
@@ -100,20 +105,42 @@ class NextEpisodePrefetch internal constructor(private val scope: CoroutineScope
     }
 
     /**
-     * The source to start for [videoId] in place of finding one, taken once; null when there is none to use and Play
-     * finds one as before. Only for an episode started from its beginning, as Next episode does, only when the
-     * release playing is still the one the choice was made for, and only when nothing Play ranks by has changed since.
-     * Any other Play forgets the choice and stops one still being made.
+     * What [claim] hands Play: [ready] when the choice is made (Play shows it is loading, not finding a source);
+     * otherwise [await] waits for the look being made. [await] answers null when there is nothing to use, and Play
+     * then finds a source as before.
      */
-    internal fun claim(type: String, metaId: String, videoId: String, startOver: Boolean, bingeGroup: String?): SelectedStream? {
-        val current = entry ?: return null
-        // Any Play ends the look ahead: what it was for is now started, or something else is.
-        clear()
-        if (!current.target.same(type, metaId, videoId, bingeGroup)) return null
-        if (!startOver || !current.done || stale(current)) return null
-        if (current.inputs != fingerprint()) return null
-        return current.selection?.withResume(0)
+    internal class Claimed(val ready: Boolean, private val take: suspend () -> SelectedStream?) {
+        suspend fun await(): SelectedStream? = take()
     }
+
+    /**
+     * The source to start for [videoId] in place of finding one; null when there is none to use and Play finds one as
+     * before. Only for an episode started from its beginning, as Next episode does, only when the release playing is
+     * still the one the choice was made for, and only when nothing Play ranks by has changed since. A look already
+     * asking for [videoId]'s listing is joined; one still waiting for the episode playing's providers is stopped. A
+     * choice handed over stays until [release] (its Play is done) or [clear], so the same Play pressed again gets it
+     * again. Any other Play forgets the choice and stops one still being made.
+     */
+    internal fun claim(type: String, metaId: String, videoId: String, startOver: Boolean, bingeGroup: String?): Claimed? {
+        val current = entry ?: return null
+        // Any other Play ends the look ahead: something else is started.
+        if (!current.target.same(type, metaId, videoId, bingeGroup) || !startOver || stale(current) ||
+            current.inputs != fingerprint() || !current.done && !current.asking) {
+            clear()
+            return null
+        }
+        if (current.done) return current.selection?.let { chosen -> Claimed(ready = true) { chosen.withResume(0) } }
+            ?: run { clear(); null }
+        val job = current.job
+        return Claimed(ready = false) {
+            job?.join()
+            // Still the same look, finished, and nothing Play ranks by changed while it ran.
+            current.takeIf { entry === it && it.done && it.inputs == fingerprint() }?.selection?.withResume(0)
+        }
+    }
+
+    /** The Play [claim] handed a choice to for [videoId] is done (started or failed): the choice is forgotten. */
+    internal fun release(metaId: String, videoId: String) { if (holds(metaId, videoId)) clear() }
 
     /** Forgets every choice and stops one being made. */
     fun clear() {

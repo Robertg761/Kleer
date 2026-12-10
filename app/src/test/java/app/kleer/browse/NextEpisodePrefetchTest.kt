@@ -155,9 +155,10 @@ class NextEpisodePrefetchTest {
             h.commands.clear()
             h.playsAsBefore(binge = null)
         }
-        // Still being looked for: Play looks as before, and the look ahead stops.
+        // Still waiting for episode 1's providers: Play looks as before, and the look ahead stops. (A look already
+        // asking for episode 2's listing is joined instead: see aNextPressWhileTheLookIsAskingJoinsIt.)
         Harness().use { h ->
-            h.playingEpisodeOne(emptyList())
+            h.source.value = snapshot(e1, listOf(group("b", e1, emptyList(), loading = true)))
             h.quick.nextEpisode.prepare("series", "show", e2, null)
             h.commands.clear()
             h.playsAsBefore(binge = null)
@@ -185,6 +186,80 @@ class NextEpisodePrefetchTest {
             assertNull(h.quick.state.value.result!!.selection)
             assertNotNull(h.quick.state.value.result!!.message)
         }
+    }
+
+    // Review finding 6: Next pressed while the look is asking for the next episode's listing waits for that answer.
+    @Test fun aNextPressWhileTheLookIsAskingJoinsIt() = Harness().use { h ->
+        val e2Sources = listOf(group("a", e2, listOf(file("a", "[RD⚡] Comet 1080p", "Show.S01E02.1080p.WEB-DL.mkv", release = "x"))))
+        h.playingEpisodeOne(listOf(file("a", "[RD⚡] Comet 1080p", "Show.S01E01.1080p.WEB-DL.mkv", release = "x")))
+        h.quick.nextEpisode.prepare("series", "show", e2, "comet|x")
+        assertEquals("the look is asking", e2, h.loads.single().videoId)
+        h.commands.clear()
+        var stopped = false
+        h.quick.prepare("series", "show", e2, startOver = true, bingeGroup = "comet|x") { stopped = true; true }
+        assertTrue(stopped)
+        assertTrue("still finding a source", h.quick.state.value.loading)
+        assertFalse(h.quick.state.value.prepared)
+        assertTrue("nothing is asked again, no reload from zero", h.commands.isEmpty())
+        assertTrue(h.quick.nextEpisode.holds("show", e2))
+        h.source.value = snapshot(e2, e2Sources)
+        val result = h.quick.state.value.result!!
+        assertEquals("Show.S01E02.1080p.WEB-DL.mkv", (result.selection!!.stream.payload["behaviorHints"] as JsonObject)["filename"]!!.jsonPrimitive.content)
+        assertEquals(0L, result.selection!!.resumeMs)
+        assertTrue(h.quick.state.value.prepared)
+        assertTrue(h.commands.isEmpty())
+        // Pressed twice while it was asking: the second press joins it too.
+        Harness().use { g ->
+            g.playingEpisodeOne(listOf(file("a", "[RD⚡] Comet 1080p", "Show.S01E01.1080p.WEB-DL.mkv", release = "x")))
+            g.quick.nextEpisode.prepare("series", "show", e2, "comet|x")
+            g.commands.clear()
+            g.quick.prepare("series", "show", e2, startOver = true, bingeGroup = "comet|x")
+            g.quick.prepare("series", "show", e2, startOver = true, bingeGroup = "comet|x")
+            assertTrue(g.commands.isEmpty())
+            g.source.value = snapshot(e2, e2Sources)
+            assertNotNull(g.quick.state.value.result!!.selection)
+            assertTrue(g.quick.state.value.prepared)
+            assertTrue(g.commands.isEmpty())
+        }
+    }
+
+    @Test fun aJoinedLookWhoseInputsChangedMeanwhileIsNotUsed() {
+        val audio = ViewerLanguages.chosenAudio
+        try {
+            Harness().use { h ->
+                h.playingEpisodeOne(listOf(file("a", "[RD⚡] Comet 1080p", "Show.S01E01.1080p.WEB-DL.mkv", release = "x")))
+                h.quick.nextEpisode.prepare("series", "show", e2, "comet|x")
+                h.commands.clear()
+                h.quick.prepare("series", "show", e2, startOver = true, bingeGroup = "comet|x")
+                assertTrue(h.commands.isEmpty())
+                ViewerLanguages.chosenAudio = if (ViewerLanguages.current().firstOrNull() == "fr") "de" else "fr"
+                h.source.value = snapshot(e2, listOf(group("a", e2, listOf(file("a", "[RD⚡] Comet 1080p", "Show.S01E02.1080p.WEB-DL.mkv", release = "x")))))
+                assertFalse(h.quick.state.value.prepared)
+                assertTrue("Play looks as before", h.loads.single().forceReload)
+            }
+        } finally { ViewerLanguages.chosenAudio = audio }
+    }
+
+    // Review finding 6: the same Play pressed twice (double OK) gets the prepared choice both times.
+    @Test fun aSecondPressBeforeTheFirstIsDoneGetsThePreparedChoiceToo() = Harness().use { h ->
+        h.playingEpisodeOne(listOf(file("a", "[RD⚡] Comet 1080p", "Show.S01E01.1080p.WEB-DL.mkv", release = "x")))
+        h.quick.nextEpisode.prepare("series", "show", e2, "comet|x")
+        h.source.value = snapshot(e2, listOf(group("a", e2, listOf(file("a", "[RD⚡] Comet 1080p", "Show.S01E02.1080p.WEB-DL.mkv", release = "x")))))
+        h.commands.clear()
+        val gate = CompletableDeferred<Boolean>()
+        h.quick.prepare("series", "show", e2, startOver = true, bingeGroup = "comet|x") { gate.await() }
+        assertTrue(h.quick.state.value.prepared)
+        // OK again while the first is still stopping episode 1.
+        h.quick.prepare("series", "show", e2, startOver = true, bingeGroup = "comet|x")
+        assertTrue("the second press does not do the full wait", h.quick.state.value.prepared)
+        val result = h.quick.state.value.result!!
+        assertNotNull(result.selection)
+        assertTrue(h.commands.isEmpty())
+        // Once its Play is done, the choice is not handed over again.
+        h.quick.consume(result)
+        assertFalse(h.quick.nextEpisode.holds("show", e2))
+        h.quick.prepare("series", "show", e2, startOver = true, bingeGroup = "comet|x")
+        assertTrue(h.loads.single().forceReload)
     }
 
     @Test fun whenThePageWasRefreshedSinceTheNextEpisodesListingIsAskedForAgainForItsFallbacks() = Harness().use { h ->

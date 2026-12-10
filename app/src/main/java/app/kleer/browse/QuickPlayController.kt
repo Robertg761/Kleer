@@ -69,21 +69,30 @@ class QuickPlayController internal constructor(private val source: StateFlow<Cor
         bingeGroup: String? = null, beforeResolve: suspend () -> Boolean = { true }) {
         stop()
         val mine = generation
-        val prepared = nextEpisode.claim(type, metaId, videoId, startOver, bingeGroup)
-        mutableState.value = QuickPlayState(loading = true, prepared = prepared != null)
+        val claimed = nextEpisode.claim(type, metaId, videoId, startOver, bingeGroup)
+        mutableState.value = QuickPlayState(loading = true, prepared = claimed?.ready == true)
         work = scope.launch {
+            var used = false
+            // A look still being made is waited for; once it has a source, the shell shows loading, not finding.
+            val prepared: (suspend () -> SelectedStream?)? = claimed?.let { claim -> suspend {
+                claim.await()?.also {
+                    used = true
+                    if (mine == generation && !claim.ready) mutableState.value = QuickPlayState(loading = true, prepared = true)
+                }
+            } }
             val result = resolve(type, metaId, videoId, startOver, bingeGroup, refresh = true, beforeResolve, prepared)
-            if (mine == generation) mutableState.value = QuickPlayState(result = result, prepared = prepared != null)
+            if (mine == generation) mutableState.value = QuickPlayState(result = result, prepared = used)
         }
     }
     /**
      * What [prepare] starts. [refresh]: Play's own fresh listing (the title's page reloads with it); without it the
      * video's sources are asked for beside what the page shows, as [nextEpisode] does while an episode plays.
-     * [prepared]: a source already chosen the same way; it is started once [beforeResolve] is done.
+     * [prepared]: a source chosen the same way ahead of time (null from it: none, and Play looks as below); it is
+     * asked for once [beforeResolve] is done.
      * [reuse]: the core already holds the video's listing; it is ranked as it is, not asked for again.
      */
     private suspend fun resolve(type: String, metaId: String, videoId: String, startOver: Boolean, bingeGroup: String?,
-        refresh: Boolean, beforeResolve: suspend () -> Boolean = { true }, prepared: SelectedStream? = null,
+        refresh: Boolean, beforeResolve: suspend () -> Boolean = { true }, prepared: (suspend () -> SelectedStream?)? = null,
         reuse: Boolean = false): QuickPlayResult {
         var selection: SelectedStream? = null
         var message: String? = null
@@ -99,13 +108,14 @@ class QuickPlayController internal constructor(private val source: StateFlow<Cor
                     message = "Playback progress could not be saved. Retry saving before continuing."
                     return@withTimeout
                 }
-                if (prepared != null) {
+                val chosen = prepared?.invoke()
+                if (chosen != null) {
                     // The listing it came from is what the player falls back on if it does not start. When the
                     // page was refreshed since (Refresh sources), it is asked for again; nothing waits for it.
                     val now = source.value
                     if (now.selectedMetaId != metaId || now.selectedVideoId != videoId)
                         dispatch(CoreCommand.LoadStreams(type, metaId, videoId))
-                    selection = prepared
+                    selection = chosen
                     return@withTimeout
                 }
                 val before = source.value
@@ -198,6 +208,8 @@ class QuickPlayController internal constructor(private val source: StateFlow<Cor
     }
     fun consume(result: QuickPlayResult): Boolean {
         if (state.value.result !== result) return false
+        // Its Play is done: a choice made ahead for it is not handed over again.
+        nextEpisode.release(result.metaId, result.videoId)
         mutableState.value = QuickPlayState()
         return true
     }
