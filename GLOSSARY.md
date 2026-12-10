@@ -83,3 +83,5 @@ _Avoid_: Stremio sync, migration
 - A **Kleer account** has one to six **Profiles**, the **Main profile** first. **Watch progress**, **Watched marks** and **Library** sync per **Profile**; **Installed addons** sync per **Kleer account**. A **Guest** has no profiles.
 
 **Followed series**: a series in a profile's Library, or one the profile watched an episode of in the last 12 months (at most the 40 most recently touched). Its next episodes show on the Upcoming page, and an unwatched episode aired in the last 14 days shows in Home's "New episodes" row.
+
+**Public list**: a list someone published on MDBList or TMDB (for example award winners) that a profile adds by pasting its link under Settings, Home, Lists on Home. Each one is a Home row that the Home rows page can move or hide. MDBList lists need no key; TMDB lists need the TMDB service key and stay off Home until one is saved. _Avoid_: catalog (that is an addon's), collection, watchlist.
