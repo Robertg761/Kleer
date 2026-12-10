@@ -164,8 +164,10 @@ val LocalContentFocusMemory = staticCompositionLocalOf<ContentFocusMemory?> { nu
     // Lazy items are composed before they are placed; requesting focus earlier throws. Wait for placement.
     var placed by remember { mutableStateOf(false) }
     val read by rememberUpdatedState(selected)
+    // A page that is leaving keeps its choice for Back to return to, but never takes focus from the page arriving.
+    val leaving by rememberUpdatedState(LocalPaneExiting.current)
     LaunchedEffect(placed) {
-        if (placed) snapshotFlow { read() == key }.distinctUntilChanged().collect { if (it) runCatching { requester.requestFocus() } }
+        if (placed) snapshotFlow { read() == key }.distinctUntilChanged().collect { if (it && !leaving) runCatching { requester.requestFocus() } }
     }
     val latest by rememberUpdatedState(onFocused)
     return remember(key, requester, memory) {
