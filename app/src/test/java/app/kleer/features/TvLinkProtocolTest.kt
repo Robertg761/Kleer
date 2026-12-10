@@ -24,9 +24,11 @@ class TvLinkProtocolTest {
     private var tvCode: String? = null
     private var accept = true
     private var time = 0L
-    private val server = TvLinkServer(scope, "tv-1", { "Living room TV" }, { phones.toList() }, { phones.add(0, it) },
+    private var pairingOpen = true
+    private val server = TvLinkServer("tv-1", { "Living room TV" }, { phones.toList() }, { phones.add(0, it) },
+        pairingOpen = { pairingOpen },
         confirm = { _, code -> tvCode = code; accept }, onCommand = { received += it; TvReply(true, "Playing on Living room TV") },
-        clock = { time }, bindAddress = loopback)
+        bindAddress = loopback)
     private val port = server.start()
 
     @After fun stop() { server.stop(); scope.cancel() }
@@ -53,6 +55,9 @@ class TvLinkProtocolTest {
         val reply = TvLinkClient("phone-1", "Pixel").send(loopback, port, tv, TvCommand.Play("series", "tt1", "tt1:1:2"))
         assertEquals(TvReply(true, "Playing on Living room TV"), reply)
         assertEquals(TvCommand.Play("series", "tt1", "tt1:1:2"), received.single())
+        // Several commands on one connection count 0, 1, 2.
+        assertTrue(TvLinkClient("phone-1", "Pixel").send(loopback, port, tv, TvCommand.Ping, TvCommand.Ping, TvCommand.Ping).ok)
+        received.removeAll { it == TvCommand.Ping }
         // Another phone that knows the TV's id but not the key.
         val stranger = TvLinkClient("phone-2", "Other").send(loopback, port, LinkPeer("tv-1", "x", ByteArray(32)), TvCommand.Ping)
         assertFalse(stranger.ok)
@@ -70,43 +75,30 @@ class TvLinkProtocolTest {
     }
 
     @Test fun pairingTriesAreLimited() {
-        accept = false
-        repeat(5) { pair() }
-        val (result, _) = pair()
-        assertEquals("Too many tries. Wait a few minutes and try again.", (result as TvLinkClient.PairResult.Failed).message)
-        time += 11 * 60_000L
-        accept = true
-        assertTrue(pair().first is TvLinkClient.PairResult.Paired)
+        val limited = TvLinkServer("tv-1", { "Living room TV" }, { phones.toList() }, { phones.add(0, it) }, { true },
+            confirm = { _, _ -> accept }, onCommand = { TvReply(true, "") }, clock = { time }, bindAddress = loopback)
+        val limitedPort = limited.start()
+        try {
+            fun tryPair() = TvLinkClient("phone-1", "Pixel").pair(loopback, limitedPort) {}
+            accept = false
+            repeat(5) { tryPair() }
+            assertEquals("Too many tries. Wait a few minutes and try again.", (tryPair() as TvLinkClient.PairResult.Failed).message)
+            time += 11 * 60_000L
+            accept = true
+            assertTrue(tryPair() is TvLinkClient.PairResult.Paired)
+        } finally { limited.stop() }
     }
 
-    @Test fun aRecordedCommandIsRefusedOnAnotherConnectionAndATamperedOneToo() {
-        val tv = (pair().first as TvLinkClient.PairResult.Paired).tv
-        // Record a command sealed for one connection's challenge, then replay it on a new connection.
-        val recorded = Socket(loopback, port).use { s ->
-            val lines = LinkLines(s)
-            val challenge = TvLinkProtocol.unb64(lines.read()!!.split(' ')[3])
-            val line = "CMD ${TvLinkProtocol.field("phone-1")} 1 ${TvLinkProtocol.seal(tv.key, TvLinkProtocol.ToTv, challenge, "phone-1", 1, TvCommand.Ping.encode())}"
-            lines.write(line)
-            assertTrue(lines.read()!!.startsWith("OK "))
-            // The same counter again on the same connection.
-            lines.write(line)
-            assertTrue(lines.read()!!.startsWith("NO "))
-            line
+    @Test fun outsideThePairingWindowAPairRequestIsDroppedSilentlyAndCostsNoTry() {
+        pairingOpen = false
+        repeat(8) {
+            val result = pair().first as TvLinkClient.PairResult.Failed
+            assertTrue(result.message, result.message.contains("Pair a phone"))
         }
-        Socket(loopback, port).use { s ->
-            val lines = LinkLines(s)
-            lines.read()
-            lines.write(recorded)
-            assertTrue(lines.read()!!.startsWith("NO "))
-        }
-        assertEquals(1, received.size)
-        // One flipped character in the sealed text.
-        val challenge = TvLinkProtocol.nonce()
-        val sealed = TvLinkProtocol.seal(tv.key, TvLinkProtocol.ToTv, challenge, "phone-1", 3, "ping")
-        val flipped = sealed.substring(0, 5) + (if (sealed[5] == 'A') 'B' else 'A') + sealed.substring(6)
-        assertNull(TvLinkProtocol.open(tv.key, TvLinkProtocol.ToTv, challenge, "phone-1", 3, flipped))
-        assertNull(TvLinkProtocol.open(tv.key, TvLinkProtocol.ToPhone, challenge, "phone-1", 3, sealed))
-        assertEquals("ping", TvLinkProtocol.open(tv.key, TvLinkProtocol.ToTv, challenge, "phone-1", 3, sealed))
+        assertNull(tvCode)
+        // No try was counted: with the window open, pairing works at once.
+        pairingOpen = true
+        assertTrue(pair().first is TvLinkClient.PairResult.Paired)
     }
 
     @Test fun aMachineInTheMiddleGetsDifferentCodes() {
@@ -116,12 +108,166 @@ class TvLinkProtocolTest {
         val phoneSide = TvLinkProtocol.agree(phone, attacker.public.encoded, "p", "t", phone.public.encoded, attacker.public.encoded, n1, n2)
         val tvSide = TvLinkProtocol.agree(tv, attacker.public.encoded, "p", "t", attacker.public.encoded, tv.public.encoded, n1, n2)
         assertFalse(phoneSide.key.contentEquals(tvSide.key))
-        assertNotEquals(phoneSide.code + phoneSide.key.size, tvSide.code + "x")
+        // The codes differ too (each run uses fresh keys: one chance in a million that they match).
+        assertNotEquals(phoneSide.code, tvSide.code)
         // HKDF-Expand matches RFC 5869 test case 1.
         val prk = hex("077709362c2e32df0ddc3f0dc47bba6390b6c73bb50f9c3122ec844ad7c2b3e5")
         val info = hex("f0f1f2f3f4f5f6f7f8f9")
         assertEquals("3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865",
             TvLinkProtocol.expand(prk, info, 42).joinToString("") { "%02x".format(it) })
+    }
+
+    /** Opens a connection as phone-1 by hand: HELLO in, LINK out; returns the lines and the session. */
+    private fun link(key: ByteArray, s: Socket, phoneNonce: ByteArray = TvLinkProtocol.nonce()): Pair<LinkLines, TvLinkProtocol.Session> {
+        val lines = LinkLines(s).apply { idleMs = 5_000 }
+        val tvNonce = TvLinkProtocol.unb64(lines.read()!!.split(' ')[3])
+        lines.write("LINK ${TvLinkProtocol.field("phone-1")} ${TvLinkProtocol.b64(phoneNonce)}")
+        return lines to TvLinkProtocol.session(key, "tv-1", "phone-1", tvNonce, phoneNonce)
+    }
+
+    @Test fun aRecordedCommandIsRefusedOnAnotherConnectionAndATamperedOneToo() {
+        val tv = (pair().first as TvLinkClient.PairResult.Paired).tv
+        // Record a command sealed for one connection, then replay it on a new connection with the same phone nonce.
+        val phoneNonce = TvLinkProtocol.nonce()
+        val recorded = Socket(loopback, port).use { s ->
+            val (lines, session) = link(tv.key, s, phoneNonce)
+            val line = "CMD 0 ${session.seal(TvLinkProtocol.ToTv, 0, TvCommand.Ping.encode())}"
+            lines.write(line)
+            assertTrue(lines.read()!!.startsWith("OK "))
+            // The same counter again on the same connection.
+            lines.write(line)
+            assertTrue(lines.read()!!.startsWith("NO "))
+            line
+        }
+        Socket(loopback, port).use { s ->
+            val (lines) = link(tv.key, s, phoneNonce)
+            lines.write(recorded)
+            assertTrue(lines.read()!!.startsWith("NO "))
+        }
+        assertEquals(1, received.size)
+        Socket(loopback, port).use { s ->
+            val (lines, session) = link(tv.key, s)
+            // Sealed for the other direction (as a reply would be).
+            lines.write("CMD 0 ${session.seal(TvLinkProtocol.ToPhone, 0, "ping")}")
+            assertTrue(lines.read()!!.startsWith("NO "))
+        }
+        Socket(loopback, port).use { s ->
+            val (lines, session) = link(tv.key, s)
+            // One flipped character in the sealed text.
+            val sealed = session.seal(TvLinkProtocol.ToTv, 0, "ping")
+            lines.write("CMD 0 " + sealed.substring(0, 5) + (if (sealed[5] == 'A') 'B' else 'A') + sealed.substring(6))
+            assertTrue(lines.read()!!.startsWith("NO "))
+        }
+        Socket(loopback, port).use { s ->
+            // A counter that skips ahead.
+            val (lines, session) = link(tv.key, s)
+            lines.write("CMD 1 ${session.seal(TvLinkProtocol.ToTv, 1, "ping")}")
+            assertTrue(lines.read()!!.startsWith("NO "))
+        }
+        assertEquals(1, received.size)
+    }
+
+    @Test fun twoConnectionsNeverShareAKeyAndIvAndAFakeTvReplayingAHelloGainsNothing() {
+        val key = TvLinkProtocol.nonce(32)
+        val tvNonce = TvLinkProtocol.nonce()
+        // A fake TV replays the same HELLO nonce: the phone's fresh nonce still makes every key new.
+        val seen = HashSet<String>()
+        repeat(50) {
+            val session = TvLinkProtocol.session(key, "tv-1", "phone-1", tvNonce, TvLinkProtocol.nonce())
+            for (direction in listOf(TvLinkProtocol.ToTv, TvLinkProtocol.ToPhone)) {
+                for (counter in 0L..3L) assertTrue(seen.add(TvLinkProtocol.b64(session.keyFor(direction)) + "/" + TvLinkProtocol.b64(TvLinkProtocol.iv(counter))))
+            }
+        }
+        // Directions never share a key, and a replayed LINK (same phone nonce) under a fresh TV nonce is new too.
+        val phoneNonce = TvLinkProtocol.nonce()
+        val a = TvLinkProtocol.session(key, "tv-1", "phone-1", tvNonce, phoneNonce)
+        val b = TvLinkProtocol.session(key, "tv-1", "phone-1", TvLinkProtocol.nonce(), phoneNonce)
+        assertFalse(a.keyFor(TvLinkProtocol.ToTv).contentEquals(a.keyFor(TvLinkProtocol.ToPhone)))
+        assertFalse(a.keyFor(TvLinkProtocol.ToTv).contentEquals(b.keyFor(TvLinkProtocol.ToTv)))
+        // The same first command on two connections never repeats its ciphertext (what the forgery needed).
+        val sealed = HashSet<String>()
+        repeat(5) { sealed += TvLinkProtocol.session(key, "tv-1", "phone-1", TvLinkProtocol.nonce(), TvLinkProtocol.nonce()).seal(TvLinkProtocol.ToTv, 0, "search  0") }
+        assertEquals(5, sealed.size)
+        // Short nonces are refused.
+        assertTrue(runCatching { TvLinkProtocol.session(key, "tv-1", "phone-1", ByteArray(8), phoneNonce) }.isFailure)
+    }
+
+    @Test fun aCommandCapturedOnOneConnectionOpensOnNoOther() {
+        val key = TvLinkProtocol.nonce(32)
+        val first = TvLinkProtocol.session(key, "tv-1", "phone-1", TvLinkProtocol.nonce(), TvLinkProtocol.nonce())
+        val sealed = first.seal(TvLinkProtocol.ToTv, 0, "ping")
+        assertEquals("ping", first.open(TvLinkProtocol.ToTv, 0, sealed))
+        assertNull(first.open(TvLinkProtocol.ToPhone, 0, sealed))
+        assertNull(first.open(TvLinkProtocol.ToTv, 1, sealed))
+        repeat(10) {
+            assertNull(TvLinkProtocol.session(key, "tv-1", "phone-1", TvLinkProtocol.nonce(), TvLinkProtocol.nonce()).open(TvLinkProtocol.ToTv, 0, sealed))
+        }
+        // The wrong pairing key.
+        assertNull(TvLinkProtocol.session(TvLinkProtocol.nonce(32), "tv-1", "phone-1", TvLinkProtocol.nonce(), TvLinkProtocol.nonce()).open(TvLinkProtocol.ToTv, 0, sealed))
+    }
+
+    @Test fun anEndlessLineOrGarbageOnlyClosesThatConnection() {
+        val tv = (pair().first as TvLinkClient.PairResult.Paired).tv
+        // 64 KB with no newline: the TV closes the connection after 4096 bytes.
+        Socket(loopback, port).use { s ->
+            s.soTimeout = 5_000
+            LinkLines(s).read()
+            val closed = runCatching {
+                val chunk = ByteArray(1024) { 'a'.code.toByte() }
+                repeat(64) { s.getOutputStream().write(chunk) }
+                s.getOutputStream().flush()
+                s.getInputStream().read()
+            }
+            assertTrue(closed.isFailure || closed.getOrNull() == -1)
+        }
+        // Raw garbage, including bytes that are not text.
+        Socket(loopback, port).use { s ->
+            s.soTimeout = 5_000
+            LinkLines(s).read()
+            s.getOutputStream().write(ByteArray(3000) { (it * 31).toByte() } + "\n".toByteArray())
+            assertEquals(-1, runCatching { s.getInputStream().read() }.getOrDefault(-1))
+        }
+        // The server still answers a paired phone.
+        assertTrue(TvLinkClient("phone-1", "Pixel").send(loopback, port, tv, TvCommand.Ping).ok)
+    }
+
+    @Test fun aLineIsCappedAndADribblingConnectionMeetsItsDeadline() {
+        java.net.ServerSocket(0, 1, loopback).use { listener ->
+            Socket(loopback, listener.localPort).use { client ->
+                listener.accept().use { peer ->
+                    val lines = LinkLines(peer)
+                    client.getOutputStream().write(ByteArray(LinkLines.MaxLine + 10) { 'x'.code.toByte() })
+                    assertNull(lines.read())
+                }
+            }
+            Socket(loopback, listener.localPort).use { client ->
+                listener.accept().use { peer ->
+                    val lines = LinkLines(peer).apply { deadline = System.currentTimeMillis() + 300 }
+                    val started = System.currentTimeMillis()
+                    // One byte at a time, never a newline: the absolute deadline ends it, not the gap between bytes.
+                    val dribble = Thread { runCatching { repeat(20) { client.getOutputStream().write('y'.code); Thread.sleep(50) } } }
+                    dribble.start()
+                    assertNull(lines.read())
+                    assertTrue(System.currentTimeMillis() - started < 900)
+                    dribble.join()
+                }
+            }
+        }
+    }
+
+    @Test fun connectionsAreCappedOverallAndPerAddress() {
+        val tv = (pair().first as TvLinkClient.PairResult.Paired).tv
+        // Six silent connections from one address: one is served (until its hello deadline), three wait for the
+        // address, and the two over the cap of four are closed at once.
+        val silent = (1..6).map { Socket(loopback, port).apply { soTimeout = 4_000 } }
+        try {
+            assertTrue(LinkLines(silent[0]).read()!!.startsWith("HELLO "))
+            val refused = silent.drop(4).map { s -> runCatching { s.getInputStream().read() }.getOrDefault(-1) }
+            assertEquals(listOf(-1, -1), refused)
+        } finally { silent.forEach { runCatching { it.close() } } }
+        Thread.sleep(2_000)
+        // Once they are gone the TV serves a paired phone again.
+        assertTrue(TvLinkClient("phone-1", "Pixel").send(loopback, port, tv, TvCommand.Ping).ok)
     }
 
     @Test fun commandsAndThePairedListRoundTripAndStayBounded() {

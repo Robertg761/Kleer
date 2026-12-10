@@ -1,7 +1,7 @@
 package app.kleer.features
 
-import java.io.BufferedReader
-import java.io.InputStreamReader
+import java.io.BufferedInputStream
+import java.io.ByteArrayOutputStream
 import java.io.OutputStream
 import java.net.Socket
 import java.security.KeyFactory
@@ -22,8 +22,7 @@ import javax.crypto.spec.SecretKeySpec
 /**
  * "Play on TV": the phone-to-TV protocol on the home network, as pure code (no Android).
  *
- * Every connection starts with the TV's line `HELLO <tvId> <tvName> <challenge>`; the challenge is fresh per
- * connection, so a recorded command never works again.
+ * Every connection starts with the TV's line `HELLO <tvId> <tvName> <tvNonce>` (16 fresh random bytes).
  *
  * Pairing (numeric comparison with a commitment, as Bluetooth's):
  * 1. phone: `PAIR <phoneId> <phoneName> <commit>` where commit = SHA-256(phonePub ‖ phoneNonce)
@@ -34,9 +33,11 @@ import javax.crypto.spec.SecretKeySpec
  * to commit to its keys before it sees the TV's nonce, so it cannot steer both codes to match (1 in a million a try,
  * and the TV allows few tries). 4. TV: `PAIRED <sealed "ok">` once OK is pressed, or `NO <reason>`.
  *
- * A command: `CMD <phoneId> <counter> <sealed>`, AES-256-GCM, the IV made of the direction and the counter, the
- * challenge, phone id and counter as associated data. The counter must rise within a connection. The TV answers
- * `OK <sealed reply>` or `NO <reason>`.
+ * Commands: the phone sends `LINK <phoneId> <phoneNonce>` (16 fresh random bytes); both sides derive this
+ * connection's two keys ([session]). Then `CMD <counter> <sealed>`, AES-256-GCM, the counter as the IV, counting
+ * 0, 1, 2… exactly. The TV answers `OK <sealed reply>` (to-phone key, same counter) or `NO <reason>`, and closes the
+ * connection on anything wrong. The pairing's `PAIRED` proof is sealed the same way, with the pairing's new key and
+ * the connection's two nonces, counter 0.
  */
 internal object TvLinkProtocol {
     const val ServiceType = "_kleer._tcp."
@@ -94,27 +95,43 @@ internal object TvLinkProtocol {
     const val ToTv: Byte = 1
     const val ToPhone: Byte = 2
 
-    private fun iv(direction: Byte, counter: Long) = ByteArray(12).also { iv ->
-        iv[0] = direction
-        for (i in 0 until 8) iv[4 + i] = (counter shr (56 - 8 * i)).toByte()
-    }
-    private fun aad(challenge: ByteArray, phoneId: String, counter: Long) = challenge + phoneId.toByteArray() + counter.toString().toByteArray()
-
-    fun seal(key: ByteArray, direction: Byte, challenge: ByteArray, phoneId: String, counter: Long, text: String): String =
-        Cipher.getInstance("AES/GCM/NoPadding").run {
-            init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, iv(direction, counter)))
-            updateAAD(aad(challenge, phoneId, counter))
+    /**
+     * The keys of one connection, one per direction: HKDF-SHA256 with the pairing key as input, the ids and BOTH
+     * connection nonces (the TV's from `HELLO`, the phone's from `LINK`) as salt, and the direction and both nonces
+     * again in the info. Each side's fresh nonce alone makes the keys new, so neither a replayed `HELLO` (a fake TV)
+     * nor a replayed `LINK` (a recorded phone) ever brings back a key that was used before. Within a connection each
+     * direction counts from 0, and the counter is the GCM IV: a (key, IV) pair is never used twice.
+     */
+    class Session(private val toTv: ByteArray, private val toPhone: ByteArray) {
+        private fun key(direction: Byte) = if (direction == ToTv) toTv else toPhone
+        fun seal(direction: Byte, counter: Long, text: String): String = Cipher.getInstance("AES/GCM/NoPadding").run {
+            init(Cipher.ENCRYPT_MODE, SecretKeySpec(key(direction), "AES"), GCMParameterSpec(128, iv(counter)))
+            updateAAD(byteArrayOf(direction))
             b64(doFinal(text.toByteArray(Charsets.UTF_8)))
         }
+        /** Null when the message was not sealed with this connection's key for [direction] and [counter]. */
+        fun open(direction: Byte, counter: Long, sealed: String): String? = runCatching {
+            Cipher.getInstance("AES/GCM/NoPadding").run {
+                init(Cipher.DECRYPT_MODE, SecretKeySpec(key(direction), "AES"), GCMParameterSpec(128, iv(counter)))
+                updateAAD(byteArrayOf(direction))
+                String(doFinal(unb64(sealed)), Charsets.UTF_8)
+            }
+        }.getOrNull()
+        /** For tests: the key one direction uses (never logged). */
+        internal fun keyFor(direction: Byte) = key(direction).copyOf()
+        override fun toString() = "Session([private])"
+    }
 
-    /** Null when the message was not sealed with [key] for this connection, direction and counter. */
-    fun open(key: ByteArray, direction: Byte, challenge: ByteArray, phoneId: String, counter: Long, sealed: String): String? = runCatching {
-        Cipher.getInstance("AES/GCM/NoPadding").run {
-            init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, iv(direction, counter)))
-            updateAAD(aad(challenge, phoneId, counter))
-            String(doFinal(unb64(sealed)), Charsets.UTF_8)
-        }
-    }.getOrNull()
+    fun session(pairingKey: ByteArray, tvId: String, phoneId: String, tvNonce: ByteArray, phoneNonce: ByteArray): Session {
+        require(tvNonce.size >= 16 && phoneNonce.size >= 16)
+        val salt = sha256("kleer-link-2 connection".toByteArray() + lp(tvId.toByteArray()) + lp(phoneId.toByteArray()) + lp(tvNonce) + lp(phoneNonce))
+        val prk = hmac(salt, pairingKey)
+        fun info(direction: Byte) = "kleer-link-2 direction".toByteArray() + byteArrayOf(direction) + lp(tvNonce) + lp(phoneNonce)
+        return Session(expand(prk, info(ToTv), 32), expand(prk, info(ToPhone), 32))
+    }
+
+    /** The IV: 4 zero bytes and the counter (big-endian); unique because each direction of each connection has its own key. */
+    fun iv(counter: Long) = ByteArray(12).also { iv -> for (i in 0 until 8) iv[4 + i] = (counter shr (56 - 8 * i)).toByte() }
 }
 
 /** What a phone asks of the TV. */
@@ -169,13 +186,34 @@ internal object LinkPeers {
     fun add(peers: List<LinkPeer>, peer: LinkPeer, max: Int = MaxPhones) = (listOf(peer) + peers.filter { it.id != peer.id }).take(max)
 }
 
-/** One line in, one line out, over a socket with a short timeout. */
-internal class LinkLines(val socket: Socket) {
-    private val reader = BufferedReader(InputStreamReader(socket.getInputStream(), Charsets.UTF_8), 4096)
+/**
+ * One line in, one line out, over a socket. A line longer than [MaxLine] bytes closes the connection; so does the
+ * [deadline] (an absolute time for the whole wait, [clock] based) or [idleMs] without a byte. Bytes are read one by
+ * one from a buffer, so nothing a peer sends can grow memory.
+ */
+internal class LinkLines(val socket: Socket, private val clock: () -> Long = System::currentTimeMillis) {
+    companion object { const val MaxLine = 4096 }
+    private val input = BufferedInputStream(socket.getInputStream(), 1024)
     private val out: OutputStream = socket.getOutputStream()
-    fun read(): String? {
-        val line = reader.readLine() ?: return null
-        return line.takeIf { it.length <= 4096 }
-    }
+    /** No byte is read past this time (millis); Long.MAX_VALUE for none. */
+    @Volatile var deadline: Long = Long.MAX_VALUE
+    /** The longest gap between two bytes. */
+    @Volatile var idleMs: Int = 20_000
+
+    /** The next line, or null at the end, on a line too long, at the deadline or after [idleMs] of silence. */
+    fun read(): String? = try {
+        val buffer = ByteArrayOutputStream(128)
+        while (true) {
+            val left = deadline - clock()
+            if (left <= 0) return null
+            socket.soTimeout = minOf(idleMs.toLong(), left).toInt().coerceAtLeast(1)
+            val b = input.read()
+            if (b < 0) return null
+            if (b == '\n'.code) break
+            if (buffer.size() >= MaxLine) return null
+            buffer.write(b)
+        }
+        buffer.toString(Charsets.UTF_8.name()).removeSuffix("\r")
+    } catch (_: java.io.IOException) { null }
     fun write(line: String) { out.write((line + "\n").toByteArray(Charsets.UTF_8)); out.flush() }
 }
