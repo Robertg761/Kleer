@@ -48,7 +48,8 @@ class PhoneHomeRowsTest {
 
     private fun settle(ms: Long) {
         var left = ms
-        while (left > 0) { compose.mainClock.advanceTimeBy(minOf(50, left)); left -= 50; Thread.sleep(5); ShadowLooper.idleMainLooper() }
+        // The looper's clock moves with Compose's: the browse model waits a short merge window on it before Home follows a change.
+        while (left > 0) { compose.mainClock.advanceTimeBy(minOf(50, left)); left -= 50; Thread.sleep(5); ShadowLooper.idleMainLooper(50, java.util.concurrent.TimeUnit.MILLISECONDS) }
     }
     private fun tap(text: String) {
         compose.onAllNodes(hasText(text) or hasContentDescription(text)).onFirst().performSemanticsAction(SemanticsActions.OnClick); settle(1_500)

@@ -46,7 +46,8 @@ class PhoneHistoryRowsTest {
 
     private fun settle(ms: Long) {
         var left = ms
-        while (left > 0) { compose.mainClock.advanceTimeBy(minOf(50, left)); left -= 50; Thread.sleep(5); ShadowLooper.idleMainLooper() }
+        // The looper's clock moves with Compose's: the browse model waits a short merge window on it before it shows new rows.
+        while (left > 0) { compose.mainClock.advanceTimeBy(minOf(50, left)); left -= 50; Thread.sleep(5); ShadowLooper.idleMainLooper(50, java.util.concurrent.TimeUnit.MILLISECONDS) }
     }
     private fun showing(text: String) = compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
 
