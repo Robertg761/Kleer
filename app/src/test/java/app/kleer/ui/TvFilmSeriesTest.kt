@@ -54,13 +54,13 @@ class TvFilmSeriesTest {
         openFilm()
         tv.settle(1_500)
         assertEquals("Focus never moves when the row arrives", "Play The title's page", tv.focused())
-        assertTrue(showing("The Dark Knight Collection"))
-        assertTrue(showing("This film"))
         assertEquals(5, setup.tmdb.asked.size)
         // Down reaches the row (the first stop under the buttons), entering on its first film.
         var presses = 0
         while (!tv.focused().contains("Batman Begins") && presses++ < 4) tv.press(KEYCODE_DPAD_DOWN, 800)
         assertTrue(tv.focused(), tv.focused().contains("Batman Begins"))
+        assertTrue(showing("The Dark Knight Collection"))
+        assertTrue(showing("This film"))
         app.kleer.ui.RatingsTestSetup.shot(compose, "tv-film-series", tv::settle)
         tv.press(KEYCODE_DPAD_RIGHT, 600)
         assertTrue(tv.focused(), tv.focused().contains("this film"))

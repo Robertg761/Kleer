@@ -7,6 +7,9 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.hasScrollToKeyAction
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -46,9 +49,19 @@ class PhoneFilmSeriesTest {
         // Interstellar, a film in Continue watching (stands in for The Dark Knight here).
         val poster = hasClickAction() and hasContentDescription("View details for Interstellar")
         var waited = 0
-        while (compose.onAllNodes(poster).fetchSemanticsNodes().isEmpty() && waited++ < 60) settle(100)
+        while (compose.onAllNodes(hasContentDescription("View details for War")).fetchSemanticsNodes().isEmpty() && waited++ < 60) settle(100)
+        scrollTo(poster)
         compose.onAllNodes(poster).onFirst().performSemanticsAction(SemanticsActions.OnClick)
         settle(2_500)
+    }
+
+    /** Scrolls whichever list holds [node] until it is composed. */
+    private fun scrollTo(node: androidx.compose.ui.test.SemanticsMatcher) {
+        val lists = compose.onAllNodes(hasScrollToKeyAction())
+        for (i in 0 until lists.fetchSemanticsNodes().size) {
+            if (compose.onAllNodes(node).fetchSemanticsNodes().isNotEmpty()) break
+            runCatching { lists[i].performScrollToNode(node) }; settle(300)
+        }
     }
 
     @Test fun withoutAKeyThereIsNoRowAndNothingIsAsked() {
@@ -62,14 +75,17 @@ class PhoneFilmSeriesTest {
         setup.setKey()
         openFilm()
         settle(1_000)
-        assertTrue(showing("The Dark Knight Collection"))
-        assertTrue(showing("This film"))
         assertEquals(5, setup.tmdb.asked.size)
         val rises = hasClickAction() and hasContentDescription("The Dark Knight Rises", substring = true)
+        scrollTo(rises)
+        assertTrue(showing("The Dark Knight Collection"))
+        assertTrue(showing("This film"))
         assertTrue(compose.onAllNodes(rises).fetchSemanticsNodes().isNotEmpty())
         compose.onAllNodes(rises).onFirst().performSemanticsAction(SemanticsActions.OnClick)
         settle(2_500)
         // The next film's page, with the same row (from memory: nothing asked again).
+        assertTrue(showing("The title's page"))
+        scrollTo(hasContentDescription("Batman Begins", substring = true))
         assertTrue(showing("The Dark Knight Collection"))
         assertEquals(5, setup.tmdb.asked.size)
     }
