@@ -24,7 +24,7 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class HideWatchedTest {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
-    @After fun stop() = scope.cancel()
+    @After fun stop() { scope.cancel(); SeriesNews.resetForTests() }
 
     private fun entry(id: String, type: String = "movie", watched: Boolean = false, position: Long = 0, inLibrary: Boolean = true) =
         LibraryEntry(id, type, "Title $id", null, inLibrary, watched, null, position, 50 * 60_000L)
@@ -52,7 +52,37 @@ class HideWatchedTest {
         val library = listOf(entry("a", watched = true), entry("b"), entry("c", watched = true, inLibrary = false),
             entry("s", "series", watched = true, position = 1))
         assertEquals(setOf("a", "c"), WatchedTitles.finishedIds(library))
+        // A series with its mark is shown on Home until something knows it has nothing new.
+        assertTrue(WatchedTitles.finishedIds(listOf(entry("s", "series", watched = true))).isEmpty())
         assertTrue(WatchedTitles.finishedIds(listOf(entry("b"))).isEmpty())
+    }
+
+    @Test fun browseHidesAFinishedSeriesOnlyWhenNoReleasedEpisodeIsUnwatched() {
+        val series = entry("s", "series", watched = true)
+        // Unknown (no feature answers yet): shown.
+        assertFalse(WatchedTitles.hiddenFromBrowse(series))
+        assertTrue(WatchedTitles.finishedIds(listOf(series, entry("a", watched = true))) == setOf("a"))
+        SeriesNews.query = { if (it == "s") false else true }
+        assertTrue(WatchedTitles.hiddenFromBrowse(series))
+        // A new episode aired: back.
+        SeriesNews.query = { true }
+        assertFalse(WatchedTitles.hiddenFromBrowse(series))
+        // Never hidden while something waits to be resumed, whatever the answer.
+        SeriesNews.query = { false }
+        assertFalse(WatchedTitles.hiddenFromBrowse(entry("s", "series", watched = true, position = 1)))
+        assertFalse(WatchedTitles.hiddenFromBrowse(entry("s", "series")))
+        // The Library's own meaning is unchanged.
+        SeriesNews.query = { true }
+        assertTrue(WatchedTitles.isFinished(series))
+    }
+
+    @Test fun aNewAnswerFromSeriesNewsRefiltersAtOnce() {
+        val live = Live(scope, library = listOf(entry("s", "series", watched = true)), news = true)
+        assertFalse(live.filter.hides(title("s", "series")))
+        SeriesNews.query = { false }
+        assertTrue(live.filter.hides(title("s", "series")))
+        SeriesNews.query = { true }
+        assertFalse(live.filter.hides(title("s", "series")))
     }
 
     // ---- the filter ----
@@ -60,7 +90,7 @@ class HideWatchedTest {
     private class Live(scope: CoroutineScope, on: Boolean = true, library: List<LibraryEntry> = emptyList()) {
         val switch = MutableStateFlow(on)
         val library = MutableStateFlow(library)
-        val filter = HideWatchedFilter(scope, switch, this.library, Dispatchers.Unconfined)
+        val filter = HideWatchedFilter(scope, switch, this.library, work = Dispatchers.Unconfined)
         var changes = 0
         init { scope.launch { filter.changes.collect { changes++ } } }
     }
@@ -101,7 +131,7 @@ class HideWatchedTest {
         settings.set(hideWatchedKey("p1"), true)
         val profile = MutableStateFlow("p1")
         val library = MutableStateFlow(listOf(entry("a", watched = true)))
-        val filter = HideWatchedFilter(scope, profile.flatMapLatest { settings.flow(hideWatchedKey(it), false) }, library, Dispatchers.Unconfined)
+        val filter = HideWatchedFilter(scope, profile.flatMapLatest { settings.flow(hideWatchedKey(it), false) }, library, work = Dispatchers.Unconfined)
         assertTrue(filter.active.value)
         assertTrue(filter.hides(title("a")))
         // The other profile has it off.
