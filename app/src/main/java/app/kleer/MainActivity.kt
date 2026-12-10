@@ -62,7 +62,10 @@ class MainActivity : ComponentActivity() {
                 failed = null
                 var stage = StartupProblem.Library
                 try {
+                    // Read the app's settings while the core opens, so features read true values from the first frame.
+                    val settings = app.kleer.settings.AppSettingsRuntime.get(applicationContext)
                     val opened = AddonRuntime.core(applicationContext, retryFailed = attempt > 0).await()
+                    kotlinx.coroutines.withTimeoutOrNull(300) { settings.awaitLoaded() }
                     stage = StartupProblem.Settings
                     PlaybackSettingsRuntime.coordinator(applicationContext, opened).initialize().await()
                     stage = StartupProblem.Other

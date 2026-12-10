@@ -194,6 +194,12 @@ internal interface HomeRowsTransform {
     fun create(env: ContentFilterEnv): LiveHomeRows
 }
 
+/**
+ * Marks a [HomeRowsTransform] that arranges the rows the other transforms made (the viewer's own order of Home):
+ * such a transform runs after every other one, whatever its module's place.
+ */
+internal interface ArrangesHomeRows
+
 /** A Home rows transform at work, one per browse model. Applied before the content filters, in module order. */
 internal interface LiveHomeRows {
     /** False: [apply] is never called and Home's rows are left exactly as they are. */
@@ -277,7 +283,7 @@ internal object FeatureRegistry {
     /** The browse filters and Home rows transforms of every module, for one browse model; [BrowseFilters.None] when none. */
     fun browseFilters(core: CoreFacade, context: Context?): BrowseFilters {
         val filters = modules.flatMap { it.filters }
-        val transforms = modules.flatMap { it.homeRows }
+        val transforms = modules.flatMap { it.homeRows }.sortedBy { it is ArrangesHomeRows } // stable: arrangers last
         if (filters.isEmpty() && transforms.isEmpty()) return BrowseFilters.None
         return BrowseFilters { scope ->
             val env = ContentFilterEnv(core, scope, context)
