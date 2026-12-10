@@ -76,7 +76,7 @@ class TvHideWatchedTest {
         while (!tv.focused().startsWith("Hide watched titles") && presses++ < 30) tv.press(KEYCODE_DPAD_DOWN, 400)
         assertEquals("Hide watched titles, Off", tv.focused())
         shot("settings-off")
-        press(KEYCODE_DPAD_CENTER, "Hide watched titles, Finished titles are left out of Home and catalogs")
+        press(KEYCODE_DPAD_CENTER, "Hide watched titles, Films you have watched, and series you are caught up on, are left out of Home and catalogs")
         assertTrue(settings.get(hideWatchedKey(GuestProfileId), false))
         shot("settings-on")
         press(KEYCODE_DPAD_CENTER, "Hide watched titles, Off")
