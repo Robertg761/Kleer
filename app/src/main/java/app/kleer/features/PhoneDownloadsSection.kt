@@ -3,8 +3,6 @@ package app.kleer.features
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material3.Switch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -149,7 +147,7 @@ internal object DownloadTitleAction : TitleAction {
     override val placement = Placement.PhoneOnly
     @Composable override fun button(target: TitleTarget, env: FeatureEnv): TitleButton? {
         if (target.media.type != "movie" || PhoneDownloads.store == null) return null
-        return TitleButton("Download", Icons.Default.ArrowDownward, "Download ${target.media.name} to watch offline") {
+        return TitleButton("Download", app.kleer.ui.KleerIcons.Download, "Download ${target.media.name} to watch offline") {
             PhoneDownloads.begin(env, "movie", target.media, null)
         }
     }

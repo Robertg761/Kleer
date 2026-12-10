@@ -60,7 +60,7 @@ class PhoneDownloadsTest {
         val b = s.get("b")!!
         assertEquals(DownloadState.Done, b.state); assertEquals(-1L, b.systemId); assertEquals("kept-b.mkv", b.fileName)
         assertTrue("kept-b.mkv" in t.folder); assertTrue(2L in t.removed)
-        assertEquals("Failed · Not enough space on the phone", downloadStatusWords(s.get("c")!!))
+        assertEquals("Failed · Not enough space on the phone · Tap to try again", downloadStatusWords(s.get("c")!!))
         assertEquals(50_000_300L, s.usedBytes())
     }
 
@@ -114,5 +114,11 @@ class PhoneDownloadsTest {
     @Test fun fileNamesCarryNoAddonText() {
         assertEquals("tt1-tt1-1-2.mp4", DownloadRecord.fileNameFor("tt1/tt1:1:2", "MP4"))
         assertEquals("tt9.mkv", DownloadRecord.fileNameFor("tt9", "php?x"))
+    }
+
+    @Test fun nothingOnATelevision() {
+        assertFalse(DownloadTitleAction.placement.shows(television = true))
+        assertFalse(DownloadEpisodeAction.placement.shows(television = true))
+        assertTrue(DownloadTitleAction.placement.shows(television = false))
     }
 }

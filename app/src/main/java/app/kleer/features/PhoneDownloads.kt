@@ -246,5 +246,5 @@ internal fun downloadStatusWords(record: DownloadRecord): String = when (record.
     DownloadState.Downloading -> listOfNotNull("Downloading", record.percent?.let { "$it%" },
         record.totalBytes.takeIf { it > 0 }?.let(::sizeWords)).joinToString(" · ")
     DownloadState.Done -> listOfNotNull("Ready offline", record.totalBytes.takeIf { it > 0 }?.let(::sizeWords)).joinToString(" · ")
-    DownloadState.Failed -> "Failed · " + (record.reason ?: "The download stopped")
+    DownloadState.Failed -> "Failed · " + (record.reason ?: "The download stopped") + " · Tap to try again"
 }
