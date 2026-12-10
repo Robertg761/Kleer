@@ -15,6 +15,8 @@ import app.kleer.core.LibraryEntry
 import app.kleer.ui.ButtonSize
 import app.kleer.ui.ButtonVariant
 import app.kleer.ui.CinemaButton
+import app.kleer.ui.CinemaIconButton
+import app.kleer.ui.LocalTelevision
 import kotlin.random.Random
 
 /** The words shown when the Library has nothing left to pick from. */
@@ -42,7 +44,7 @@ private val ShuffleIcon: ImageVector by lazy {
     val host = LocalFeatureHost.current
     // The last picks, newest last: kept with the Library's own saved state, so a title page and Back keep them.
     var recent by rememberSaveable { mutableStateOf("") }
-    CinemaButton("Surprise me", {
+    val pick: () -> Unit = {
         val last = recent.split('\n').filter { it.isNotEmpty() }
         val picked = SurprisePicker.pick(library, SurprisePicker.typeOf(libraryFilter), last, SurpriseRandom.random)
         if (picked == null) host?.env?.showMessage(NothingUnwatched)
@@ -50,5 +52,8 @@ private val ShuffleIcon: ImageVector by lazy {
             recent = SurprisePicker.remember(last, picked).joinToString("\n")
             onOpen(picked.type, picked.id)
         }
-    }, modifier, variant = ButtonVariant.Ghost, size = ButtonSize.Compact, icon = ShuffleIcon)
+    }
+    // TV: an icon with its name for the screen reader, so the Library's chips row stays one line.
+    if (LocalTelevision.current) CinemaIconButton(ShuffleIcon, "Surprise me", pick, modifier, variant = ButtonVariant.Ghost, size = ButtonSize.Compact)
+    else CinemaButton("Surprise me", pick, modifier, variant = ButtonVariant.Ghost, size = ButtonSize.Compact, icon = ShuffleIcon)
 }
