@@ -27,6 +27,15 @@ internal object WatchedVideos {
         return ordered.filterIndexedTo(LinkedHashSet()) { index, _ -> bit(bits, index + offset) }
     }
 
+    /** How many videos the field marks watched, without the title's video list (0 for none or unreadable). */
+    fun count(field: String?): Int {
+        if (field.isNullOrEmpty()) return 0
+        val parts = field.split(':')
+        if (parts.size < 3) return 0
+        val bits = inflate(parts.last()) ?: return 0
+        return bits.sumOf { Integer.bitCount(it.toInt() and 0xff) }
+    }
+
     private fun bit(bits: ByteArray, index: Int): Boolean =
         index >= 0 && index / 8 < bits.size && (bits[index / 8].toInt() shr (index % 8)) and 1 != 0
 

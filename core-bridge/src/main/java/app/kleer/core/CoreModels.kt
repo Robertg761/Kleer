@@ -133,7 +133,13 @@ data class StreamGroup(val addonKey: String, val videoId: String, val type: Stri
 data class LibraryEntry(val id: String, val type: String, val name: String, val poster: String?,
     val inLibrary: Boolean, val watched: Boolean, val videoId: String?, val positionMs: Long, val durationMs: Long,
     /** Epoch milliseconds of the last change (progress, watched, saved) and of creation; 0 when unknown. */
-    val modifiedAt: Long = 0, val addedAt: Long = 0) {
+    val modifiedAt: Long = 0, val addedAt: Long = 0,
+    /**
+     * The synced viewing history of this title, as the core keeps it: epoch milliseconds it was last watched (0 when
+     * never), all the time watched of it in milliseconds (the core's overall time watched), how many times a video of
+     * it was finished, and how many of its videos carry a Watched mark (episodes for a series).
+     */
+    val lastWatchedAt: Long = 0, val overallWatchedMs: Long = 0, val timesWatched: Int = 0, val watchedVideos: Int = 0) {
     // Watched is title history; a later episode or a repeat viewing can still have progress.
     // The native core clears/advances the offset when a video has finished.
     val canResume: Boolean get() = positionMs > 0 && (durationMs <= 0 || positionMs < durationMs)

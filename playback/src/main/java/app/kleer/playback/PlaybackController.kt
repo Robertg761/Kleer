@@ -66,6 +66,8 @@ private const val SHORT_SOURCE_MAX_MS = 10 * 60_000L
  */
 fun isShortSource(durationMs: Long, expectedDurationMs: Long?): Boolean = expectedDurationMs != null && expectedDurationMs > 0 &&
     durationMs in 1..minOf(expectedDurationMs / 5, SHORT_SOURCE_MAX_MS)
+/** Which title a viewing belongs to: its type ("movie", "series"), its title id and the video being played. */
+data class NowPlaying(val type: String, val metaId: String, val videoId: String) { override fun toString() = "NowPlaying([private])" }
 enum class TorrentPlaybackStatus { FINDING_PEERS, BUFFERING, READY, STALLED, PAUSED }
 data class PlaybackTrack(val id: String, val label: String, val selected: Boolean = false, val language: String? = null)
 data class PlaybackState(val phase: PlaybackPhase = PlaybackPhase.IDLE, val positionMs: Long = 0,
@@ -230,6 +232,9 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
     }
     private var retryJob: Job? = null
     private var activeSelection: SelectedStream? = null
+    private val mutableNowPlaying = MutableStateFlow<NowPlaying?>(null)
+    /** The title the viewing started last belongs to (read-only, for observers such as the viewing log). */
+    val nowPlaying: StateFlow<NowPlaying?> = mutableNowPlaying.asStateFlow()
     private var activeMetadata: PlaybackMetadata? = null
     private var audioRestarted = false
     private var storageRestartedAtMs: Long? = null
@@ -415,6 +420,7 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         }
         if (failure != null) { mutableState.value = withProgressStatus(PlaybackState(PlaybackPhase.FAILED, selection.resumeMs, failure = failure, preferences = mutableState.value.preferences, effectiveSpeed = mutableState.value.effectiveSpeed, sourceGeneration = generation)); onStopped(); return }
         activeSelection = selection
+        mutableNowPlaying.value = NowPlaying(selection.type, selection.metaId ?: selection.videoId, selection.videoId)
         activeMetadata = metadata
         desiredPlaying = startPlaying
         backgroundHold = false

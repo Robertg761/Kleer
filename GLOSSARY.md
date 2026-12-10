@@ -48,6 +48,14 @@ _Avoid_: My list, watchlist, saved
 The addons a person has added, in their chosen order, with each addon's settings (for example a debrid service key).
 _Avoid_: plugins, sources
 
+**Viewing stats**
+A **Profile**'s page of how much they have watched: time watched, titles finished, top genres and "Your year". Totals come from the synced viewing history; anything by date comes from the **Viewing log**, and what predates it is shown as an estimate.
+_Avoid_: analytics, insights, wrapped
+
+**Viewing log**
+A device's own dated record of what each **Profile** (or the **Guest**) watched, a line per title per day. It is not synced and never leaves the device.
+_Avoid_: watch history (that is the synced one), scrobbles
+
 ## Switching to Kleer
 
 **Stremio import**

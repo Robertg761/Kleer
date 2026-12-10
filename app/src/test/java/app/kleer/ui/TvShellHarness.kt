@@ -138,6 +138,19 @@ internal class TvShellDriver(private val compose: AndroidComposeTestRule<Activit
             put("state", buildJsonObject { put("timeOffset", minute * 60_000L); put("duration", 50 * 60_000L); video?.let { put("video_id", it) } })
         }
 
+        /** Titles with a viewing history, for Viewing stats: hours watched, times finished, last watched. */
+        fun watchedHistory() = buildJsonObject {
+            listOf(Triple("top-series-0", "series", "Show 1") to 30L, Triple("top-movie-0", "movie", "Film 1") to 3L,
+                Triple("top-series-1", "series", "Show 2") to 12L, Triple("top-movie-1", "movie", "Film 2") to 2L).forEach { (t, hours) ->
+                val (id, type, name) = t
+                put(id, buildJsonObject {
+                    put("_id", id); put("type", type); put("name", name); put("_mtime", "2026-11-12T05:00:00Z"); put("_ctime", "2026-01-01T00:00:00Z")
+                    put("state", buildJsonObject { put("timeOffset", 0); put("duration", 50 * 60_000L); put("overallTimeWatched", hours * 3_600_000L)
+                        put("timesWatched", if (type == "movie") 1 else hours.toInt()); put("lastWatched", "2026-11-12T05:00:00Z") })
+                })
+            }
+        }
+
         /** [seasons] seasons of [perSeason] episodes (two of eight by default), with ids "<series>:<season>:<episode>". */
         fun episodes(id: String, seasons: Int = 2, perSeason: Int = 8) = buildJsonArray {
             for (season in 1..seasons) for (episode in 1..perSeason) add(buildJsonObject {
@@ -174,7 +187,9 @@ internal class TvShellDriver(private val compose: AndroidComposeTestRule<Activit
             /** The addon has no catalogs: Home has no shelves and offers "Manage addons". */
             noCatalogs: Boolean = false,
             /** Title pages list these actors (links of category "Cast"). */
-            cast: List<String> = emptyList()): CoreFacade {
+            cast: List<String> = emptyList(),
+            /** The library's titles carry a viewing history (time watched, times finished, last watched). */
+            history: Boolean = false): CoreFacade {
             var model = buildJsonObject {
                 put("ctx", buildJsonObject { put("profile", buildJsonObject {
                     signedInAs?.let { email -> put("auth", buildJsonObject {
@@ -197,7 +212,7 @@ internal class TvShellDriver(private val compose: AndroidComposeTestRule<Activit
                     add(shelf("movie", "top", "Film", 14)); add(shelf("series", "top", "Show", 14))
                     add(shelf("movie", "new", "Premiere", 14)); add(shelf("series", "new", "Pilot", 14))
                 }) })
-                put("library", buildJsonObject { put("items", buildJsonObject {
+                put("library", buildJsonObject { put("items", if (history) watchedHistory() else buildJsonObject {
                     put("w1", watching("w1", "series", "War", "w1:1:4", 2, "2026-11-12T05:00:00Z"))
                     put("w2", watching("w2", "series", "Dexter", "w2:1:7", 1, "2026-11-12T04:00:00Z"))
                     put("w3", watching("w3", "movie", "Interstellar", null, 20, "2026-11-11T05:00:00Z"))
