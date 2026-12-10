@@ -32,6 +32,10 @@ internal data class DownloadRecord(
     val createdAt: Long = 0,
 ) {
     val percent: Int? get() = if (totalBytes > 0) ((bytes * 100) / totalBytes).toInt().coerceIn(0, 100) else null
+    /** Ninety per cent in, or under three minutes left: the app's usual "finished". */
+    val watched: Boolean get() = durationMs > 0 && (positionMs >= durationMs * 9 / 10 || durationMs - positionMs < 180_000)
+    /** Where the next play starts: the place it was left, from half a minute in until it is watched; null: the start. */
+    val resumeAt: Long? get() = positionMs.takeIf { it >= 30_000 && !watched }
     override fun toString() = "DownloadRecord([private])"
 
     companion object {
@@ -70,6 +74,8 @@ internal interface Transfers {
     fun freeBytes(): Long
     /** The file on disk, for the player. */
     fun fileOf(name: String): java.io.File? = null
+    /** Whether the phone has a connection now (a download or a retry needs one; watching a finished one doesn't). */
+    fun online(): Boolean = true
 }
 
 /** Free space check: unknown sizes go ahead (the system stops with "not enough space" if it must). */
@@ -240,11 +246,16 @@ internal fun sizeWords(bytes: Long): String = when {
     else -> "0 MB"
 }
 
+/** "12:34", "1:02:03". */
+internal fun clockWords(ms: Long): String { val s = ms / 1000
+    return if (s >= 3600) String.format(Locale.US, "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) else String.format(Locale.US, "%d:%02d", s / 60, s % 60) }
+
 /** The line under a download's name. */
 internal fun downloadStatusWords(record: DownloadRecord): String = when (record.state) {
     DownloadState.Queued -> "Waiting to download"
     DownloadState.Downloading -> listOfNotNull("Downloading", record.percent?.let { "$it%" },
         record.totalBytes.takeIf { it > 0 }?.let(::sizeWords)).joinToString(" · ")
-    DownloadState.Done -> listOfNotNull("Ready offline", record.totalBytes.takeIf { it > 0 }?.let(::sizeWords)).joinToString(" · ")
+    DownloadState.Done -> listOfNotNull("Ready offline", record.totalBytes.takeIf { it > 0 }?.let(::sizeWords),
+        "Watched".takeIf { record.watched }, record.resumeAt?.let { "Resumes at " + clockWords(it) }).joinToString(" · ")
     DownloadState.Failed -> "Failed · " + (record.reason ?: "The download stopped") + " · Tap to try again"
 }

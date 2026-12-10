@@ -56,5 +56,9 @@ internal class SystemTransfers(private val context: Context) : Transfers {
     override fun renameFile(from: String, to: String): Boolean = folder?.let { File(it, from).renameTo(File(it, to)) } == true
     override fun freeBytes(): Long = folder?.let { runCatching { StatFs(it.path).availableBytes }.getOrNull() } ?: 0L
     override fun fileOf(name: String): File? = folder?.let { File(it, name) }
+    override fun online(): Boolean = runCatching {
+        val connectivity = context.getSystemService(android.net.ConnectivityManager::class.java)
+        connectivity.getNetworkCapabilities(connectivity.activeNetwork)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+    }.getOrDefault(true)
 }
 

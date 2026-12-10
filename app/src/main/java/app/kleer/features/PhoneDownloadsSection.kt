@@ -37,17 +37,33 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import app.kleer.playback.DirectSource
 import java.io.File
 
 internal fun downloadsKey() = stringPreferencesKey("phone_downloads")
 /** Off: downloads wait for Wi-Fi (an unmetered network). Device-wide. */
 internal val downloadOverMobileKey = booleanPreferencesKey("download_over_mobile_data")
 
-/** Plays a finished download in Kleer's player. Not wired yet: see the report (no local-file mode in PlaybackController). */
+/** Starts a finished download in Kleer's player as a local direct source (FeaturePaneEnv.playDirect); tests put a recorder here. */
 internal fun interface DownloadPlayer {
-    fun play(env: FeatureEnv, record: DownloadRecord, file: File): Boolean
-    companion object { @Volatile var current: DownloadPlayer = DownloadPlayer { _, _, _ -> false } }
+    fun play(env: FeaturePaneEnv, source: DirectSource)
+    companion object {
+        val Direct = DownloadPlayer { env, source -> env.playDirect(source) }
+        @Volatile var current: DownloadPlayer = Direct
+    }
 }
+
+/**
+ * A finished download as a direct source: the file on this phone (no connection needed, nothing sent to the core or
+ * any addon), starting where it was left. Where the player leaves it is kept on the download ([DownloadStore.position]);
+ * played to the end, it is kept as watched.
+ */
+internal fun downloadSource(record: DownloadRecord, file: File, store: DownloadStore, changed: () -> Unit = {}): DirectSource =
+    DirectSource(android.net.Uri.fromFile(file).toString(), record.title, record.episodeLabel, record.resumeAt ?: 0, record.key,
+        fileName = file.name, onProgress = { at ->
+            store.position(at.stableId, if (at.ended && at.durationMs > 0) at.durationMs else at.positionMs, at.durationMs)
+            changed()
+        })
 
 /** The process's downloads: the store, the system's transfers, and starting one. */
 internal object PhoneDownloads {
@@ -85,6 +101,7 @@ internal object PhoneDownloads {
     suspend fun start(core: CoreFacade, settings: AppSettings, record: DownloadRecord, again: Boolean = false): String {
         val s = store ?: return "Downloads aren't available"
         val t = transfers ?: return "Downloads aren't available"
+        if (!withContext(Dispatchers.IO) { t.online() }) return "No connection. Try again when the phone is online"
         var snapshot = core.state.value
         fun groups() = snapshot.streams.filter { it.type == record.type && it.videoId == record.videoId }
         if (again || groups().isEmpty() || groups().any { it.loading }) {
@@ -126,6 +143,25 @@ internal object PhoneDownloads {
     fun retry(env: FeatureEnv, record: DownloadRecord) {
         scope.launch { env.showMessage(start(env.core, env.settings, record.copy(attempts = 0))) }
     }
+
+    /**
+     * Plays a finished download from its file. A file that is gone (removed by hand, or the storage was wiped) turns
+     * the download into a failed one the viewer can download again or remove; nothing is played.
+     */
+    fun play(env: FeaturePaneEnv, record: DownloadRecord) {
+        val s = store ?: return; val t = transfers ?: return
+        val file = t.fileOf(record.fileName)
+        if (file == null || !file.isFile) {
+            s.update(record.key) { it.copy(state = DownloadState.Failed, reason = MissingFile, systemId = -1, bytes = 0) }
+            changes.value++
+            env.showMessage("This download is no longer on the phone")
+            return
+        }
+        DownloadPlayer.current.play(env, downloadSource(record, file, s) { changes.value++ })
+    }
+
+    /** Why a finished download can't play: its file is gone. */
+    const val MissingFile = "The file is no longer on the phone"
 
     fun remove(key: String) {
         val s = store ?: return; val t = transfers ?: return
@@ -192,10 +228,7 @@ internal object DownloadsPane : FeaturePane {
                     val name = listOfNotNull(record.title, record.episodeLabel).joinToString(" · ")
                     CinemaListRow(name, Modifier.widthIn(max = 640.dp).fillMaxWidth(), supporting = downloadStatusWords(record), onClick = {
                         when (record.state) {
-                            DownloadState.Done -> {
-                                val file = PhoneDownloads.transfers?.fileOf(record.fileName)
-                                if (file == null || !DownloadPlayer.current.play(env, record, file)) env.showMessage("Kleer's player can't play downloads yet")
-                            }
+                            DownloadState.Done -> PhoneDownloads.play(env, record)
                             DownloadState.Failed -> PhoneDownloads.retry(env, record)
                             else -> Unit
                         }
