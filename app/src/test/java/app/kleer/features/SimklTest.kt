@@ -186,6 +186,20 @@ class SimklSignInTest {
         assertEquals(count, server.requests.size)
     }
 
+    @Test fun withoutAClientIdNothingReachesSimklAndTheCardSaysSo() = runBlocking {
+        val server = StandInSimkl()
+        val accounts = SimklAccounts(SecretStore.inMemory(), builtInClientId = "  ", transport = server, now = { 0L })
+        assertNull(accounts.clientId()); assertNull(accounts.api())
+        accounts.refreshStatus("guest")
+        assertEquals(SimklStatus.NoClientId, accounts.status("guest").value)
+        // Even a grant kept from before (near expiry, with a refresh token) is never refreshed or revoked without one.
+        accounts.save("guest", SimklGrant("at", "rt", expiresAt = 1_000, name = null))
+        accounts.token("guest")
+        accounts.disconnect("guest")
+        assertEquals(SimklStatus.NoClientId, accounts.status("guest").value)
+        assertTrue(server.requests.isEmpty())
+    }
+
     @Test fun accountsKeepOneGrantPerProfileAndRefreshNearExpiry() = runBlocking {
         val server = StandInSimkl().apply { answer("/oauth2/token", SimklResponse(200, TokensJson.replace("at-fixture", "at-new"))) }
         var now = 0L
