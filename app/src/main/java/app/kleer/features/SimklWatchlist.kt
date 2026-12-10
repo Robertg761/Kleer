@@ -8,8 +8,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -87,13 +90,22 @@ internal class SimklWatchlistCache(private val dir: File?, private val now: () -
 }
 
 internal object SimklWatchlistRuntime {
-    @Volatile var cache: SimklWatchlistCache = SimklWatchlistCache(null)
+    private val current = MutableStateFlow(SimklWatchlistCache(null))
+    /**
+     * The cache now, and each one after it. Home's row follows this rather than [cache] as it was when the row was made:
+     * the browse model (and so the row) is made before the feature modules start, which is when [SimklSync] sets the cache.
+     */
+    val caches: StateFlow<SimklWatchlistCache> = current.asStateFlow()
+    var cache: SimklWatchlistCache
+        get() = current.value
+        set(value) { current.value = value }
 }
 
 internal const val SimklRowKey = "simkl-watchlist"
 internal const val SimklRowName = "From your Simkl watchlist"
 
 /** Home: "From your Simkl watchlist" as the second row, while the profile is connected and its list has titles. */
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 internal object SimklWatchlistRow : HomeRowsTransform {
     override fun create(env: ContentFilterEnv): LiveHomeRows = object : LiveHomeRows {
         private val titles = MutableStateFlow<List<MediaItem>>(emptyList())
@@ -101,7 +113,7 @@ internal object SimklWatchlistRow : HomeRowsTransform {
         override val changes: Flow<Unit> = titles.map { }
         init {
             env.scope.launch {
-                combine(env.profileIds(), SimklWatchlistRuntime.cache.lists) { p, lists -> lists[p].orEmpty() }.collect { list ->
+                combine(env.profileIds(), SimklWatchlistRuntime.caches.flatMapLatest { it.lists }) { p, lists -> lists[p].orEmpty() }.collect { list ->
                     titles.value = rowItems(list)
                     active.value = titles.value.isNotEmpty()
                 }
