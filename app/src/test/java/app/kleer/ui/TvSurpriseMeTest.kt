@@ -55,6 +55,33 @@ class TvSurpriseMeTest {
         }
     }
 
+    /** The chips row is one line in reading order: Right and Left walk it, Down goes to the grid, Up to the selected chip. */
+    @Test fun theChipsRowReadsLeftToRightAndEachNewControlMovesAsTheChipsDo() {
+        tv.start(TvShellDriver.standInCore())
+        tv.press(KEYCODE_DPAD_LEFT, 800)
+        repeat(2) { tv.press(KEYCODE_DPAD_DOWN, 500) }
+        tv.press(KEYCODE_DPAD_CENTER, 2_000)
+        tv.awaitFocus("All", 200)
+        val order = listOf("All", "Movies", "Series", "In progress", "Unwatched", "Sort", "Surprise me")
+        fun at() = tv.focused().let { f -> if (f.startsWith("Sort")) "Sort" else f }
+        for (next in order.drop(1)) { tv.press(KEYCODE_DPAD_RIGHT, 400); assertEquals(next, at()) }
+        // The row ends at its last item.
+        tv.press(KEYCODE_DPAD_RIGHT, 400); assertEquals("Surprise me", at())
+        for (previous in order.dropLast(1).reversed()) { tv.press(KEYCODE_DPAD_LEFT, 400); assertEquals(previous, at()) }
+        // Left from the first chip goes to the rail.
+        tv.press(KEYCODE_DPAD_LEFT, 600); assertEquals("Library", tv.focused())
+        tv.press(KEYCODE_DPAD_RIGHT, 800); assertEquals("All", at())
+        for ((index, control) in listOf("Unwatched", "Sort", "Surprise me").withIndex()) {
+            repeat(4 + index) { tv.press(KEYCODE_DPAD_RIGHT, 400) }
+            assertEquals(control, at())
+            // Down into the grid (its first card), Up back to the selected chip.
+            tv.press(KEYCODE_DPAD_DOWN, 600)
+            assertTrue("down from $control: ${tv.focused()}", at() !in order)
+            tv.press(KEYCODE_DPAD_UP, 600)
+            assertEquals("All", at())
+        }
+    }
+
     private fun shot(name: String) {
         val dir = System.getProperty("kleer.shots") ?: return
         tv.settle(300)

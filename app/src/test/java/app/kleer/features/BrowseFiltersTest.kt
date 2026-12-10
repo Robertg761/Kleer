@@ -249,6 +249,66 @@ class BrowseFiltersTest {
         assertEquals(listOf(listOf("a", "c"), listOf("c")), ids(model.state.value.catalogRows))
     }
 
+    @Test fun changesSpreadOverSeparateTurnsAreMergedAndTheLastOneIsKept() {
+        val filter = HideIds()
+        val source = MutableStateFlow(CoreSnapshot())
+        val main = QueueDispatcher()
+        val model = BrowseViewModel(source, { }, CoroutineScope(SupervisorJob() + main), contentFilters = BrowseFilters(listOf(filter)))
+        model.openHome()
+        source.value = CoreSnapshot(catalogRows = home)
+        main.drain()
+        fun settle() { repeat(4) { main.drain(); Thread.sleep(BrowseFilters.MergeWindowMillis + 30); main.drain() } }
+        // What one re-filter costs.
+        var before = filter.asked
+        filter.changed.tryEmit(Unit)
+        settle()
+        val one = filter.asked - before
+        assertTrue("one re-filter asked $one", one > 0)
+        // Twenty changes, each in its own main-thread turn (as network answers arrive), well inside one window.
+        before = filter.asked
+        repeat(20) { i ->
+            filter.hidden = setOf(if (i == 19) "a" else "b")
+            filter.changed.tryEmit(Unit)
+            main.drain()
+        }
+        settle()
+        val passes = (filter.asked - before) / one
+        assertTrue("re-filtered $passes times", passes in 1..3)
+        // The newest answer is the one shown.
+        assertEquals(listOf(listOf("b", "c"), listOf("c")), ids(model.state.value.catalogRows))
+    }
+
+    @Test fun anInsertedRowKeepsARepeatedTitleOnce() {
+        val row = FeatureRows.row("history-because", "Because you watched", "movie", listOf(a, b, a, title("b")))
+        assertEquals(listOf("a", "b"), row.items.map { it.id })
+        // A film and a series may share an id: both stay.
+        val series = MediaItem("a", "series", "Series a", payload = buildJsonObject { put("id", "a") })
+        assertEquals(2, FeatureRows.row("mix", "Mixed", "", listOf(a, series)).items.size)
+    }
+
+    @Test fun aLaterRowWithAKeyAlreadySeenIsLeftOutOfHome() {
+        val first = object : LiveHomeRows {
+            override val active = MutableStateFlow(true)
+            override val changes: Flow<Unit> = MutableSharedFlow()
+            override fun apply(rows: List<CatalogRow>) = listOf(FeatureRows.row("upcoming", "Coming soon", "movie", listOf(a))) + rows
+        }
+        val second = object : LiveHomeRows {
+            override val active = MutableStateFlow(true)
+            override val changes: Flow<Unit> = MutableSharedFlow()
+            // Inserts its row under the same key, and returns one of the core's rows twice.
+            override fun apply(rows: List<CatalogRow>) = rows + FeatureRows.row("upcoming", "Upcoming", "movie", listOf(b)) + rows.first()
+        }
+        val source = MutableStateFlow(CoreSnapshot())
+        val model = BrowseViewModel(source, { }, CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
+            contentFilters = BrowseFilters(emptyList(), listOf(first, second)))
+        model.openHome()
+        source.value = CoreSnapshot(catalogRows = home)
+        val rows = model.state.value.catalogRows
+        assertEquals(listOf("kleer-feature:upcoming", "top", "new"), rows.map { it.key })
+        assertEquals("Coming soon", rows[0].name)
+        assertSame(home[0], rows[1])
+    }
+
     @Test fun routesCarryTheArgumentAndTheVisit() {
         val route = featurePaneRoute("lists", "a b?#&\n", 2)
         assertEquals("lists", featurePaneId(route))

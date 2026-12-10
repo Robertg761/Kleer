@@ -169,13 +169,18 @@ internal fun problemWords(problem: RealDebridProblem): Pair<String, String> = wh
     RealDebridProblem.Failed -> "Real-Debrid didn't answer properly" to "Try Refresh in a moment."
 }
 
-/** In the Library, beside its chips: opens the section. Draws nothing for a viewer without a key. */
+/** In the Library, at the end of its chips: opens the section. Shown only when [rememberRealDebridButtonShown]. */
 @Composable internal fun RealDebridLibraryButton(modifier: Modifier = Modifier) {
     val env = LocalFeatureHost.current?.env ?: return
-    if (!RealDebridSection.allowed(env.rememberProfileId())) return
-    val hasKey by produceState(RealDebridKeys.known, env) { value = RealDebridKeys.find(env) != null }
-    if (!hasKey) return
     CinemaButton("Real-Debrid", { env.openPane(RealDebridPane.id) }, modifier, variant = ButtonVariant.Ghost, size = ButtonSize.Compact)
+}
+
+/** Whether the Library shows the Real-Debrid button: the profile may see the section and a key is known. */
+@Composable internal fun rememberRealDebridButtonShown(): Boolean {
+    val env = LocalFeatureHost.current?.env ?: return false
+    if (!RealDebridSection.allowed(env.rememberProfileId())) return false
+    val hasKey by produceState(RealDebridKeys.known, env) { value = RealDebridKeys.find(env) != null }
+    return hasKey
 }
 
 /** The section: the account's ready torrents (no argument), or one torrent's files (its id). */

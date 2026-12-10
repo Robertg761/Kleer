@@ -113,14 +113,17 @@ internal fun LibraryEntry.caption(): String = when {
     // Left alone, focus jumped to the first poster on screen, a row or more away from where the viewer was.
     val posterKeys = visible.map { "open:${it.type}:${it.id}" }
     val resumeKeys = saved.filter { it.canResume }.map { "cw:${it.type}:${it.id}" }
-    val savedKeys = saved.map { "open:${it.type}:${it.id}" }
-    val seenKeys = remember { object { var posters = posterKeys; var resumes = resumeKeys } }
+    val view = "$filter|$sort|${unwatched.on}"
+    val seenKeys = remember { object { var posters = posterKeys; var resumes = resumeKeys; var view = view } }
     if (tv) LaunchedEffect(posterKeys, resumeKeys) {
         val posters = seenKeys.posters; val resumes = seenKeys.resumes
         seenKeys.posters = posterKeys; seenKeys.resumes = resumeKeys
+        // A chip or the sort changed the view: not a title leaving it.
+        val sameView = view == seenKeys.view; seenKeys.view = view
         val gone = opener
         when {
-            gone.startsWith("open:") && gone in posters && gone !in savedKeys ->
+            // Gone from the view: taken out of the Library, or marked watched while "Unwatched" is on.
+            gone.startsWith("open:") && gone in posters && gone !in posterKeys && sameView ->
                 (posterKeys.getOrNull(posters.indexOf(gone)) ?: posterKeys.lastOrNull())?.let { focus = it }
             gone.startsWith("cw:") && gone in resumes && gone !in resumeKeys ->
                 (resumeKeys.getOrNull(resumes.indexOf(gone)) ?: resumeKeys.lastOrNull() ?: posterKeys.firstOrNull())?.let { focus = it }
@@ -171,20 +174,23 @@ internal fun LibraryEntry.caption(): String = when {
                             Modifier.padding(bottom = 3.dp), style = CinemaStyle.Caption, color = CinemaColors.TextTertiary, tabular = true)
                     }
                     // TV: Up into the chips lands on the one that is selected, not the one nearest by position.
-                    if (saved.isNotEmpty()) FlowRow((if (tv) Modifier.focusProperties { enter = { chipFocus[filter] ?: FocusRequester.Default } }
-                        .focusGroup() else Modifier), horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        LibraryFilters.forEach { label -> CinemaChip(label, filter == label, { filter = label },
-                            if (tv) Modifier.focusRequester(chipFocus.getValue(label)) else Modifier) }
-                        app.kleer.features.LibraryUnwatchedChip(unwatched)
-                        app.kleer.features.RealDebridLibraryButton(if (tv) restorationFocus("real-debrid", { focus }) { focus = it } else Modifier)
-                        // TV: the row ends at its last button. Right used to drop to a poster in the grid below.
-                        // TV: Right from Sort goes to Surprise me also when it wrapped onto a line of its own.
-                        val surpriseFocus = remember { FocusRequester() }
-                        CinemaButton("Sort: $sort", { sortOpen = true }, if (tv) Modifier.focusProperties { right = surpriseFocus } else Modifier,
+                    // TV: one line in reading order (it scrolls rather than wraps); each item's Left and Right are chained,
+                    // the last one ends the row. Right used to drop to a poster in the grid below.
+                    if (saved.isNotEmpty()) app.kleer.features.LibraryChipsRow(tv, if (tv) Modifier.focusProperties { enter = { chipFocus[filter] ?: FocusRequester.Default } }
+                        .focusGroup() else Modifier) {
+                        // Real-Debrid (a feature page) ends the row when this profile has a key.
+                        val realDebrid = app.kleer.features.rememberRealDebridButtonShown()
+                        val links = remember { LibraryFilters.map { chipFocus.getValue(it) } + List(4) { FocusRequester() } }
+                        val chain = app.kleer.features.FocusChain(if (realDebrid) links else links.dropLast(1))
+                        fun link(index: Int) = if (tv) chain.link(index) else Modifier
+                        LibraryFilters.forEachIndexed { index, label -> CinemaChip(label, filter == label, { filter = label }, link(index)) }
+                        app.kleer.features.LibraryUnwatchedChip(unwatched, link(LibraryFilters.size))
+                        CinemaButton("Sort: $sort", { sortOpen = true }, link(LibraryFilters.size + 1),
                             variant = ButtonVariant.Ghost, size = ButtonSize.Compact, icon = KleerIcons.Tune)
                         app.kleer.features.SurpriseMeButton(saved, filter, onOpen, if (tv) restorationFocus("surprise", { focus }) { focus = it }
-                            .focusRequester(surpriseFocus).rowEnd() else Modifier)
+                            .then(link(LibraryFilters.size + 2)) else Modifier)
+                        if (realDebrid) app.kleer.features.RealDebridLibraryButton(if (tv) restorationFocus("real-debrid", { focus }) { focus = it }
+                            .then(link(LibraryFilters.size + 3)) else Modifier)
                     }
                 }
             }
