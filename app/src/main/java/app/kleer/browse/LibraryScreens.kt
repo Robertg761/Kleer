@@ -178,10 +178,12 @@ internal fun LibraryEntry.caption(): String = when {
                             if (tv) Modifier.focusRequester(chipFocus.getValue(label)) else Modifier) }
                         app.kleer.features.LibraryUnwatchedChip(unwatched)
                         // TV: the row ends at its last button. Right used to drop to a poster in the grid below.
-                        CinemaButton("Sort: $sort", { sortOpen = true }, Modifier,
+                        // TV: Right from Sort goes to Surprise me also when it wrapped onto a line of its own.
+                        val surpriseFocus = remember { FocusRequester() }
+                        CinemaButton("Sort: $sort", { sortOpen = true }, if (tv) Modifier.focusProperties { right = surpriseFocus } else Modifier,
                             variant = ButtonVariant.Ghost, size = ButtonSize.Compact, icon = KleerIcons.Tune)
-                        app.kleer.features.SurpriseMeButton(saved, filter, onOpen,
-                            if (tv) restorationFocus("surprise", { focus }) { focus = it }.rowEnd() else Modifier)
+                        app.kleer.features.SurpriseMeButton(saved, filter, onOpen, if (tv) restorationFocus("surprise", { focus }) { focus = it }
+                            .focusRequester(surpriseFocus).rowEnd() else Modifier)
                     }
                 }
             }
