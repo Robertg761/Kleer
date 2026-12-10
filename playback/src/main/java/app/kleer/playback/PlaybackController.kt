@@ -102,7 +102,9 @@ data class PlaybackState(val phase: PlaybackPhase = PlaybackPhase.IDLE, val posi
      * This start was set a few seconds before the place the viewer left, which is this ([ResumeRewind]); null once
      * playback passes it or the viewer seeks. Until then progress is saved as this, never earlier.
      */
-    val rewoundFromMs: Long? = null) {
+    val rewoundFromMs: Long? = null,
+    /** Subtitles are showing for a moment after a skip back ([SkipBackSubtitles]) until playback reaches this. */
+    val subtitlesForAMomentUntilMs: Long? = null) {
     /** A short clip is playing in place of the title: its progress is not saved and nothing autoplays after it. */
     val shortSource: Boolean get() = warnings.any { it.kind == PlaybackWarningKind.SHORT_SOURCE }
 }
@@ -184,6 +186,13 @@ interface PlaybackEngine {
     fun seekToLiveEdge() {}
     /** The user is choosing subtitles now; preference changes must not trigger automatic choices. */
     fun noteManualSubtitleChoice() {}
+    /**
+     * Subtitles after skipping back ([SkipBackSubtitles]): show the subtitle turning them on now would give, without
+     * changing the saved choice. [ended] is called if it cannot show after all (a slow addon subtitle). False: none fits.
+     */
+    fun showSubtitlesForAMoment(ended: () -> Unit): Boolean = false
+    /** Back to Off as it was (forced tracks again); does nothing after a manual subtitle choice. */
+    fun endSubtitlesForAMoment() {}
     /** The player's actual play intent after play()/pause(), or null when there is no player yet. */
     val playWhenReadyNow: Boolean? get() = null
     /** Do not start playing when ready, but keep preparing (and keep a torrent swarm running). */
@@ -212,6 +221,9 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
     /** Monotonic milliseconds, for how long a pause lasted ([ResumeRewind]). */
     clock: () -> Long = { System.nanoTime() / 1_000_000 }) {
     private val rewinder = ResumeRewinder(clock)
+    private val skipBack = SkipBackSubtitles()
+    /** Subtitle ids the menu showed as selected before subtitles showed for a moment; the menu keeps showing these. */
+    private var subtitlesBeforeMoment: Set<String> = emptySet()
     private val mutableState = MutableStateFlow(PlaybackState())
     val state = mutableState.asStateFlow()
     val sleepTimer = PlaybackSleepTimer(scope, { sleepExpired() })
@@ -356,6 +368,8 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         val current = engine
         // Publish first: synchronous player feedback may correct this speed or replace the source.
         mutableState.value = mutableState.value.copy(preferences = preferences)
+        if (skipBack.active && preferences.options.subtitlesEnabled) { skipBack.turnedOnByHand(); publishMoment() }
+        else if (skipBack.active && !preferences.subtitlesOnSkipBack) momentAction(SkipBackSubtitles.Action.END.also { skipBack.reset() })
         try {
             if (previous.seekStepMs != preferences.seekStepMs) current?.updateSeekStep(preferences.seekStepMs)
             if (generation != token || engine !== current || current == null) return
@@ -387,7 +401,7 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         if (deltaMs > 0 && duration != null && duration > END_GUARD_MS && target > duration - END_GUARD_MS) {
             target = maxOf(position, duration - END_GUARD_MS)
         }
-        seekTo(target)
+        seekTo(target, stepped = true)
     }
     /** [choice]: how far Kleer may go by itself if this source does not work ([SourceChoice]). */
     /** [resuming]: the viewer chose to continue a title from its saved place (Resume, Continue watching). */
@@ -609,7 +623,9 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
             EngineEvent.Ended -> mutableState.value.copy(phase = PlaybackPhase.ENDED)
             EngineEvent.Stopped -> mutableState.value
             is EngineEvent.Failed -> mutableState.value.copy(phase = PlaybackPhase.FAILED, failure = event.failure)
-            is EngineEvent.Tracks -> mutableState.value.copy(audio = event.audio, subtitles = event.subtitles,
+            // While subtitles show for a moment the menu keeps showing the viewer's own choice (Off).
+            is EngineEvent.Tracks -> mutableState.value.copy(audio = event.audio, subtitles = if (!skipBack.active) event.subtitles
+                    else event.subtitles.map { it.copy(selected = it.id in subtitlesBeforeMoment) },
                 video = event.video, qualityAutomatic = event.qualityAutomatic)
             // The short-clip warning is this controller's own; the engine's list replaces only the engine's.
             is EngineEvent.Warnings -> mutableState.value.copy(warnings = event.warnings +
@@ -644,7 +660,33 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
                 short -> current.warnings + PlaybackWarning(PlaybackWarningKind.SHORT_SOURCE)
                 else -> current.warnings.filter { warning -> warning.kind != PlaybackWarningKind.SHORT_SOURCE }
             })
+        if (skipBack.active) momentAction(skipBack.position(mutableState.value.positionMs))
     } }
+    /** Applies a [SkipBackSubtitles] decision to the engine and publishes it. */
+    private fun momentAction(action: SkipBackSubtitles.Action) {
+        val current = engine
+        when (action) {
+            SkipBackSubtitles.Action.NONE -> {}
+            SkipBackSubtitles.Action.SHOW -> {
+                subtitlesBeforeMoment = mutableState.value.subtitles.filter { it.selected }.map { it.id }.toSet()
+                val token = generation
+                val shown = current?.showSubtitlesForAMoment {
+                    // A subtitle that did not load in time: back to Off quietly.
+                    if (generation == token && engine === current && skipBack.active) { skipBack.reset(); publishMoment() }
+                } == true
+                if (!shown) skipBack.reset()
+            }
+            SkipBackSubtitles.Action.END -> current?.endSubtitlesForAMoment()
+        }
+        publishMoment()
+    }
+    private fun publishMoment() {
+        val state = mutableState.value
+        val until = skipBack.untilMs
+        val subtitles = if (until == null) state.subtitles else state.subtitles.map { it.copy(selected = it.id in subtitlesBeforeMoment) }
+        if (state.subtitlesForAMomentUntilMs != until || state.subtitles != subtitles)
+            mutableState.value = state.copy(subtitlesForAMomentUntilMs = until, subtitles = subtitles)
+    }
     private fun shortSource(durationMs: Long, live: Boolean) = !live && isShortSource(durationMs, activeMetadata?.expectedDurationMs)
     private fun report(seek: Boolean = false, ended: Boolean = false, paused: Boolean = mutableState.value.phase != PlaybackPhase.PLAYING, token: Long = generation,
         live: Boolean = mutableState.value.live): Deferred<CoreCommandResult>? = engine?.takeIf { it.progressReady }?.let {
@@ -1019,7 +1061,8 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         mutableState.value = mutableState.value.copy(phase = PlaybackPhase.PAUSED); report(); updatePosition()
         activeSelection?.let { rewinder.active(it.videoId, it.metaId, paused = true) }
     }
-    fun seekTo(positionMs: Long) {
+    /** [stepped]: the viewer's own short skip (key step, double tap, skip control), as opposed to a scrub or jump. */
+    fun seekTo(positionMs: Long, stepped: Boolean = false) {
         if (mutableState.value.parked) {
             // No player: remember where to restart.
             val parked = mutableState.value
@@ -1034,10 +1077,15 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         val current = engine
         val duration = current?.takeIf { it.progressReady }?.durationMs?.takeIf { it > 0 }
         val target = seekTarget(positionMs, 0, duration)
+        val from = if (current?.progressReady == true) current.positionMs else mutableState.value.positionMs
         current?.seekTo(target)
         if (generation != token || engine !== current) return
         rewinder.jumped(target)
         mutableState.value = mutableState.value.copy(positionMs = target, rewoundFromMs = null)
+        val preferences = mutableState.value.preferences
+        momentAction(skipBack.seeked(from, target, stepped, preferences.subtitlesOnSkipBack, preferences.options.subtitlesEnabled,
+            mutableState.value.live))
+        if (generation != token || engine !== current) return
         report(seek = true); updatePosition()
     }
     /**
@@ -1093,6 +1141,8 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
     fun selectSubtitleAutomatically() {
         val current = engine
         val token = generation
+        // Turned on by hand while showing for a moment: they simply stay on.
+        skipBack.turnedOnByHand(); publishMoment()
         current?.noteManualSubtitleChoice()
         val preferences = state.value.preferences
         updatePreferences(preferences.copy(options = preferences.options.copy(preferredSubtitleLanguage = null, subtitlesEnabled = true)))
@@ -1101,6 +1151,9 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
     fun selectSubtitle(trackId: String?) {
         val current = engine
         val token = generation
+        // On by hand: they stay on. Off by hand: the choice below hides them at once.
+        if (trackId != null) skipBack.turnedOnByHand() else skipBack.reset()
+        publishMoment()
         current?.noteManualSubtitleChoice()
         val preferences = state.value.preferences
         val language = normalizePlaybackLanguage(state.value.subtitles.firstOrNull { it.id == trackId }?.language)
@@ -1148,6 +1201,7 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         ticker?.cancel(); ticker = null
         subtitleJob?.cancel(); subtitleJob = null
         identityJob?.cancel(); identityJob = null
+        skipBack.reset(); subtitlesBeforeMoment = emptySet()
         val outcomeToken = if (endService) generation else priorToken
         val previous = mutableState.value
         mutableState.value = withProgressStatus((retained ?: PlaybackState(

@@ -1,0 +1,187 @@
+package app.kleer.playback
+
+import app.kleer.core.*
+import kotlinx.coroutines.test.*
+import kotlinx.serialization.json.*
+import org.junit.Assert.*
+import org.junit.Test
+
+class SkipBackSubtitlesTest {
+    private val show = SkipBackSubtitles.Action.SHOW
+    private val end = SkipBackSubtitles.Action.END
+    private val none = SkipBackSubtitles.Action.NONE
+
+    private fun SkipBackSubtitles.step(from: Long, to: Long, stepped: Boolean = true, enabled: Boolean = true, on: Boolean = false,
+        live: Boolean = false) = seeked(from, to, stepped, enabled, on, live)
+
+    @Test fun aShortStepBackShowsThemUntilPastWhereItCameFrom() {
+        val rules = SkipBackSubtitles()
+        assertEquals(show, rules.step(100_000, 90_000))
+        assertEquals(102_000L, rules.untilMs)
+        assertEquals(none, rules.position(101_999))
+        assertEquals(end, rules.position(102_000))
+        assertFalse(rules.active)
+    }
+
+    @Test fun onlyTheViewersOwnShortStepBackStartsIt() {
+        val rules = SkipBackSubtitles()
+        assertEquals("forward", none, rules.step(100_000, 110_000))
+        assertEquals("scrub, Start over, intro skip, chapter jump", none, rules.step(100_000, 90_000, stepped = false))
+        assertEquals("long jump back", none, rules.step(200_000, 200_000 - 60_001))
+        assertEquals("subtitles already on", none, rules.step(100_000, 90_000, on = true))
+        assertEquals("setting off", none, rules.step(100_000, 90_000, enabled = false))
+        assertEquals("live", none, rules.step(100_000, 90_000, live = true))
+        assertFalse(rules.active)
+        assertEquals("a minute exactly still counts", show, rules.step(200_000, 140_000))
+    }
+
+    @Test fun steppingBackAgainKeepsThemToTheFurthestPoint() {
+        val rules = SkipBackSubtitles()
+        rules.step(100_000, 90_000)
+        assertEquals("already showing", none, rules.step(90_000, 80_000))
+        assertEquals("the first place is further", 102_000L, rules.untilMs)
+        rules.position(101_000)
+        assertEquals(none, rules.step(101_000, 95_000))
+        assertEquals(103_000L, rules.untilMs)
+    }
+
+    @Test fun seekingForwardPastTheEndOrFarAwayEndsIt() {
+        val rules = SkipBackSubtitles()
+        rules.step(100_000, 90_000)
+        assertEquals("a step forward inside the window keeps it", none, rules.step(90_000, 95_000))
+        assertEquals(end, rules.step(95_000, 105_000))
+        rules.step(100_000, 90_000)
+        assertEquals("scrub far back", end, rules.step(90_000, 10_000, stepped = false))
+        rules.step(100_000, 90_000)
+        assertEquals("Start over", end, rules.step(90_000, 0, stepped = false))
+    }
+
+    @Test fun manualChoicesEndTheTemporaryState() {
+        val rules = SkipBackSubtitles()
+        rules.step(100_000, 90_000)
+        rules.turnedOnByHand()
+        assertFalse(rules.active)
+        assertEquals("on by hand: nothing to turn off later", none, rules.position(200_000))
+        rules.step(100_000, 90_000)
+        rules.reset()
+        assertFalse(rules.active)
+    }
+
+    @Test fun theSubtitleTurningThemOnWouldGive() {
+        val tracks = listOf(
+            TrackDescription(TrackKind.TEXT, language = "en", forced = true),
+            TrackDescription(TrackKind.TEXT, language = "fr"),
+            TrackDescription(TrackKind.TEXT, language = "en", hearingImpaired = true),
+            TrackDescription(TrackKind.TEXT, language = "en"))
+        assertEquals("device language, full, plain before SDH", 3, skipBackEmbeddedChoice(tracks, null, listOf("en")))
+        assertEquals("remembered language first", 1, skipBackEmbeddedChoice(tracks, "fr", listOf("en")))
+        assertNull("forced only is not a subtitle", skipBackEmbeddedChoice(tracks.take(1), null, listOf("en")))
+        assertNull("nothing readable", skipBackEmbeddedChoice(tracks.drop(1).take(1), null, listOf("de")))
+        val external = listOf(ExternalSubtitle("torrent:1", "en", "kleer-torrent:x/1"),
+            ExternalSubtitle("addon:a:1", "en", "https://subs.test/1.srt"))
+        assertEquals("torrent files read too slowly", "addon:a:1", skipBackExternalChoice(external, null, listOf("en"))?.id)
+        assertNull(skipBackExternalChoice(external, null, listOf("de")))
+    }
+
+    // In the controller.
+
+    private fun selection() = SelectedStream("movie", "tt1",
+        StreamDescriptor("addon", Json.parseToJsonElement("""{"url":"https://media.test/v.mkv"}""").jsonObject), 0, "tt1")
+
+    private class Engine(val canShow: Boolean = true) : PlaybackEngine {
+        var listener: (EngineEvent) -> Unit = {}
+        val calls = mutableListOf<String>()
+        override var positionMs = 0L
+        override var durationMs = 50 * 60_000L
+        var subtitles = listOf(PlaybackTrack("0:0", "English (forced)", selected = true, language = "en"), PlaybackTrack("0:1", "English", language = "en"))
+        override fun prepare(request: PlaybackRequest, listener: (EngineEvent) -> Unit) {
+            this.listener = listener; positionMs = request.resumeMs
+            listener(EngineEvent.Capabilities(true, Seekability.SEEKABLE)); listener(EngineEvent.Playing)
+            listener(EngineEvent.Tracks(emptyList(), subtitles))
+        }
+        override fun play() { listener(EngineEvent.Playing) }
+        override fun pause() { listener(EngineEvent.Paused) }
+        override fun seekTo(positionMs: Long) { this.positionMs = positionMs }
+        override fun selectAudio(trackId: String) {}
+        override fun selectSubtitle(trackId: String?) { calls += "select:$trackId" }
+        override fun showSubtitlesForAMoment(ended: () -> Unit): Boolean {
+            calls += "show"
+            if (!canShow) return false
+            // As the real engine reports it: the full track selected, the forced one not.
+            listener(EngineEvent.Tracks(emptyList(), subtitles.map { it.copy(selected = it.id == "0:1") }))
+            return true
+        }
+        override fun endSubtitlesForAMoment() { calls += "end"; listener(EngineEvent.Tracks(emptyList(), subtitles)) }
+        override fun release() {}
+        fun playTo(ms: Long) { positionMs = ms; listener(EngineEvent.Playing) }
+    }
+
+    private fun TestScope.started(engine: Engine = Engine()): Pair<PlaybackController, Engine> {
+        val controller = PlaybackController(backgroundScope, { engine }, { CoreCommandResult.Success })
+        controller.updatePreferences(PlaybackPreferences(options = PlaybackOptions(subtitlesEnabled = false)))
+        controller.play(selection()); runCurrent()
+        engine.playTo(600_000)
+        return controller to engine
+    }
+
+    @Test fun controllerShowsThemForAMomentAndKeepsTheSavedChoice() = runTest {
+        val (controller, engine) = started()
+        val before = controller.state.value.preferences
+        controller.seekBy(-10_000)
+        assertEquals(listOf("show"), engine.calls)
+        assertEquals(602_000L, controller.state.value.subtitlesForAMomentUntilMs)
+        assertEquals("the saved choice is untouched", before, controller.state.value.preferences)
+        assertFalse(controller.state.value.preferences.options.subtitlesEnabled)
+        assertEquals("the menu still shows Off as it was", listOf("0:0"), controller.state.value.subtitles.filter { it.selected }.map { it.id })
+        controller.pause(); runCurrent()
+        assertEquals("pausing keeps them", 602_000L, controller.state.value.subtitlesForAMomentUntilMs)
+        controller.resume(); engine.playTo(601_000)
+        assertNotNull(controller.state.value.subtitlesForAMomentUntilMs)
+        engine.playTo(602_000)
+        assertEquals(listOf("show", "end"), engine.calls)
+        assertNull(controller.state.value.subtitlesForAMomentUntilMs)
+        assertEquals("forced ones back", listOf("0:0"), controller.state.value.subtitles.filter { it.selected }.map { it.id })
+        assertEquals(before, controller.state.value.preferences)
+    }
+
+    @Test fun controllerLeavesJumpsAndSubtitlesThatAreOnAlone() = runTest {
+        val (controller, engine) = started()
+        controller.seekTo(0) // Start over
+        controller.seekTo(590_000) // a scrub or intro skip, not the viewer's step
+        val prefs = controller.state.value.preferences
+        controller.updatePreferences(prefs.copy(options = prefs.options.copy(subtitlesEnabled = true)))
+        controller.seekBy(-10_000)
+        controller.updatePreferences(prefs.copy(subtitlesOnSkipBack = false))
+        controller.seekBy(-10_000)
+        assertTrue(engine.calls.toString(), engine.calls.isEmpty())
+        assertNull(controller.state.value.subtitlesForAMomentUntilMs)
+    }
+
+    @Test fun nothingToShowDoesNothing() = runTest {
+        val (controller, engine) = started(Engine(canShow = false))
+        controller.seekBy(-10_000)
+        assertEquals(listOf("show"), engine.calls)
+        assertNull(controller.state.value.subtitlesForAMomentUntilMs)
+    }
+
+    @Test fun manualOnStaysOnAndManualOffEndsAtOnce() = runTest {
+        val (controller, engine) = started()
+        controller.seekBy(-10_000)
+        controller.selectSubtitle("0:1")
+        assertNull(controller.state.value.subtitlesForAMomentUntilMs)
+        engine.playTo(700_000)
+        assertFalse("not turned off later", "end" in engine.calls)
+        assertTrue(controller.state.value.preferences.options.subtitlesEnabled)
+
+        val (other, second) = started()
+        other.seekBy(-10_000)
+        other.selectSubtitle(null)
+        assertNull(other.state.value.subtitlesForAMomentUntilMs)
+        assertEquals(listOf("show", "select:null"), second.calls)
+        assertFalse(other.state.value.preferences.options.subtitlesEnabled)
+    }
+
+    @Test fun storedDefaultIsOn() {
+        assertTrue(PlaybackPreferences().subtitlesOnSkipBack)
+    }
+}

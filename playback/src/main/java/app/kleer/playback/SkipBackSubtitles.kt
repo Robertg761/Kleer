@@ -1,0 +1,82 @@
+package app.kleer.playback
+
+/**
+ * "Subtitles after skipping back": with subtitles Off, a short skip back by the viewer (remote Left or rewind key,
+ * double tap, the skip-back control) shows subtitles until playback passes the place they skipped back from, plus
+ * [TAIL_MS]. Nothing about the viewer's saved subtitle choice changes. Pure rules; [PlaybackController] applies them.
+ */
+class SkipBackSubtitles {
+    enum class Action { NONE, SHOW, END }
+
+    /** Shown until playback reaches this; null when nothing temporary is showing. */
+    var untilMs: Long? = null
+        private set
+
+    val active: Boolean get() = untilMs != null
+
+    /**
+     * A seek from [fromMs] to [toMs]. [stepped] is true only for the viewer's own skip (key step, double tap, skip
+     * control): scrubs, chapter or episode jumps, Start over, the rewind on resume and intro skips pass false.
+     * [subtitlesOn] is the viewer's saved choice. Returns SHOW to start showing (or keep showing) and END to stop.
+     */
+    fun seeked(fromMs: Long, toMs: Long, stepped: Boolean, enabled: Boolean, subtitlesOn: Boolean, live: Boolean): Action {
+        val until = untilMs
+        val back = fromMs - toMs
+        if (stepped && enabled && !subtitlesOn && !live && back > 0 && back <= MAX_BACK_MS) {
+            // Skipping back again while they show keeps them to the furthest point.
+            val end = maxOf(fromMs + TAIL_MS, until ?: 0)
+            untilMs = end
+            return if (until == null) Action.SHOW else Action.NONE
+        }
+        if (until == null) return Action.NONE
+        // A small step back inside the window (or a seek that stays inside it) keeps it; far away or past the end ends it.
+        // A scrub or jump back (Start over, a chapter) ends it too.
+        if (toMs >= until || toMs < until - MAX_BACK_MS - TAIL_MS || (!stepped && toMs < fromMs)) return end()
+        return Action.NONE
+    }
+
+    /** Playback reached [positionMs]. */
+    fun position(positionMs: Long): Action {
+        val until = untilMs ?: return Action.NONE
+        return if (positionMs >= until) end() else Action.NONE
+    }
+
+    /** The viewer turned subtitles on by hand: they stay on, the temporary state just ends. Nothing to undo. */
+    fun turnedOnByHand() { untilMs = null }
+
+    /** The viewer chose Off by hand (their choice already hides them), a new source started, or the setting went Off. */
+    fun reset() { untilMs = null }
+
+    private fun end(): Action { untilMs = null; return Action.END }
+
+    companion object {
+        /** A longer jump back is a scrub, not "what did they say?". */
+        const val MAX_BACK_MS = 60_000L
+        /** Kept a little past the place the viewer skipped back from, so the line they missed finishes. */
+        const val TAIL_MS = 2_000L
+        /** An addon or source subtitle not ready this soon is not worth showing for a few seconds. */
+        const val LOAD_LIMIT_MS = 2_000L
+    }
+}
+
+/**
+ * The embedded subtitle the viewer would get by turning subtitles on now: a full (not forced) track in the remembered
+ * subtitle language, else in a device language; plain before SDH. Null when there is none (then nothing is shown).
+ */
+internal fun skipBackEmbeddedChoice(tracks: List<TrackDescription>, preferred: String?, deviceLanguages: List<String>): Int? {
+    val languages = (listOfNotNull(preferred) + deviceLanguages).mapNotNull(::normalizePlaybackLanguage).distinct()
+    for (language in languages) {
+        val matches = tracks.indices.filter { !tracks[it].forced && sameLanguage(tracks[it].language, language) }
+        matches.minByOrNull { if (tracks[it].hearingImpaired) 1 else 0 }?.let { return it }
+    }
+    return null
+}
+
+/** The source or addon subtitle to show for a moment, when no embedded one fits; torrent files read too slowly. */
+internal fun skipBackExternalChoice(subtitles: List<ExternalSubtitle>, preferred: String?, deviceLanguages: List<String>): ExternalSubtitle? {
+    val languages = (listOfNotNull(preferred) + deviceLanguages).mapNotNull(::normalizePlaybackLanguage).distinct()
+    val usable = subtitles.filter { it.tier != SubtitleTier.TORRENT }
+    return languages.firstNotNullOfOrNull { language ->
+        automaticExternalCandidate(usable, language, emptySet())
+    }
+}

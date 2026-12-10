@@ -42,6 +42,7 @@ class DataStorePlaybackPreferenceStore(private val dataStore: DataStore<Preferen
             // Still written, so a build from before the three choices reads its nearest one (a button for "by themselves").
             stored[skipIntrosKey] = preferences.skipIntros != IntroSkipMode.OFF
             stored[resumeRewindKey] = preferences.resumeRewindMs
+            stored[subtitlesOnSkipBackKey] = preferences.subtitlesOnSkipBack
             normalizePlaybackLanguage(preferences.options.preferredAudioLanguage)?.let { stored[audioLanguageKey] = it }
                 ?: stored.remove(audioLanguageKey)
             normalizePlaybackLanguage(preferences.options.preferredSubtitleLanguage)?.let { stored[subtitleLanguageKey] = it }
@@ -80,6 +81,7 @@ class DataStorePlaybackPreferenceStore(private val dataStore: DataStore<Preferen
             timeDisplay = timeDisplay,
             skipIntros = introSkipMode(values[introSkipModeKey], values[skipIntrosKey]) ?: defaults.skipIntros,
             resumeRewindMs = (values[resumeRewindKey] as? Long)?.takeIf { it in ResumeRewind.CHOICES } ?: defaults.resumeRewindMs,
+            subtitlesOnSkipBack = values[subtitlesOnSkipBackKey] as? Boolean ?: defaults.subtitlesOnSkipBack,
             preferredAddonKey = (values[preferredAddonKey] as? String)?.takeIf { addonIdentity.matches(it) },
         )
         return try {
@@ -98,6 +100,7 @@ class DataStorePlaybackPreferenceStore(private val dataStore: DataStore<Preferen
         val skipIntrosKey = booleanPreferencesKey("playback_skip_intros")
         val introSkipModeKey = stringPreferencesKey("playback_intro_skip_mode")
         val resumeRewindKey = longPreferencesKey("playback_resume_rewind_ms")
+        val subtitlesOnSkipBackKey = booleanPreferencesKey("playback_subtitles_on_skip_back")
         val audioLanguageKey = stringPreferencesKey("playback_audio_language")
         val subtitleLanguageKey = stringPreferencesKey("playback_subtitle_language")
         val subtitlesEnabledKey = booleanPreferencesKey("playback_subtitles_enabled")
