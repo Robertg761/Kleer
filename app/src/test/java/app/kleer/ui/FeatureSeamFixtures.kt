@@ -41,6 +41,8 @@ internal class SeamTestModule : FeatureModule {
         @Composable override fun Content(env: FeaturePaneEnv) {
             paneSawTelevision = env.television
             paneArgument = env.argument
+            // Numbered once per visit and kept in the visit's saved state: a visit given back keeps its number.
+            paneVisit = rememberSaveable { paneVisits++ }
             var focus by rememberSaveable { mutableStateOf("open-title") }
             FeaturePaneScaffold("Test page", env, subtitle = "A page from a test module") {
                 item(key = "open-title") {
@@ -67,6 +69,9 @@ internal class SeamTestModule : FeatureModule {
 
     /** Labels of further title buttons after "Test action" ("Download", "Play on TV"). */
     var moreActions: List<String> = emptyList()
+    /** The saved number of the page visit composed last (0, 1, ... in the order visits were made). */
+    var paneVisit: Int? = null
+    private var paneVisits = 0
     /** What the page last saw: its argument. */
     var paneArgument: String? = "(not opened)"
     /** What the extra buttons did, by label. */

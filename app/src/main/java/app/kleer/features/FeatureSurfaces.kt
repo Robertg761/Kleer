@@ -144,9 +144,13 @@ internal class EpisodeSheet(val title: String, val lines: List<Pair<String, () -
     }
 }
 
-/** The sheet [episodeHold] opened, if any. Put once on the title page. */
+/** The sheet [episodeHold] opened, if any. Put once on the title page; the sheet closes for good when the page goes. */
 @Composable internal fun FeatureEpisodeSheet() {
     val host = LocalFeatureHost.current ?: return
+    if (FeatureRegistry.modules.all { it.episodeActions.isEmpty() }) return
+    // A page replaced from outside (a request, a title from the TV's search) takes its sheet with it: never reopen it
+    // on the next title page with the old episode's lines.
+    androidx.compose.runtime.DisposableEffect(host) { onDispose { host.episodeSheet = null } }
     val sheet = host.episodeSheet ?: return
     val first = remember(sheet) { androidx.compose.ui.focus.FocusRequester() }
     app.kleer.ui.CinemaSheet(sheet.title, { host.episodeSheet = null }, first) { dismiss ->
