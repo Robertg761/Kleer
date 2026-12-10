@@ -147,6 +147,21 @@ class HideWatchedTest {
         assertSame(rows, m.state.catalogRows)
     }
 
+    @Test fun searchResultsAndTrendingAreUnaffected() {
+        val live = Live(scope, library = listOf(entry("b", watched = true)))
+        val m = Model(live.filter)
+        m.model.openHome()
+        val rows = listOf(row("top", "a", "b"))
+        m.source.value = CoreSnapshot(catalogRows = rows)
+        assertEquals(listOf("top" to listOf("a")), ids(m.state.catalogRows))
+        // Search's trending suggestions still see the finished title.
+        assertSame(rows, m.state.searchTrendingRows)
+        m.model.search("query")
+        val results = listOf(row("results", "b", "a"))
+        m.source.value = CoreSnapshot(catalogRows = rows, searchQuery = "query", searchRows = results)
+        assertSame(results, m.state.searchRows)
+    }
+
     @Test fun theLibraryAndContinueWatchingAreNotFiltered() {
         val library = listOf(entry("b", watched = true), entry("c", position = 60_000))
         val live = Live(scope, library = library)

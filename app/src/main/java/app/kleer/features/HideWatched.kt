@@ -48,6 +48,8 @@ internal class HideWatchedFilter(scope: CoroutineScope, switch: Flow<Boolean>, l
     private val finished = MutableStateFlow(emptySet<String>())
     override val active = MutableStateFlow(false)
     override val changes: Flow<Unit> = finished.drop(1).map { }
+    /** Search (results and trending suggestions) still finds a finished title. */
+    override val appliesToSearch: Boolean get() = false
 
     /** The finished titles' ids now (empty while the switch is off). */
     val finishedIds: Set<String> get() = finished.value
