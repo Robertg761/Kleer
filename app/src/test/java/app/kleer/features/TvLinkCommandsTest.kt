@@ -19,7 +19,10 @@ class TvLinkCommandsTest {
     @After fun reset() { FeatureInbox.clear(); TvLinkCommands.commandGate = { null }; TvLink.resetForTests() }
 
     @Test fun whileThePlayerIsOpenEveryCommandIsRefusedAtOnceAndNothingIsQueued() = runBlocking {
-        for (phase in listOf(PlaybackPhase.PLAYING, PlaybackPhase.PAUSED, PlaybackPhase.BUFFERING, PlaybackPhase.RESOLVING)) {
+        // Final review: also an ended video (Up next) or a failed one, which still show the player; a request held until the
+        // viewer leaves it would start a minute later over what they chose next.
+        for (phase in listOf(PlaybackPhase.PLAYING, PlaybackPhase.PAUSED, PlaybackPhase.BUFFERING, PlaybackPhase.RESOLVING,
+            PlaybackPhase.ENDED, PlaybackPhase.FAILED)) {
             playback.value = PlaybackState(phase = phase)
             assertEquals(TvReply(false, "Living room TV is playing something."), commands.handle(TvCommand.Search("bear", false)))
             assertEquals(TvReply(false, "Stop what is playing on Living room TV first."), commands.handle(TvCommand.Play("movie", "tt1", null)))
