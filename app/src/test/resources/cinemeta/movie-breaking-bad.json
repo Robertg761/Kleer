@@ -1,0 +1,49 @@
+{
+ "metas": [
+  {
+   "id": "tt9243946",
+   "imdb_id": "tt9243946",
+   "type": "movie",
+   "name": "El Camino",
+   "releaseInfo": "2019",
+   "poster": "https://images.metahub.space/poster/small/tt9243946/img",
+   "background": "https://images.metahub.space/background/medium/tt9243946/img",
+   "links": [],
+   "behaviorHints": {
+    "defaultVideoId": "tt9243946",
+    "hasScheduledVideos": false
+   }
+  },
+  {
+   "id": "tt33883401",
+   "imdb_id": "tt33883401",
+   "type": "movie",
+   "name": "Ismo: Breaking Bad English",
+   "releaseInfo": "2024",
+   "poster": "https://images.metahub.space/poster/small/tt33883401/img",
+   "background": "https://images.metahub.space/background/medium/tt33883401/img",
+   "links": [],
+   "behaviorHints": {
+    "defaultVideoId": "tt33883401",
+    "hasScheduledVideos": false
+   }
+  },
+  {
+   "id": "tt0075718",
+   "imdb_id": "tt0075718",
+   "type": "movie",
+   "name": "The Bad News Bears in Breaking Training",
+   "releaseInfo": "1977",
+   "poster": "https://images.metahub.space/poster/small/tt0075718/img",
+   "background": "https://images.metahub.space/background/medium/tt0075718/img",
+   "links": [],
+   "behaviorHints": {
+    "defaultVideoId": "tt0075718",
+    "hasScheduledVideos": false
+   }
+  }
+ ],
+ "cacheMaxAge": 86400,
+ "staleRevalidate": 3600,
+ "staleError": 604800
+}

@@ -140,6 +140,11 @@ internal interface FeaturePaneEnv : FeatureEnv {
     fun openTitle(type: String, id: String)
     /** Starts a video on its best source, as a Home card does; Back from the player (or the sources page) returns here. */
     fun play(type: String, metaId: String, videoId: String)
+    /**
+     * Plays a link or a file on this device in Kleer's player, outside the catalog ([app.kleer.playback.DirectSource]):
+     * one loading screen, no episode picker, Up next or Choose source; Back or Stop returns to this page.
+     */
+    fun playDirect(source: app.kleer.playback.DirectSource) {}
 }
 
 // ---- browse filters ----
@@ -188,6 +193,12 @@ internal class ContentFilterEnv(val core: CoreFacade, val scope: CoroutineScope,
 internal interface HomeRowsTransform {
     fun create(env: ContentFilterEnv): LiveHomeRows
 }
+
+/**
+ * Marks a [HomeRowsTransform] that arranges the rows the other transforms made (the viewer's own order of Home):
+ * such a transform runs after every other one, whatever its module's place.
+ */
+internal interface ArrangesHomeRows
 
 /** A Home rows transform at work, one per browse model. Applied before the content filters, in module order. */
 internal interface LiveHomeRows {
@@ -272,7 +283,7 @@ internal object FeatureRegistry {
     /** The browse filters and Home rows transforms of every module, for one browse model; [BrowseFilters.None] when none. */
     fun browseFilters(core: CoreFacade, context: Context?): BrowseFilters {
         val filters = modules.flatMap { it.filters }
-        val transforms = modules.flatMap { it.homeRows }
+        val transforms = modules.flatMap { it.homeRows }.sortedBy { it is ArrangesHomeRows } // stable: arrangers last
         if (filters.isEmpty() && transforms.isEmpty()) return BrowseFilters.None
         return BrowseFilters { scope ->
             val env = ContentFilterEnv(core, scope, context)
