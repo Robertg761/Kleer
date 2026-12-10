@@ -71,7 +71,11 @@ Android Keystore key, through the core's own private storage (`CoreStorage`, nev
 
 ```kotlin
 scope.launch {
-    env.secrets.set("simkl-token", token)       // names: letters, digits, _ and -, at most 60; null removes
+    try {
+        env.secrets.set("simkl-token", token)   // names: letters, digits, _ and -, at most 60; null removes
+    } catch (e: IllegalStateException) {
+        env.showMessage("Couldn't save your sign-in. Try again.") // on a page; never log the token
+    }
     val token: String? = env.secrets.get("simkl-token") // null when unset or unreadable (sign in again)
 }
 ```
@@ -126,7 +130,7 @@ The shell shows a page as the pane `feature:<id>[?<argument>][#<visit>]`, full s
 no phone tab bar, the phone's top inset applied, system Back handled. The argument rides in the route, so it survives
 process death: keep it short (an id, not a payload). Saved state (`rememberSaveable`, list scroll) is kept per page
 and argument; the same page opened again deeper in the trail (A, a title, A again) is its own visit with its own
-saved state. From content inside a section (a Home row, the Library) open a page with
+saved state. A page left by Back has its saved state dropped. From content inside a section (a Home row, the Library) open a page with
 `LocalFeatureHost.current?.env?.openPane(id, argument)`.
 
 `openPane` does nothing when:
@@ -150,6 +154,9 @@ Back and focus:
 
 `onStart(env)` runs once per process, on the main thread, the first time the shell shows (the core is ready then).
 Start long-lived work in `env.scope` (main dispatcher, supervisor job, never cancelled). Keep it quick.
+An `onStart` that throws is logged (class name only) and skipped, and work in `env.scope` that throws is logged and
+ends there: neither stops the app or the other modules. Still catch your own failures: a module whose work ended this
+way stays stopped until the next start.
 
 ```kotlin
 override fun onStart(env: FeatureStartEnv) {
@@ -159,9 +166,12 @@ override fun onStart(env: FeatureStartEnv) {
 FeatureInbox.open("downloads", episodeId)
 ```
 
-The shell takes the request when it shows. While the player, "finding a source" or "Who's watching?" shows, or no
-shell is showing, the request waits and is taken as soon as the shell is on something it may leave; only the newest
-waiting request is kept. A request for an unknown page is dropped when taken.
+The shell takes the request when it shows. While the player, "finding a source", the sources page or "Who's
+watching?" shows, or no shell is showing, the request waits and is taken as soon as the shell is on something it may
+leave; only the newest waiting request is kept. A request is good for a minute: one still waiting after that is
+dropped, so a request made while Kleer was in the background does not open much later. Pass
+`FeatureInbox.open(id, argument, goodForMillis = ...)` for another limit (`Long.MAX_VALUE`: no limit), and
+`FeatureInbox.clear()` withdraws the waiting request. A request for an unknown page is dropped when taken.
 
 ## A browse filter
 
@@ -186,8 +196,9 @@ object HideWatched : ContentFilter {
 
 `create` runs once per browse model; `env.scope` lives as long as it. Keep state in the object `create` returns (not
 in a shared `object`: a second browse model would share it). While `active` is false, `hides` is never asked and every
-list is the core's own. Emit `changes` freely: bursts are merged (200 ratings arriving one by one cause a handful of
-re-filters). On Home a row that had titles and has none left is left out; a row still loading or failed stays. On a
+list is the core's own. Emit `changes` freely: the browse model waits 50 ms after a change before re-filtering and merges
+whatever arrives meanwhile, so 200 ratings arriving one by one cause at most about 20 re-filters a second, however
+they are spread (in tests under `Dispatchers.Unconfined` a change is worked at once instead). On Home a row that had titles and has none left is left out; a row still loading or failed stays. On a
 catalog page and in Search an emptied row stays (Search leaves out empty sections itself).
 
 A safety filter (a kids limit) must start with `active = true` and hide what it is unsure of until its settings are
@@ -220,8 +231,10 @@ it is never called and Home's rows are the core's own. Rows from the core are ma
 
 A row you insert is made with `FeatureRows.row(key, name, type, items, loading = false, error = null,
 seeAllPane = null, seeAllArgument = null, feedsHero = false)`:
-- `key` unique among your rows (letters, digits, dashes); its `CatalogRow.key` is `kleer-feature:<key>`, which keeps
-  TV focus memory on its cards like any row.
+- `key` unique among every module's rows: start it with your feature's name, e.g. `history-because-<id>` (letters,
+  digits, dashes). Its `CatalogRow.key` is `kleer-feature:<key>`, which keeps TV focus memory on its cards like any
+  row. A later row whose key was already used (by any module, or the same row returned twice) is left out of Home.
+- `items`: a title listed twice (same type and id) is kept once, where it first appears.
 - `type` is `"movie"` or `"series"` (it words the heading like other rows).
 - See all: none, unless `seeAllPane` names a page (opened with `seeAllArgument`).
 - The billboard: an inserted row never fills it unless `feedsHero = true` (and it is the first row with titles).
