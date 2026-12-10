@@ -34,3 +34,11 @@ internal fun soundShift(appliedUs: Long, targetUs: Long, sampleRate: Int): Sound
     val frames = soundFramesFor(abs(delta), sampleRate)
     return if (delta > 0) SoundShift(frames, 0) else SoundShift(0, frames)
 }
+
+/**
+ * With the sound played later, the player reaches its end up to the timing after the picture's last frame and its
+ * position runs past the duration meanwhile: the reported position stops at [durationMs] when that is known
+ * (Media3's unset time is negative).
+ */
+fun positionWithinDuration(positionMs: Long, durationMs: Long): Long =
+    if (durationMs > 0 && positionMs > durationMs) durationMs else positionMs

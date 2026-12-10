@@ -51,7 +51,7 @@ class ClearerVoicesTest {
     private fun rmsDb(values: List<Double>) = 20 * log10(sqrt(values.sumOf { it * it } / values.size))
 
     /** A processor at full effect (the fade-in over). */
-    private fun full(channels: Int) = ClearerVoicesDsp(rate, channels).apply { reset(mixAt = 1f) }
+    private fun full(channels: Int) = ClearerVoicesDsp(rate, channels).apply { restart(mixAt = 1f) }
 
     @Test fun silenceStaysSilence() {
         for (channels in listOf(1, 2, 6, 8)) {
@@ -93,8 +93,8 @@ class ClearerVoicesTest {
         val centreOverFront = leftOut(2) - leftOut(0)
         // The usual downmix puts the centre 3 dB under a front channel; here it is CENTRE_BOOST_DB above that.
         assertEquals(-3.0 + ClearerVoicesDsp.CENTRE_BOOST_DB, centreOverFront, 0.1)
-        // The LFE is left out, as in the usual downmix.
-        assertTrue(leftOut(3) < -120)
+        // The LFE at half, as in Android's own downmix, so low effects do not vanish.
+        assertEquals(20 * log10(ClearerVoicesDsp.LFE_LEVEL.toDouble()), leftOut(3) - leftOut(0), 0.1)
     }
 
     @Test fun buffersSplitAnywhereGiveTheSameSound() {
@@ -119,17 +119,17 @@ class ClearerVoicesTest {
         assertTrue(left.zipWithNext().all { (a, b) -> abs(a - b) < 32768 * 0.2 })
     }
 
-    @Test fun aResetForgetsEverythingButWhereTheFadeStands() {
-        val loudThenQuiet = full(2)
-        run(loudThenQuiet, pcm16(24_000, 2) { f, _ -> sine(f, -1.0) })
-        loudThenQuiet.reset()
-        val after = samples16(run(loudThenQuiet, pcm16(9_600, 2) { f, _ -> sine(f, -40.0) }))
-        val fresh = samples16(run(full(2), pcm16(9_600, 2) { f, _ -> sine(f, -40.0) }))
-        assertArrayEquals(fresh, after)
+    @Test fun aRestartKeepsTheFadeWhereItStands() {
+        val dsp = ClearerVoicesDsp(rate, 2).apply { restart(mixAt = 0f) }
+        run(dsp, pcm16(12_000, 2) { f, _ -> sine(f, -40.0) }) // a quarter second into the half-second fade
+        val before = dsp.mix
+        assertTrue("$before", before in 0.4f..0.6f)
+        dsp.restart()
+        assertEquals(before, dsp.mix)
     }
 
     @Test fun itFadesInFromTheUntouchedSoundAndOutAgain() {
-        val dsp = ClearerVoicesDsp(rate, 2).apply { reset(mixAt = 0f) }
+        val dsp = ClearerVoicesDsp(rate, 2).apply { restart(mixAt = 0f) }
         val input = pcm16(48_000, 2) { f, _ -> sine(f, -40.0) }
         val inputSamples = samples16(input)
         val out = samples16(run(dsp, input))
@@ -163,8 +163,9 @@ class ClearerVoicesTest {
         assertFalse(processor.isActive)
         setting.on = true
         assertEquals(AudioProcessor.AudioFormat.NOT_SET, processor.configure(format(2, C.ENCODING_PCM_24BIT)))
-        assertEquals(AudioProcessor.AudioFormat.NOT_SET, processor.configure(format(3)))
+        assertEquals(AudioProcessor.AudioFormat.NOT_SET, processor.configure(format(10)))
         assertFalse(processor.isActive)
+        for (channels in 3..8) assertEquals(format(2), processor.configure(format(channels)))
         assertEquals(format(2), processor.configure(format(6)))
         assertEquals(format(2, C.ENCODING_PCM_FLOAT), processor.configure(format(8, C.ENCODING_PCM_FLOAT)))
         assertEquals(format(1), processor.configure(format(1)))
@@ -253,5 +254,94 @@ class ClearerVoicesTest {
         passthrough.configure(ac3, 0, null)
         repeat(3) { passthrough.handleBuffer(ByteBuffer.allocateDirect(16), 0, 1) }
         assertEquals(3, real.configures) // the passthrough configure itself, and no more
+    }
+
+    // Sample rates and layouts other than 48 kHz stereo/5.1.
+
+    private fun leftAndRight(channels: Int, channel: Int, sampleRate: Int = rate): Pair<Double, Double> {
+        val dsp = ClearerVoicesDsp(sampleRate, channels).apply { restart(mixAt = 1f) }
+        val out = samplesFloat(run(dsp, pcmFloat(sampleRate / 2, channels) { f, c -> if (c == channel) sine(f, -30.0) else 0.0 }, float = true))
+        val frames = out.toList().chunked(2).drop(sampleRate / 10)
+        return rmsDb(frames.map { it[0].toDouble() }) to rmsDb(frames.map { it[1].toDouble() })
+    }
+
+    @Test fun sevenPointOneKeepsEachSideOnItsSideAndRaisesTheCentre() {
+        val (frontLeft, frontLeftInRight) = leftAndRight(8, 0)
+        assertTrue(frontLeftInRight < -120)
+        val (centreLeft, centreRight) = leftAndRight(8, 2)
+        assertEquals(centreLeft, centreRight, 0.01)
+        assertEquals(-3.0 + ClearerVoicesDsp.CENTRE_BOOST_DB, centreLeft - frontLeft, 0.1)
+        val (sideLeft, sideLeftInRight) = leftAndRight(8, 6)
+        assertEquals(-3.0, sideLeft - frontLeft, 0.1)
+        assertTrue(sideLeftInRight < -120)
+        val (sideRightInLeft, sideRight) = leftAndRight(8, 7)
+        assertTrue(sideRightInLeft < -120)
+        assertEquals(-3.0, sideRight - frontLeft, 0.1)
+        val (lfeLeft, lfeRight) = leftAndRight(8, 3)
+        assertEquals(-6.0, lfeLeft - frontLeft, 0.1)
+        assertEquals(lfeLeft, lfeRight, 0.01)
+    }
+
+    @Test fun fivePointZeroAndSixPointOneFollowMediasChannelPositions() {
+        // 5 channels: FL FR FC BL BR (no LFE). 7 channels: 5.1 + back centre.
+        val (front, _) = leftAndRight(5, 0)
+        assertEquals(-3.0 + ClearerVoicesDsp.CENTRE_BOOST_DB, leftAndRight(5, 2).first - front, 0.1)
+        assertEquals(-3.0, leftAndRight(5, 3).first - front, 0.1)
+        assertTrue(leftAndRight(5, 3).second < -120)
+        assertEquals(-3.0, leftAndRight(5, 4).second - front, 0.1)
+        val (backCentreLeft, backCentreRight) = leftAndRight(7, 6)
+        assertEquals(backCentreLeft, backCentreRight, 0.01)
+        assertEquals(-6.0, backCentreLeft - leftAndRight(7, 0).first, 0.1)
+    }
+
+    @Test fun at44100TheFadeAndTheCentreAreTheSame() {
+        val (front, _) = leftAndRight(6, 0, 44_100)
+        assertEquals(-3.0 + ClearerVoicesDsp.CENTRE_BOOST_DB, leftAndRight(6, 2, 44_100).first - front, 0.1)
+        val dsp = ClearerVoicesDsp(44_100, 2).apply { restart(mixAt = 0f) }
+        run(dsp, pcm16(22_050 - 64, 2) { f, _ -> sine(f, -40.0) })
+        assertTrue("not yet: ${dsp.mix}", dsp.mix < 1f)
+        run(dsp, pcm16(128, 2) { f, _ -> sine(f, -40.0) })
+        assertEquals(1f, dsp.mix)
+        val square = { f: Int, _: Int -> if ((f / 22) % 2 == 0) 1.0 else -1.0 }
+        val floats = samplesFloat(run(ClearerVoicesDsp(44_100, 8).apply { restart(mixAt = 1f) }, pcmFloat(44_100, 8, square), float = true))
+        assertTrue(floats.all { abs(it) <= 1f })
+    }
+
+    // F5, F6: a speed change (a flush) keeps the level; a video starting with the setting on starts at full effect.
+
+    private fun startedProcessor(on: Boolean, switchedOn: Boolean): ClearerVoicesProcessor {
+        val switch = ClearerVoicesSwitch().apply { this.on = on }
+        return ClearerVoicesProcessor(switch).apply {
+            configure(format(6)); flush()
+            if (switchedOn) { switch.on = true; configure(format(6)); flush() }
+        }
+    }
+
+    private fun leftDb(processor: ClearerVoicesProcessor, frames: Int, db: Double, skip: Int): Double {
+        processor.queueInput(pcm16(frames, 6) { f, c -> if (c == 2) sine(f, db) else 0.0 })
+        val out = samples16(processor.output)
+        return rmsDb(out.toList().chunked(2).drop(skip).map { it[0] / 32768.0 })
+    }
+
+    @Test fun aVideoStartingWithTheSettingOnStartsAtFullEffectAndTheViewersSwitchFadesIn() {
+        val startedOn = leftDb(startedProcessor(on = true, switchedOn = false), 4_800, -40.0, 2_400)
+        val switched = leftDb(startedProcessor(on = false, switchedOn = true), 4_800, -40.0, 2_400)
+        // A sine's RMS is 3 dB under its peak; the untouched downmix puts the centre 3 dB lower again.
+        // Full effect: +6 dB centre and +6 dB make-up, −6 dB headroom: 6 dB above untouched.
+        val untouched = -40.0 - 3.0 - 3.0
+        assertTrue("started on: $startedOn", startedOn > untouched + 4.0)
+        assertTrue("switched: $switched", switched < untouched + 2.5)
+    }
+
+    @Test fun aSpeedChangeFlushKeepsTheLevel() {
+        val flushed = startedProcessor(on = true, switchedOn = false)
+        val steady = startedProcessor(on = true, switchedOn = false)
+        leftDb(flushed, 48_000, -3.0, 0)
+        leftDb(steady, 48_000, -3.0, 0)
+        // DefaultAudioSink flushes its processors on every speed change.
+        flushed.flush()
+        val afterFlush = leftDb(flushed, 480, -3.0, 0)
+        val carriedOn = leftDb(steady, 480, -3.0, 0)
+        assertEquals(carriedOn, afterFlush, 0.5)
     }
 }

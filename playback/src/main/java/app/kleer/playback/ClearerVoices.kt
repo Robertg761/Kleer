@@ -8,14 +8,21 @@ import kotlin.math.max
 import kotlin.math.pow
 import kotlin.math.roundToInt
 
+/** For the player's row: whether a track with [channels] (as the engine reports it; 0 = not known) can be processed. */
+fun clearerVoicesCanProcess(channels: Int): Boolean = channels <= 0 || ClearerVoicesDsp.supports(channels)
+
 /**
  * Clearer voices: lifts dialogue and evens out loud scenes for TV speakers at low volume. Plain DSP here (no Media3),
  * shared with the tests; [ClearerVoicesProcessor] puts it in the audio sink's processor chain.
  *
  * Per frame, allocation-free:
- * 1. 5.1 and 7.1 are mixed down to stereo with the centre channel (where dialogue lives) raised [CENTRE_BOOST_DB]
- *    above the usual (ITU) downmix, the LFE left out as the usual downmix does, and [DOWNMIX_HEADROOM_DB] of headroom.
- *    Stereo and mono keep their channels.
+ * 1. Sound with 3 to 8 channels is mixed down to stereo (for TV speakers: surround plays as stereo) with the centre
+ *    channel (where dialogue lives) raised [CENTRE_BOOST_DB] above the usual (ITU) downmix, the LFE kept at [LFE_LEVEL]
+ *    like Android's own downmix (so low effects do not vanish), and [DOWNMIX_HEADROOM_DB] of headroom.
+ *    Channel positions are the ones Media3 gives the AudioTrack (`Util.getAudioTrackChannelConfig`, 1.5.1):
+ *    3 = FL FR FC, 4 = FL FR BL BR, 5 = FL FR FC BL BR, 6 = 5.1, 7 = 5.1 + back centre, 8 = 7.1.
+ *    At no effect ([mix] 0) the matrix is the platform's (fronts 1, centre and surrounds 0.707, LFE 0.5, no headroom),
+ *    so the hand-over when the effect fades out is level. Stereo and mono keep their channels.
  * 2. A compressor on the louder channel (linked, so the stereo image does not shift): above [THRESHOLD_DB] the level
  *    rises 1 dB for every [RATIO] dB, and [MAKEUP_DB] lifts what is quiet. Below [GATE_DB] the lift fades out, so hiss
  *    and room noise are not raised. Attack [ATTACK_MS], release [RELEASE_MS]: slow enough not to pump on speech.
@@ -48,9 +55,12 @@ internal class ClearerVoicesDsp(val sampleRate: Int, val inputChannels: Int) {
 
     private fun coefficient(ms: Float) = exp(-1000f / (ms * sampleRate)).toFloat()
 
-    /** Forgets the sound so far (a seek or a flush); [mixAt] sets where the fade stands. */
-    fun reset(mixAt: Float = mix) {
-        envelope = 0f; gain = 1f; gainStep = 0f; limiter = 1f; frameInBlock = 0
+    /**
+     * A flush (a seek, but also every speed change): the gain, limiter and fade carry on where they stand, so a speed
+     * change makes no step in level; only the block counter starts over. [mixAt] moves the fade (coming in: 0).
+     */
+    fun restart(mixAt: Float = mix) {
+        frameInBlock = 0
         mix = mixAt.coerceIn(0f, 1f)
     }
 
@@ -79,14 +89,26 @@ internal class ClearerVoicesDsp(val sampleRate: Int, val inputChannels: Int) {
                 1 -> { left = frame[0]; right = left }
                 2 -> { left = frame[0]; right = frame[1] }
                 else -> {
-                    // WAV/Android order: FL FR FC LFE BL BR (SL SR).
-                    val centre = lerp(ITU_CENTRE, BOOSTED_CENTRE, mix) * frame[2]
-                    var backLeft = frame[4]
-                    var backRight = frame[5]
-                    if (inputChannels == 8) { backLeft += frame[6]; backRight += frame[7] }
+                    // Media3/Android positions (see the class comment).
+                    var centre = 0f
+                    var lfe = 0f
+                    var backLeft = 0f
+                    var backRight = 0f
+                    when (inputChannels) {
+                        3 -> centre = frame[2]
+                        4 -> { backLeft = frame[2]; backRight = frame[3] }
+                        5 -> { centre = frame[2]; backLeft = frame[3]; backRight = frame[4] }
+                        else -> {
+                            centre = frame[2]; lfe = frame[3]; backLeft = frame[4]; backRight = frame[5]
+                            // 6.1: the back centre goes to both sides; 7.1: the side pair joins the back pair.
+                            if (inputChannels == 7) { backLeft += ITU_CENTRE * frame[6]; backRight += ITU_CENTRE * frame[6] }
+                            if (inputChannels == 8) { backLeft += frame[6]; backRight += frame[7] }
+                        }
+                    }
+                    val middle = lerp(ITU_CENTRE, BOOSTED_CENTRE, mix) * centre + LFE_LEVEL * lfe
                     val scale = lerp(1f, HEADROOM, mix)
-                    left = scale * (frame[0] + centre + ITU_SURROUND * backLeft)
-                    right = scale * (frame[1] + centre + ITU_SURROUND * backRight)
+                    left = scale * (frame[0] + middle + ITU_SURROUND * backLeft)
+                    right = scale * (frame[1] + middle + ITU_SURROUND * backRight)
                 }
             }
             // Detector: linked peak follower.
@@ -134,11 +156,13 @@ internal class ClearerVoicesDsp(val sampleRate: Int, val inputChannels: Int) {
         const val CEILING = 0.97f
         const val ITU_CENTRE = 0.70710677f
         const val ITU_SURROUND = 0.70710677f
+        /** The LFE's share in each side, as in Android's own downmix (AOSP audio_utils ChannelMix). */
+        const val LFE_LEVEL = 0.5f
         val BOOSTED_CENTRE = ITU_CENTRE * 10f.pow(CENTRE_BOOST_DB / 20f)
         val HEADROOM = 10f.pow(DOWNMIX_HEADROOM_DB / 20f)
 
-        /** Supported layouts: mono, stereo, 5.1 and 7.1. */
-        fun supports(channels: Int) = channels == 1 || channels == 2 || channels == 6 || channels == 8
+        /** Supported layouts: 1 to 8 channels (every layout Media3 maps up to 7.1). */
+        fun supports(channels: Int) = channels in 1..8
 
         /** The static curve: gain in dB for a detected peak level ([level], linear full scale = 1). */
         fun gainDb(level: Float): Float {

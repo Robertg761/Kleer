@@ -65,7 +65,7 @@ A named part of a video that the file itself marks (Blu-ray remuxes and many fil
 _Avoid_: scene, bookmark, marker
 
 **Clearer voices**
-A Playback setting, Off unless the viewer turns it on, that lifts dialogue and evens out loud scenes so voices stay audible at low volume on TV speakers. It applies to sound Kleer decodes itself, never to sound sent undecoded to a TV or receiver.
+A Playback setting, Off unless the viewer turns it on, that lifts dialogue and evens out loud scenes so voices stay audible at low volume on TV speakers. It applies to sound Kleer decodes itself, never to sound sent undecoded to a TV or receiver. Because it is made for TV speakers, surround sound plays as stereo while it is on (low effects kept, as in Android's own mix).
 _Avoid_: dialogue boost, night mode, DRC
 
 ## Relationships

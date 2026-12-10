@@ -3,6 +3,7 @@ package app.kleer.player
 import android.graphics.Bitmap
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.InputModeManager
 import androidx.compose.ui.platform.LocalInputModeManager
@@ -10,6 +11,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.unit.dp
 import app.kleer.core.*
 import app.kleer.playback.*
 import app.kleer.ui.KleerTheme
@@ -35,14 +37,14 @@ class SoundDelayLabelTest {
 }
 
 /** The engine side of the sound timing control in the rendered player tests. */
-internal class SoundTimingEngine : PlaybackEngine {
+internal class SoundTimingEngine(private val passthrough: Boolean = false) : PlaybackEngine {
     var emit: (EngineEvent) -> Unit = {}
     val sound = mutableListOf<Long>()
     override val durationMs = 52 * 60_000L
     override var positionMs = 17 * 60_000L
     override fun prepare(request: PlaybackRequest, listener: (EngineEvent) -> Unit) {
         emit = listener
-        listener(EngineEvent.Capabilities(true, Seekability.SEEKABLE))
+        listener(EngineEvent.Capabilities(!passthrough, Seekability.SEEKABLE, bitstreamAudio = passthrough))
         listener(EngineEvent.Playing)
         listener(EngineEvent.Tracks(listOf(PlaybackTrack("a1", "English · 5.1", true, "en")), emptyList()))
     }
@@ -139,6 +141,46 @@ class SoundTimingTvTest {
             press(KeyEvent.KEYCODE_BACK)
             compose.waitUntil(5_000) { focused() == "Seek position" }
             compose.onNodeWithText("Sound earlier").assertDoesNotExist()
+        } finally {
+            compose.runOnUiThread { controller.stop(); scope.cancel() }
+        }
+    }
+}
+
+/** With the sound passed through undecoded the strip explains why, and only Done can be pressed. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], qualifiers = "w960dp-h540dp-land-television-xhdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+class SoundTimingPassthroughTest {
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test fun theButtonsAreOffAndDoneHasTheFocus() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val engine = SoundTimingEngine(passthrough = true)
+        lateinit var controller: PlaybackController
+        compose.runOnUiThread {
+            controller = PlaybackController(scope, { engine }, { CoreCommandResult.Success })
+            controller.play(SelectedStream("movie", "tt-fixture", StreamDescriptor("fixture",
+                buildJsonObject { put("url", "https://fixture.invalid/video") }), 0, "tt-fixture"))
+        }
+        try {
+            lateinit var inputMode: InputModeManager
+            compose.setContent {
+                inputMode = LocalInputModeManager.current
+                KleerTheme(true) { SoundTimingStrip(controller, controller.state.collectAsState().value, 24.dp, {}) }
+            }
+            compose.runOnIdle { assertTrue(inputMode.requestInputMode(InputMode.Keyboard)) }
+            compose.waitUntil(5_000) { inputMode.inputMode == InputMode.Keyboard }
+            compose.waitForIdle()
+            assertTrue(controller.state.value.soundPassthrough)
+            compose.onNodeWithText("Sound earlier").assertIsNotEnabled()
+            compose.onNodeWithText("Sound later").assertIsNotEnabled()
+            compose.onNodeWithText("Reset timing").assertIsNotEnabled()
+            compose.onNodeWithText("Done").assertIsFocused()
+            compose.onNodeWithText("This sound goes to the TV or receiver undecoded, so its timing can't be moved here.")
+                .assertIsDisplayed()
+            assertTrue("nothing reached the engine but the start value", engine.sound.all { it == 0L })
         } finally {
             compose.runOnUiThread { controller.stop(); scope.cancel() }
         }
