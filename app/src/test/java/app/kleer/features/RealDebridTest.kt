@@ -79,13 +79,50 @@ class RealDebridTest {
         assertEquals(Triple("POST", "https://api.real-debrid.com/rest/1.0/unrestrict/link", mapOf("link" to "https://real-debrid.com/d/two")), seen)
     }
 
+    @Test fun filesGetLinksOnlyWhenThereIsOneLinkPerSelectedFile() {
+        val packed = info.replace("""["https://real-debrid.com/d/one","https://real-debrid.com/d/two"]""", """["https://real-debrid.com/d/rar"]""")
+        val files = RealDebridFiles.playable(RealDebridApi.parseInfo(packed))
+        assertEquals("both are listed, as unplayable", listOf(3, 1), files.map { it.id })
+        assertTrue(files.all { it.link == null })
+    }
+
+    @Test fun moreThan500TorrentsArePaged() {
+        val asked = mutableListOf<String>()
+        fun page(from: Int, count: Int) = (from until from + count).joinToString(",", "[", "]") {
+            """{"id":"T$it","filename":"F$it","bytes":1,"status":"downloaded","added":"2026-01-01T00:00:00.000Z"}""" }
+        val api = RealDebridApi(key, { _, url, _, _ -> asked += url.removePrefix(RealDebridApi.BASE)
+            200 to if (url.contains("page=2")) page(500, 20) else page(0, 500) })
+        assertEquals(520, api.readyTorrents().size)
+        assertEquals(listOf("torrents?limit=500", "torrents?limit=500&page=2"), asked)
+    }
+
+    @Test fun theListsAreForgottenWhenTheKeyChanges() = kotlinx.coroutines.runBlocking {
+        val tokens = mutableListOf<String>()
+        val library = RealDebridLibrary({ t -> RealDebridApi(t, { _, _, token, _ -> tokens += token; 200 to torrents }) }, kotlinx.coroutines.Dispatchers.Unconfined)
+        library.load(key)
+        library.load(key)
+        assertEquals("the same key uses the list in memory", 1, tokens.size)
+        library.load(key.reversed())
+        assertEquals("another key asks again", 2, tokens.size)
+        assertEquals(key.reversed(), tokens.last())
+    }
+
+    @Test fun aLinkForAnotherFileIsNotPlayedAndNoFailureEscapes() = kotlinx.coroutines.runBlocking {
+        val file = RealDebridFiles.playable(RealDebridApi.parseInfo(info)).first { it.id == 1 }  // E10, not E02
+        val library = RealDebridLibrary({ t -> RealDebridApi(t, { _, _, _, _ -> 200 to unrestricted }) }, kotlinx.coroutines.Dispatchers.Unconfined)
+        assertTrue(library.link(key, file).exceptionOrNull() is RealDebridLibrary.WrongFile)
+        val crashing = RealDebridLibrary({ _ -> throw IllegalStateException("boom") }, kotlinx.coroutines.Dispatchers.Unconfined)
+        assertTrue(crashing.link(key, file).isFailure)
+    }
+
     private fun problem(code: Int, body: String, transport: RealDebridTransport? = null): RealDebridProblem? = try {
         RealDebridApi(key, transport ?: RealDebridTransport { _, _, _, _ -> code to body }).readyTorrents(); null
     } catch (e: RealDebridException) { e.problem }
 
     @Test fun errorsAreTold() {
         assertEquals(RealDebridProblem.BadKey, problem(401, """{"error":"bad_token","error_code":8}"""))
-        assertEquals(RealDebridProblem.BadKey, problem(403, """{"error":"permission_denied","error_code":9}"""))
+        // A 403 is not always the key (an account that is not premium, a blocked address): it is not blamed on it.
+        assertEquals(RealDebridProblem.Refused, problem(403, """{"error":"permission_denied","error_code":9}"""))
         assertEquals(RealDebridProblem.RateLimited, problem(429, """{"error":"too_many_requests","error_code":34}"""))
         assertEquals(RealDebridProblem.Failed, problem(503, """{"error":"service_unavailable","error_code":25}"""))
         assertEquals(RealDebridProblem.Failed, problem(200, "<html>"))

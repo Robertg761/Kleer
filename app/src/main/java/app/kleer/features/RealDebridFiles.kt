@@ -15,9 +15,9 @@ internal object RealDebridFiles {
         return ext in videoExtensions && bytes >= MIN_BYTES && !sample.containsMatchIn(name)
     }
 
-    /** The torrent's playable files (selected, with a link), naturally sorted by name. */
+    /** The torrent's video files (selected), naturally sorted by name. One without a link is listed as unplayable. */
     fun playable(info: RdTorrentInfo): List<RdFile> =
-        info.files.filter { it.selected && it.link != null && isVideo(it.name, it.bytes) }.sortedWith(compareBy(naturalOrder) { it.name })
+        info.files.filter { it.selected && isVideo(it.name, it.bytes) }.sortedWith(compareBy(naturalOrder) { it.name })
 
     /** "Episode 2" before "Episode 10": digit runs compare as numbers. */
     val naturalOrder: Comparator<String> = Comparator { a, b ->
