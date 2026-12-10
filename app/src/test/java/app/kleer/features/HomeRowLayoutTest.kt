@@ -104,4 +104,20 @@ class HomeRowLayoutTest {
         assertEquals("Because you watched", HomeRowLabels.name("kleer-feature:history-picks"))
         assertNull(HomeRowLabels.source("kleer-feature:unknown"))
     }
+
+    @Test fun aRowMissingForAMomentKeepsItsPlaceThroughAnEdit() {
+        val stored = listOf(shown(HomeRowLayout.idOf(series)), shown("kleer-feature:history-watched-1"), shown(HomeRowLayout.idOf(popular)), shown(HomeRowLayout.idOf(new)))
+        // The inserted row is not on Home this moment; the viewer moves `new` up.
+        val natural = ids(popular, new, series)
+        val order = HomeRowLayout.move(HomeRowLayout.arrange(natural, stored), HomeRowLayout.idOf(new), -1)
+        val next = HomeRowLayout.stored(order, stored, natural)!!
+        assertEquals(listOf(HomeRowLayout.idOf(series), "kleer-feature:history-watched-1", HomeRowLayout.idOf(new), HomeRowLayout.idOf(popular)), next.map { it.id })
+    }
+
+    @Test fun aCarriageReturnInACatalogIdStillMatches() {
+        val odd = popular.copy(catalogId = "top\rmovies")
+        val id = HomeRowLayout.idOf(odd)
+        val stored = HomeRowLayout.decode(HomeRowLayout.encode(listOf(shown(HomeRowLayout.idOf(new)), shown(id))))!!
+        assertEquals(listOf(new, odd), HomeRowLayout.apply(listOf(odd, new), stored))
+    }
 }

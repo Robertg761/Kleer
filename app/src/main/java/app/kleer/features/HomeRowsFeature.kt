@@ -4,11 +4,15 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Switch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -50,8 +54,9 @@ internal object HomeRowsSession {
 
 /**
  * Puts Home's rows in the viewer's order and leaves out the ones they hid. It runs after every other Home rows
- * transform ([ArrangesHomeRows]), so rows other features insert obey it too. Inactive (no work at all) while the
- * profile has not customised Home and the page is not showing.
+ * transform ([ArrangesHomeRows]), so rows other features insert obey it too. Always active, so it always knows the
+ * rows Home was last given (one reference kept): the page lists them even when the profile is customised or a
+ * catalog page is showing. While the profile has not customised Home it hands the rows back as they are.
  */
 internal object HomeRowsArrangement : HomeRowsTransform, ArrangesHomeRows {
     override fun create(env: ContentFilterEnv): LiveHomeRows = Live(env)
@@ -59,24 +64,35 @@ internal object HomeRowsArrangement : HomeRowsTransform, ArrangesHomeRows {
     @OptIn(ExperimentalCoroutinesApi::class)
     private class Live(env: ContentFilterEnv) : LiveHomeRows {
         @Volatile private var choices: List<HomeRowChoice>? = null
-        override val active = MutableStateFlow(false)
+        /** Home's rows as this arrangement last received them (after every other transform, before its own work). */
+        @Volatile private var last: List<CatalogRow>? = null
+        private var watching = false
+        override val active = MutableStateFlow(true)
         private val changed = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
         override val changes = changed
 
         init {
+            // Settings already read (the usual case: the app reads them before the shell starts): Home's very first
+            // rows are arranged, so nothing reorders on screen.
+            if (env.settings.loaded.value) choices = HomeRowLayout.decode(env.settings.get(homeRowsKey(env.profileId())))
             env.scope.launch {
                 combine(env.profileIds().flatMapLatest { env.settings.flow(homeRowsKey(it), "") }, HomeRowsSession.watching) { text, watching ->
                     HomeRowLayout.decode(text) to (watching > 0)
-                }.collect { (stored, watching) ->
+                }.collect { (stored, nowWatching) ->
                     val before = choices
+                    val wasWatching = watching
                     choices = stored
-                    active.value = stored != null || watching
-                    if (before != stored) changed.tryEmit(Unit)
+                    watching = nowWatching
+                    // The page just opened: give it Home's rows at once (also while a catalog page shows), then work
+                    // Home again so it has the newest.
+                    if (nowWatching && !wasWatching) last?.let { HomeRowsSession.offered.value = it }
+                    if (before != stored || nowWatching != wasWatching) changed.tryEmit(Unit)
                 }
             }
         }
 
         override fun apply(rows: List<CatalogRow>): List<CatalogRow> {
+            last = rows
             if (HomeRowsSession.watching.value > 0) HomeRowsSession.offered.value = rows
             return HomeRowLayout.apply(rows, choices)
         }
@@ -108,7 +124,24 @@ internal object HomeRowsPage : FeaturePane {
         val order = remember(natural, stored) { HomeRowLayout.arrange(natural, stored) }
         var focus by rememberSaveable { mutableStateOf("") }
         val list = rememberLazyListState()
-        fun save(next: List<HomeRowChoice>) = env.settings.set(key, HomeRowLayout.encode(HomeRowLayout.stored(next, stored, natural)))
+        /** The order as stored right now (not as last drawn), so two quick presses both count. */
+        fun latest(): Pair<List<HomeRowChoice>, List<HomeRowChoice>?> {
+            val now = HomeRowLayout.decode(env.settings.get(key))
+            return HomeRowLayout.arrange(natural, now) to now
+        }
+        fun change(edit: (List<HomeRowChoice>) -> List<HomeRowChoice>) {
+            val (current, previous) = latest()
+            val next = edit(current)
+            if (next != current) env.settings.set(key, HomeRowLayout.encode(HomeRowLayout.stored(next, previous, natural)))
+        }
+        // A row moved with the arrows stays on screen with its focused arrow (the list does not follow a relocated item).
+        var moved by remember { mutableStateOf<String?>(null) }
+        LaunchedEffect(order, moved) {
+            val id = moved ?: return@LaunchedEffect
+            moved = null
+            withFrameNanos { }
+            HomeRowsScroll.reveal(list, id, order.map { it.id })
+        }
 
         FeaturePaneScaffold("Home rows", env, subtitle = "Each profile has its own Home.", state = list) {
             item(key = "how") {
@@ -133,13 +166,15 @@ internal object HomeRowsPage : FeaturePane {
                             .then(if (index == 0 && env.television) app.kleer.ui.rememberFocusOnAppear(focus.isEmpty()) else Modifier),
                             supporting = source + " · " + (if (choice.hidden) "Hidden" else "Shown"), role = Role.Switch,
                             trailing = { Switch(!choice.hidden, null) }, onClick = {
-                                if (!choice.hidden && order.count { !it.hidden } <= 1) env.showMessage("Keep at least one row on Home.")
-                                else save(HomeRowLayout.toggle(order, choice.id))
+                                val current = latest().first
+                                val now = current.firstOrNull { it.id == choice.id }
+                                if (now != null && !now.hidden && current.count { !it.hidden } <= 1) env.showMessage("Keep at least one row on Home.")
+                                else change { HomeRowLayout.toggle(it, choice.id) }
                             })
                     }
-                    CinemaIconButton(KleerIcons.ArrowUpward, "Move $name up", { if (index > 0) save(HomeRowLayout.move(order, choice.id, -1)) },
+                    CinemaIconButton(KleerIcons.ArrowUpward, "Move $name up", { moved = choice.id; change { HomeRowLayout.move(it, choice.id, -1) } },
                         restorationFocus("up:" + choice.id, { focus }) { focus = it }, size = ButtonSize.Compact)
-                    CinemaIconButton(KleerIcons.ArrowDownward, "Move $name down", { if (index < order.lastIndex) save(HomeRowLayout.move(order, choice.id, 1)) },
+                    CinemaIconButton(KleerIcons.ArrowDownward, "Move $name down", { moved = choice.id; change { HomeRowLayout.move(it, choice.id, 1) } },
                         restorationFocus("down:" + choice.id, { focus }) { focus = it }, size = ButtonSize.Compact)
                 }
             }
@@ -155,6 +190,29 @@ internal object HomeRowsPage : FeaturePane {
                     }, restorationFocus("reset", { focus }) { focus = it }, variant = ButtonVariant.Secondary)
                 }
             }
+        }
+    }
+}
+
+/** Keeps a moved row of the "Home rows" page fully on screen. */
+internal object HomeRowsScroll {
+    suspend fun reveal(list: LazyListState, id: String, ids: List<String>) {
+        val info = list.layoutInfo
+        val target = info.visibleItemsInfo.firstOrNull { it.key == id }
+        if (target == null) {
+            // Off screen: find its index from any row that shows.
+            val anchor = info.visibleItemsInfo.firstOrNull { it.key is String && (it.key as String) in ids } ?: return
+            list.animateScrollToItem((anchor.index - ids.indexOf(anchor.key) + ids.indexOf(id)).coerceAtLeast(0))
+            return
+        }
+        // The pinned title bar covers the top of the list.
+        val top = info.visibleItemsInfo.firstOrNull { it.key == "header" }?.let { it.offset + it.size } ?: info.viewportStartOffset
+        val bottom = info.viewportEndOffset - info.afterContentPadding
+        val below = target.offset + target.size - bottom
+        val above = top - target.offset
+        when {
+            below > 0 -> list.animateScrollBy(below.toFloat())
+            above > 0 -> list.animateScrollBy(-above.toFloat())
         }
     }
 }

@@ -104,6 +104,37 @@ class TvHomeRowsTest {
         assertFalse(showing("Reset to the usual order"))
     }
 
+    /** Sixteen more rows at the end of Home, so the page scrolls. */
+    private object ManyRows : app.kleer.features.FeatureModule {
+        val extra = (1..16).map { app.kleer.features.FeatureRows.row("extra-$it", "Extra row $it", "movie", emptyList(), loading = true) }
+        override val homeRows = listOf<app.kleer.features.HomeRowsTransform>(object : app.kleer.features.HomeRowsTransform {
+            override fun create(env: app.kleer.features.ContentFilterEnv) = object : app.kleer.features.LiveHomeRows {
+                override val active = kotlinx.coroutines.flow.MutableStateFlow(true)
+                override fun apply(rows: List<app.kleer.core.CatalogRow>) = rows + extra
+            }
+        })
+    }
+
+    @Test fun aRowMovedAtTheBottomOfTheScreenStaysInView() {
+        FeatureRegistry.installForTests(listOf(HomeFeatures, ManyRows))
+        openThePage()
+        val screen = compose.onAllNodes(androidx.compose.ui.test.isRoot()).fetchSemanticsNodes().first().boundsInRoot
+        fun focusedBounds() = compose.onAllNodes(androidx.compose.ui.test.isFocused()).fetchSemanticsNodes().first().boundsInRoot
+        // Walk down until the list has scrolled: the focused row is then at the bottom of the screen.
+        repeat(9) { tv.press(KEYCODE_DPAD_DOWN, 300) }
+        val name = tv.focused().substringBefore(",").trim()
+        assertTrue(name, focusedBounds().bottom > screen.bottom * 0.6f)
+        tv.press(KEYCODE_DPAD_RIGHT, 300); tv.press(KEYCODE_DPAD_RIGHT, 500)
+        val down = tv.focused()
+        assertTrue(down, down.startsWith("Move ") && down.contains(" down"))
+        repeat(3) {
+            tv.press(KEYCODE_DPAD_CENTER, 1_000)
+            tv.awaitFocus(down, 300)
+            val bounds = focusedBounds()
+            assertTrue("$down off screen: $bounds in $screen", bounds.top >= screen.top && bounds.bottom <= screen.bottom)
+        }
+    }
+
     private fun shot(name: String) {
         val dir = System.getProperty("kleer.shots") ?: return
         tv.settle(300)
