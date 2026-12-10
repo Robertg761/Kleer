@@ -20,6 +20,13 @@ import okhttp3.Response
 internal const val OPEN_SUBTITLES_CHUNK = 65_536
 
 /**
+ * Tag for a request Kleer makes in the background on the player's client. The player's resolved-link cache
+ * (ResolvedUrlCache in SecureHttp.kt) gives it the cached link when there is one, and never clears, replaces or
+ * re-resolves that link because of such a request. Declared here because the desktop build leaves SecureHttp.kt out.
+ */
+internal object BackgroundRead
+
+/**
  * The OpenSubtitles hash subtitle addons match files by, with the file size. [filename] is the file's
  * own name when known. Never logged: it identifies what is playing.
  */

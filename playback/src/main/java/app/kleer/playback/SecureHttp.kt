@@ -109,12 +109,6 @@ private class BodyReadTimeout(private val timeoutMs: Long) : Interceptor {
 }
 
 /**
- * Tag for a request Kleer makes in the background on the player's client. [ResolvedUrlCache] gives it the cached link when
- * there is one and never clears, replaces or re-resolves it because of that request.
- */
-internal object BackgroundRead
-
-/**
  * Resolver URLs (Torrentio, Comet, MediaFusion...) redirect each request to a CDN link. Media3 opens
  * the file many times (header, index at the end, every seek), so reuse the final https URL and only
  * go back to the resolver when that link stops working.
