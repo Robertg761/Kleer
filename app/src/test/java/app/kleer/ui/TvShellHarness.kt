@@ -160,7 +160,11 @@ internal class TvShellDriver(private val compose: AndroidComposeTestRule<Activit
         /** Search rows as an addon answers them: titles carrying the query, or for [PERSON] her credits and one documentary. */
         fun searchAnswer(query: String): List<JsonObject> =
             if (query.trim().equals(PERSON, ignoreCase = true)) listOf(found("movie", personMovies + "$PERSON: A Life"), found("series", personSeries))
+            else if (query.trim().equals(EXACT, ignoreCase = true)) listOf(found("movie", listOf("$EXACT Again", EXACT, "Return to $EXACT")))
             else listOf(found("movie", List(18) { "$query ${it + 1}" }))
+
+        /** A title search whose answer holds the title itself, second, among near ones ("found-movie-1"). */
+        const val EXACT = "Harbor Lights"
 
         /**
          * A core whose model is this document: four shelves, five titles in progress, whichever title's page was asked
