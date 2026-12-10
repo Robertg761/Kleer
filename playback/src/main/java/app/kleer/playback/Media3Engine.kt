@@ -174,7 +174,12 @@ class Media3Engine internal constructor(
     }
     override val transferredBytes: Long get() = if (directUrl != null) received.get() else -1
     override val progressReady get() = timelineReady && player != null
-    override val positionMs get() = if (progressReady) player!!.currentPosition.coerceAtLeast(0) else preparation.positionMs
+    override val positionMs get() = if (progressReady) player!!.let { current ->
+        // With sound timing "later" the sound's tail outlasts the picture: the position is held at the duration.
+        val delayUs = soundDelay.delayUs
+        val position = current.currentPosition.coerceAtLeast(0)
+        if (delayUs == 0L) position else positionWithinDuration(position, current.duration)
+    } else preparation.positionMs
     override val bufferedPositionMs get() = if (progressReady) player!!.bufferedPosition.coerceAtLeast(0) else preparation.positionMs
     override val durationMs get() = if (progressReady) player!!.duration.takeIf { it != C.TIME_UNSET }?.coerceAtLeast(0) ?: 0L else 0L
     /**
