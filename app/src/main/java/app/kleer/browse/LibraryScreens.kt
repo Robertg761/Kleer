@@ -191,6 +191,8 @@ internal fun LibraryEntry.caption(): String = when {
                             .then(link(LibraryFilters.size + 2)) else Modifier)
                         if (realDebrid) app.kleer.features.RealDebridLibraryButton(if (tv) restorationFocus("real-debrid", { focus }) { focus = it }
                             .then(link(LibraryFilters.size + 3)) else Modifier)
+                        // Phones only: draws nothing on a TV, so it never joins the TV's focus chain.
+                        app.kleer.features.DownloadsLibraryButton()
                     }
                 }
             }

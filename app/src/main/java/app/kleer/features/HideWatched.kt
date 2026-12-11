@@ -89,6 +89,7 @@ internal object BrowsingSettings : SettingsSlot {
             CinemaListRow("Real-Debrid key", env.opener(RealDebridKeyPane.id),
                 supporting = saved?.let { RealDebridKey.masked(it) } ?: "For Your Real-Debrid files, when Comet isn't set up",
                 onClick = { env.openPane(RealDebridKeyPane.id) })
+            DownloadOverMobileRow(env)
         }
     }
 }

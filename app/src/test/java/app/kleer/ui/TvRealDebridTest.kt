@@ -75,6 +75,8 @@ class TvRealDebridTest {
         tv.settle(1_000)
         assertTrue(compose.onAllNodesWithText("Real-Debrid").fetchSemanticsNodes().isEmpty())
         assertTrue(calls.isEmpty())
+        // Phone downloads never show on a TV.
+        assertTrue(compose.onAllNodesWithText("Downloads").fetchSemanticsNodes().isEmpty())
     }
 
     @Test fun listOpenAPackPlayAFileAndBackReturnsToTheSameRow() {
