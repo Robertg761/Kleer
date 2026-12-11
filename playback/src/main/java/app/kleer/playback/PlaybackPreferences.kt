@@ -59,9 +59,12 @@ data class PlaybackPreferences(
     val preferredAddonKey: String? = null,
     /** "Skip intro" and "Skip recap" in series, from community timestamp databases: off, a button, or by themselves. */
     val skipIntros: IntroSkipMode = IntroSkipMode.BUTTON,
+    /** Coming back after a long pause starts this much earlier ([ResumeRewind]); 0 is off. */
+    val resumeRewindMs: Long = ResumeRewind.DEFAULT_MS,
 ) {
     init {
         require(seekStepMs in supportedSeekStepsMs) { "Unsupported playback seek step" }
+        require(resumeRewindMs in ResumeRewind.CHOICES) { "Unsupported resume rewind" }
         require(preferredAddonKey == null || addonIdentity.matches(preferredAddonKey)) { "Invalid preferred provider identity" }
     }
 }

@@ -1532,6 +1532,11 @@ private fun PlayerPanelBody(kind: PlayerSelector, controller: PlaybackController
                     val current = controller.state.value.preferences
                     controller.updatePreferences(current.copy(progressiveSeeking = !current.progressiveSeeking))
                 }, supporting = "Hold left or right to speed up")
+                // Its own choice, kept beside the other seeking settings; each press moves to the next length.
+                PanelRow("$REWIND_SETTING · ${rewindLabel(state.preferences.resumeRewindMs)}", {
+                    val current = controller.state.value.preferences
+                    controller.updatePreferences(current.copy(resumeRewindMs = nextRewind(current.resumeRewindMs)))
+                }, supporting = REWIND_HINT, opens = false)
             }
             PlayerSelector.TIME -> TimeDisplay.entries.forEach { display ->
                 val selected = state.preferences.timeDisplay == display

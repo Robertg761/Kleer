@@ -119,6 +119,19 @@ class PlaybackPreferenceStoreTest {
         }
     }
 
+    @Test fun rewindWhenResumingRoundTripsAndDefaultsToFiveSeconds() = runBlocking<Unit> {
+        val file = File(temporary.root, "rewind.preferences_pb")
+        withDataStore(file) { assertEquals(5_000L, DataStorePlaybackPreferenceStore(it).load().getOrThrow().resumeRewindMs) }
+        withDataStore(file) { DataStorePlaybackPreferenceStore(it).save(PlaybackPreferences(resumeRewindMs = 0)).getOrThrow() }
+        withDataStore(file) { assertEquals(0L, DataStorePlaybackPreferenceStore(it).load().getOrThrow().resumeRewindMs) }
+        withDataStore(file) { DataStorePlaybackPreferenceStore(it).save(PlaybackPreferences(resumeRewindMs = 30_000)).getOrThrow() }
+        withDataStore(file) { assertEquals(30_000L, DataStorePlaybackPreferenceStore(it).load().getOrThrow().resumeRewindMs) }
+        withDataStore(file) { dataStore ->
+            dataStore.edit { it[longPreferencesKey("playback_resume_rewind_ms")] = 7_000L }
+            assertEquals("A length not offered is the default", 5_000L, DataStorePlaybackPreferenceStore(dataStore).load().getOrThrow().resumeRewindMs)
+        }
+    }
+
     @Test fun anUnknownIntroChoiceFallsBackToTheOldSwitch() {
         assertEquals(IntroSkipMode.OFF, introSkipMode("SOMETHING_NEW", false))
         assertEquals(IntroSkipMode.BUTTON, introSkipMode(3, true))

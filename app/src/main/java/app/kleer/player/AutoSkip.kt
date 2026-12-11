@@ -82,8 +82,13 @@ internal class AutoSkipper {
     /** A new viewing of the same episode (Replay after the end): every part may be skipped once more. */
     fun reset() { handled.clear(); lastMs = null; adopting = false }
 
-    /** Playback is playing at [positionMs]. Returns the part to jump past now, if any. */
-    fun observe(positionMs: Long, segments: SkipSegments): SkipSegment? {
+    /**
+     * Playback is playing at [positionMs]. Returns the part to jump past now, if any. [rewoundFromMs]: playback was
+     * started a few seconds before the place the viewer left ([app.kleer.playback.PlaybackState.rewoundFromMs]). A part
+     * that place was already past is being replayed on purpose: it is left to the viewer, so a rewind never loops
+     * into a jump.
+     */
+    fun observe(positionMs: Long, segments: SkipSegments, rewoundFromMs: Long? = null): SkipSegment? {
         val previous = lastMs
         lastMs = positionMs
         if (adopting && segments.segments.isNotEmpty()) {
@@ -95,7 +100,8 @@ internal class AutoSkipper {
         if (segment.kind in handled) return null
         handled += segment.kind
         val played = previous == null || positionMs - previous in 0..NATURAL_STEP_MS
-        return segment.takeIf { played }
+        val replaying = rewoundFromMs != null && positionMs < rewoundFromMs && segment.endMs - SkipSegments.SKIP_TAIL_MS <= rewoundFromMs
+        return segment.takeIf { played && !replaying }
     }
 
     companion object {
@@ -130,16 +136,17 @@ internal class SkipNote(val kind: SkipKind)
         if (!enabled) return@LaunchedEffect
         if (switchedOn) skipper.switchedOn()
         // Also looks again when the databases answer, which can be a few seconds into playback.
-        snapshotFlow { playback.value.let { Look(it.positionMs, it.phase, it.live, segments()) } }.collect { look ->
+        snapshotFlow { playback.value.let { Look(it.positionMs, it.phase, it.live, segments(), it.rewoundFromMs) } }.collect { look ->
             if (look.phase == PlaybackPhase.ENDED) skipper.reset()
             // Only while it plays, and not while the viewer drags or steps through the timeline (that ends in a seek).
             if (look.phase != PlaybackPhase.PLAYING || look.live || previewing()) return@collect
-            skipper.observe(look.positionMs, look.segments)?.let { latestJump(it) }
+            skipper.observe(look.positionMs, look.segments, look.rewoundFromMs)?.let { latestJump(it) }
         }
     }
 }
 
-private data class Look(val positionMs: Long, val phase: PlaybackPhase, val live: Boolean, val segments: SkipSegments)
+private data class Look(val positionMs: Long, val phase: PlaybackPhase, val live: Boolean, val segments: SkipSegments,
+    val rewoundFromMs: Long?)
 
 internal val SkipKind.skippedLabel: String get() = if (this == SkipKind.INTRO) "Skipped intro" else "Skipped recap"
 

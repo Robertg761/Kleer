@@ -305,7 +305,7 @@ import app.kleer.features.FeatureToast
                 val selection = result.selection
                 if (selection != null) {
                     val look = loadingLook()
-                    imports.clearPlayback(); player.play(selection, playbackMetadata(model.state.value.details, selection), SourceChoice.AUTOMATIC)
+                    imports.clearPlayback(); player.play(selection, playbackMetadata(model.state.value.details, selection), SourceChoice.AUTOMATIC, resuming = true)
                     handOver(look) { pane = "player" }
                 }
                 else if (model.state.value.details != null) { streamsBack = if (preparationBack == "root" || preparationBack in app.kleer.features.FeaturePaneRoutes) preparationBack else "details"; pane = "streams" }
@@ -836,7 +836,7 @@ import app.kleer.features.FeatureToast
                                         player.updatePreferences(player.state.value.preferences.copy(preferredAddonKey = addonKey))
                                     }
                                     playbackOrigin = "streams"
-                                    imports.clearPlayback(); player.play(selection, playbackMetadata(shown.details, selection), pickedChoice(selection.stream)); throughBlack { pane = "player" } }, onSetupProvider = { openAddons("streams") },
+                                    imports.clearPlayback(); player.play(selection, playbackMetadata(shown.details, selection), pickedChoice(selection.stream), resuming = true); throughBlack { pane = "player" } }, onSetupProvider = { openAddons("streams") },
                                     backLabel = if (frozenWhileExiting(streamsBack).let { it == "root" || it in app.kleer.features.FeaturePaneRoutes }) "Back" else "Back to details") }
                             }
                             else -> if (television) Box(Modifier.fillMaxSize().onPreviewKeyEvent { userKeyed = true; false }) {
