@@ -11,14 +11,17 @@ import kotlinx.coroutines.withContext
 
 /** Account lane: account, profiles and sign-in. */
 internal object AccountFeatures : FeatureModule {
-    override val settings: List<SettingsSlot> = listOf(ViewingStatsSettings, TvLinkTvSettings, TvLinkPhoneSettings)
+    override val settings: List<SettingsSlot> = listOf(ViewingStatsSettings, TvLinkTvSettings, TvLinkPhoneSettings, SimklSettings)
     override val panes: List<FeaturePane> = listOf(ViewingStatsPage, TvCommandPage, TvPairPage, TvSearchPage, PhoneTvPage)
     override val titleActions: List<TitleAction> = listOf(PlayOnTvAction)
     override val episodeActions: List<EpisodeAction> = listOf(PlayEpisodeOnTv)
+    override val homeRows: List<HomeRowsTransform> = listOf(SimklWatchlistRow)
 
     override fun onStart(env: FeatureStartEnv) {
         // Play on TV: the TV listens and the phone looks for TVs, only while Kleer is in the foreground.
         TvLink.start(env)
+        // Simkl: watched marks out, the watchlist in; does nothing without a client id and a connected profile.
+        SimklSync.start(env)
         val log = ViewingLog.get(env.context)
         ViewingRecorder(env.scope, env.playback.state, env.playback.nowPlaying, env::profileId, log,
             clock = SystemClock::elapsedRealtime, today = { LocalDate.now().toEpochDay().toInt() }, io = Dispatchers.IO).start()

@@ -64,6 +64,10 @@ _Avoid_: seen, completed, done
 The addons a person has added, in their chosen order, with each addon's settings (for example a debrid service key).
 _Avoid_: plugins, sources
 
+**Simkl connection**
+A **Profile**'s link to its own Simkl account (a separate tracking service), made on this device in Settings. **Watched marks** set in Kleer are sent to Simkl's history, and Simkl's watchlist shows as a Home row. Never synced through the **Kleer account**.
+_Avoid_: Simkl sync, Simkl login
+
 **Viewing stats**
 A **Profile**'s page of how much they have watched: time watched, titles finished, Most watched, top genres and "Your year". Every hour figure is real playing time from the **Viewing log**, labelled with the day the log began ("Since 10 Dec 2026"); nothing before it is estimated. The synced viewing history gives only counts (films and episodes finished) and the order of Most watched (and of top genres until the log has a month of data); its overall time watched is never shown, because it counts most of a series twice.
 _Avoid_: analytics, insights, wrapped
