@@ -112,6 +112,8 @@ class PhoneDownloadsUiTest {
         assertTrue(played!!.local)
         assertEquals("Finished Film", played!!.title)
         assertEquals(0L, played!!.resumeMs)
+        // Final review: the viewing log counts it as the film it is.
+        assertEquals(app.kleer.playback.NowPlaying("movie", "tt1", "tt1"), played!!.catalog)
     }
 
     /** The real path: the player opens over the page with the file, and Back returns to Downloads. */
