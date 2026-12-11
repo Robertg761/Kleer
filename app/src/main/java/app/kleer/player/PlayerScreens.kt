@@ -97,7 +97,7 @@ import app.kleer.ui.*
 import java.util.Date
 import kotlinx.coroutines.delay
 
-private enum class PlayerSelector { SETTINGS, TRACKS, SUBTITLE_LANGUAGE, SLEEP, SPEED, PICTURE, SEEK, TIME, SYNC, EPISODES }
+private enum class PlayerSelector { SETTINGS, TRACKS, SUBTITLE_LANGUAGE, SLEEP, SPEED, PICTURE, SEEK, TIME, SYNC, EPISODES, SOUND_SYNC }
 private fun PlaybackState.canChooseSpeed(): Boolean =
     phase !in setOf(PlaybackPhase.IDLE, PlaybackPhase.FAILED, PlaybackPhase.ENDED) &&
         ((!capabilitiesKnown && phase == PlaybackPhase.RESOLVING) || canSetSpeed)
@@ -277,9 +277,9 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
         selector = kind
     }
     fun closeAll(restore: Boolean = true) {
-        if (selector == PlayerSelector.SYNC) showControls()
+        if (selector == PlayerSelector.SYNC || selector == PlayerSelector.SOUND_SYNC) showControls()
         restoreFocus = if (restore) when (selector) {
-            PlayerSelector.TRACKS, PlayerSelector.SUBTITLE_LANGUAGE, PlayerSelector.SYNC -> PlayerSelector.TRACKS
+            PlayerSelector.TRACKS, PlayerSelector.SUBTITLE_LANGUAGE, PlayerSelector.SYNC, PlayerSelector.SOUND_SYNC -> PlayerSelector.TRACKS
             PlayerSelector.EPISODES -> PlayerSelector.EPISODES
             else -> PlayerSelector.SETTINGS
         } else null
@@ -417,7 +417,7 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
         TimeDisplay.FINISH_TIME -> trailingLabel()
     }
     // Keep subtitles above the visible controls (and back at the bottom once they hide).
-    val syncOpen = selector == PlayerSelector.SYNC
+    val syncOpen = selector == PlayerSelector.SYNC || selector == PlayerSelector.SOUND_SYNC
     val bottomShown = controlsVisible && active && !preparing
     LaunchedEffect(bottomShown, controlsLocked, pictureInPicture, controlsHeightPx, syncOpen) {
         controller.setSubtitleInset(if (bottomShown && !controlsLocked && !pictureInPicture && !syncOpen) controlsHeightPx else 0)
@@ -800,7 +800,9 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                     .clip(CinemaShapes.Pill).background(Color.Black.copy(alpha = .6f)).padding(horizontal = 16.dp, vertical = 8.dp),
                     style = CinemaStyle.LabelL)
             }
-            if (syncOpen && !pictureInPicture) {
+            if (selector == PlayerSelector.SOUND_SYNC && !pictureInPicture)
+                SoundTimingStrip(controller, state, gutter, { closeAll() }, Modifier.align(Alignment.TopCenter))
+            if (selector == PlayerSelector.SYNC && !pictureInPicture) {
                 // Non-modal: the subtitles being adjusted stay visible below the strip.
                 val syncFocus = remember { FocusRequester() }
                 LaunchedEffect(Unit) { try { syncFocus.requestFocus() } catch (_: IllegalStateException) {} }
@@ -1275,7 +1277,7 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
             }
 
             if (!pictureInPicture) {
-                val held = rememberHeld(selector?.takeIf { it != PlayerSelector.SYNC })
+                val held = rememberHeld(selector?.takeIf { it != PlayerSelector.SYNC && it != PlayerSelector.SOUND_SYNC })
                 val side = television || maxWidth > maxHeight
                 // Dim and dismiss layer. Pointer-only, so it never joins focus traversal. A television has nothing to tap,
                 // and leaves the picture as it is beside the menu.
@@ -1328,6 +1330,7 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                                     subtitleLanguageFocus = subtitleLanguageFocus, clearSubtitleRestore = { restoreSubtitleLanguage = null },
                                     onOpenSubtitleLanguage = ::openSubtitleLanguage,
                                     onOpenSync = { selector = PlayerSelector.SYNC; controlsVisible = false },
+                                    onOpenSoundSync = { selector = PlayerSelector.SOUND_SYNC; controlsVisible = false },
                                     compactControls = compact, onStopPlayback = onStopPlayback, previousEpisodeLabel = previousEpisodeLabel,
                                     onPreviousEpisode = onPreviousEpisode, skipAvailable = skipLookup != null)
                             }
@@ -1394,6 +1397,7 @@ private fun PlayerPanelBody(kind: PlayerSelector, controller: PlaybackController
     onAccept: ((PlaybackPreferences) -> PlaybackPreferences) -> Unit, onLock: () -> Unit,
     subtitleLanguage: String?, restoreSubtitleLanguage: String?, subtitleLanguageFocus: FocusRequester,
     clearSubtitleRestore: () -> Unit, onOpenSubtitleLanguage: (String) -> Unit, onOpenSync: () -> Unit,
+    onOpenSoundSync: () -> Unit,
     compactControls: Boolean, onStopPlayback: (() -> Unit)?,
     previousEpisodeLabel: String?, onPreviousEpisode: () -> Unit, skipAvailable: Boolean) {
     val currentChoiceFocus = remember(kind) { FocusRequester() }
@@ -1423,6 +1427,7 @@ private fun PlayerPanelBody(kind: PlayerSelector, controller: PlaybackController
         PlayerSelector.TRACKS -> "Audio & subtitles"
         PlayerSelector.SUBTITLE_LANGUAGE -> "Subtitles · ${subtitleLanguage.orEmpty()}"
         PlayerSelector.SYNC -> "Subtitle timing"
+        PlayerSelector.SOUND_SYNC -> SOUND_TIMING
         PlayerSelector.SLEEP -> "Sleep timer"
         PlayerSelector.SPEED -> PlaybackSettingNames.SPEED
         PlayerSelector.PICTURE -> PlaybackSettingNames.PICTURE
@@ -1472,7 +1477,7 @@ private fun PlayerPanelBody(kind: PlayerSelector, controller: PlaybackController
                 PanelRow("Stop playback", { onCloseAll(false); (onStopPlayback ?: onChooseSource)() }, icon = KleerIcons.Stop, opens = false)
             }
             PlayerSelector.TRACKS -> TracksPage(controller, state, wide, ::focusCurrent, onCloseAll, restoreSubtitleLanguage,
-                subtitleLanguageFocus, onOpenSubtitleLanguage, onOpenSync)
+                subtitleLanguageFocus, onOpenSubtitleLanguage, onOpenSync, onOpenSoundSync)
             PlayerSelector.SUBTITLE_LANGUAGE -> {
                 // The live list, not the grouped one: it grows while addons answer and survives regrouping.
                 val variants = subtitleVariants(state.subtitles, subtitleLanguage)
@@ -1488,7 +1493,7 @@ private fun PlayerPanelBody(kind: PlayerSelector, controller: PlaybackController
                     variants.isEmpty() -> PanelNote("These subtitles are no longer offered for this video.")
                 }
             }
-            PlayerSelector.SYNC -> Unit // Rendered as a non-modal strip over the video.
+            PlayerSelector.SYNC, PlayerSelector.SOUND_SYNC -> Unit // Rendered as a non-modal strip over the video.
             PlayerSelector.EPISODES -> Unit // The episode picker is its own page (EpisodePicker).
             PlayerSelector.SLEEP -> {
                 CinemaText("Pause playback after a while. Stopping or changing videos clears this timer.",
@@ -1554,7 +1559,8 @@ private fun PlayerPanelBody(kind: PlayerSelector, controller: PlaybackController
 @Composable
 private fun ColumnScope.TracksPage(controller: PlaybackController, state: PlaybackState, wide: Boolean,
     focusCurrent: (Boolean) -> Modifier, onCloseAll: (Boolean) -> Unit, restoreSubtitleLanguage: String?,
-    subtitleLanguageFocus: FocusRequester, onOpenSubtitleLanguage: (String) -> Unit, onOpenSync: () -> Unit) {
+    subtitleLanguageFocus: FocusRequester, onOpenSubtitleLanguage: (String) -> Unit, onOpenSync: () -> Unit,
+    onOpenSoundSync: () -> Unit) {
     val options = state.preferences.options
     val audioRows = remember(state.audio) { LanguageNames.rows(state.audio) }
     val subtitleRows = remember(state.subtitles) { LanguageNames.rows(state.subtitles) }
@@ -1583,6 +1589,8 @@ private fun ColumnScope.TracksPage(controller: PlaybackController, state: Playba
             PanelRow(row.title, { controller.selectAudio(row.track.id); onCloseAll(true) },
                 focusCurrent(row.track.selected), selected = row.track.selected)
         }
+        if (state.audio.isNotEmpty()) PanelRow("$SOUND_TIMING · ${soundDelayLabel(state.soundDelayMs)}", onOpenSoundSync,
+            icon = KleerIcons.Timer)
     }
     val subtitles: @Composable ColumnScope.() -> Unit = {
         PanelSection("Subtitles")

@@ -73,7 +73,9 @@ internal fun isBitstreamAudio(sampleMimeType: String?): Boolean = sampleMimeType
 internal class KleerRenderersFactory(context: Context, private val pcmOnly: Boolean,
     private val subtitleDelay: SubtitleDelay = SubtitleDelay(),
     /** Read on the playback thread: decode Dolby Vision as its base layer (see [KleerVideoRenderer]). */
-    private val dolbyVisionBaseLayerOnly: (codecs: String?) -> Boolean = { false }) : DefaultRenderersFactory(context) {
+    private val dolbyVisionBaseLayerOnly: (codecs: String?) -> Boolean = { false },
+    /** Read on the playback thread: the viewer's sound timing (see [SoundDelaySink]). */
+    private val soundDelay: SoundDelay = SoundDelay()) : DefaultRenderersFactory(context) {
     init {
         // Fall back to another (often software) decoder when the preferred hardware decoder cannot start.
         setEnableDecoderFallback(true)
@@ -100,7 +102,11 @@ internal class KleerRenderersFactory(context: Context, private val pcmOnly: Bool
         out += defaults.filterNot { it is MediaCodecVideoRenderer }
     }
 
-    override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink? {
+    override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink? =
+        // Both the platform and the FFmpeg audio renderers write to this one sink.
+        buildDefaultAudioSink(context, enableFloatOutput, enableAudioTrackPlaybackParams)?.let { SoundDelaySink(it, soundDelay) }
+
+    private fun buildDefaultAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink? {
         if (!pcmOnly) return super.buildAudioSink(context, enableFloatOutput, enableAudioTrackPlaybackParams)
         // No Context: the sink keeps the stereo PCM capabilities instead of following HDMI/ARC reports.
         @Suppress("DEPRECATION")
