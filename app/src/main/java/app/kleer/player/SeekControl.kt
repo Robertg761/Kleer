@@ -297,6 +297,8 @@ internal fun SeekControl(owner: SeekInputOwner, state: PlaybackState, modifier: 
         else shown.animateTo(fraction, tween(500, easing = LinearEasing))
     }
     val played = if (enabled) CinemaColors.Accent else CinemaColors.TextDisabled
+    // Chapter marks change only with the file or its duration, never with the position.
+    val marks = remember(state.chapters, duration) { chapterMarks(state.chapters, duration) }
     Box(modifier.fillMaxWidth().height(barHeight).onSizeChanged { widthPx = it.width }
         .semantics {
             contentDescription = "Seek position"
@@ -360,13 +362,27 @@ internal fun SeekControl(owner: SeekInputOwner, state: PlaybackState, modifier: 
             if (buffered > 0f) drawLine(CinemaColors.GlassStrong, Offset(x(0f), y), Offset(x(buffered), y), thickness, StrokeCap.Round)
             val f = shown.value
             drawLine(played, Offset(x(0f), y), Offset(x(f), y), thickness, StrokeCap.Round)
+            // Chapter starts: a short gap cut across the track, a few pixels wide.
+            if (marks.isNotEmpty()) {
+                val gap = (if (slim) 2.dp else 3.dp).toPx()
+                val reach = thickness / 2 + 1.dp.toPx()
+                // Marks closer than a few pixels to the last one drawn would merge into a band: they are left out.
+                val apart = 4.dp.toPx() + gap
+                var last = Float.NEGATIVE_INFINITY
+                for (mark in marks) {
+                    val at = x(mark)
+                    if (at - last < apart) continue
+                    drawLine(CinemaColors.Ink, Offset(at, y - reach), Offset(at, y + reach), gap)
+                    last = at
+                }
+            }
             if (enabled || duration != null) {
                 val radius = (if (slim) 4.dp + 3.dp * e else 6.dp + 3.dp * e).toPx()
                 if (e > 0f) drawCircle(CinemaColors.Accent.copy(alpha = .35f * e), radius + (if (slim) 5.dp else 8.dp).toPx() * e, Offset(x(f), y))
                 drawCircle(played, radius, Offset(x(f), y))
             }
         }
-        if (previewing && duration != null) SeekBubble(formatPlaybackTime(position), fraction, engaged)
+        if (previewing && duration != null) SeekBubble(seekBubbleText(state.chapters, position), fraction, engaged)
     }
 }
 
@@ -375,10 +391,13 @@ internal fun SeekControl(owner: SeekInputOwner, state: PlaybackState, modifier: 
  * placed above the 48 dp control, inside the overlay's top padding) and is invisible to accessibility, which already
  * hears the position through the control's own state.
  */
+private val SeekBubbleMaxWidth = 320.dp
+
 @Composable private fun SeekBubble(text: String, fraction: Float, engaged: State<Float>) {
     CinemaText(text, Modifier
         .layout { measurable, constraints ->
-            val placeable = measurable.measure(Constraints(maxWidth = constraints.maxWidth))
+            // A long chapter name ends in "…" instead of running across the whole screen.
+            val placeable = measurable.measure(Constraints(maxWidth = minOf(constraints.maxWidth, SeekBubbleMaxWidth.roundToPx())))
             val inset = SeekTrackInset.roundToPx()
             val track = (constraints.maxWidth - inset * 2).coerceAtLeast(0)
             val x = (inset + track * fraction - placeable.width / 2f).toInt()

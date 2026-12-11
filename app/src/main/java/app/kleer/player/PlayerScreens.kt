@@ -97,7 +97,7 @@ import app.kleer.ui.*
 import java.util.Date
 import kotlinx.coroutines.delay
 
-private enum class PlayerSelector { SETTINGS, TRACKS, SUBTITLE_LANGUAGE, SLEEP, SPEED, PICTURE, SEEK, TIME, SYNC, EPISODES, SOUND_SYNC }
+private enum class PlayerSelector { SETTINGS, TRACKS, SUBTITLE_LANGUAGE, SLEEP, SPEED, PICTURE, SEEK, TIME, SYNC, EPISODES, SOUND_SYNC, CHAPTERS }
 private fun PlaybackState.canChooseSpeed(): Boolean =
     phase !in setOf(PlaybackPhase.IDLE, PlaybackPhase.FAILED, PlaybackPhase.ENDED) &&
         ((!capabilitiesKnown && phase == PlaybackPhase.RESOLVING) || canSetSpeed)
@@ -281,6 +281,7 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
         restoreFocus = if (restore) when (selector) {
             PlayerSelector.TRACKS, PlayerSelector.SUBTITLE_LANGUAGE, PlayerSelector.SYNC, PlayerSelector.SOUND_SYNC -> PlayerSelector.TRACKS
             PlayerSelector.EPISODES -> PlayerSelector.EPISODES
+            PlayerSelector.CHAPTERS -> PlayerSelector.CHAPTERS
             else -> PlayerSelector.SETTINGS
         } else null
         restoreSubtitleLanguage = null
@@ -1117,6 +1118,9 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                                     if (nextEpisodeLabel != null && state.phase != PlaybackPhase.ENDED)
                                         PlayerIconButton(KleerIcons.SkipNext, "Next episode", onNextEpisode,
                                             named("Next episode · $nextEpisodeLabel"), size = 40.dp, iconSize = 20.dp)
+                                    if (state.chapters.isNotEmpty()) PlayerIconButton(ChapterIcon, CHAPTERS,
+                                        { open(PlayerSelector.CHAPTERS) }, Modifier.focusRequester(launcherFocus.getValue(PlayerSelector.CHAPTERS))
+                                            .then(named(CHAPTERS)), size = 40.dp, iconSize = 20.dp)
                                     PlayerIconButton(KleerIcons.Subtitles, "Audio & subtitles", { open(PlayerSelector.TRACKS) },
                                         Modifier.focusRequester(launcherFocus.getValue(PlayerSelector.TRACKS)).then(named("Audio & subtitles")),
                                         size = 40.dp, iconSize = 20.dp)
@@ -1226,6 +1230,8 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                                 // The preparing layer owns the only Cancel until the first picture arrives.
                                 if (started && state.phase == PlaybackPhase.BUFFERING)
                                     PlayerPill("Cancel", Icons.Default.Close, onChooseSource, quiet = true, size = pillSize)
+                                if (state.chapters.isNotEmpty()) PlayerPill(CHAPTERS, ChapterIcon, { open(PlayerSelector.CHAPTERS) },
+                                    Modifier.focusRequester(launcherFocus.getValue(PlayerSelector.CHAPTERS)), size = pillSize)
                                 PlayerPill("Audio & subtitles", KleerIcons.Subtitles, { open(PlayerSelector.TRACKS) },
                                     Modifier.focusRequester(launcherFocus.getValue(PlayerSelector.TRACKS)), size = pillSize)
                                 PlayerPill("Playback settings", KleerIcons.Tune, { open(PlayerSelector.SETTINGS) },
@@ -1434,9 +1440,10 @@ private fun PlayerPanelBody(kind: PlayerSelector, controller: PlaybackController
         PlayerSelector.SEEK -> PlaybackSettingNames.SKIP_STEP
         PlayerSelector.TIME -> PlaybackSettingNames.TIME
         PlayerSelector.EPISODES -> "Episodes"
+        PlayerSelector.CHAPTERS -> CHAPTERS
     }
     PlayerPanelPage(title, when (kind) {
-        PlayerSelector.SETTINGS, PlayerSelector.TRACKS -> "Close"
+        PlayerSelector.SETTINGS, PlayerSelector.TRACKS, PlayerSelector.CHAPTERS -> "Close"
         PlayerSelector.SUBTITLE_LANGUAGE -> "Back to Audio & subtitles"
         else -> "Back to settings"
     }, onClose, fill = side, modifier = if (side) Modifier.fillMaxSize() else Modifier.fillMaxWidth()) {
@@ -1495,6 +1502,9 @@ private fun PlayerPanelBody(kind: PlayerSelector, controller: PlaybackController
             }
             PlayerSelector.SYNC, PlayerSelector.SOUND_SYNC -> Unit // Rendered as a non-modal strip over the video.
             PlayerSelector.EPISODES -> Unit // The episode picker is its own page (EpisodePicker).
+            PlayerSelector.CHAPTERS -> ChapterChoices(state.chapters, controller.state.value.positionMs, ::focusCurrent) { startMs ->
+                controller.seekTo(startMs); onCloseAll(true)
+            }
             PlayerSelector.SLEEP -> {
                 CinemaText("Pause playback after a while. Stopping or changing videos clears this timer.",
                     Modifier.padding(horizontal = 8.dp, vertical = 4.dp), style = CinemaStyle.BodyM, color = CinemaColors.TextSecondary)

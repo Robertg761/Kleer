@@ -3,6 +3,8 @@ package app.kleer.playback
 import app.kleer.core.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonObject
 
 enum class Seekability { UNKNOWN, SEEKABLE, UNSEEKABLE }
@@ -105,6 +107,8 @@ data class PlaybackState(val phase: PlaybackPhase = PlaybackPhase.IDLE, val posi
     val sourceSwitches: Int = 0,
     /** A connection failure is shown, and playback carries on by itself once the source's server answers again. */
     val waitingForConnection: Boolean = false,
+    /** Chapter marks of the playing file (at least two), read in the background after it started; empty when it has none. */
+    val chapters: List<Chapter> = emptyList(),
     /**
      * This start was set a few seconds before the place the viewer left, which is this ([ResumeRewind]); null once
      * playback passes it or the viewer seeks. Until then progress is saved as this, never earlier.
@@ -199,6 +203,12 @@ interface PlaybackEngine {
     fun setSubtitleDelay(delayMs: Long) {}
     /** Sound timing; positive plays the sound later. Set before [prepare] and at any time during playback. */
     fun setSoundDelay(delayMs: Long) {}
+    /**
+     * Chapter marks of the playing file, read cheaply after playback started (bounded bytes, off the main thread); empty
+     * when the file has none or they cannot be read without cost. Null when the read did not complete (a request failed or
+     * timed out, or the file is not ready): it may be tried again at the next start of the file. Cancellable.
+     */
+    suspend fun readChapters(durationMs: Long): List<Chapter>? = emptyList()
     fun seekToLiveEdge() {}
     /** The user is choosing subtitles now; preference changes must not trigger automatic choices. */
     fun noteManualSubtitleChoice() {}
@@ -223,6 +233,9 @@ const val MAX_SUBTITLE_DELAY_MS = 600_000L
 /** After playing starts: the first frame and the start-up pieces always come before the video hash. */
 internal const val VIDEO_IDENTITY_DELAY_MS = 5_000L
 private const val END_GUARD_MS = 2_000L
+/** Chapters are read this long after the video started playing, so the start never shares the connection with them. */
+internal const val CHAPTER_READ_DELAY_MS = 3_000L
+internal const val CHAPTER_READ_TIMEOUT_MS = 10_000L
 private const val STORAGE_RESTART_PROGRESS_MS = 5 * 60_000L
 
 /** Call from the owner scope's dispatcher (Android uses Main.immediate). */
@@ -284,6 +297,12 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
     private var titleResumeMs = 0L
     private var subtitleInsetPx = 0
     private var soundDelayMs = 0L
+    /** Chapters belong to the file: a restart of it keeps them (and does not read them again), another file starts without. */
+    private var chapters: List<Chapter> = emptyList()
+    private var chaptersRead = false
+    private var chapterJob: Job? = null
+    /** The chapter read and the video-hash read take turns, so the host never sees both at once besides the player. */
+    private val backgroundReads = Mutex()
     /** What the core holds as this video's resume offset; null until this playback has synced it. */
     private var coreOffsetMs: Long? = null
     private var lastPeriodicReport: Pair<Long, PlaybackPhase>? = null
@@ -454,6 +473,7 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         if (!sameStream) { audioRestarted = false; storageRestartedAtMs = null; titleResumeMs = selection.resumeMs.coerceAtLeast(0) }
         // Sound timing belongs to the file: a restart of it (retry, healing, parked resume) keeps it, another file starts in sync.
         if (!sameStream) soundDelayMs = 0
+        if (!sameStream) { chapters = emptyList(); chaptersRead = false }
         // Restarting the same source (retry, automatic restart, parked resume) keeps the sleep timer, and so does a
         // source Kleer started in place of one that failed.
         clear(endService = false, keepSleepTimer = sameStream || keepSleepTimer)
@@ -483,7 +503,7 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         mutableState.value = withProgressStatus(PlaybackState(if (startPlaying) PlaybackPhase.RESOLVING else PlaybackPhase.PAUSED,
             selection.resumeMs, playWhenReady = startPlaying, preferences = mutableState.value.preferences, effectiveSpeed = mutableState.value.effectiveSpeed, sourceGeneration = generation,
             startedFromMs = selection.resumeMs.coerceAtLeast(0), recovery = recovery, sourceSwitches = chain?.switches ?: 0,
-            soundDelayMs = soundDelayMs, rewoundFromMs = floorMs))
+            soundDelayMs = soundDelayMs, chapters = chapters, rewoundFromMs = floorMs))
         rewinder.started(selection.resumeMs.coerceAtLeast(0))
         resolving = scope.launch {
             val started = send(CoreCommand.StartPlayback(selection, selection.metaId ?: selection.videoId), token).await()
@@ -577,8 +597,11 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         mutableState.first { it.phase == PlaybackPhase.PLAYING }
         delay(VIDEO_IDENTITY_DELAY_MS)
         if (generation != token || engine !== created || mutableState.value.live) return
-        val identity = try { created.videoIdentity() } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { null } ?: return
+        val identity = backgroundReads.withLock {
+            if (generation != token || engine !== created) return
+            try { created.videoIdentity() } catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) { null }
+        } ?: return
         if (generation != token || engine !== created) return
         identities[key] = identity
         val sent = send(CoreCommand.SetVideoParameters(identity.hash, identity.size, filenameHint ?: identity.filename), token).await()
@@ -634,6 +657,7 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         }
         if (event is EngineEvent.PlayIntent) desiredPlaying = event.playWhenReady
         if (event == EngineEvent.Playing) {
+            readChaptersOnce()
             desiredPlaying = true
             playedThisStart = true
             activeSelection?.let { chain?.preferred = it }
@@ -1080,6 +1104,33 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         engine?.setSoundDelay(soundDelayMs)
     }
     fun adjustSoundDelay(deltaMs: Long) = setSoundDelay(soundDelayMs + deltaMs)
+    /**
+     * Once per file, a while after it started playing: chapter marks, in the background with a time limit. A failure or a
+     * timeout means no chapters for now; a restart of the file (retry, healing, parked resume) tries again.
+     */
+    private fun readChaptersOnce() {
+        if (chaptersRead || chapterJob?.isActive == true) return
+        val created = engine ?: return
+        val token = generation
+        chapterJob = scope.launch {
+            delay(CHAPTER_READ_DELAY_MS)
+            if (generation != token || engine !== created) return@launch
+            // One background read at a time: the chapter read and the video-hash read never share the host together.
+            val found = backgroundReads.withLock {
+                if (generation != token || engine !== created) return@launch
+                try {
+                    withTimeoutOrNull(CHAPTER_READ_TIMEOUT_MS) { created.readChapters(created.durationMs) }
+                } catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) { null }
+            }
+            if (generation != token || engine !== created) return@launch
+            // Only a completed read is final; a timeout or a failed request is tried again at the next start of this file.
+            if (found == null) return@launch
+            chaptersRead = true
+            chapters = found
+            if (found.isNotEmpty()) mutableState.value = mutableState.value.copy(chapters = found)
+        }
+    }
     fun setSubtitleInset(px: Int) {
         subtitleInsetPx = px.coerceAtLeast(0)
         engine?.setSubtitleInset(subtitleInsetPx)
@@ -1247,6 +1298,7 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         ticker?.cancel(); ticker = null
         subtitleJob?.cancel(); subtitleJob = null
         identityJob?.cancel(); identityJob = null
+        chapterJob?.cancel(); chapterJob = null
         // Whatever showed for a moment goes with the player. The kept list already shows the viewer's own choice (Off).
         val kept = retained?.let { if (it.subtitlesForAMomentUntilMs != null) it.copy(subtitlesForAMomentUntilMs = null) else it }
         skipBack.reset(); subtitlesBeforeMoment = emptySet()
