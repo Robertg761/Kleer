@@ -60,6 +60,12 @@ _Avoid_: My list, watchlist, saved
 The addons a person has added, in their chosen order, with each addon's settings (for example a debrid service key).
 _Avoid_: plugins, sources
 
+## Home
+
+**Home rows**
+The rows of titles on Home below the billboard, one per addon catalog (and any row Kleer adds itself). Each **Profile** can choose which show and in what order; the choice stays on the device and does not sync. Continue watching is not one of them: it always comes first.
+_Avoid_: shelves, catalogs (in the app's words), sections
+
 ## Switching to Kleer
 
 **Stremio import**
