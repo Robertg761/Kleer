@@ -54,6 +54,12 @@ _Avoid_: plugins, sources
 A one-time copy of a person's Stremio library, watch history and addons into their Kleer account, for people switching from Stremio. It never keeps the two in step afterwards.
 _Avoid_: Stremio sync, migration
 
+## Playback
+
+**Intros and recaps**
+The opening titles and "previously on" part of a series episode, found in community timestamp databases. The setting of the same name offers a Skip button over them (the default), skips them by themselves once per viewing, or is off.
+_Avoid_: outro (that is the credits, which are never skipped by themselves), auto-skip
+
 ## Relationships
 
 - A **Kleer account** can be signed in on many devices; a device is signed in to at most one **Kleer account**, or is a **Guest**.

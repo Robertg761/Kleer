@@ -73,6 +73,58 @@ class PlaybackPreferenceStoreTest {
         }
     }
 
+    /** The intros and recaps switch became three choices: what someone had stored before keeps meaning the same. */
+    @Test fun anOldSkipIntroSwitchKeepsItsMeaning() = runBlocking<Unit> {
+        withDataStore(File(temporary.root, "old-off.preferences_pb")) { dataStore ->
+            dataStore.edit { it[booleanPreferencesKey("playback_skip_intros")] = false }
+            assertEquals(IntroSkipMode.OFF, DataStorePlaybackPreferenceStore(dataStore).load().getOrThrow().skipIntros)
+        }
+        withDataStore(File(temporary.root, "old-on.preferences_pb")) { dataStore ->
+            dataStore.edit { it[booleanPreferencesKey("playback_skip_intros")] = true }
+            assertEquals(IntroSkipMode.BUTTON, DataStorePlaybackPreferenceStore(dataStore).load().getOrThrow().skipIntros)
+        }
+        withDataStore(File(temporary.root, "never.preferences_pb")) { dataStore ->
+            assertEquals(IntroSkipMode.BUTTON, DataStorePlaybackPreferenceStore(dataStore).load().getOrThrow().skipIntros)
+        }
+    }
+
+    @Test fun theIntroChoiceRoundTripsAndAnOlderBuildsLaterSwitchWins() = runBlocking<Unit> {
+        val file = File(temporary.root, "intro-mode.preferences_pb")
+        withDataStore(file) { dataStore ->
+            val store = DataStorePlaybackPreferenceStore(dataStore)
+            store.save(PlaybackPreferences(skipIntros = IntroSkipMode.AUTOMATIC)).getOrThrow()
+            val raw = dataStore.data.first()
+            assertEquals("AUTOMATIC", raw[stringPreferencesKey("playback_intro_skip_mode")])
+            // An older build reads the switch: on, so it shows the button it knows.
+            assertEquals(true, raw[booleanPreferencesKey("playback_skip_intros")])
+        }
+        withDataStore(file) { assertEquals(IntroSkipMode.AUTOMATIC, DataStorePlaybackPreferenceStore(it).load().getOrThrow().skipIntros) }
+        withDataStore(file) { dataStore ->
+            val store = DataStorePlaybackPreferenceStore(dataStore)
+            store.save(PlaybackPreferences(skipIntros = IntroSkipMode.OFF)).getOrThrow()
+            assertEquals(false, dataStore.data.first()[booleanPreferencesKey("playback_skip_intros")])
+            // An older build switched it back on after this one chose: the switch is the newer word.
+            dataStore.edit { it[booleanPreferencesKey("playback_skip_intros")] = true }
+            assertEquals(IntroSkipMode.BUTTON, store.load().getOrThrow().skipIntros)
+        }
+        withDataStore(file) { dataStore ->
+            val store = DataStorePlaybackPreferenceStore(dataStore)
+            store.save(PlaybackPreferences(skipIntros = IntroSkipMode.AUTOMATIC)).getOrThrow()
+            // An older build turned the switch off ("nothing is looked up"): it stays off when this build comes back.
+            dataStore.edit { it[booleanPreferencesKey("playback_skip_intros")] = false }
+            assertEquals(IntroSkipMode.OFF, store.load().getOrThrow().skipIntros)
+            // Agreeing keys keep the three-way choice.
+            store.save(PlaybackPreferences(skipIntros = IntroSkipMode.AUTOMATIC)).getOrThrow()
+            assertEquals(IntroSkipMode.AUTOMATIC, store.load().getOrThrow().skipIntros)
+        }
+    }
+
+    @Test fun anUnknownIntroChoiceFallsBackToTheOldSwitch() {
+        assertEquals(IntroSkipMode.OFF, introSkipMode("SOMETHING_NEW", false))
+        assertEquals(IntroSkipMode.BUTTON, introSkipMode(3, true))
+        assertNull(introSkipMode(null, "true"))
+    }
+
     private suspend fun <T> withDataStore(file: File = File(temporary.root, "playback.preferences_pb"),
         block: suspend (DataStore<Preferences>) -> T): T {
         val job = SupervisorJob()
