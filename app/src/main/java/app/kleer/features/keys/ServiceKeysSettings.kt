@@ -40,11 +40,14 @@ internal object ServiceKeyCopy {
     fun title(service: Service) = "${service.displayName} key"
     fun unlocks(service: Service) = when (service) {
         Service.MdbList -> "Shows IMDb, Rotten Tomatoes and Metacritic scores on title pages."
-        Service.Tmdb -> "Coming soon: films of a series in order, and more."
+        Service.Tmdb -> "Shows the rest of a film's series, in watching order, on its page."
     }
+    /** TMDB's required notice for apps that use its data (developer.themoviedb.org/docs/faq). */
+    const val TmdbNotice = "This product uses the TMDB API but is not endorsed or certified by TMDB."
+    fun credit(service: Service): String? = if (service == Service.Tmdb) TmdbNotice else null
     fun where(service: Service) = when (service) {
         Service.MdbList -> "Free at mdblist.com: sign in, open Preferences, and copy the key under API Access."
-        Service.Tmdb -> "Free at themoviedb.org: sign in, open Settings, then API, and copy the API key."
+        Service.Tmdb -> "Free at themoviedb.org: sign in, open Settings, then API, and copy the API key (or the API read access token)."
     }
     fun state(state: KeyState?) = when {
         state == null -> "…"
@@ -113,6 +116,7 @@ internal suspend fun saveServiceKey(keys: ServiceKeys, service: Service, text: S
 
     CinemaListRow(ServiceKeyCopy.title(service), supporting = ServiceKeyCopy.unlocks(service) + "\n" + ServiceKeyCopy.state(state),
         chevron = false, onClick = { message = null; draft = ""; onToggle() })
+    ServiceKeyCopy.credit(service)?.let { CinemaText(it, Modifier.padding(horizontal = 12.dp), style = CinemaStyle.Caption, muted = true) }
     if (!open) return
     Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         CinemaText(ServiceKeyCopy.where(service), style = CinemaStyle.BodyS, muted = true)
