@@ -42,7 +42,8 @@ internal const val SimklPrivacyLine = "Simkl gets only what this profile watched
  */
 internal object SimklSettings : SettingsSlot {
     override val id = "simkl"
-    @Composable override fun shows(env: SettingsSlotEnv) = true
+    // Hidden in a kids profile: connecting an outside account is the grown-ups' choice.
+    @Composable override fun shows(env: SettingsSlotEnv) = !app.kleer.features.kids.KidsMode.rememberActive(env)
     @Composable override fun Content(env: SettingsSlotEnv) {
         val accounts = remember(env.secrets) { SimklRuntime.get(env.secrets) }
         val profile = env.rememberProfileId()

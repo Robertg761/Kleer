@@ -14,6 +14,14 @@ _Avoid_: offline mode, local account
 One person watching under a **Kleer account**. Each profile has its own **Watch progress**, **Watched marks** and **Library**; **Installed addons** belong to the account and are shared. A device watches as one profile at a time, chosen on "Who's watching?".
 _Avoid_: user, sub-account, Stremio profile
 
+**Profile PIN**
+Four digits a **Profile** can ask for before anyone switches to it. Checked on the device: it keeps a person's list private in the household, it is not strong security.
+_Avoid_: password, passcode
+
+**Kids profile**
+A **Profile** that shows only titles rated at or under its limit (Little kids, Kids, Teens); titles with no rating are hidden. Leaving it or changing it needs the **Main profile**'s PIN.
+_Avoid_: child account, parental mode
+
 **Main profile**
 The profile every **Kleer account** starts with. It holds everything the account synced before profiles existed, and can be renamed but not deleted.
 _Avoid_: owner, default profile

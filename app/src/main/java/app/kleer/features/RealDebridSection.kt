@@ -178,7 +178,9 @@ internal fun problemWords(problem: RealDebridProblem): Pair<String, String> = wh
 /** Whether the Library shows the Real-Debrid button: the profile may see the section and a key is known. */
 @Composable internal fun rememberRealDebridButtonShown(): Boolean {
     val env = LocalFeatureHost.current?.env ?: return false
-    if (!RealDebridSection.allowed(env.rememberProfileId())) return false
+    // Read again once the settings are read: the rule refuses until then (a kids profile is not known before).
+    val loaded by env.settings.loaded.collectAsState()
+    if (!RealDebridSection.allowed(env.rememberProfileId()) || !loaded) return false
     val hasKey by produceState(RealDebridKeys.known, env) { value = RealDebridKeys.find(env) != null }
     return hasKey
 }
@@ -291,6 +293,7 @@ internal object RealDebridPane : FeaturePane {
 internal object RealDebridKeyPane : FeaturePane {
     override val id = "real-debrid-key"
     @Composable override fun Content(env: FeaturePaneEnv) {
+        if (!RealDebridSection.allowed(env.rememberProfileId())) { LaunchedEffect(Unit) { env.back() }; return }
         val scope = rememberCoroutineScope()
         var text by remember { mutableStateOf("") }
         var saved by remember { mutableStateOf<String?>(null) }

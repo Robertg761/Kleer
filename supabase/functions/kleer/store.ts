@@ -5,7 +5,11 @@
 export interface SessionRow { id: string; userId: string; profileId: string; revoked: boolean }
 /** Whose watch history a call reads or writes: an account and one of its profiles. */
 export interface Owner { user: string; profile: string }
-export interface ProfileRow { id: string; name: string; color: number; position: number; createdAt: number }
+export interface ProfileRow {
+  id: string; name: string; color: number; position: number; createdAt: number;
+  /** PIN and kids settings (feature 21): the app's salted PIN hash, the kids flag and limit, and when they changed. */
+  pinHash?: string | null; kids?: boolean | null; maxRating?: string | null; guardUpdatedAt?: number | null;
+}
 export interface LibraryRow { id: string; mtime: number; item: Record<string, unknown> }
 export interface AddonRow {
   key: string;

@@ -244,7 +244,7 @@ test("profiles: the main profile is the account's own history, named from the em
   const a = await signIn(service);
   await service.stremio("datastorePut", { authKey: a, changes: [item("tt1", "2026-12-01T10:00:00Z", 100)] });
   const list = await profiles(service, a);
-  assert.deepEqual(list.profiles, [{ id: "u1", name: "A", color: 0, main: true }]);
+  assert.deepEqual(list.profiles, [{ id: "u1", name: "A", color: 0, main: true, pinHash: null, kids: false, maxRating: null, guardUpdatedAt: null }]);
   assert.equal(list.current, "u1");
   const lib = await service.stremio("datastoreGet", { authKey: a, all: true }) as any[];
   assert.deepEqual(lib.map((i) => i._id), ["tt1"]);
@@ -330,4 +330,62 @@ test("nameFromEmail picks a first name", async () => {
   assert.equal(nameFromEmail("jane.doe42@x.com"), "Jane");
   assert.equal(nameFromEmail("ROBERT_g@x.com"), "Robert");
   assert.equal(nameFromEmail("1234@x.com"), "Me");
+});
+
+test("profiles: a PIN hash and kids settings are kept per profile, newer wins, today's app leaves them alone", async () => {
+  const { service } = setup();
+  const a = await signIn(service);
+  const hash = "p1$20000$c2FsdHNhbHRzYWx0c2FsdA$aGFzaGhhc2hoYXNoaGFzaGhhc2hoYXNoaGFzaGhhc2g";
+  const kid = (await service.kleer("profiles/save", { authKey: a, name: "Kid", pinHash: hash, kids: true, maxRating: "little", guardUpdatedAt: 100 }) as any).profile;
+  assert.equal(kid.pinHash, hash);
+  assert.equal(kid.kids, true);
+  assert.equal(kid.maxRating, "little");
+  assert.equal(kid.guardUpdatedAt, 100);
+  // A rename from today's app (no guard fields) keeps them.
+  await service.kleer("profiles/save", { authKey: a, id: kid.id, name: "Kids", color: 2 });
+  let listed = (await profiles(service, a)).profiles.find((p) => p.id === kid.id) as any;
+  assert.equal(listed.name, "Kids");
+  assert.equal(listed.pinHash, hash);
+  assert.equal(listed.maxRating, "little");
+  // An older copy is ignored; a newer one wins (the PIN removed, the limit raised).
+  await service.kleer("profiles/save", { authKey: a, id: kid.id, name: "Kids", kids: false, guardUpdatedAt: 50 });
+  listed = (await profiles(service, a)).profiles.find((p) => p.id === kid.id);
+  assert.equal(listed.kids, true);
+  await service.kleer("profiles/save", { authKey: a, id: kid.id, name: "Kids", pinHash: null, maxRating: "teens", guardUpdatedAt: 200 });
+  listed = (await profiles(service, a)).profiles.find((p) => p.id === kid.id);
+  assert.equal(listed.pinHash, null);
+  assert.equal(listed.kids, true);
+  assert.equal(listed.maxRating, "teens");
+  assert.equal(listed.guardUpdatedAt, 200);
+  // Never a PIN itself, nor an unknown limit.
+  assert.equal(await code(service.kleer("profiles/save", { authKey: a, id: kid.id, name: "Kids", pinHash: "1234", guardUpdatedAt: 300 })), 2);
+  assert.equal(await code(service.kleer("profiles/save", { authKey: a, id: kid.id, name: "Kids", maxRating: "adults", guardUpdatedAt: 300 })), 2);
+  // The main profile has none of it.
+  const main = (await profiles(service, a)).profiles[0] as any;
+  assert.deepEqual([main.pinHash, main.kids, main.maxRating], [null, false, null]);
+});
+
+test("profiles: a kids profile's session cannot change profiles, and a time from the future never wins for good", async () => {
+  const { service, tick } = setup();
+  const a = await signIn(service);
+  const kid = (await service.kleer("profiles/save", { authKey: a, name: "Kid", kids: true, maxRating: "little", guardUpdatedAt: 1_000_000 }) as any).profile;
+  // A device clock far ahead is held to the service's time, so a later change from a correct clock still wins.
+  await service.kleer("profiles/save", { authKey: a, id: kid.id, name: "Kid", kids: true, maxRating: "kids", guardUpdatedAt: 9e15 });
+  let listed = (await profiles(service, a)).profiles.find((p) => p.id === kid.id) as any;
+  assert.equal(listed.guardUpdatedAt, 1_000_000);
+  tick(10);
+  await service.kleer("profiles/save", { authKey: a, id: kid.id, name: "Kid", kids: true, maxRating: "teens", guardUpdatedAt: 1_000_010 });
+  listed = (await profiles(service, a)).profiles.find((p) => p.id === kid.id) as any;
+  assert.equal(listed.maxRating, "teens");
+  // Watching as the kids profile: no turning it off, no taking the main PIN away, no deleting.
+  const k = (await service.kleer("profiles/switch", { authKey: a, id: kid.id }) as any).authKey;
+  assert.equal(await code(service.kleer("profiles/save", { authKey: k, id: kid.id, name: "Kid", kids: false, guardUpdatedAt: 1_000_020 })), 2);
+  assert.equal(await code(service.kleer("profiles/save", { authKey: k, id: "u1", name: "A", pinHash: null, guardUpdatedAt: 1_000_020 })), 2);
+  assert.equal(await code(service.kleer("profiles/save", { authKey: k, name: "New" })), 2);
+  listed = (await profiles(service, a)).profiles.find((p) => p.id === kid.id) as any;
+  assert.equal(listed.kids, true);
+  // Another profile's session still manages profiles.
+  await service.kleer("profiles/save", { authKey: a, id: kid.id, name: "Kid", kids: false, guardUpdatedAt: 1_000_020 });
+  listed = (await profiles(service, a)).profiles.find((p) => p.id === kid.id) as any;
+  assert.equal(listed.kids, false);
 });

@@ -36,18 +36,25 @@ data class ProfilesUiState(val list: ProfileList = ProfileList(emptyList(), null
     /** The tile (or button) to focus, and a count that rises each time focus should be placed again. */
     val focus: ProfilesFocus? = null, val focusRequest: Int = 0,
     /** The list could not be fetched and none is kept on the device. */
-    val loadFailed: Boolean = false) {
+    val loadFailed: Boolean = false,
+    /** A PIN is being asked before switching to this profile (app.kleer.features.kids). */
+    val pinFor: KleerProfile? = null,
+    /** Why the last PIN was not accepted ("Wrong PIN. 3 tries left."). */
+    val pinMessage: String? = null) {
     val canAdd get() = list.profiles.size < MAX_PROFILES
     /** The device's profile was deleted on another device: it has to pick one before going on. */
     val mustChoose get() = list.profiles.isNotEmpty() && list.currentProfile == null
     /** Back on "Who's watching?" has nowhere in the app to go: it leaves the app, as on the big streaming apps. */
-    val backLeavesApp get() = step == ProfilesStep.Choose && !busy && (gate || mustChoose)
+    val backLeavesApp get() = step == ProfilesStep.Choose && !busy && pinFor == null && (gate || mustChoose)
 
     companion object { const val MAX_PROFILES = 6 }
 }
 
 /** "Who's watching?", switching, and adding, renaming, recolouring and deleting profiles. */
-class ProfilesController(private val scope: CoroutineScope, private val sync: AccountSync) {
+class ProfilesController(private val scope: CoroutineScope, private val sync: AccountSync,
+    /** Profiles with a PIN: asked before switching to them (app.kleer.features.kids.GuardLock). */
+    private val lock: ProfileLock = ProfileLock.None) {
+    private var afterPin: (() -> Unit)? = null
     private val mutable = MutableStateFlow(ProfilesUiState(sync.profiles.value))
     val state: StateFlow<ProfilesUiState> = mutable.asStateFlow()
 
@@ -103,6 +110,42 @@ class ProfilesController(private val scope: CoroutineScope, private val sync: Ac
      * profile's history (true), or at once when it is already the profile in use (false: nothing changed).
      */
     fun choose(id: String, beforeSwitch: () -> Unit = {}, onChosen: (switched: Boolean) -> Unit) {
+        if (mutable.value.busy || mutable.value.pinFor != null) return
+        val now = mutable.value
+        // Asked when switching TO a protected profile, and at start for the profile used last (nobody is watching yet).
+        // Leaving a kids profile asks the main profile's PIN instead (when the target has none of its own).
+        val asks = if (now.list.current != id || now.gate) lock.pinFor(id, now.list.current, now.list.profiles.firstOrNull { it.main }?.id) else null
+        if (asks != null) {
+            val profile = now.list.profiles.firstOrNull { it.id == asks } ?: return
+            afterPin = { proceed(id, beforeSwitch, onChosen) }
+            mutable.update { it.copy(pinFor = profile, pinMessage = null, message = null) }
+            return
+        }
+        proceed(id, beforeSwitch, onChosen)
+    }
+
+    /** The viewer entered [pin] for the profile being switched to. */
+    fun enterPin(pin: String) {
+        val profile = mutable.value.pinFor ?: return
+        scope.launch {
+            val refusal = lock.check(profile.id, pin)
+            if (mutable.value.pinFor?.id != profile.id) return@launch
+            if (refusal == null) {
+                val next = afterPin; afterPin = null
+                mutable.update { it.copy(pinFor = null, pinMessage = null) }
+                next?.invoke()
+            } else mutable.update { it.copy(pinMessage = refusal) }
+        }
+    }
+
+    /** Back (or Cancel) on the PIN pad: stays on the tiles, focus on the profile that asked. */
+    fun cancelPin() {
+        val profile = mutable.value.pinFor ?: return
+        afterPin = null
+        mutable.update { it.copy(pinFor = null, pinMessage = null).focusing(ProfilesFocus.Tile(profile.id)) }
+    }
+
+    private fun proceed(id: String, beforeSwitch: () -> Unit, onChosen: (switched: Boolean) -> Unit) {
         if (mutable.value.busy) return
         if (mutable.value.list.current == id) { mutable.update { it.copy(gate = false) }; onChosen(false); return }
         run(switching = id) {
@@ -114,10 +157,17 @@ class ProfilesController(private val scope: CoroutineScope, private val sync: Ac
 
     // The button under the tiles keeps focus through Manage and Done: it is the same button with another label, so a
     // second press of OK undoes the first instead of landing on whatever took focus.
-    fun manage() { if (!mutable.value.busy) go(ProfilesStep.Manage) }
+    fun manage() { if (!mutable.value.busy && mayManage()) go(ProfilesStep.Manage) }
     fun doneManaging() { if (!mutable.value.busy) go(ProfilesStep.Choose) }
-    fun add() { if (mutable.value.canAdd && !mutable.value.busy) go(ProfilesStep.Edit(null)) }
-    fun edit(profile: KleerProfile) { if (!mutable.value.busy) go(ProfilesStep.Edit(profile)) }
+    fun add() { if (mutable.value.canAdd && !mutable.value.busy && mayManage()) go(ProfilesStep.Edit(null)) }
+
+    /** A kids profile cannot add, rename or delete profiles (deleting itself would leave it without the main PIN). */
+    private fun mayManage(): Boolean {
+        if (lock.mayManage(mutable.value.list.current)) return true
+        mutable.update { it.copy(message = AccountMessage.error(KIDS_CANNOT_MANAGE)) }
+        return false
+    }
+    fun edit(profile: KleerProfile) { if (!mutable.value.busy && mayManage()) go(ProfilesStep.Edit(profile)) }
 
     fun save(name: String, color: Int) {
         val step = mutable.value.step as? ProfilesStep.Edit ?: return
@@ -135,7 +185,7 @@ class ProfilesController(private val scope: CoroutineScope, private val sync: Ac
         }
     }
 
-    fun remove(profile: KleerProfile) = run {
+    fun remove(profile: KleerProfile) = if (!mayManage()) Unit else run {
         sync.removeProfile(profile.id)
         go(ProfilesStep.Manage, AccountMessage.success("Deleted ${profile.name}."), mutable.value.inUse())
     }
@@ -145,6 +195,7 @@ class ProfilesController(private val scope: CoroutineScope, private val sync: Ac
         val now = mutable.value
         // A save or a switch under way finishes first: leaving in the middle would drop the viewer somewhere else when it ends.
         if (now.busy) return true
+        if (now.pinFor != null) { cancelPin(); return true }
         return when (val step = now.step) {
             ProfilesStep.Choose -> false
             ProfilesStep.Manage -> { go(ProfilesStep.Choose); true }
@@ -170,10 +221,29 @@ class ProfilesController(private val scope: CoroutineScope, private val sync: Ac
 
     companion object {
         const val NAME_LIMIT = 20
+        const val KIDS_CANNOT_MANAGE = "Profiles can't be added, changed or deleted from a kids profile."
         /** The first letter shown on a profile's avatar. */
         fun initial(name: String): String = name.trim().let { if (it.isEmpty()) "?" else String(Character.toChars(it.codePointAt(0))).uppercase() }
         /** [typed] cut to the longest name a profile may have. */
         fun limited(typed: String): String =
             if (typed.codePointCount(0, typed.length) <= NAME_LIMIT) typed else typed.substring(0, typed.offsetByCodePoints(0, NAME_LIMIT))
+    }
+}
+
+/**
+ * Which profiles ask for a PIN before they are switched to, and the check itself. Kept behind this interface so the
+ * account package does not depend on how PINs are stored (app.kleer.features.kids).
+ */
+interface ProfileLock {
+    /** Whose PIN switching from [current] to [target] needs ([main] is the main profile), or null for none. */
+    fun pinFor(target: String, current: String?, main: String?): String?
+    /** Null when [pin] is right; otherwise the words to show (wrong, or locked out for a while). */
+    suspend fun check(profile: String, pin: String): String?
+    /** Whether profiles may be added, renamed or deleted while [current] is watching. */
+    fun mayManage(current: String?): Boolean = true
+
+    object None : ProfileLock {
+        override fun pinFor(target: String, current: String?, main: String?): String? = null
+        override suspend fun check(profile: String, pin: String): String? = null
     }
 }

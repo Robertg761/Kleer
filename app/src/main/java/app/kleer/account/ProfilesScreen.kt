@@ -112,7 +112,10 @@ private const val ACTION = "\u0000action"
             transitionSpec = { stepTransition(reduced = motion.reduced) }) { edit ->
             val exiting = isExiting()
             Box(Modifier.fillMaxSize().inert(exiting)) {
-                if (edit == null) Tiles(controller, frozenWhileExiting(state), onChosen, beforeSwitch, onLeave, live = !exiting)
+                val asking = state.pinFor
+                if (edit == null && asking != null) app.kleer.features.kids.PinPad("Enter ${asking.name}'s PIN", state.pinMessage,
+                    onPin = controller::enterPin, onCancel = controller::cancelPin)
+                else if (edit == null) Tiles(controller, frozenWhileExiting(state), onChosen, beforeSwitch, onLeave, live = !exiting)
                 else Editor(controller, state, edit.profile, live = !exiting)
             }
         }

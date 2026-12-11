@@ -62,6 +62,10 @@ internal object TvCommandPage : FeaturePane {
             if (done) { env.back(); return@LaunchedEffect }
             done = true
             val p = env.argument.orEmpty().split('|')
+            // Checked when the command runs, under the profile chosen by then (a kids profile refuses what it may not show).
+            if (p.size >= 3 && app.kleer.features.kids.KidsGate.refuses(p[1], p[2])) { env.back(); return@LaunchedEffect }
+            // A play's video is the title or one of its episodes, never another title under an allowed one's name.
+            if (p.size == 4 && !app.kleer.features.kids.KidsGate.videoBelongs(p[2], p[3])) { env.back(); return@LaunchedEffect }
             when {
                 p.size == 3 && p[0] == "o" -> env.openTitle(p[1], p[2])
                 p.size == 4 && p[0] == "p" -> { env.openTitle(p[1], p[2]); env.play(p[1], p[2], p[3]) }
@@ -152,7 +156,7 @@ internal const val TvPhonesCardName = "Phones"
 /** TV Settings, "Phones": "Pair a phone" (the only way to pair), and "Forget paired phones" while any are. */
 internal object TvLinkTvSettings : SettingsSlot {
     override val id = "tv-link-phones"
-    @Composable override fun shows(env: SettingsSlotEnv): Boolean = env.television
+    @Composable override fun shows(env: SettingsSlotEnv): Boolean = env.television && !app.kleer.features.kids.KidsMode.rememberActive(env)
     @Composable override fun Content(env: SettingsSlotEnv) {
         val count by TvLink.pairedPhones.collectAsState()
         val scope = rememberCoroutineScope()
@@ -182,6 +186,8 @@ internal object PlayOnTvAction : TitleAction {
         val scope = rememberCoroutineScope()
         val media = target.media
         val video = target.episode?.id ?: media.id
+        // A kids profile may play on a TV already paired (the TV checks the title) but never pairs a new one.
+        val kids = app.kleer.features.kids.KidsMode.rememberActive(env)
         return when {
             reachable.size == 1 -> TitleButton("Play on TV", KleerIcons.Tv, "Play ${media.name} on ${reachable[0].second.name}") {
                 scope.launch { playOnTv(env, reachable[0].first, reachable[0].second, media.type, media.id, video) }
@@ -189,7 +195,7 @@ internal object PlayOnTvAction : TitleAction {
             reachable.size > 1 -> TitleButton("Play on TV", KleerIcons.Tv, "Play ${media.name} on a TV") {
                 env.openPane(PhoneTvPaneId, "p|${media.type}|${media.id}|$video")
             }
-            TvLink.unpaired(found, paired).isNotEmpty() -> TitleButton("Connect a TV", KleerIcons.Tv, "Connect a TV to play ${media.name} there") {
+            !kids && TvLink.unpaired(found, paired).isNotEmpty() -> TitleButton("Connect a TV", KleerIcons.Tv, "Connect a TV to play ${media.name} there") {
                 env.openPane(PhoneTvPaneId, "c")
             }
             else -> null
@@ -314,7 +320,8 @@ internal object PhoneTvPage : FeaturePane {
 internal object TvLinkPhoneSettings : SettingsSlot {
     override val id = "tv-link-tv"
     @Composable override fun shows(env: SettingsSlotEnv): Boolean =
-        !env.television && (TvLink.pairedTvs.collectAsState().value.isNotEmpty() || TvLink.found.collectAsState().value.isNotEmpty())
+        !env.television && !app.kleer.features.kids.KidsMode.rememberActive(env) &&
+            (TvLink.pairedTvs.collectAsState().value.isNotEmpty() || TvLink.found.collectAsState().value.isNotEmpty())
     @Composable override fun Content(env: SettingsSlotEnv) {
         val paired by TvLink.pairedTvs.collectAsState()
         SettingsCard("Your TV") {
