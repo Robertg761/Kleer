@@ -80,6 +80,21 @@ _Avoid_: scene, bookmark, marker
 A Playback setting, Off unless the viewer turns it on, that lifts dialogue and evens out loud scenes so voices stay audible at low volume on TV speakers. It applies to sound Kleer decodes itself, never to sound sent undecoded to a TV or receiver. Because it is made for TV speakers, surround sound plays as stereo while it is on (low effects kept, as in Android's own mix).
 _Avoid_: dialogue boost, night mode, DRC
 
+## Sources
+
+**Source preferences**
+The viewer's quality ceiling, size limit and preferred kind of release on one device. They shape what Play picks by itself (Play, Resume, Next episode, the switch to another source after a failure), never a source the viewer picks from the list. Soft: when nothing fits, Play takes the closest source. They never outrank how soon a source starts, the viewer's languages, or the release a series is already being watched in (its binge group), and Resume keeps the source the video was last played from.
+_Avoid_: source filter, quality filter
+
+**Quality ceiling**
+The highest resolution Play picks by itself ("Highest quality" in Settings): No limit, 4K, 1080p or 720p.
+
+**Size limit**
+The largest file Play picks by itself ("Largest file" in Settings), one choice with a number for films and a smaller one for episodes. A source whose size is not known is never held against it.
+
+**Release kind**
+What a release's name says it was made from: Remux, Blu-ray or WEB. The preferred one ("Preferred release" in Settings) wins between sources of the same resolution.
+
 ## Relationships
 
 - A **Kleer account** can be signed in on many devices; a device is signed in to at most one **Kleer account**, or is a **Guest**.
