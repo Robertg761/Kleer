@@ -11,6 +11,7 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.net.URLDecoder
 import java.security.SecureRandom
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.*
 
 /** What the phone sent: a Real-Debrid token, or a complete configured manifest link. */
@@ -47,6 +48,8 @@ class PhoneHandoffServer(
     private val secret = ByteArray(16).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
     private var socket: ServerSocket? = null
     private var job: Job? = null
+    /** Connections being served now. Each holds a blocking IO thread, so a device that opens many is turned away. */
+    private val clients = AtomicInteger()
 
     /** Starts listening and returns the port. */
     fun start(): Int {
@@ -55,18 +58,20 @@ class PhoneHandoffServer(
         job = scope.launch(Dispatchers.IO) {
             while (isActive) {
                 val client = try { server.accept() } catch (_: Exception) { break }
+                if (clients.incrementAndGet() > MAX_CLIENTS) { clients.decrementAndGet(); runCatching { client.close() }; continue }
                 // A phone that stalls, resets or leaves mid-reply only ends its own connection.
                 launch {
                     try { client.use { handle(it) } }
                     catch (error: kotlinx.coroutines.CancellationException) { throw error }
                     catch (_: Exception) {}
+                    finally { clients.decrementAndGet() }
                 }
             }
         }
         return server.localPort
     }
 
-    fun url(host: String, port: Int) = "http://$host:$port/$secret"
+    fun url(host: String, port: Int) = "http://$host:$port/$secret".also { if (addressForTests != null) urlForTests = it }
 
     fun stop() {
         runCatching { socket?.close() }
@@ -76,15 +81,19 @@ class PhoneHandoffServer(
 
     private suspend fun handle(client: Socket) {
         client.soTimeout = 15_000
+        // The whole request must arrive in time: a device trickling a byte at a time cannot hold the thread for long.
+        val deadline = System.nanoTime() + REQUEST_DEADLINE_MS * 1_000_000
         val input = BufferedInputStream(client.getInputStream())
         val output = client.getOutputStream()
-        val requestLine = readLine(input) ?: return
+        val requestLine = readLine(input, deadline) ?: return
         val parts = requestLine.split(' ')
         if (parts.size < 2) return respond(output, 400, "Bad request")
         var length = 0
+        var headers = 0
         while (true) {
-            val header = readLine(input) ?: return
+            val header = readLine(input, deadline) ?: return
             if (header.isEmpty()) break
+            if (++headers > MAX_HEADERS) return respond(output, 431, "Too many headers")
             val colon = header.indexOf(':')
             if (colon > 0 && header.substring(0, colon).trim().equals("Content-Length", true))
                 length = header.substring(colon + 1).trim().toIntOrNull() ?: return respond(output, 400, "Bad request")
@@ -97,7 +106,8 @@ class PhoneHandoffServer(
                 if (length !in 0..MAX_BODY) return respond(output, 413, "Too large")
                 val body = ByteArray(length)
                 var read = 0
-                while (read < length) { val n = input.read(body, read, length - read); if (n < 0) break; read += n }
+                while (read < length && System.nanoTime() < deadline) { val n = input.read(body, read, length - read); if (n < 0) break; read += n }
+                if (read < length) return
                 val fields = parseForm(String(body, 0, read, Charsets.UTF_8))
                 val submission = PhoneSubmission(fields["token"].orEmpty().trim(), fields["link"].orEmpty().trim())
                 if (submission.token.isEmpty() && submission.link.isEmpty())
@@ -105,6 +115,8 @@ class PhoneHandoffServer(
                 val reply = try { onSubmit(submission) } catch (cancelled: CancellationException) { throw cancelled }
                     catch (_: Exception) { HandoffReply(false, "Something went wrong on the TV. Try again.") }
                 if (reply.done) {
+                    // Nothing more is let in before the phone reads this answer: the next request finds the page gone.
+                    runCatching { socket?.close() }
                     respond(output, 200, page("All set", "<p class=ok>${escape(reply.message)}</p><p>You can close this page and pick up the remote.</p>"))
                     stop()
                 } else respond(output, 200, form(reply.message))
@@ -113,9 +125,10 @@ class PhoneHandoffServer(
         }
     }
 
-    private fun readLine(input: InputStream): String? {
+    private fun readLine(input: InputStream, deadline: Long): String? {
         val bytes = StringBuilder()
         while (true) {
+            if (System.nanoTime() > deadline) return null
             val b = input.read()
             if (b < 0) return if (bytes.isEmpty()) null else bytes.toString()
             if (b == '\n'.code) return bytes.toString().trimEnd('\r')
@@ -166,6 +179,10 @@ class PhoneHandoffServer(
 
     companion object {
         private const val MAX_BODY = 8192
+        /** At most this many connections are served at once (a phone needs one or two); the rest are closed. */
+        internal const val MAX_CLIENTS = 6
+        internal const val MAX_HEADERS = 64
+        internal const val REQUEST_DEADLINE_MS = 20_000L
 
         internal fun parseForm(body: String): Map<String, String> = body.split('&').mapNotNull { pair ->
             val name = pair.substringBefore('=', "")
@@ -175,8 +192,13 @@ class PhoneHandoffServer(
 
         internal fun escape(text: String) = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
 
+        /** Tests only: the address [localAddress] answers, so the page can be served on a machine with no home network. */
+        @androidx.annotation.VisibleForTesting @Volatile internal var addressForTests: String? = null
+        /** Tests only, while [addressForTests] is set: the last page's address (the screen shows it redacted). */
+        @androidx.annotation.VisibleForTesting @Volatile internal var urlForTests: String? = null
+
         /** The TV's private IPv4 address on the home network (Wi-Fi or Ethernet), if it has one. */
-        fun localAddress(): String? = try {
+        fun localAddress(): String? = addressForTests ?: try {
             NetworkInterface.getNetworkInterfaces().toList()
                 .filter { it.isUp && !it.isLoopback && !it.isVirtual }
                 .sortedBy { if (it.name.startsWith("wlan") || it.name.startsWith("eth")) 0 else 1 }

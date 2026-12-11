@@ -30,6 +30,10 @@ _Avoid_: pairing, linking, device code
 Keeping a Kleer account's devices showing the same state, by sending changes to the Kleer account service and fetching them on the other devices.
 _Avoid_: cast, handoff, link
 
+**Service key**
+A free key from an outside service (MDBList, TMDB) that a person pastes once in Settings, under Service keys, so Kleer can ask that service for them (scores, film series). Kept on that device only, never synced, and shown only by its last four characters.
+_Avoid_: API key (in the app's words), token, credentials
+
 ## What sync carries
 
 **Watch progress**

@@ -421,6 +421,7 @@ private val TvDetailPeek = 64.dp
         Column(readable, verticalArrangement = Arrangement.spacedBy(10.dp)) {
             TitleBlock(media.name, media.logo)
             MetadataLine(metaFacts(media))
+            app.kleer.features.FeatureTitleFacts(media)
             val seasonCount = media.videos.mapNotNull { it.season }.filter { it > 0 }.distinct().size
             if (media.videos.isNotEmpty()) CinemaText(buildString {
                 append(media.videos.size).append(if (media.videos.size == 1) " episode" else " episodes")
