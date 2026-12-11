@@ -114,6 +114,24 @@ class PlayerTvOverlayTest {
         compose.onNodeWithText("Audio & subtitles").assertIsFocused()
     }
 
+    @Test fun leftTwiceWithSubtitlesOffShowsThemUntilPlaybackPassesWhereItCameFrom() = withPlayer { f ->
+        compose.runOnUiThread {
+            val prefs = f.controller.state.value.preferences
+            f.controller.updatePreferences(prefs.copy(options = prefs.options.copy(subtitlesEnabled = false)))
+        }
+        press(KeyEvent.KEYCODE_DPAD_DOWN)
+        press(KeyEvent.KEYCODE_DPAD_LEFT)
+        press(KeyEvent.KEYCODE_DPAD_LEFT)
+        compose.waitUntil(5_000) { f.engine.seeks.size >= 1 && f.controller.state.value.subtitlesForAMomentUntilMs != null }
+        assertEquals("shown once, kept to where the viewer skipped back from", 1, f.engine.moments)
+        assertEquals(START_MS + 2_000L, f.controller.state.value.subtitlesForAMomentUntilMs)
+        assertFalse("the saved choice stays Off", f.controller.state.value.preferences.options.subtitlesEnabled)
+        compose.runOnUiThread { f.engine.positionMs = START_MS + 2_000L; f.engine.emit(EngineEvent.Playing) }
+        compose.waitUntil(5_000) { f.controller.state.value.subtitlesForAMomentUntilMs == null }
+        assertEquals(1, f.engine.momentEnds)
+        assertFalse(f.controller.state.value.preferences.options.subtitlesEnabled)
+    }
+
     @Test fun theTimelineAloneLeavesQuicklyAfterASeek() = withPlayer { f ->
         press(KeyEvent.KEYCODE_DPAD_DOWN)
         press(KeyEvent.KEYCODE_DPAD_LEFT)
@@ -894,6 +912,10 @@ class PlayerTvOverlayTest {
         override fun seekTo(positionMs: Long) { seeks += positionMs; this.positionMs = positionMs }
         override fun selectAudio(trackId: String) {}
         override fun selectSubtitle(trackId: String?) {}
+        @Volatile var moments = 0
+        @Volatile var momentEnds = 0
+        override fun showSubtitlesForAMoment(ended: () -> Unit): Boolean { moments++; return true }
+        override fun endSubtitlesForAMoment() { momentEnds++ }
         override fun release() {}
     }
 

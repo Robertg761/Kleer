@@ -64,6 +64,10 @@ _Avoid_: outro (that is the credits, which are never skipped by themselves), aut
 Starting a few seconds before the place the viewer left, when a title is resumed from its saved place (Resume, Continue watching), or when Play is pressed after a pause of a minute or more on a player Kleer had let go while it was out of sight (on a TV 5 seconds after leaving Kleer; on a phone when Android stops the background player). Play on a paused player that is still on screen carries on where it is, so nothing buffered is thrown away. The setting of the same name chooses how many seconds (5 by default) or Off. It never moves the saved **Watch progress** back.
 _Avoid_: replay, back-off
 
+**Subtitles after skipping back**
+With subtitles Off, a short skip back by the viewer (a minute or less) shows subtitles until playback passes the place they skipped back from, then hides them again. The viewer's saved subtitle choice stays Off. A setting of the same name turns it On (default) or Off.
+_Avoid_: show on skip back, temporary captions
+
 ## Relationships
 
 - A **Kleer account** can be signed in on many devices; a device is signed in to at most one **Kleer account**, or is a **Guest**.

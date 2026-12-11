@@ -132,6 +132,15 @@ class PlaybackPreferenceStoreTest {
         }
     }
 
+    @Test fun subtitlesAfterSkippingBackRoundTripsAndDefaultsToOn() = runBlocking<Unit> {
+        val file = File(temporary.root, "skipback.preferences_pb")
+        withDataStore(file) { assertEquals(true, DataStorePlaybackPreferenceStore(it).load().getOrThrow().subtitlesOnSkipBack) }
+        withDataStore(file) { DataStorePlaybackPreferenceStore(it).save(PlaybackPreferences(subtitlesOnSkipBack = false)).getOrThrow() }
+        withDataStore(file) { assertEquals(false, DataStorePlaybackPreferenceStore(it).load().getOrThrow().subtitlesOnSkipBack) }
+        withDataStore(file) { DataStorePlaybackPreferenceStore(it).save(PlaybackPreferences(subtitlesOnSkipBack = true)).getOrThrow() }
+        withDataStore(file) { assertEquals(true, DataStorePlaybackPreferenceStore(it).load().getOrThrow().subtitlesOnSkipBack) }
+    }
+
     @Test fun anUnknownIntroChoiceFallsBackToTheOldSwitch() {
         assertEquals(IntroSkipMode.OFF, introSkipMode("SOMETHING_NEW", false))
         assertEquals(IntroSkipMode.BUTTON, introSkipMode(3, true))

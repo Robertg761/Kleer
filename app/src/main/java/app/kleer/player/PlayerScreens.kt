@@ -1537,6 +1537,10 @@ private fun PlayerPanelBody(kind: PlayerSelector, controller: PlaybackController
                     val current = controller.state.value.preferences
                     controller.updatePreferences(current.copy(resumeRewindMs = nextRewind(current.resumeRewindMs)))
                 }, supporting = REWIND_HINT, opens = false)
+                PanelSwitchRow(SKIP_BACK_SUBTITLES_SETTING, state.preferences.subtitlesOnSkipBack, {
+                    val current = controller.state.value.preferences
+                    controller.updatePreferences(current.copy(subtitlesOnSkipBack = !current.subtitlesOnSkipBack))
+                }, supporting = "When subtitles are off")
             }
             PlayerSelector.TIME -> TimeDisplay.entries.forEach { display ->
                 val selected = state.preferences.timeDisplay == display
