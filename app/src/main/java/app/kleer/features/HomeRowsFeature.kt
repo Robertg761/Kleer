@@ -234,6 +234,8 @@ internal object HomeRowsSettings : SettingsSlot {
                     else -> "Your own order, $hidden rows hidden"
                 },
                 onClick = { env.openPane(HomeRowsPage.id) })
+            CinemaListRow("Upcoming episodes", env.opener(UpcomingPage.id), supporting = "What airs next for the series you follow",
+                onClick = { env.openPane(UpcomingPage.id) })
         }
     }
 }

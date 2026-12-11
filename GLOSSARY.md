@@ -122,3 +122,5 @@ What a release's name says it was made from: Remux, Blu-ray or WEB. The preferre
 - A **Kleer account** can be signed in on many devices; a device is signed in to at most one **Kleer account**, or is a **Guest**.
 - **Sync** carries a **Kleer account**'s **Watch progress**, **Watched marks**, **Library** and **Installed addons**. Playback and subtitle settings stay on each device.
 - A **Kleer account** has one to six **Profiles**, the **Main profile** first. **Watch progress**, **Watched marks** and **Library** sync per **Profile**; **Installed addons** sync per **Kleer account**. A **Guest** has no profiles.
+
+**Followed series**: a series in a profile's Library, or one the profile watched an episode of in the last 12 months (at most the 40 most recently touched). Its next episodes show on the Upcoming page, and an unwatched episode aired in the last 14 days shows in Home's "New episodes" row.
