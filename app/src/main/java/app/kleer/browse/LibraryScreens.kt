@@ -174,15 +174,18 @@ internal fun LibraryEntry.caption(): String = when {
                             Modifier.padding(bottom = 3.dp), style = CinemaStyle.Caption, color = CinemaColors.TextTertiary, tabular = true)
                     }
                     // TV: Up into the chips lands on the one that is selected, not the one nearest by position.
-                    if (saved.isNotEmpty()) FlowRow((if (tv) Modifier.focusProperties { enter = { chipFocus[filter] ?: FocusRequester.Default } }
-                        .focusGroup() else Modifier), horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        LibraryFilters.forEach { label -> CinemaChip(label, filter == label, { filter = label },
-                            if (tv) Modifier.focusRequester(chipFocus.getValue(label)) else Modifier) }
-                        app.kleer.features.LibraryUnwatchedChip(unwatched)
-                        // TV: the row ends here. Right used to drop to a poster in the grid below.
-                        CinemaButton("Sort: $sort", { sortOpen = true }, if (tv) Modifier.rowEnd() else Modifier,
+                    // TV: one line in reading order (it scrolls rather than wraps); each item's Left and Right are chained,
+                    // the last one ends the row. Right used to drop to a poster in the grid below.
+                    if (saved.isNotEmpty()) app.kleer.features.LibraryChipsRow(tv, if (tv) Modifier.focusProperties { enter = { chipFocus[filter] ?: FocusRequester.Default } }
+                        .focusGroup() else Modifier) {
+                        val chain = remember { app.kleer.features.FocusChain(LibraryFilters.map { chipFocus.getValue(it) } + List(3) { FocusRequester() }) }
+                        fun link(index: Int) = if (tv) chain.link(index) else Modifier
+                        LibraryFilters.forEachIndexed { index, label -> CinemaChip(label, filter == label, { filter = label }, link(index)) }
+                        app.kleer.features.LibraryUnwatchedChip(unwatched, link(LibraryFilters.size))
+                        CinemaButton("Sort: $sort", { sortOpen = true }, link(LibraryFilters.size + 1),
                             variant = ButtonVariant.Ghost, size = ButtonSize.Compact, icon = KleerIcons.Tune)
+                        app.kleer.features.SurpriseMeButton(saved, filter, onOpen, if (tv) restorationFocus("surprise", { focus }) { focus = it }
+                            .then(link(LibraryFilters.size + 2)) else Modifier)
                     }
                 }
             }
