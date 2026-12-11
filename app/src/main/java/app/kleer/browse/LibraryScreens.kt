@@ -94,13 +94,14 @@ internal fun LibraryEntry.caption(): String = when {
     var focus by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf("All") }
     var sort by rememberSaveable { mutableStateOf(LibrarySorts.first()) }
+    val unwatched = app.kleer.features.rememberLibraryUnwatched()
     var actionsFor by rememberSaveable { mutableStateOf<String?>(null) }
     // The card whose actions were opened last ("cw:…" or "open:…"): if it is removed, its neighbour takes focus.
     var opener by remember { mutableStateOf("") }
     var sortOpen by rememberSaveable { mutableStateOf(false) }
     val gridState = rememberLazyGridState()
     val saved = state.library.filter { it.inLibrary }
-    val visible = libraryView(saved, filter, sort)
+    val visible = app.kleer.features.libraryUnwatchedView(libraryView(saved, filter, sort), unwatched.on)
     fun primary(entry: LibraryEntry) {
         if (entry.canResume && onResume != null) onResume(entry) else onOpen(entry.type, entry.id)
     }
@@ -112,14 +113,17 @@ internal fun LibraryEntry.caption(): String = when {
     // Left alone, focus jumped to the first poster on screen, a row or more away from where the viewer was.
     val posterKeys = visible.map { "open:${it.type}:${it.id}" }
     val resumeKeys = saved.filter { it.canResume }.map { "cw:${it.type}:${it.id}" }
-    val savedKeys = saved.map { "open:${it.type}:${it.id}" }
-    val seenKeys = remember { object { var posters = posterKeys; var resumes = resumeKeys } }
+    val view = "$filter|$sort|${unwatched.on}"
+    val seenKeys = remember { object { var posters = posterKeys; var resumes = resumeKeys; var view = view } }
     if (tv) LaunchedEffect(posterKeys, resumeKeys) {
         val posters = seenKeys.posters; val resumes = seenKeys.resumes
         seenKeys.posters = posterKeys; seenKeys.resumes = resumeKeys
+        // A chip or the sort changed the view: not a title leaving it.
+        val sameView = view == seenKeys.view; seenKeys.view = view
         val gone = opener
         when {
-            gone.startsWith("open:") && gone in posters && gone !in savedKeys ->
+            // Gone from the view: taken out of the Library, or marked watched while "Unwatched" is on.
+            gone.startsWith("open:") && gone in posters && gone !in posterKeys && sameView ->
                 (posterKeys.getOrNull(posters.indexOf(gone)) ?: posterKeys.lastOrNull())?.let { focus = it }
             gone.startsWith("cw:") && gone in resumes && gone !in resumeKeys ->
                 (resumeKeys.getOrNull(resumes.indexOf(gone)) ?: resumeKeys.lastOrNull() ?: posterKeys.firstOrNull())?.let { focus = it }
@@ -175,6 +179,7 @@ internal fun LibraryEntry.caption(): String = when {
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         LibraryFilters.forEach { label -> CinemaChip(label, filter == label, { filter = label },
                             if (tv) Modifier.focusRequester(chipFocus.getValue(label)) else Modifier) }
+                        app.kleer.features.LibraryUnwatchedChip(unwatched)
                         // TV: the row ends here. Right used to drop to a poster in the grid below.
                         CinemaButton("Sort: $sort", { sortOpen = true }, if (tv) Modifier.rowEnd() else Modifier,
                             variant = ButtonVariant.Ghost, size = ButtonSize.Compact, icon = KleerIcons.Tune)
@@ -219,7 +224,7 @@ internal fun LibraryEntry.caption(): String = when {
                     "Save a title from its details and come back whenever you’re ready.", icon = KleerIcons.VideoLibrary) {
                     if (onBrowseHome != null) CinemaButton("Browse Home", onBrowseHome, variant = ButtonVariant.Primary)
                 } else EmptyState("No titles in this view.", "Choose another filter to see your saved titles.", icon = KleerIcons.VideoLibrary) {
-                    CinemaButton("Show all titles", { filter = "All" }, variant = ButtonVariant.Secondary)
+                    CinemaButton("Show all titles", { filter = "All"; unwatched.set(false) }, variant = ButtonVariant.Secondary)
                 }
             }
             itemsIndexed(visible, key = { _, it -> it.type + it.id }) { index, entry ->
