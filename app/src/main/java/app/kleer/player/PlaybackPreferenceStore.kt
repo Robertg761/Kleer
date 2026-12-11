@@ -50,6 +50,7 @@ class DataStorePlaybackPreferenceStore(private val dataStore: DataStore<Preferen
             stored[subtitlesEnabledKey] = preferences.options.subtitlesEnabled
             stored[subtitleSizeKey] = preferences.options.subtitleSize.name
             stored[subtitleStyleKey] = preferences.options.subtitleStyle.name
+            stored[clearerVoicesKey] = preferences.options.clearerVoices
             preferences.preferredAddonKey?.let { stored[preferredAddonKey] = it } ?: stored.remove(preferredAddonKey)
         }
         Result.success(Unit)
@@ -72,6 +73,7 @@ class DataStorePlaybackPreferenceStore(private val dataStore: DataStore<Preferen
             subtitlesEnabled = values[subtitlesEnabledKey] as? Boolean ?: defaults.options.subtitlesEnabled,
             subtitleSize = SubtitleSize.entries.firstOrNull { it.name == values[subtitleSizeKey] } ?: defaults.options.subtitleSize,
             subtitleStyle = SubtitleStyle.entries.firstOrNull { it.name == values[subtitleStyleKey] } ?: defaults.options.subtitleStyle,
+            clearerVoices = values[clearerVoicesKey] as? Boolean ?: defaults.options.clearerVoices,
         )
         val timeDisplay = TimeDisplay.entries.firstOrNull { it.name == values[timeDisplayKey] }
             ?: defaults.timeDisplay
@@ -106,6 +108,7 @@ class DataStorePlaybackPreferenceStore(private val dataStore: DataStore<Preferen
         val subtitlesEnabledKey = booleanPreferencesKey("playback_subtitles_enabled")
         val subtitleSizeKey = stringPreferencesKey("playback_subtitle_size")
         val subtitleStyleKey = stringPreferencesKey("playback_subtitle_style")
+        val clearerVoicesKey = booleanPreferencesKey("playback_clearer_voices")
         val preferredAddonKey = stringPreferencesKey("playback_preferred_addon_key")
         val addonIdentity = Regex("[0-9a-f]{64}")
     }

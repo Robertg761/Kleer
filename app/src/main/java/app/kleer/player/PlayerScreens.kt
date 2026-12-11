@@ -1591,6 +1591,7 @@ private fun ColumnScope.TracksPage(controller: PlaybackController, state: Playba
         }
         if (state.audio.isNotEmpty()) PanelRow("$SOUND_TIMING · ${soundDelayLabel(state.soundDelayMs)}", onOpenSoundSync,
             icon = KleerIcons.Timer)
+        ClearerVoicesPanelRow(controller, options.clearerVoices, state.soundPassthrough)
     }
     val subtitles: @Composable ColumnScope.() -> Unit = {
         PanelSection("Subtitles")
