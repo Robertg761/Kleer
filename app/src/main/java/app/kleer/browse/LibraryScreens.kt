@@ -178,7 +178,10 @@ internal fun LibraryEntry.caption(): String = when {
                     // the last one ends the row. Right used to drop to a poster in the grid below.
                     if (saved.isNotEmpty()) app.kleer.features.LibraryChipsRow(tv, if (tv) Modifier.focusProperties { enter = { chipFocus[filter] ?: FocusRequester.Default } }
                         .focusGroup() else Modifier) {
-                        val chain = remember { app.kleer.features.FocusChain(LibraryFilters.map { chipFocus.getValue(it) } + List(3) { FocusRequester() }) }
+                        // Real-Debrid (a feature page) ends the row when this profile has a key.
+                        val realDebrid = app.kleer.features.rememberRealDebridButtonShown()
+                        val links = remember { LibraryFilters.map { chipFocus.getValue(it) } + List(4) { FocusRequester() } }
+                        val chain = app.kleer.features.FocusChain(if (realDebrid) links else links.dropLast(1))
                         fun link(index: Int) = if (tv) chain.link(index) else Modifier
                         LibraryFilters.forEachIndexed { index, label -> CinemaChip(label, filter == label, { filter = label }, link(index)) }
                         app.kleer.features.LibraryUnwatchedChip(unwatched, link(LibraryFilters.size))
@@ -186,6 +189,8 @@ internal fun LibraryEntry.caption(): String = when {
                             variant = ButtonVariant.Ghost, size = ButtonSize.Compact, icon = KleerIcons.Tune)
                         app.kleer.features.SurpriseMeButton(saved, filter, onOpen, if (tv) restorationFocus("surprise", { focus }) { focus = it }
                             .then(link(LibraryFilters.size + 2)) else Modifier)
+                        if (realDebrid) app.kleer.features.RealDebridLibraryButton(if (tv) restorationFocus("real-debrid", { focus }) { focus = it }
+                            .then(link(LibraryFilters.size + 3)) else Modifier)
                     }
                 }
             }

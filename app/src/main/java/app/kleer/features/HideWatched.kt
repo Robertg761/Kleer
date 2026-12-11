@@ -3,6 +3,7 @@ package app.kleer.features
 import androidx.compose.material3.Switch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.semantics.Role
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import app.kleer.core.LibraryEntry
@@ -83,6 +84,11 @@ internal object BrowsingSettings : SettingsSlot {
             CinemaListRow("Hide watched titles", supporting = if (on) "Films you have watched, and series you are caught up on, are left out of Home and catalogs" else "Off",
                 icon = KleerIcons.VisibilityOff, role = Role.Switch, trailing = { Switch(on, null) },
                 onClick = { env.settings.set(hideWatchedKey(profile), !on) })
+            // Moves into the shared Service keys card when the lanes are joined.
+            val saved by produceState<String?>(null) { value = RealDebridKey.normalize(env.secrets.get(RealDebridKey.SECRET)) }
+            CinemaListRow("Real-Debrid key", env.opener(RealDebridKeyPane.id),
+                supporting = saved?.let { RealDebridKey.masked(it) } ?: "For Your Real-Debrid files, when Comet isn't set up",
+                onClick = { env.openPane(RealDebridKeyPane.id) })
         }
     }
 }

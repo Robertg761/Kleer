@@ -140,6 +140,11 @@ internal interface FeaturePaneEnv : FeatureEnv {
     fun openTitle(type: String, id: String)
     /** Starts a video on its best source, as a Home card does; Back from the player (or the sources page) returns here. */
     fun play(type: String, metaId: String, videoId: String)
+    /**
+     * Plays a link or a file on this device in Kleer's player, outside the catalog ([app.kleer.playback.DirectSource]):
+     * one loading screen, no episode picker, Up next or Choose source; Back or Stop returns to this page.
+     */
+    fun playDirect(source: app.kleer.playback.DirectSource) {}
 }
 
 // ---- browse filters ----
