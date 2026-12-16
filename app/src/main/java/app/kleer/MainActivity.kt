@@ -1,6 +1,5 @@
 package app.kleer
 
-import android.app.UiModeManager
 import android.content.Intent
 import android.content.res.Configuration
 import android.os.Bundle
@@ -26,7 +25,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) pending.accept(intent)
-        val television = getSystemService(UiModeManager::class.java).currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
+        val television = (resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION
         setContent {
             var core by remember { mutableStateOf<CoreFacade?>(null) }
             var failed by remember { mutableStateOf(false) }

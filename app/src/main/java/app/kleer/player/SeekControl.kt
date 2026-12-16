@@ -8,6 +8,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -272,6 +273,11 @@ internal fun SeekControl(owner: SeekInputOwner, state: PlaybackState, modifier: 
                 )
             } finally {
                 dragId?.let { owner.endDrag(it, canceled = true) }
+            }
+        }
+        .pointerInput(owner) {
+            detectTapGestures { offset ->
+                if (size.width > 0) owner.setProgress((offset.x / size.width).coerceIn(0f, 1f))
             }
         }) {
         Canvas(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {

@@ -11,24 +11,27 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.contentDescription
 import app.kleer.core.*
+import app.kleer.playback.formatPlaybackTime
 import app.kleer.ui.*
 import coil.compose.AsyncImage
-import coil.request.ImageRequest
 import coil.request.CachePolicy
-import androidx.compose.ui.platform.LocalContext
+import coil.request.ImageRequest
 
 @Composable fun HomeScreen(state: BrowseUiState, model: BrowseViewModel, onOpen: (String, String) -> Unit, onAddons: () -> Unit) {
     var focus by rememberSaveable { mutableStateOf("") }
@@ -38,9 +41,9 @@ import androidx.compose.ui.platform.LocalContext
         if (continuing.isNotEmpty()) item {
             CinemaText("Continue watching", heading = true)
             LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                items(continuing, key = { it.type + it.id }) { entry ->
-                    MediaCard(entry.name, entry.poster, "Resume · ${entry.positionMs / 60000} min",
-                        restorationFocus("resume:${entry.id}", focus) { focus = it }) { onOpen(entry.type, entry.id) }
+                itemsIndexed(continuing, key = { index, it -> "${it.type}:${it.id}:$index" }) { _, entry ->
+                    MediaCard(entry.name, entry.poster, "Resume · ${formatPlaybackTime(entry.positionMs)}",
+                        restorationFocus("resume:${entry.type}:${entry.id}", focus) { focus = it }) { onOpen(entry.type, entry.id) }
                 }
             }
         }
@@ -64,7 +67,11 @@ import androidx.compose.ui.platform.LocalContext
     var selectedCatalog by rememberSaveable { mutableStateOf("") }
     var selectedType by rememberSaveable { mutableStateOf("") }
     var extraValues by rememberSaveable { mutableStateOf(hashMapOf<String, String>()) }
+    LaunchedEffect(state.query) { if (state.query.isEmpty() && query.isNotEmpty()) query = "" }
     val catalog = state.addons.firstOrNull { it.key == selectedAddon }?.catalogs?.firstOrNull { it.id == selectedCatalog && it.type == selectedType }
+    fun submitCatalog() {
+        model.openCatalog(selectedAddon, selectedType, selectedCatalog, extraValues.filterValues { it.isNotBlank() })
+    }
     LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(18.dp), contentPadding = PaddingValues(20.dp)) {
         item { CinemaText("Find something worth watching", heading = true) }
         item {
@@ -75,8 +82,9 @@ import androidx.compose.ui.platform.LocalContext
         item {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 state.addons.filter { it.enabled }.forEach { addon ->
-                    items(addon.catalogs, key = { addon.key + it.type + it.id }) { item ->
-                        CinemaAction("${addon.name} · ${item.name} · ${item.type}") {
+                    itemsIndexed(addon.catalogs, key = { index, item -> "${addon.key}:${item.type}:${item.id}:$index" }) { _, item ->
+                        val isSelected = selectedAddon == addon.key && selectedCatalog == item.id && selectedType == item.type
+                        CinemaAction("${if (isSelected) "✓ " else ""}${addon.name} · ${item.name} · ${item.type}") {
                             selectedAddon = addon.key; selectedCatalog = item.id; selectedType = item.type; extraValues = hashMapOf()
                             if (item.requiredExtras.isEmpty()) model.openCatalog(addon.key, item.type, item.id, emptyMap())
                         }
@@ -88,11 +96,9 @@ import androidx.compose.ui.platform.LocalContext
             CinemaText("${catalog.name} · ${catalog.type}")
             catalog.extraNames.filter { it != "skip" }.forEach { name ->
                 QueryField(name.replaceFirstChar { it.uppercase() } + if (name in catalog.requiredExtras) " · required" else " · optional",
-                    extraValues[name].orEmpty(), { value -> extraValues = HashMap(extraValues).apply { put(name, value) } }, {})
+                    extraValues[name].orEmpty(), { value -> extraValues = HashMap(extraValues).apply { put(name, value) } }, ::submitCatalog)
             }
-            CinemaAction("Open catalog") {
-                model.openCatalog(selectedAddon, selectedType, selectedCatalog, extraValues.filterValues { it.isNotBlank() })
-            }
+            CinemaAction("Open catalog", onClick = ::submitCatalog)
         }
         state.message?.let { message -> item { CinemaText(message, muted = true) } }
         if (state.query.isNotEmpty()) item { CinemaText("Results for “${state.query}”", heading = true) }
@@ -125,8 +131,8 @@ import androidx.compose.ui.platform.LocalContext
         row.error?.let { CinemaText(it.message, muted = true); CinemaAction(retryLabel, onClick = onRetry) }
         if (!row.loading && row.error == null && row.items.isEmpty()) CinemaText("No results in this catalog.", muted = true)
         LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            items(row.items, key = { it.type + it.id }) { media ->
-                MediaCard(media.name, media.poster, media.type, restorationFocus("${row.key}:${media.id}", focus, onFocus)) { onOpen(media.type, media.id) }
+            itemsIndexed(row.items, key = { index, media -> "${row.key}:${media.type}:${media.id}:$index" }) { index, media ->
+                MediaCard(media.name, media.poster, media.type, restorationFocus("${row.key}:${media.type}:${media.id}:$index", focus, onFocus)) { onOpen(media.type, media.id) }
             }
             if (onMore != null && row.items.isNotEmpty()) item { CinemaAction("Explore catalog", onClick = onMore) }
         }
@@ -140,8 +146,10 @@ import androidx.compose.ui.platform.LocalContext
         .border(if (focused) 3.dp else 1.dp, if (focused) CinemaMint else CinemaSurface, RoundedCornerShape(14.dp))
         .clip(RoundedCornerShape(14.dp)).background(CinemaSurface).clickable(onClick = onClick).padding(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (poster != null) AsyncImage(ImageRequest.Builder(LocalContext.current).data(poster).diskCachePolicy(CachePolicy.DISABLED).build(), null, Modifier.fillMaxWidth().height(width * 1.4f).clip(RoundedCornerShape(8.dp)), contentScale = ContentScale.Crop)
-        else Box(Modifier.fillMaxWidth().height(width * 1.4f).background(Color(0xFF243645)).padding(12.dp)) { CinemaText(name, heading = true) }
-        CinemaText(name)
-        CinemaText(subtitle, muted = true)
+        else Box(Modifier.fillMaxWidth().height(width * 1.4f).clip(RoundedCornerShape(8.dp)).background(Color(0xFF243645)).padding(12.dp), contentAlignment = Alignment.Center) {
+            CinemaText(subtitle.uppercase(), muted = true, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        CinemaText(name, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        CinemaText(subtitle, muted = true, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
