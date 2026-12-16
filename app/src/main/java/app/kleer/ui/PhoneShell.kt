@@ -44,9 +44,13 @@ import app.kleer.imports.*
     val playbackSettings = remember(core) { PlaybackSettingsRuntime.coordinator(context, core) }
     val playbackSettingsState by playbackSettings.state.collectAsState()
     val scope = rememberCoroutineScope()
-    val addonController = remember(core) { AddonController(core) }
+    val addonModel: AddonViewModel = viewModel(factory = remember(core) { object : ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST") override fun <T : ViewModel> create(modelClass: Class<T>): T = AddonViewModel(core) as T
+    } })
+    val addonController = addonModel.controller
     var section by rememberSaveable { mutableStateOf("Home") }
     var pane by rememberSaveable { mutableStateOf("root") }
+    var previousPane by remember { mutableStateOf(pane) }
     val holder = rememberSaveableStateHolder()
     val firstFocus = remember { FocusRequester() }
     fun returnImport() {
@@ -74,17 +78,27 @@ import app.kleer.imports.*
                 else { stopPlaybackForSourcePicker(player, model); pane = "streams" }
             }
             "imports" -> { imports.cancel(); pane = "root" }
+            "addons" -> { addonModel.cancelPreview(); pane = "root" }
             "streams" -> { player.stop(); pane = "details" }
-            else -> pane = "root"
+            "details" -> pane = "root"
+            else -> if (section != "Home") {
+                section = "Home"
+                model.openHome()
+            }
         }
     }
-    BackHandler(pane != "root", ::back)
+    BackHandler(pane != "root" || section != "Home", ::back)
     fun open(type: String, id: String) { model.openDetails(type, id); pane = "details" }
     fun streams(type: String, id: String) { model.openStreams(type, id); pane = "streams" }
     val destinations = listOf("Home", "Search", "Library", "Addons", "Settings")
     val navigation: @Composable () -> Unit = {
-        // Phone navigation is composed lazily; request focus only with its attached controls.
-        LaunchedEffect(pane, section) { firstFocus.requestFocus() }
+        // Request focus on the nav rail/bar on initial TV mount or when returning from overlays
+        // without overriding card-level restorationFocus when returning from details.
+        LaunchedEffect(pane) {
+            val shouldFocusNav = pane == "root" && (previousPane == "root" && television || previousPane in setOf("addons", "imports"))
+            previousPane = pane
+            if (shouldFocusNav) runCatching { firstFocus.requestFocus() }
+        }
         destinations.forEach { name ->
             CinemaAction(if (section == name) "• $name" else name, if (section == name) Modifier.focusRequester(firstFocus) else Modifier) {
                 if (name == "Addons") pane = "addons"
@@ -92,7 +106,9 @@ import app.kleer.imports.*
             }
         }
     }
-    Column(Modifier.fillMaxSize().background(CinemaBackground).safeDrawingPadding()) {
+    val shellModifier = if (pane == "player") Modifier.fillMaxSize().background(CinemaBackground)
+        else Modifier.fillMaxSize().background(CinemaBackground).safeDrawingPadding()
+    Column(shellModifier) {
         PersistenceWarnings(state.errors, playbackState,
             retryProfile = { scope.launch { core.dispatch(CoreCommand.RetryProfilePersistence) } },
             retryLibrary = { scope.launch { core.dispatch(CoreCommand.RetryLibraryPersistence) } },
@@ -103,7 +119,9 @@ import app.kleer.imports.*
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when (pane) {
                 "imports" -> ImportsScreen(imports, ::back)
-                "addons" -> AddonScreen(core, addonController, television, incomingLink, onLinkConsumed) { pane = "root" }
+                "addons" -> AddonScreen(core, addonController, television, incomingLink, onLinkConsumed,
+                    onPreview = addonModel::startPreview, onInstall = addonModel::install, onCancelPreview = addonModel::cancelPreview,
+                    onBack = ::back)
                 "details" -> holder.SaveableStateProvider("details:${state.metaId}") { DetailScreen(state, model, ::back, ::streams) }
                 "streams" -> holder.SaveableStateProvider("streams:${state.videoId}") { StreamPickerScreen(state, model, ::back) { selection -> imports.clearPlayback(); player.play(selection); pane = "player" } }
                 "player" -> PlayerScreen(player, onChooseSource = {

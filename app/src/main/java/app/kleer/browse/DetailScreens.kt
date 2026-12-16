@@ -14,6 +14,7 @@ import androidx.compose.ui.unit.dp
 import app.kleer.core.*
 import app.kleer.playback.PlaybackSourceKind
 import app.kleer.playback.classifyStream
+import app.kleer.playback.formatPlaybackTime
 import app.kleer.ui.*
 import kotlinx.serialization.json.*
 
@@ -26,22 +27,35 @@ import kotlinx.serialization.json.*
         if (media == null) item {
             CinemaText(if (state.loading) "Loading details…" else "Metadata is unavailable.", heading = true)
             state.errors.filter { it.operation == CoreOperation.DETAILS }.forEach { CinemaText(it.message) }
-            CinemaAction("Retry details") { model.retryDetails() }
+            if (!state.loading) CinemaAction("Retry details") { model.retryDetails() }
         } else {
             item {
-                Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                    if (LocalTelevision.current) MediaCard(media.name, media.poster, media.type) { onStreams(media.type, media.videos.firstOrNull()?.id ?: media.id) }
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                val entry = state.library.firstOrNull { it.id == media.id && it.type == media.type }
+                val posterCard: @Composable () -> Unit = {
+                    MediaCard(media.name, media.poster, media.type) { onStreams(media.type, media.videos.firstOrNull()?.id ?: media.id) }
+                }
+                val metadataColumn: @Composable (Modifier) -> Unit = { columnModifier ->
+                    Column(columnModifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         CinemaText(media.type.uppercase(), muted = true)
                         CinemaText(media.name, heading = true)
                         media.description?.let { CinemaText(it, muted = true) }
-                        val entry = state.library.firstOrNull { it.id == media.id && it.type == media.type }
                         CinemaAction(if (entry?.inLibrary == true) "Remove from library" else "Save to library") { model.setLibrary(media.type, media.id, entry?.inLibrary != true) }
                         CinemaAction(if (entry?.watched == true) "Mark unwatched" else "Mark watched") { model.setWatched(media.type, media.id, entry?.watched != true) }
                         if (entry != null && entry.positionMs > 0 && !entry.watched) {
-                            CinemaAction("Resume · ${entry.positionMs / 60000} min") { onStreams(media.type, entry.videoId ?: media.id) }
+                            CinemaAction("Resume · ${formatPlaybackTime(entry.positionMs)}") { onStreams(media.type, entry.videoId ?: media.id) }
                         }
                         if (media.videos.isEmpty()) CinemaAction("Choose a source") { onStreams(media.type, media.id) }
+                    }
+                }
+                if (LocalTelevision.current) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                        posterCard()
+                        metadataColumn(Modifier.weight(1f))
+                    }
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                        if (media.poster != null) posterCard()
+                        metadataColumn(Modifier.fillMaxWidth())
                     }
                 }
             }
@@ -54,8 +68,9 @@ import kotlinx.serialization.json.*
                         items(seasons) { number -> CinemaAction("${if (season == number) "✓ " else ""}Season $number") { season = number } }
                     }
                 }
-                items(media.videos.filter { season == null || it.season == season }, key = { it.id }) { video ->
-                    CinemaAction("${video.episode?.let { "Episode $it · " }.orEmpty()}${video.title}", restorationFocus(video.id, focus) { focus = it }.fillMaxWidth()) { onStreams(media.type, video.id) }
+                val filteredVideos = media.videos.filter { season == null || it.season == season }
+                itemsIndexed(filteredVideos, key = { index, video -> "${video.id}:$index" }) { index, video ->
+                    CinemaAction("${video.episode?.let { "Episode $it · " }.orEmpty()}${video.title}", restorationFocus("${video.id}:$index", focus) { focus = it }.fillMaxWidth()) { onStreams(media.type, video.id) }
                 }
             }
         }
@@ -67,7 +82,10 @@ import kotlinx.serialization.json.*
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item { CinemaAction("Back to details", restorationFocus("back", focus) { focus = it }, onClick = onBack) }
         item { CinemaText("Choose your source", heading = true); CinemaText(state.details?.name.orEmpty(), muted = true) }
-        if (state.streams.isEmpty()) item { CinemaText(if (state.loading) "Finding sources…" else "No sources returned. Install a compatible stream addon or try again.", muted = true); CinemaAction("Retry sources") { model.retryStreams() } }
+        if (state.streams.isEmpty()) item {
+            CinemaText(if (state.loading) "Finding sources…" else "No sources returned. Install a compatible stream addon or try again.", muted = true)
+            if (!state.loading) CinemaAction("Retry sources") { model.retryStreams() }
+        }
         state.streams.forEach { group ->
             val addon = state.addons.firstOrNull { it.key == group.addonKey }?.name ?: "Metadata provider"
             item(key = "provider:${group.key}") {

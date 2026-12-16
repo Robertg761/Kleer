@@ -1,21 +1,31 @@
 package app.kleer.player
 
 import android.text.format.DateFormat
+import android.view.KeyEvent
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
@@ -23,6 +33,11 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.media3.ui.PlayerView
 import app.kleer.playback.*
+import app.kleer.ui.CinemaBackground
+import app.kleer.ui.CinemaMint
+import app.kleer.ui.CinemaOnDark
+import app.kleer.ui.CinemaSurface
+import app.kleer.ui.LocalTelevision
 import java.util.Date
 import kotlinx.coroutines.delay
 
@@ -55,10 +70,13 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
     val launcherFocus = remember { PlayerSelector.entries.associateWith { FocusRequester() } }
     var selector by remember { mutableStateOf<PlayerSelector?>(null) }
     var restoreFocus by remember { mutableStateOf<PlayerSelector?>(null) }
-    LaunchedEffect(Unit) { sourceFocus.requestFocus() }
+    var controlsVisible by rememberSaveable { mutableStateOf(true) }
+    val active = state.phase !in setOf(PlaybackPhase.IDLE, PlaybackPhase.FAILED, PlaybackPhase.ENDED)
+    val showControls = controlsVisible || state.phase == PlaybackPhase.FAILED || state.phase == PlaybackPhase.ENDED
+    LaunchedEffect(showControls) { if (showControls) runCatching { sourceFocus.requestFocus() } }
     LaunchedEffect(selector, restoreFocus) {
         if (selector == null) restoreFocus?.let {
-            launcherFocus.getValue(it).requestFocus()
+            runCatching { launcherFocus.getValue(it).requestFocus() }
             restoreFocus = null
         }
     }
@@ -75,7 +93,6 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
         controller.updatePreferences(update(controller.state.value.preferences))
         close()
     }
-    val active = state.phase !in setOf(PlaybackPhase.IDLE, PlaybackPhase.FAILED, PlaybackPhase.ENDED)
     val speedAvailable = state.canChooseSpeed()
     val position = input.gesture.previewMs ?: state.positionMs
     val duration = state.knownDuration()
@@ -100,65 +117,93 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
         }
     }
     CompositionLocalProvider(LocalTelevision provides television) {
-        Column(modifier.fillMaxSize()) {
-            if (state.phase != PlaybackPhase.FAILED) {
-                AndroidView(factory = { PlayerView(it).apply { useController = false } },
-                    update = { controller.attachVideo(it) }, onRelease = { controller.detachVideo(it) },
-                    modifier = Modifier.fillMaxWidth().weight(1f))
+        Box(modifier.fillMaxSize().background(CinemaBackground).onPreviewKeyEvent { event ->
+            val native = event.nativeKeyEvent
+            if (selector != null || !active || native.action != KeyEvent.ACTION_DOWN || native.repeatCount > 0) return@onPreviewKeyEvent false
+            when (native.keyCode) {
+                KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_SPACE -> {
+                    if (controller.state.value.playWhenReady) controller.pause() else controller.resume()
+                    true
+                }
+                KeyEvent.KEYCODE_MEDIA_PLAY -> { controller.resume(); true }
+                KeyEvent.KEYCODE_MEDIA_PAUSE -> { controller.pause(); true }
+                else -> false
             }
-            Column(Modifier.fillMaxWidth().heightIn(max = 300.dp).verticalScroll(rememberScrollState()).padding(16.dp)) {
-                val status = state.failure?.message ?: when {
-                    state.phase == PlaybackPhase.PAUSED -> "Paused"
-                    state.phase == PlaybackPhase.ENDED -> "Playback ended"
-                    state.sourceStatus == TorrentPlaybackStatus.FINDING_PEERS -> "Finding torrent peers…"
-                    state.sourceStatus == TorrentPlaybackStatus.STALLED -> "Waiting for torrent peers…"
-                    state.phase == PlaybackPhase.RESOLVING -> "Resolving source…"
-                    state.phase == PlaybackPhase.BUFFERING -> "Buffering…"
-                    else -> null
+        }) {
+            if (state.phase != PlaybackPhase.FAILED) {
+                Box(Modifier.fillMaxSize().clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = { controlsVisible = !controlsVisible },
+                )) {
+                    AndroidView(factory = { PlayerView(it).apply { useController = false } },
+                        update = { controller.attachVideo(it) }, onRelease = { controller.detachVideo(it) },
+                        modifier = Modifier.fillMaxSize())
                 }
-                status?.let { PlayerText(it) }
-                PlayerText(time)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PlayerAction(if (state.phase == PlaybackPhase.RESOLVING || state.phase == PlaybackPhase.BUFFERING) "Cancel" else "Choose another source",
-                        onChooseSource, Modifier.focusRequester(sourceFocus))
-                    if (active) {
-                        PlayerAction(if (state.playWhenReady) "Pause" else "Play", {
-                            if (controller.state.value.playWhenReady) controller.pause() else controller.resume()
-                        })
-                        PlayerAction("−${state.preferences.seekStepMs / 1000}s", { input.seekStep(false) }, enabled = state.canSeekRelative())
-                        PlayerAction("+${state.preferences.seekStepMs / 1000}s", { input.seekStep(true) }, enabled = state.canSeekRelative())
+            }
+            if (showControls) {
+                Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                    .background(CinemaBackground.copy(alpha = 0.88f))
+                    .safeDrawingPadding()
+                    .heightIn(max = 300.dp).verticalScroll(rememberScrollState()).padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val status = state.failure?.message ?: when {
+                        state.phase == PlaybackPhase.PAUSED -> "Paused"
+                        state.phase == PlaybackPhase.ENDED -> "Playback ended"
+                        state.sourceStatus == TorrentPlaybackStatus.FINDING_PEERS -> "Finding torrent peers…"
+                        state.sourceStatus == TorrentPlaybackStatus.STALLED -> "Waiting for torrent peers…"
+                        state.phase == PlaybackPhase.RESOLVING -> "Resolving source…"
+                        state.phase == PlaybackPhase.BUFFERING -> "Buffering…"
+                        else -> null
                     }
-                    PlayerAction("Stop", onChooseSource)
+                    status?.let { PlayerText(it) }
+                    PlayerText(time)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PlayerAction(if (state.phase == PlaybackPhase.RESOLVING || state.phase == PlaybackPhase.BUFFERING) "Cancel" else "Choose another source",
+                            onChooseSource, Modifier.focusRequester(sourceFocus))
+                        if (active) {
+                            PlayerAction(if (state.playWhenReady) "Pause" else "Play", {
+                                if (controller.state.value.playWhenReady) controller.pause() else controller.resume()
+                            })
+                            PlayerAction("−${state.preferences.seekStepMs / 1000}s", { input.seekStep(false) }, enabled = state.canSeekRelative())
+                            PlayerAction("+${state.preferences.seekStepMs / 1000}s", { input.seekStep(true) }, enabled = state.canSeekRelative())
+                            PlayerAction("Hide controls", { controlsVisible = false })
+                        }
+                    }
+                    SeekControl(input, state)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PlayerAction("Speed · ${speedLabel(state.preferences.options.speed)}", { open(PlayerSelector.SPEED) },
+                            Modifier.focusRequester(launcherFocus.getValue(PlayerSelector.SPEED)).semantics {
+                                if (!speedAvailable) stateDescription = "Unavailable for this source"
+                            }, enabled = speedAvailable)
+                        PlayerAction("Picture · ${state.preferences.options.videoFit.label()}", { open(PlayerSelector.PICTURE) },
+                            Modifier.focusRequester(launcherFocus.getValue(PlayerSelector.PICTURE)))
+                        PlayerAction("Seek · ${state.preferences.seekStepMs / 1000}s", { open(PlayerSelector.SEEK) },
+                            Modifier.focusRequester(launcherFocus.getValue(PlayerSelector.SEEK)))
+                        PlayerAction("Time · ${state.preferences.timeDisplay.label()}", { open(PlayerSelector.TIME) },
+                            Modifier.focusRequester(launcherFocus.getValue(PlayerSelector.TIME)))
+                    }
+                    if (active && state.audio.isNotEmpty()) {
+                        PlayerText("Audio")
+                        state.audio.forEach { track -> PlayerAction((if (track.selected) "✓ " else "") + track.label, { controller.selectAudio(track.id) }) }
+                    }
+                    if (active && state.subtitles.isNotEmpty()) {
+                        PlayerText("Subtitles")
+                        val subtitlesOff = state.subtitles.none { it.selected }
+                        PlayerAction((if (subtitlesOff) "✓ " else "") + "Off", { controller.selectSubtitle(null) })
+                        state.subtitles.forEach { track -> PlayerAction((if (track.selected) "✓ " else "") + track.label, { controller.selectSubtitle(track.id) }) }
+                    }
                 }
-                SeekControl(input, state)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PlayerAction("Speed · ${speedLabel(state.preferences.options.speed)}", { open(PlayerSelector.SPEED) },
-                        Modifier.focusRequester(launcherFocus.getValue(PlayerSelector.SPEED)).semantics {
-                            if (!speedAvailable) stateDescription = "Unavailable for this source"
-                        }, enabled = speedAvailable)
-                    PlayerAction("Picture · ${state.preferences.options.videoFit.label()}", { open(PlayerSelector.PICTURE) },
-                        Modifier.focusRequester(launcherFocus.getValue(PlayerSelector.PICTURE)))
-                    PlayerAction("Seek · ${state.preferences.seekStepMs / 1000}s", { open(PlayerSelector.SEEK) },
-                        Modifier.focusRequester(launcherFocus.getValue(PlayerSelector.SEEK)))
-                    PlayerAction("Time · ${state.preferences.timeDisplay.label()}", { open(PlayerSelector.TIME) },
-                        Modifier.focusRequester(launcherFocus.getValue(PlayerSelector.TIME)))
-                }
-                if (active && state.audio.isNotEmpty()) {
-                    PlayerText("Audio")
-                    state.audio.forEach { track -> PlayerAction((if (track.selected) "✓ " else "") + track.label, { controller.selectAudio(track.id) }) }
-                }
-                if (active && state.subtitles.isNotEmpty()) {
-                    PlayerText("Subtitles")
-                    PlayerAction("Off", { controller.selectSubtitle(null) })
-                    state.subtitles.forEach { track -> PlayerAction((if (track.selected) "✓ " else "") + track.label, { controller.selectSubtitle(track.id) }) }
-                }
+            } else {
+                PlayerAction("Show controls", { controlsVisible = true },
+                    Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(16.dp))
             }
         }
         selector?.let { kind ->
             Dialog(onDismissRequest = ::close) {
-                Surface(color = if (television) androidx.tv.material3.MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surface) {
+                Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(CinemaSurface)) {
                     Column(Modifier.fillMaxWidth().heightIn(max = 480.dp).verticalScroll(rememberScrollState()).padding(20.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         PlayerText(when (kind) {
                             PlayerSelector.SPEED -> "Playback speed"
                             PlayerSelector.PICTURE -> "Picture size"
@@ -168,37 +213,52 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                         when (kind) {
                             PlayerSelector.SPEED -> {
                                 speedPresets.forEach { speed ->
-                                    PlayerAction(speedLabel(speed), {
+                                    SelectorOptionRow(speedLabel(speed), state.preferences.options.speed == speed, enabled = speedAvailable) {
                                         if (controller.state.value.canChooseSpeed()) accept { it.copy(options = it.options.copy(speed = speed)) }
-                                    }, enabled = speedAvailable)
+                                    }
                                 }
                                 val custom = state.preferences.options.speed
-                                if (custom !in speedPresets) PlayerAction("${speedLabel(custom)} (current)", {
+                                if (custom !in speedPresets) SelectorOptionRow("${speedLabel(custom)} (current)", true, enabled = speedAvailable) {
                                     if (controller.state.value.canChooseSpeed()) accept { it.copy(options = it.options.copy(speed = custom)) }
-                                }, enabled = speedAvailable)
+                                }
                             }
                             PlayerSelector.PICTURE -> VideoFit.entries.forEach { fit ->
-                                PlayerAction(fit.label(), { accept { it.copy(options = it.options.copy(videoFit = fit)) } })
+                                SelectorOptionRow(fit.label(), state.preferences.options.videoFit == fit) {
+                                    accept { it.copy(options = it.options.copy(videoFit = fit)) }
+                                }
                             }
                             PlayerSelector.SEEK -> {
-                                seekSteps.forEach { step -> PlayerAction("${step / 1000}s", { accept { it.copy(seekStepMs = step) } }) }
+                                seekSteps.forEach { step ->
+                                    SelectorOptionRow("${step / 1000}s", state.preferences.seekStepMs == step) {
+                                        accept { it.copy(seekStepMs = step) }
+                                    }
+                                }
                                 // A separate toggle stays in this selector until a step is chosen.
                                 var toggleFocused by remember { mutableStateOf(false) }
                                 Row(Modifier.fillMaxWidth()
                                     .onFocusChanged { toggleFocused = it.isFocused }
-                                    .border(3.dp, if (toggleFocused) Color.White else Color.Transparent)
+                                    .border(3.dp, if (toggleFocused) CinemaMint else Color.Transparent, RoundedCornerShape(10.dp))
                                     .toggleable(value = state.preferences.progressiveSeeking, role = Role.Switch,
                                         onValueChange = { value ->
                                             val current = controller.state.value.preferences
                                             controller.updatePreferences(current.copy(progressiveSeeking = value))
                                         }).padding(8.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween) {
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically) {
                                     PlayerText("Progressive seeking")
-                                    Switch(checked = state.preferences.progressiveSeeking, onCheckedChange = null)
+                                    if (television) {
+                                        PlayerText(if (state.preferences.progressiveSeeking) "On" else "Off",
+                                            color = if (state.preferences.progressiveSeeking) CinemaMint else CinemaOnDark)
+                                    } else {
+                                        Switch(checked = state.preferences.progressiveSeeking, onCheckedChange = null,
+                                            colors = SwitchDefaults.colors(checkedThumbColor = CinemaBackground, checkedTrackColor = CinemaMint))
+                                    }
                                 }
                             }
                             PlayerSelector.TIME -> TimeDisplay.entries.forEach { display ->
-                                PlayerAction(display.label(), { accept { it.copy(timeDisplay = display) } })
+                                SelectorOptionRow(display.label(), state.preferences.timeDisplay == display) {
+                                    accept { it.copy(timeDisplay = display) }
+                                }
                             }
                         }
                         PlayerAction("Close", ::close)
@@ -209,11 +269,17 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
     }
 }
 
-private val LocalTelevision = staticCompositionLocalOf { false }
+@Composable
+private fun SelectorOptionRow(label: String, isSelected: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        PlayerAction(label, onClick, Modifier.semantics { selected = isSelected }, enabled = enabled)
+        if (isSelected) PlayerText("✓", color = CinemaMint)
+    }
+}
 
 @Composable
-private fun PlayerText(text: String) {
-    if (LocalTelevision.current) androidx.tv.material3.Text(text) else Text(text)
+private fun PlayerText(text: String, color: Color = CinemaOnDark) {
+    if (LocalTelevision.current) androidx.tv.material3.Text(text, color = color) else Text(text, color = color)
 }
 
 @Composable
@@ -224,5 +290,5 @@ private fun PlayerAction(label: String, onClick: () -> Unit, modifier: Modifier 
     }
     var focused by remember { mutableStateOf(false) }
     Button(onClick = onClick, modifier = modifier.onFocusChanged { focused = it.isFocused }, enabled = enabled,
-        border = BorderStroke(3.dp, if (focused) MaterialTheme.colorScheme.onSurface else Color.Transparent)) { Text(label) }
+        border = BorderStroke(3.dp, if (focused) CinemaMint else Color.Transparent)) { Text(label) }
 }
