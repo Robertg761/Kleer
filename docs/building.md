@@ -86,3 +86,24 @@ bash -n scripts/*.sh
 ```
 
 Helper tests cover missing prerequisites without implicit downloads, invalid ABI rejection, missing APK ABIs, wrong ELF architecture, and 4/16 KiB alignment. When the workspace NDK and host Clang/LLVM are available, they also compile SIMD intrinsics and link Android libc/liblog for all three ABIs, checking API 28, ELF architecture, 16 KiB LOAD alignment, and RELRO ends. APK inspection checks LOAD offset/address congruence and requires every present 64-bit GNU_RELRO end to be 16 KiB aligned; ARMv7 is exempt from that RELRO requirement. Helper tests also prove wrapper-only Cargo invalidation and byte-reproducible graphics JNI rebuilds with all original non-JNI AAR entries retained. This toolchain probe skips explicitly when those prerequisites are absent; it never downloads them. Actual build/test outcomes are recorded in the task reports; having these commands in a script is not evidence that their runtime checks passed.
+
+## Preparing a GitHub release ahead of time
+
+For a short publication window, protect the `release-candidate` branch like `main`.
+It uses the production signing key. From the reviewed commit with the final
+version and release notes, run `git push origin HEAD:refs/heads/release-candidate`.
+Wait for **Release builds** on that branch to succeed. This builds the signed
+phone/TV APK and four desktop packages as GitHub Actions artifacts. It creates
+neither a draft nor a tag.
+
+When ready, fast-forward `main` to that same commit with
+`git push origin HEAD:refs/heads/main`. The first job verifies the three archive
+digests, checks the five package names and compares uploaded checksums against
+the local files before publishing. A verification failure stops publication.
+The sub-five-minute target covers the push to main through publication.
+Preparation takes a full build, and GitHub runner queues can still delay either run.
+
+A merge commit, squash or rebase changes the commit ID. If no matching build
+has finished, its artifacts have expired, or lookup is unavailable, the normal
+full build runs. Direct version tag pushes also build from source. Manual runs
+keep their test version and are never promoted.
