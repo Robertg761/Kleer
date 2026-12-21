@@ -49,13 +49,13 @@ class TorrentPackagingTests(unittest.TestCase):
 
     def libraries(self, abi):
         return {f'lib/{abi}/{name}': elf(abi) for name in (
-            'libstremio_core_kotlin.so', 'libtorrent4j.so', 'libkleer_piececopy.so')}
+            'libstremio_core_kotlin.so', 'libtorrent4j.so', 'libkleer_piececopy.so', 'libffmpegJNI.so')}
 
     def test_arm32_4k_load_is_accepted_with_16k_zip_alignment(self):
         self.inspect(self.libraries('armeabi-v7a'), ['armeabi-v7a'])
 
     def test_missing_torrent_or_copier_abi_is_rejected(self):
-        for missing in ('libtorrent4j.so', 'libkleer_piececopy.so'):
+        for missing in ('libtorrent4j.so', 'libkleer_piececopy.so', 'libffmpegJNI.so'):
             entries = self.libraries('arm64-v8a')
             del entries[f'lib/arm64-v8a/{missing}']
             with self.assertRaisesRegex(ValueError, 'Missing'):

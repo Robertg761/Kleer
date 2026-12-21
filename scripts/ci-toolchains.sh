@@ -20,17 +20,27 @@ yes | "$sdk/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
 "$sdk/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018" >/dev/null
 ln -sfn "$sdk" "$tools/android-sdk"
 
-export CARGO_HOME="$tools/cargo" RUSTUP_HOME="$tools/rustup"
-if [[ ! -x "$CARGO_HOME/bin/rustup" ]]; then
-  curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --profile minimal --default-toolchain none
+# The packaging worker only builds the small C helper and can use the host linker.
+if [[ "${1:-}" == --package ]]; then
+  ln -sfn /usr/bin/ld.lld "$tools/bin/ld.lld"
+else
+  case "${KLEER_ABIS:-}" in
+    arm64-v8a) targets=aarch64-linux-android ;;
+    armeabi-v7a) targets=armv7-linux-androideabi ;;
+    x86_64) targets=x86_64-linux-android ;;
+    *) targets=aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android ;;
+  esac
+  export CARGO_HOME="$tools/cargo" RUSTUP_HOME="$tools/rustup"
+  if [[ ! -x "$CARGO_HOME/bin/rustup" ]]; then
+    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --profile minimal --default-toolchain none
+  fi
+  "$CARGO_HOME/bin/rustup" toolchain install 1.85.1 --profile minimal --target "$targets"
+  ln -sfn "$RUSTUP_HOME/toolchains/1.85.1-x86_64-unknown-linux-gnu/lib/rustlib/x86_64-unknown-linux-gnu/bin/gcc-ld/ld.lld" "$tools/bin/ld.lld"
 fi
-"$CARGO_HOME/bin/rustup" toolchain install 1.85.1 --profile minimal \
-  --target aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
 
 for compiler in aarch64-linux-android28-clang armv7a-linux-androideabi28-clang x86_64-linux-android28-clang; do
   ln -sfn ../../scripts/android-clang.sh "$tools/bin/$compiler"
 done
-ln -sfn "$RUSTUP_HOME/toolchains/1.85.1-x86_64-unknown-linux-gnu/lib/rustlib/x86_64-unknown-linux-gnu/bin/gcc-ld/ld.lld" "$tools/bin/ld.lld"
 ln -sfn "$sdk/build-tools/35.0.0/aapt2" "$tools/bin/aapt2"
 ln -sfn "$sdk/build-tools/35.0.0/zipalign" "$tools/bin/zipalign"
 echo "Toolchains ready in $tools"

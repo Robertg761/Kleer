@@ -134,18 +134,22 @@ jobs:
           cp ".core-cache/$KLEER_ABIS/libstremio_core_kotlin.so" "playback/build/generated/ffmpegJniLibs/$KLEER_ABIS/libffmpegJNI.so" native-out/
       - uses: ilammy/msvc-dev-cmd@v1
         if: github.event_name != 'schedule' && matrix.target == 'windows' && steps.core.outputs.cache-hit != 'true'
-      - name: Build desktop core
+      - name: Install desktop Rust toolchain
         if: github.event_name != 'schedule' && env.ANDROID_TARGET != 'true' && steps.core.outputs.cache-hit != 'true'
-        shell: bash
+        run: rustup toolchain install 1.85.1 --profile minimal
+      # Use PowerShell directly so MSVC link.exe stays ahead of Git's link.exe.
+      - name: Build Windows core
+        if: github.event_name != 'schedule' && matrix.target == 'windows' && steps.core.outputs.cache-hit != 'true'
+        shell: pwsh
         env:
           KLEER_CORE_ONLY: '1'
         run: |
-          rustup toolchain install 1.85.1 --profile minimal
-          if [[ "$RUNNER_OS" == Windows ]]; then
-            pwsh -NoProfile -File desktop/scripts/build-native.ps1
-          else
-            bash desktop/scripts/build-native.sh
-          fi
+          ./desktop/scripts/build-native.ps1
+          Move-Item .core-cache native-out
+      - name: Build Linux core
+        if: github.event_name != 'schedule' && matrix.target == 'linux' && steps.core.outputs.cache-hit != 'true'
+        run: |
+          bash desktop/scripts/build-native.sh
           mv .core-cache native-out
       - uses: actions/upload-artifact@v4
         if: github.event_name != 'schedule'
@@ -179,7 +183,7 @@ jobs:
           key: android-gradle-${{ hashFiles('gradle/libs.versions.toml', '**/*.gradle.kts', 'gradle/wrapper/**') }}
           restore-keys: android-gradle-
       - name: Toolchains
-        run: scripts/ci-toolchains.sh
+        run: scripts/ci-toolchains.sh --package
       - name: Signing key
         env:
           KEYSTORE: ${{ secrets.KLEER_SIGNING_KEYSTORE }}
@@ -201,7 +205,7 @@ jobs:
           KLEER_RELEASE_CERT_SHA256: f9219fe6ac028d8214a1b77b49733bbb673574733c0dd0cf96188ebc70e87527
         run: |
           mkdir -p dist/release
-          python3 scripts/ci-native.py check-apk app/build/outputs/apk/release/app-release.apk
+          python3 scripts/inspect-apk.py app/build/outputs/apk/release/app-release.apk
           cp app/build/outputs/apk/release/app-release.apk "dist/release/kleer-android-${{ needs.version.outputs.name }}.apk"
           # Installed apps only take an update signed with the key they were installed with, so a release must never
           # go out with any other key (a missing or replaced secret, or a fresh debug key, would strand every device).
@@ -217,7 +221,7 @@ jobs:
         run: gh release upload "v${{ needs.version.outputs.name }}" dist/release/*.apk --clobber --repo "$GITHUB_REPOSITORY"
       - uses: actions/upload-artifact@v4
         if: needs.version.outputs.publish != 'true'
-        with: { name: kleer-android, path: dist/release/*.apk, if-no-files-found: error, compression-level: 0, overwrite: true }
+        with: { retention-days: 7, name: kleer-android, path: dist/release/*.apk, if-no-files-found: error, compression-level: 0, overwrite: true }
 
   desktop-linux:
     needs: version
@@ -258,7 +262,7 @@ jobs:
         run: gh release upload "v${{ needs.version.outputs.name }}" dist/release/* --clobber --repo "$GITHUB_REPOSITORY"
       - uses: actions/upload-artifact@v4
         if: needs.version.outputs.publish != 'true'
-        with: { name: kleer-desktop-linux, path: dist/release/*, if-no-files-found: error, compression-level: 0, overwrite: true }
+        with: { retention-days: 7, name: kleer-desktop-linux, path: dist/release/*, if-no-files-found: error, compression-level: 0, overwrite: true }
 
   desktop-windows:
     needs: version
@@ -297,7 +301,7 @@ jobs:
         run: gh release upload "v${{ needs.version.outputs.name }}" dist/release/* --clobber --repo "$GITHUB_REPOSITORY"
       - uses: actions/upload-artifact@v4
         if: needs.version.outputs.publish != 'true'
-        with: { name: kleer-desktop-windows, path: dist/release/*, if-no-files-found: error, compression-level: 0, overwrite: true }
+        with: { retention-days: 7, name: kleer-desktop-windows, path: dist/release/*, if-no-files-found: error, compression-level: 0, overwrite: true }
 
   release:
     if: needs.version.outputs.publish == 'true'

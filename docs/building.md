@@ -107,3 +107,28 @@ A merge commit, squash or rebase changes the commit ID. If no matching build
 has finished, its artifacts have expired, or lookup is unavailable, the normal
 full build runs. Direct version tag pushes also build from source. Manual runs
 keep their test version and are never promoted.
+
+## Measuring a cold build on GitHub
+
+A push to `ci/cold-build` runs the release workflow on standard GitHub-hosted
+Ubuntu and Windows runners. This branch uses the manual test version, bypasses
+project cache restores and saves, and never creates a release. Like manual
+builds, it signs the APK, so only push reviewed code. The benchmark includes
+queue time through the upload of the last package. Measure publication separately
+on a real release. For the shortest path from scratch, push the version bump
+directly to main after review. A candidate and a second push are optional.
+
+The five native jobs build one library bundle per Android ABI and one core
+per desktop OS. The three packaging jobs start compiling at the same time.
+They fetch only the required artifacts from their own run and verify the
+archive digests and exact file lists. Android assembly uses the generated
+libraries in place of local Cargo and FFmpeg tasks. It still runs R8, release
+lint, APK inspection for all three ABIs and the signing certificate check.
+Native artifacts expire after one day. Rerun all jobs if they have expired.
+Package artifacts expire after seven days. Published release assets do not
+use this retention policy.
+
+To inspect queue and build times, run `gh run view RUN_ID --json createdAt,updatedAt,jobs`.
+The elapsed time includes overlapping jobs, so use the interval from run creation
+to completion. To check the workflow helpers locally, run
+`python3 -B -m unittest discover -s scripts/tests`.

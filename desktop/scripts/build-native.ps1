@@ -4,7 +4,7 @@
 #   kleer_piececopy.dll      the torrent piece-copy JNI helper (playback\src\main\cpp\piece_copy.c)
 #   libmpv-2.dll             a pinned shinchiro libmpv build, checked against its SHA-256
 # Needs the MSVC build tools in the environment (Developer PowerShell, or ilammy/msvc-dev-cmd in CI), JAVA_HOME at a
-# JDK 17, rustup with toolchain 1.85.1, Strawberry Perl and NASM (OpenSSL is built from source), and 7-Zip.
+# JDK 17, rustup with toolchain 1.85.1, and 7-Zip.
 $ErrorActionPreference = 'Stop'
 $desktop = Split-Path -Parent $PSScriptRoot
 $root = Split-Path -Parent $desktop

@@ -5,7 +5,6 @@ from pathlib import Path
 import subprocess
 import sys
 import time
-from zipfile import ZipFile
 
 from prepared_release import restore
 
@@ -53,17 +52,5 @@ def collect(platform):
                 (directory / lib).replace(dest / lib)
 
 
-def check_apk(path):
-    with ZipFile(path) as apk:
-        for abi in ABIS:
-            for lib in (CORE, FFMPEG, "libkleer_piececopy.so", "libtorrent4j.so"):
-                name = f"lib/{abi}/{lib}"
-                if apk.getinfo(name).file_size == 0:
-                    raise SystemExit(f"Empty library {name}")
-
-
 if __name__ == "__main__":
-    if sys.argv[1] == "check-apk":
-        check_apk(sys.argv[2])
-    else:
-        collect(sys.argv[1])
+    collect(sys.argv[1])

@@ -80,7 +80,7 @@ class ApkInspectionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             apk = pathlib.Path(tmp)/'fixture.apk'
             with zipfile.ZipFile(apk, 'w') as z:
-                for name in ('libstremio_core_kotlin.so', 'libtorrent4j.so', 'libkleer_piececopy.so'):
+                for name in ('libstremio_core_kotlin.so', 'libtorrent4j.so', 'libkleer_piececopy.so', 'libffmpegJNI.so'):
                     info = zipfile.ZipInfo(f'lib/{abi}/{name}')
                     base = z.fp.tell() + 30 + len(info.filename.encode())
                     padding = (-base) % 16384

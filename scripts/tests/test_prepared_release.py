@@ -33,6 +33,10 @@ class PreparedReleaseTest(unittest.TestCase):
         with patch.object(subprocess, "check_output", side_effect=responses):
             return release.find_build(self.repo, "abc", set(self.expected))
 
+    def test_native_archives_are_not_release_assets(self):
+        self.artifacts.append(dict(name="native-linux", expired=True))
+        self.assertEqual(self.lookup(), self.artifacts[:-1])
+
     def test_same_commit(self):
         self.assertEqual(self.lookup(), self.artifacts)
 
