@@ -1,0 +1,206 @@
+name: Build packages
+on:
+  workflow_call:
+    inputs:
+      publish:
+        type: boolean
+        default: false
+    secrets:
+      KLEER_SIGNING_KEYSTORE:
+        required: true
+
+env:
+  COLD: ${{ github.ref == 'refs/heads/ci/cold-build' }}
+
+jobs:
+  native:
+    name: native-${{ matrix.target }}
+    runs-on: ${{ matrix.target == 'windows' && 'windows-latest' || 'ubuntu-latest' }}
+    permissions:
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [arm64-v8a, armeabi-v7a, x86_64, linux, windows]
+    timeout-minutes: 35
+    env:
+      KLEER_CORE_CACHE: ${{ github.workspace }}/.core-cache
+      CARGO_BUILD_JOBS: 4
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 32
+      ANDROID_TARGET: ${{ matrix.target != 'linux' && matrix.target != 'windows' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Resolve native bundle
+        id: core
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python scripts/native_bundle.py ${{ matrix.target }}
+      - name: Build Android native libraries
+        if: env.ANDROID_TARGET == 'true' && steps.core.outputs.found != 'true'
+        env:
+          KLEER_ABIS: ${{ matrix.target }}
+        run: |
+          scripts/ci-setup-android.sh
+          scripts/build-native.sh
+          scripts/build-ffmpeg.sh
+          mkdir native-out
+          cp ".core-cache/$KLEER_ABIS/libstremio_core_kotlin.so" "playback/build/generated/ffmpegJniLibs/$KLEER_ABIS/libffmpegJNI.so" native-out/
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: matrix.target == 'windows' && steps.core.outputs.found != 'true'
+      - name: Install desktop Rust toolchain
+        if: env.ANDROID_TARGET != 'true' && steps.core.outputs.found != 'true'
+        run: rustup toolchain install 1.85.1 --profile minimal
+      # Use PowerShell directly so MSVC link.exe stays ahead of Git's link.exe.
+      - name: Build Windows core
+        if: matrix.target == 'windows' && steps.core.outputs.found != 'true'
+        shell: pwsh
+        env:
+          KLEER_CORE_ONLY: '1'
+        run: |
+          $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER = (Get-Command lld-link.exe).Source
+          ./desktop/scripts/build-native.ps1
+          Move-Item .core-cache native-out
+      - name: Build Linux core
+        if: matrix.target == 'linux' && steps.core.outputs.found != 'true'
+        run: |
+          export KLEER_LLD=1
+          bash desktop/scripts/build-native.sh
+          mv .core-cache native-out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.core.outputs.name }}
+          path: native-out/*
+          retention-days: ${{ env.COLD == 'true' && 1 || 14 }}
+          compression-level: 0
+          overwrite: true
+          if-no-files-found: error
+
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      KLEER_PLATFORM: android
+    steps:
+      - uses: actions/checkout@v4
+      - shell: bash
+        run: scripts/ci-version.sh
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: actions/cache@v4
+        if: env.COLD != 'true'
+        with:
+          path: |
+            .toolchains/gradle-home/caches
+            .toolchains/gradle-home/wrapper
+          key: android-gradle-${{ hashFiles('gradle/libs.versions.toml', '**/*.gradle.kts', 'gradle/wrapper/**') }}
+          restore-keys: android-gradle-
+      - name: Toolchains
+        run: scripts/ci-setup-android.sh --package
+      - name: Signing key
+        env:
+          KEYSTORE: ${{ secrets.KLEER_SIGNING_KEYSTORE }}
+        run: |
+          if [[ -z "$KEYSTORE" ]]; then echo "::error::Secret KLEER_SIGNING_KEYSTORE is not set"; exit 1; fi
+          echo "$KEYSTORE" | base64 -d > .toolchains/android-user/debug.keystore
+      - name: Compile, optimize, verify and assemble Android
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci-gradle.sh
+      - name: Collect
+        env:
+          # SHA-256 of the certificate (CN=Android Debug, made 2026-10-11) that every release so far is signed with.
+          KLEER_RELEASE_CERT_SHA256: f9219fe6ac028d8214a1b77b49733bbb673574733c0dd0cf96188ebc70e87527
+        run: |
+          mkdir -p dist/release
+          python3 scripts/inspect-apk.py app/build/outputs/apk/release/app-release.apk
+          cp app/build/outputs/apk/release/app-release.apk "dist/release/kleer-android-${{ env.VERSION }}.apk"
+          # Installed apps only take an update signed with the key they were installed with, so a release must never
+          # go out with any other key (a missing or replaced secret, or a fresh debug key, would strand every device).
+          certs=$(.toolchains/android-sdk/build-tools/35.0.0/apksigner verify --print-certs "dist/release/kleer-android-${{ env.VERSION }}.apk")
+          echo "$certs" | head -3
+          if ! echo "$certs" | grep -qx "Signer #1 certificate SHA-256 digest: $KLEER_RELEASE_CERT_SHA256"; then
+            echo "::error::The APK is not signed with Kleer's release key ($KLEER_RELEASE_CERT_SHA256). Check the KLEER_SIGNING_KEYSTORE secret."; exit 1
+          fi
+      - name: Upload to the draft release
+        if: inputs.publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "v${{ env.VERSION }}" dist/release/*.apk --clobber --repo "$GITHUB_REPOSITORY"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !inputs.publish }}
+        with: { retention-days: 7, name: kleer-android, path: dist/release/*.apk, if-no-files-found: error, compression-level: 0, overwrite: true }
+
+  desktop-linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      KLEER_CORE_CACHE: ${{ github.workspace }}/.core-cache
+    steps:
+      - uses: actions/checkout@v4
+      - shell: bash
+        run: scripts/ci-version.sh
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+        if: env.COLD != 'true'
+      - name: Rust 1.85.1
+        run: rustup toolchain install 1.85.1 --profile minimal
+      - name: Compile and package desktop
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KLEER_PLATFORM: linux
+        run: ./gradlew -p desktop -I "${{ github.workspace }}/scripts/ci.gradle" --no-daemon --max-workers=4 ${{ env.COLD == 'true' && '--no-build-cache' || '--build-cache' }} compileKotlin createDistributable packageDeb "-Pkleer.version=${{ env.VERSION }}"
+      - name: Collect
+        run: |
+          v="${{ env.VERSION }}"
+          stage="dist/kleer-desktop-$v-linux-x86_64"
+          mkdir -p "$stage" dist/release
+          cp -a desktop/build/compose/binaries/main/app/Kleer "$stage/"
+          cp desktop/scripts/install.sh desktop/packaging/kleer.png desktop/src/main/resources/kleer.svg "$stage/"
+          tar -C dist -czf "dist/release/kleer-desktop-$v-linux-x86_64.tar.gz" "kleer-desktop-$v-linux-x86_64"
+          cp desktop/build/compose/binaries/main/deb/*.deb "dist/release/kleer-desktop-$v-linux-x86_64.deb"
+      - name: Upload to the draft release
+        if: inputs.publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "v${{ env.VERSION }}" dist/release/* --clobber --repo "$GITHUB_REPOSITORY"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !inputs.publish }}
+        with: { retention-days: 7, name: kleer-desktop-linux, path: dist/release/*, if-no-files-found: error, compression-level: 0, overwrite: true }
+
+  desktop-windows:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    env:
+      KLEER_CORE_CACHE: ${{ github.workspace }}\.core-cache
+    steps:
+      - uses: actions/checkout@v4
+      - shell: bash
+        run: scripts/ci-version.sh
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+        if: env.COLD != 'true'
+      - uses: ilammy/msvc-dev-cmd@v1
+      - name: Compile and package desktop
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KLEER_PLATFORM: windows
+        run: ./gradlew.bat -p desktop -I "${{ github.workspace }}/scripts/ci.gradle" --no-daemon --max-workers=4 ${{ env.COLD == 'true' && '--no-build-cache' || '--build-cache' }} compileKotlin createDistributable packageMsi "-Pkleer.version=${{ env.VERSION }}"
+      - name: Collect
+        shell: pwsh
+        run: |
+          $v = '${{ env.VERSION }}'
+          New-Item -ItemType Directory -Force dist/release | Out-Null
+          if (!(Test-Path "dist/release/kleer-desktop-$v-windows-x64.zip")) { throw "Missing Windows ZIP" }
+          Copy-Item (Get-ChildItem desktop/build/compose/binaries/main/msi/*.msi | Select-Object -First 1) "dist/release/kleer-desktop-$v-windows-x64.msi"
+      - name: Upload to the draft release
+        if: inputs.publish
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "v${{ env.VERSION }}" dist/release/* --clobber --repo "$GITHUB_REPOSITORY"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !inputs.publish }}
+        with: { retention-days: 7, name: kleer-desktop-windows, path: dist/release/*, if-no-files-found: error, compression-level: 0, overwrite: true }

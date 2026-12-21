@@ -20,10 +20,6 @@ on:
     branches: [main, release-candidate, ci/cold-build]
     tags: ['v*']
   workflow_dispatch:
-  # GitHub drops a cache nobody used for 7 days; this keeps the built Stremio core libraries (below) from expiring
-  # between releases, so a release after a quiet week still skips the Rust build.
-  schedule:
-    - cron: '23 7 */3 * *'
 
 permissions:
   contents: write
@@ -34,17 +30,23 @@ concurrency:
   group: ${{ github.ref == 'refs/heads/ci/cold-build' && 'cold-build' || github.ref == 'refs/heads/release-candidate' && 'prepare-release' || 'release' }}
   cancel-in-progress: false
 
-env:
-  COLD: ${{ github.ref == 'refs/heads/ci/cold-build' }}
-
 jobs:
+  # Benchmarks, candidates and manual builds can start all workers immediately.
+  prepare:
+    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/ci/cold-build' || github.ref == 'refs/heads/release-candidate'
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/build-packages.yml
+    secrets:
+      KLEER_SIGNING_KEYSTORE: ${{ secrets.KLEER_SIGNING_KEYSTORE }}
+
   version:
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))
     runs-on: ubuntu-latest
     outputs:
       name: ${{ steps.version.outputs.name }}
-      code: ${{ steps.version.outputs.code }}
       build: ${{ steps.prepared.outputs.ready != 'true' && steps.version.outputs.build == 'true' }}
-      publish: ${{ steps.prepared.outputs.ready != 'true' && steps.version.outputs.publish == 'true' }}
     steps:
       - uses: actions/checkout@v4
       - id: version
@@ -54,33 +56,20 @@ jobs:
         run: |
           name=$(python3 scripts/version.py)
           [[ "$name" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]] || { echo "Bad version $name" >&2; exit 1; }
-          code=$(( BASH_REMATCH[1] * 1000000 + BASH_REMATCH[2] * 1000 + BASH_REMATCH[3] ))
           if [[ "$GITHUB_REF" == refs/tags/* && "$GITHUB_REF_NAME" != "v$name" ]]; then
             echo "::error::Tag $GITHUB_REF_NAME does not match the app's version $name (app/build.gradle.kts)"; exit 1
           fi
-          if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then
-            build=false; publish=false
-          elif [[ "$GITHUB_EVENT_NAME" == workflow_dispatch || "$GITHUB_REF" == refs/heads/ci/cold-build ]]; then
-            # Manual builds: 0.0.<run number>, below any release so a release always installs over them.
-            name="0.0.${GITHUB_RUN_NUMBER}"; code=1; build=true; publish=false
-          elif [[ "$GITHUB_REF" == refs/heads/release-candidate ]]; then
-            # Sign and package with the real version, without touching drafts or tags.
-            build=true; publish=false
+          draft=$(gh release view "v$name" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null || echo none)
+          if [[ "$draft" == false ]]; then
+            echo "Release v$name is already published; nothing to build."; build=false; publish=false
           else
-            draft=$(gh release view "v$name" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null || echo none)
-            if [[ "$draft" == false ]]; then
-              echo "Release v$name is already published; nothing to build."; build=false; publish=false
-            else
-              build=true; publish=true
-              # Each build job uploads its files straight to this draft (no workflow artifacts, so no artifact storage
-              # quota); the release job publishes it. A draft left by a failed run is reused.
-              [[ "$draft" == true ]] || gh release create "v$name" --repo "$GITHUB_REPOSITORY" --draft \
-                --target "$GITHUB_SHA" --title "Kleer $name" --notes "Building…"
-            fi
+            build=true; publish=true
+            # Each build job uploads its files straight to this draft (no workflow artifacts, so no artifact storage
+            # quota); the release job publishes it. A draft left by a failed run is reused.
+            [[ "$draft" == true ]] || gh release create "v$name" --repo "$GITHUB_REPOSITORY" --draft \
+              --target "$GITHUB_SHA" --title "Kleer $name" --notes "Building…"
           fi
-          (( code >= 1 )) || code=1
-          { echo "name=$name"; echo "code=$code"; echo "build=$build"; echo "publish=$publish"; } >> "$GITHUB_OUTPUT"
-
+          { echo "name=$name"; echo "build=$build"; echo "publish=$publish"; } >> "$GITHUB_OUTPUT"
       - name: Look for a verified build of this commit
         id: prepared
         if: github.ref == 'refs/heads/main' && steps.version.outputs.publish == 'true'
@@ -96,216 +85,17 @@ jobs:
           gh release upload "v$VERSION" dist/prepared/* --clobber --repo "$GITHUB_REPOSITORY"
           PREPARED=true bash scripts/publish-release.sh
 
-  native:
-    needs: version
-    if: needs.version.outputs.build == 'true' || github.event_name == 'schedule'
-    name: native-${{ matrix.target }}
-    runs-on: ${{ matrix.target == 'windows' && 'windows-latest' || 'ubuntu-latest' }}
-    permissions:
-      contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        target: [arm64-v8a, armeabi-v7a, x86_64, linux, windows]
-    timeout-minutes: 35
-    env:
-      KLEER_CORE_CACHE: ${{ github.workspace }}/.core-cache
-      CARGO_BUILD_JOBS: 4
-      ANDROID_TARGET: ${{ matrix.target != 'linux' && matrix.target != 'windows' }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/cache@v4
-        id: core
-        if: env.COLD != 'true'
-        with:
-          path: native-out
-          key: native-${{ matrix.target }}-${{ hashFiles('vendor/stremio-core/**', 'vendor/stremio-core-kotlin/**', '!**/target/**', 'scripts/build-native.sh', 'scripts/android-env.sh', 'scripts/android-clang.sh', 'scripts/ci-toolchains.sh', 'scripts/build-ffmpeg.sh', 'vendor/media3-decoder-ffmpeg/jni/**', 'desktop/scripts/build-native.*', 'desktop/native/**') }}
-      - name: Build Android native libraries
-        if: github.event_name != 'schedule' && env.ANDROID_TARGET == 'true' && steps.core.outputs.cache-hit != 'true'
-        env:
-          KLEER_ABIS: ${{ matrix.target }}
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q clang lld llvm
-          scripts/ci-toolchains.sh
-          scripts/build-native.sh
-          scripts/build-ffmpeg.sh
-          mkdir native-out
-          cp ".core-cache/$KLEER_ABIS/libstremio_core_kotlin.so" "playback/build/generated/ffmpegJniLibs/$KLEER_ABIS/libffmpegJNI.so" native-out/
-      - uses: ilammy/msvc-dev-cmd@v1
-        if: github.event_name != 'schedule' && matrix.target == 'windows' && steps.core.outputs.cache-hit != 'true'
-      - name: Install desktop Rust toolchain
-        if: github.event_name != 'schedule' && env.ANDROID_TARGET != 'true' && steps.core.outputs.cache-hit != 'true'
-        run: rustup toolchain install 1.85.1 --profile minimal
-      # Use PowerShell directly so MSVC link.exe stays ahead of Git's link.exe.
-      - name: Build Windows core
-        if: github.event_name != 'schedule' && matrix.target == 'windows' && steps.core.outputs.cache-hit != 'true'
-        shell: pwsh
-        env:
-          KLEER_CORE_ONLY: '1'
-        run: |
-          ./desktop/scripts/build-native.ps1
-          Move-Item .core-cache native-out
-      - name: Build Linux core
-        if: github.event_name != 'schedule' && matrix.target == 'linux' && steps.core.outputs.cache-hit != 'true'
-        run: |
-          bash desktop/scripts/build-native.sh
-          mv .core-cache native-out
-      - uses: actions/upload-artifact@v4
-        if: github.event_name != 'schedule'
-        with:
-          name: native-${{ matrix.target }}
-          path: native-out/*
-          retention-days: 1
-          overwrite: true
-          if-no-files-found: error
-
-  android:
+  packages:
     needs: version
     if: needs.version.outputs.build == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 120
-    env:
-      VERSION: ${{ needs.version.outputs.name }}
-      VERSION_CODE: ${{ needs.version.outputs.code }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with: { distribution: temurin, java-version: '17' }
-      - name: Host compilers
-        run: sudo apt-get update -q && sudo apt-get install -y -q clang lld llvm
-      - uses: actions/cache@v4
-        if: env.COLD != 'true'
-        with:
-          path: |
-            .toolchains/gradle-home/caches
-            .toolchains/gradle-home/wrapper
-          key: android-gradle-${{ hashFiles('gradle/libs.versions.toml', '**/*.gradle.kts', 'gradle/wrapper/**') }}
-          restore-keys: android-gradle-
-      - name: Toolchains
-        run: scripts/ci-toolchains.sh --package
-      - name: Signing key
-        env:
-          KEYSTORE: ${{ secrets.KLEER_SIGNING_KEYSTORE }}
-        run: |
-          if [[ -z "$KEYSTORE" ]]; then echo "::error::Secret KLEER_SIGNING_KEYSTORE is not set"; exit 1; fi
-          echo "$KEYSTORE" | base64 -d > .toolchains/android-user/debug.keystore
-      # Schedule release lint alongside optimization. Final assembly still checks all inputs.
-      - name: Compile and optimize Android
-        run: scripts/ci-gradle.sh :app:minifyReleaseWithR8 :app:lintVitalRelease
-      - name: Collect Android native libraries
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/ci-native.py android
-      - name: Build release APK
-        run: scripts/ci-gradle.sh :app:assembleRelease
-      - name: Collect
-        env:
-          # SHA-256 of the certificate (CN=Android Debug, made 2026-10-11) that every release so far is signed with.
-          KLEER_RELEASE_CERT_SHA256: f9219fe6ac028d8214a1b77b49733bbb673574733c0dd0cf96188ebc70e87527
-        run: |
-          mkdir -p dist/release
-          python3 scripts/inspect-apk.py app/build/outputs/apk/release/app-release.apk
-          cp app/build/outputs/apk/release/app-release.apk "dist/release/kleer-android-${{ needs.version.outputs.name }}.apk"
-          # Installed apps only take an update signed with the key they were installed with, so a release must never
-          # go out with any other key (a missing or replaced secret, or a fresh debug key, would strand every device).
-          certs=$(.toolchains/android-sdk/build-tools/35.0.0/apksigner verify --print-certs "dist/release/kleer-android-${{ needs.version.outputs.name }}.apk")
-          echo "$certs" | head -3
-          if ! echo "$certs" | grep -qx "Signer #1 certificate SHA-256 digest: $KLEER_RELEASE_CERT_SHA256"; then
-            echo "::error::The APK is not signed with Kleer's release key ($KLEER_RELEASE_CERT_SHA256). Check the KLEER_SIGNING_KEYSTORE secret."; exit 1
-          fi
-      - name: Upload to the draft release
-        if: needs.version.outputs.publish == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release upload "v${{ needs.version.outputs.name }}" dist/release/*.apk --clobber --repo "$GITHUB_REPOSITORY"
-      - uses: actions/upload-artifact@v4
-        if: needs.version.outputs.publish != 'true'
-        with: { retention-days: 7, name: kleer-android, path: dist/release/*.apk, if-no-files-found: error, compression-level: 0, overwrite: true }
-
-  desktop-linux:
-    needs: version
-    if: needs.version.outputs.build == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
-    env:
-      KLEER_CORE_CACHE: ${{ github.workspace }}/.core-cache
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with: { distribution: temurin, java-version: '17' }
-      - uses: gradle/actions/setup-gradle@v4
-        if: env.COLD != 'true'
-      - name: Rust 1.85.1
-        run: rustup toolchain install 1.85.1 --profile minimal
-      - name: Compile desktop while Cargo runs
-        run: ./gradlew -p desktop --daemon --build-cache compileKotlin "-Pkleer.version=${{ needs.version.outputs.name }}"
-      - name: Collect desktop core
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python scripts/ci-native.py linux
-      - name: Build
-        run: ./gradlew -p desktop --daemon --build-cache createDistributable packageDeb "-Pkleer.version=${{ needs.version.outputs.name }}"
-      - name: Collect
-        run: |
-          v="${{ needs.version.outputs.name }}"
-          stage="dist/kleer-desktop-$v-linux-x86_64"
-          mkdir -p "$stage" dist/release
-          cp -a desktop/build/compose/binaries/main/app/Kleer "$stage/"
-          cp desktop/scripts/install.sh desktop/packaging/kleer.png desktop/src/main/resources/kleer.svg "$stage/"
-          tar -C dist -czf "dist/release/kleer-desktop-$v-linux-x86_64.tar.gz" "kleer-desktop-$v-linux-x86_64"
-          cp desktop/build/compose/binaries/main/deb/*.deb "dist/release/kleer-desktop-$v-linux-x86_64.deb"
-      - name: Upload to the draft release
-        if: needs.version.outputs.publish == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release upload "v${{ needs.version.outputs.name }}" dist/release/* --clobber --repo "$GITHUB_REPOSITORY"
-      - uses: actions/upload-artifact@v4
-        if: needs.version.outputs.publish != 'true'
-        with: { retention-days: 7, name: kleer-desktop-linux, path: dist/release/*, if-no-files-found: error, compression-level: 0, overwrite: true }
-
-  desktop-windows:
-    needs: version
-    if: needs.version.outputs.build == 'true'
-    runs-on: windows-latest
-    timeout-minutes: 120
-    env:
-      KLEER_CORE_CACHE: ${{ github.workspace }}\.core-cache
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with: { distribution: temurin, java-version: '17' }
-      - uses: gradle/actions/setup-gradle@v4
-        if: env.COLD != 'true'
-      - uses: ilammy/msvc-dev-cmd@v1
-      - name: Compile desktop while Cargo runs
-        run: ./gradlew.bat -p desktop --daemon --build-cache compileKotlin "-Pkleer.version=${{ needs.version.outputs.name }}"
-      - name: Collect desktop core
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python scripts/ci-native.py windows
-      - name: Build
-        run: ./gradlew.bat -p desktop --daemon --build-cache createDistributable packageMsi "-Pkleer.version=${{ needs.version.outputs.name }}"
-      - name: Collect
-        shell: pwsh
-        run: |
-          $v = '${{ needs.version.outputs.name }}'
-          New-Item -ItemType Directory -Force dist/release | Out-Null
-          Compress-Archive -Path desktop/build/compose/binaries/main/app/Kleer -DestinationPath "dist/release/kleer-desktop-$v-windows-x64.zip"
-          Copy-Item (Get-ChildItem desktop/build/compose/binaries/main/msi/*.msi | Select-Object -First 1) "dist/release/kleer-desktop-$v-windows-x64.msi"
-      - name: Upload to the draft release
-        if: needs.version.outputs.publish == 'true'
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release upload "v${{ needs.version.outputs.name }}" dist/release/* --clobber --repo "$GITHUB_REPOSITORY"
-      - uses: actions/upload-artifact@v4
-        if: needs.version.outputs.publish != 'true'
-        with: { retention-days: 7, name: kleer-desktop-windows, path: dist/release/*, if-no-files-found: error, compression-level: 0, overwrite: true }
+    uses: ./.github/workflows/build-packages.yml
+    with:
+      publish: true
+    secrets:
+      KLEER_SIGNING_KEYSTORE: ${{ secrets.KLEER_SIGNING_KEYSTORE }}
 
   release:
-    if: needs.version.outputs.publish == 'true'
-    needs: [version, native, android, desktop-linux, desktop-windows]
+    needs: [version, packages]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

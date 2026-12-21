@@ -1,0 +1,52 @@
+// CI only. Keep one Gradle task graph per platform and join native workers late.
+def platform = System.getenv("KLEER_PLATFORM")
+gradle.beforeProject { p ->
+    p.tasks.configureEach { task ->
+        if (task.name in ['compileReleaseKotlin', 'compileKotlin'] && task.hasProperty('kotlinOptions')) {
+            task.kotlinOptions.freeCompilerArgs += ['-Xbackend-threads=2']
+        }
+    }
+    if (platform == 'android' && p.path == ':app') {
+        p.pluginManager.withPlugin('com.android.application') {
+            p.android.sourceSets.main.jniLibs.srcDir(p.file('build/ci-native'))
+        }
+    }
+}
+gradle.projectsEvaluated {
+    def project = platform == 'android' ? gradle.rootProject.project(':app') : gradle.rootProject
+    def join = project.tasks.register('collectNativeWorkers', Exec) {
+        workingDir System.getenv('GITHUB_WORKSPACE')
+        commandLine 'python', 'scripts/ci-native.py', platform
+        if (platform == 'android') {
+            shouldRunAfter ':app:minifyReleaseWithR8', ':app:lintVitalRelease'
+        } else {
+            shouldRunAfter 'compileKotlin'
+        }
+    }
+    if (platform == 'android') {
+        project.tasks.named('mergeReleaseJniLibFolders').configure { dependsOn join }
+    } else {
+        project.tasks.named('buildNative').configure { dependsOn join }
+    }
+
+    if (platform == 'windows') {
+        // Both packages read the completed app image. Never race jpackage creating it.
+        def archive
+        def output = project.file("../dist/release/kleer-desktop-${project.version}-windows-x64.zip")
+        project.tasks.named('createDistributable').configure {
+            doLast {
+                output.parentFile.mkdirs()
+                archive = new ProcessBuilder('7z', 'a', '-tzip', '-mx=3', output.absolutePath, 'Kleer')
+                    .directory(project.file('build/compose/binaries/main/app')).inheritIO().start()
+            }
+        }
+        project.tasks.named('packageMsi').configure {
+            dependsOn 'createDistributable'
+            doLast {
+                if (archive == null || archive.waitFor() != 0 || !output.isFile()) {
+                    throw new GradleException('Windows ZIP creation failed')
+                }
+            }
+        }
+    }
+}

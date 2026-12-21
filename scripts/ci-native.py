@@ -8,9 +8,7 @@ import time
 
 from prepared_release import restore
 
-ABIS = ("arm64-v8a", "armeabi-v7a", "x86_64")
-CORE = "libstremio_core_kotlin.so"
-FFMPEG = "libffmpegJNI.so"
+from native_bundle import ABIS, bundle, files
 
 
 def wait_for(repo, run, targets):
@@ -24,32 +22,22 @@ def wait_for(repo, run, targets):
             return available
         jobs = json.loads(subprocess.check_output(["gh", "api", endpoint + "/jobs?per_page=100"]))
         for job in jobs["jobs"]:
-            if job["name"] in missing and job["conclusion"] in ("failure", "cancelled", "timed_out"):
+            if any(name.rsplit("-", 1)[0] == job["name"].split(" / ")[-1] for name in missing) and job["conclusion"] in ("failure", "cancelled", "timed_out"):
                 raise SystemExit(f"{job['name']} failed")
         print("Waiting for", *missing, flush=True)
-        time.sleep(10)
+        time.sleep(5)
     raise SystemExit("Timed out waiting for native libraries")
 
 
 def collect(platform):
     repo = os.environ["GITHUB_REPOSITORY"]
     targets = ABIS if platform == "android" else (platform,)
-    found = wait_for(repo, os.environ["GITHUB_RUN_ID"], ["native-" + t for t in targets])
-    for target in targets:
-        directory = Path(".core-cache")
-        if platform == "android":
-            directory /= target
-            names = {CORE, FFMPEG}
-        else:
-            names = {"stremio_core_kotlin.dll" if platform == "windows" else CORE}
+    names = {target: bundle(target) for target in targets}
+    found = wait_for(repo, os.environ["GITHUB_RUN_ID"], names.values())
+    for target, name in names.items():
+        directory = Path("app/build/ci-native") / target if platform == "android" else Path(".core-cache")
         directory.mkdir(parents=True, exist_ok=True)
-        restore(repo, found["native-" + target], names, directory)
-        if platform == "android":
-            for lib, parent in [(CORE, "core-bridge/build/generated/jniLibs"),
-                                (FFMPEG, "playback/build/generated/ffmpegJniLibs")]:
-                dest = Path(parent) / target
-                dest.mkdir(parents=True, exist_ok=True)
-                (directory / lib).replace(dest / lib)
+        restore(repo, found[name], files(target), directory)
 
 
 if __name__ == "__main__":

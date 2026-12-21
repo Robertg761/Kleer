@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
-# CI only. scripts/ci-native.py supplies the same generated files as the two excluded tasks.
+# CI only. The init script joins the native jobs before packaging.
 set -euo pipefail
 source "$(dirname "$0")/android-env.sh"
-"$KLEER_ROOT/gradlew" --daemon --parallel --max-workers=4 --build-cache \
-  "-Dorg.gradle.jvmargs=-Xmx6g -Dfile.encoding=UTF-8" \
+cache=--build-cache
+if [[ "${COLD:-}" == true ]]; then cache=--no-build-cache; fi
+"$KLEER_ROOT/gradlew" --no-daemon --parallel --max-workers=4 "$cache" -I scripts/ci.gradle \
+  "-Dorg.gradle.jvmargs=-Xms1g -Xmx8g -XX:+UseParallelGC -XX:ParallelGCThreads=4 -Dfile.encoding=UTF-8" \
   "-Pandroid.aapt2FromMavenOverride=$KLEER_TOOLCHAINS/bin/aapt2" \
   "-Pkleer.version=${VERSION:?}" "-Pkleer.versionCode=${VERSION_CODE:?}" \
-  -x :core-bridge:buildNative -x :playback:buildFfmpegJni "$@"
+  -x :core-bridge:buildNative -x :playback:buildFfmpegJni \
+  :app:minifyReleaseWithR8 :app:lintVitalRelease :app:assembleRelease
