@@ -114,7 +114,7 @@ internal fun castFocusKey(name: String) = "cast:$name"
 @Composable internal fun MoreLikeThis(items: List<MediaItem>, focus: () -> String, onFocused: (String) -> Unit,
     onOpen: (String, String) -> Unit, gutter: Dp, modifier: Modifier = Modifier) =
     PosterShelf("More like this", items, ::similarFocusKey, focus, onFocused, gutter, modifier) { item, cardModifier ->
-        PosterCard(item.name, item.poster, { onOpen(item.type, item.id) }, cardModifier, showTitle = true)
+        PosterCard(item.name, item.poster, { onOpen(item.type, item.id) }, cardModifier, showTitle = true, actions = PosterActions(item) { onOpen(item.type, item.id) })
     }
 
 /**

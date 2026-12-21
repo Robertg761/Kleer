@@ -21,6 +21,10 @@ internal class SystemTransfers(private val context: Context) : Transfers {
             .setDestinationInExternalFilesDir(context, "downloads", request.fileName)
             .setAllowedOverMetered(request.mobileData)
             .setAllowedOverRoaming(false)
+        if (!request.mobileData) {
+            @Suppress("DEPRECATION")
+            r.setAllowedNetworkTypes(DownloadManager.Request.NETWORK_WIFI)
+        }
         request.description?.let(r::setDescription)
         request.headers.forEach { (k, v) -> r.addRequestHeader(k, v) }
         manager.enqueue(r)

@@ -143,6 +143,23 @@ internal object HomeRowsPage : FeaturePane {
             HomeRowsScroll.reveal(list, id, order.map { it.id })
         }
 
+        var editing by remember(profile) { mutableStateOf<String?>(null) }
+        var draft by remember(profile) { mutableStateOf("") }
+        editing?.let { id ->
+            app.kleer.ui.CinemaSheet("Customize row", { editing = null }) { dismiss ->
+                app.kleer.ui.CinemaTextField(draft, { draft = it.take(48) }, "Row name", Modifier.fillMaxWidth())
+                app.kleer.ui.SheetRow("Save name", {
+                    env.settings.set(Comfort.label(profile, id), draft.trim().ifEmpty { null })
+                    dismiss()
+                })
+                app.kleer.ui.SheetRow("Pin to top", {
+                    change { order -> order.sortedByDescending { it.id == id }.map { if (it.id == id) it.copy(hidden = false) else it } }
+                    moved = id
+                    dismiss()
+                })
+                app.kleer.ui.SheetRow("Restore original name", { env.settings.set(Comfort.label(profile, id), null); dismiss() })
+            }
+        }
         FeaturePaneScaffold("Home rows", env, subtitle = "Each profile has its own Home.", state = list) {
             item(key = "how") {
                 CinemaText(if (env.television) "OK shows or hides a row. The arrows beside it move it up or down."
@@ -155,7 +172,8 @@ internal object HomeRowsPage : FeaturePane {
             }
             items(order, key = { it.id }) { choice ->
                 val row = byId[choice.id]?.firstOrNull() ?: return@items
-                val name = HomeRowLabels.name(row.key) ?: shelfTitle(row.name, row.type).heading
+                val custom by env.settings.collectAsState(Comfort.label(profile, choice.id), "")
+                val name = custom.ifBlank { null } ?: HomeRowLabels.name(row.key) ?: shelfTitle(row.name, row.type).heading
                 val source = if (FeatureRows.isFeatureRow(row)) HomeRowLabels.source(row.key) ?: "Kleer"
                     else state.addons.firstOrNull { it.key == row.addonKey }?.displayName ?: "Addon"
                 val index = order.indexOf(choice)
@@ -172,6 +190,7 @@ internal object HomeRowsPage : FeaturePane {
                                 else change { HomeRowLayout.toggle(it, choice.id) }
                             })
                     }
+                    CinemaIconButton(KleerIcons.Tune, "Customize $name", { draft = custom; editing = choice.id }, size = ButtonSize.Compact)
                     CinemaIconButton(KleerIcons.ArrowUpward, "Move $name up", { moved = choice.id; change { HomeRowLayout.move(it, choice.id, -1) } },
                         restorationFocus("up:" + choice.id, { focus }) { focus = it }, size = ButtonSize.Compact)
                     CinemaIconButton(KleerIcons.ArrowDownward, "Move $name down", { moved = choice.id; change { HomeRowLayout.move(it, choice.id, 1) } },
@@ -225,6 +244,7 @@ internal object HomeRowsSettings : SettingsSlot {
         val text by env.settings.collectAsState(homeRowsKey(env.rememberProfileId()), "")
         val stored = remember(text) { HomeRowLayout.decode(text) }
         val hidden = stored.orEmpty().count { it.hidden }
+        app.kleer.ui.SettingsCard("Viewing and controls") { ComfortSettings(env) }
         app.kleer.ui.SettingsCard("Home") {
             CinemaListRow("Home rows", env.opener(HomeRowsPage.id),
                 supporting = when {

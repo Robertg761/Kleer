@@ -156,6 +156,7 @@ import app.kleer.ui.*
         pressed -> CinemaColors.Surface4.copy(alpha = .6f)
         else -> Color.Transparent
     }
+    val protected = !episode.current && !episode.watched && app.kleer.features.preference(app.kleer.features.Comfort.spoilers)
     val name = episode.heading()
     val status = when {
         episode.current -> if (playing) "Now playing" else "Paused"
@@ -174,7 +175,8 @@ import app.kleer.ui.*
         .padding(8.dp),
         horizontalArrangement = Arrangement.spacedBy(if (tv) 14.dp else 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.width(if (tv) 136.dp else if (roomy) 116.dp else 104.dp).aspectRatio(16f / 9f).clip(CinemaShapes.M)) {
-            CinemaArtwork(episode.thumbnail, name, Modifier.matchParentSize(), shape = CinemaShapes.M, showName = false,
+            if (protected) CinemaText("Hidden", Modifier.align(Alignment.Center), muted = true)
+            else CinemaArtwork(episode.thumbnail, name, Modifier.matchParentSize(), shape = CinemaShapes.M, showName = false,
                 contentScale = ContentScale.Crop)
             if (episode.current) {
                 Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = .52f)))
@@ -189,7 +191,7 @@ import app.kleer.ui.*
             CinemaText(name, style = CinemaStyle.TitleS, maxLines = if (episode.overview == null) 2 else 1)
             if (status != null) CinemaText(status, style = CinemaStyle.Caption, maxLines = 1,
                 color = if (episode.current) CinemaColors.Accent else CinemaColors.TextSecondary)
-            episode.overview?.let { CinemaText(it, style = CinemaStyle.BodyS, color = CinemaColors.TextTertiary, maxLines = 2) }
+            if (!protected) episode.overview?.let { CinemaText(it, style = CinemaStyle.BodyS, color = CinemaColors.TextTertiary, maxLines = 2) }
         }
     }
 }

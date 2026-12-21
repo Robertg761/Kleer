@@ -138,14 +138,21 @@ internal object TvLinkProtocol {
 internal sealed interface TvCommand {
     data object Ping : TvCommand
     data class Open(val type: String, val id: String) : TvCommand
-    data class Play(val type: String, val id: String, val videoId: String?) : TvCommand
+    data class Play(val type: String, val id: String, val videoId: String?, val position: Long? = null) : TvCommand
+    enum class Control : TvCommand { Pause, Resume, Backward, Forward, Captions, Restart, Transfer }
+    data class Type(val text: String) : TvCommand
     /** [done]: Enter was pressed on the phone; the TV stays on its results with focus on the first. */
     data class Search(val text: String, val done: Boolean) : TvCommand
 
     fun encode(): String = when (this) {
         Ping -> "ping"
         is Open -> "open ${TvLinkProtocol.field(type)} ${TvLinkProtocol.field(id)}"
-        is Play -> "play ${TvLinkProtocol.field(type)} ${TvLinkProtocol.field(id)} ${TvLinkProtocol.field(videoId.orEmpty())}"
+        is Control -> "control $name"
+        is Type -> "type ${TvLinkProtocol.field(text)}"
+        is Play -> {
+            val ids = "${TvLinkProtocol.field(type)} ${TvLinkProtocol.field(id)} ${TvLinkProtocol.field(videoId.orEmpty())}"
+            if (position == null) "play $ids" else "resume $ids $position"
+        }
         is Search -> "search ${TvLinkProtocol.field(text)} ${if (done) 1 else 0}"
     }
 
@@ -155,7 +162,14 @@ internal sealed interface TvCommand {
             when (p[0]) {
                 "ping" -> Ping
                 "open" -> Open(TvLinkProtocol.unfield(p[1]), TvLinkProtocol.unfield(p[2]))
-                "play" -> Play(TvLinkProtocol.unfield(p[1]), TvLinkProtocol.unfield(p[2]), TvLinkProtocol.unfield(p[3]).ifEmpty { null })
+                "control" -> Control.valueOf(p[1])
+                "type" -> Type(TvLinkProtocol.unfield(p[1]).take(500).filterNot { it.isISOControl() })
+                "play", "resume" -> {
+                    val resume = p[0] == "resume"
+                    require(p.size == if (resume) 5 else 4)
+                    val at = if (resume) p[4].toLong().also { require(it in 0..604800000L) } else null
+                    Play(TvLinkProtocol.unfield(p[1]), TvLinkProtocol.unfield(p[2]), TvLinkProtocol.unfield(p[3]).ifEmpty { null }, at)
+                }
                 "search" -> Search(TvLinkProtocol.unfield(p[1]).take(200), p[2] == "1")
                 else -> null
             }

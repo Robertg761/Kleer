@@ -59,11 +59,13 @@ internal fun interface DownloadPlayer {
  * any addon), starting where it was left. Where the player leaves it is kept on the download ([DownloadStore.position]);
  * played to the end, it is kept as watched.
  */
-internal fun downloadSource(record: DownloadRecord, file: File, store: DownloadStore, changed: () -> Unit = {}): DirectSource =
+internal fun downloadSource(record: DownloadRecord, file: File, store: DownloadStore, ended: () -> Unit = {}, changed: () -> Unit = {}): DirectSource =
     DirectSource(android.net.Uri.fromFile(file).toString(), record.title, record.episodeLabel, record.resumeAt ?: 0, record.key,
         fileName = file.name, onProgress = { at ->
+            if (store.get(record.key)?.fileName != record.fileName) return@DirectSource
             store.position(at.stableId, if (at.ended && at.durationMs > 0) at.durationMs else at.positionMs, at.durationMs)
             changed()
+            if (at.ended) ended()
         }, catalog = app.kleer.playback.NowPlaying(record.type, record.metaId, record.videoId))
 
 /** The process's downloads: the store, the system's transfers, and starting one. */
@@ -122,9 +124,12 @@ internal object PhoneDownloads {
                 val g = st.streams.filter { it.type == record.type && it.videoId == record.videoId }
                 st.selectedVideoId == record.videoId && g.isNotEmpty() && g.none { it.loading } } } ?: core.state.value
         }
-        val source = downloadableSource(rankedSources(groups()), null) { true }
+        val ceiling = settings.get(Comfort.quality, 0)
+        val ranked = rankedSources(groups()).filter { ceiling == 0 || (it.display.quality.resolution ?: Int.MAX_VALUE) <= ceiling }
+        val source = downloadableSource(ranked, null) { true }
         if (source == null) {
             changes.value++
+            if (ceiling != 0) return "No direct download at ${ceiling}p or lower"
             return if (again) "The source's link expired" else "This source can't be downloaded"
         }
         val size = source.display.quality.sizeBytes
@@ -152,7 +157,19 @@ internal object PhoneDownloads {
         val label = episode?.let { e -> if (e.season != null && e.episode != null) "S${e.season} E${e.episode} · ${e.title}" else e.title }
         val record = DownloadRecord(DownloadRecord.keyOf(type, media.id, videoId), type, media.id, videoId, media.name, label,
             media.poster, "", -1, DownloadState.Queued)
-        scope.launch { env.showMessage(start(env.core, env.settings, record)) }
+        val profile = env.profileId
+        scope.launch {
+            env.showMessage(start(env.core, env.settings, record))
+            if (episode != null && env.settings.get(Comfort.next, false) && env.profileId == profile &&
+                store?.get(record.key)?.state == DownloadState.Queued && app.kleer.features.kids.KidsGate.shows(type, media.id)) {
+                val next = app.kleer.browse.nextEpisode(media, videoId)?.takeUnless { it.watched } ?: return@launch
+                val key = DownloadRecord.keyOf(type, media.id, next.id)
+                if (store?.get(key) == null) {
+                    val following = record.copy(key = key, videoId = next.id, episodeLabel = app.kleer.browse.episodeLabel(next))
+                    env.showMessage(start(env.core, env.settings, following))
+                }
+            }
+        }
     }
 
     fun retry(env: FeatureEnv, record: DownloadRecord) {
@@ -173,7 +190,12 @@ internal object PhoneDownloads {
             env.showMessage("This download is no longer on the phone")
             return
         }
-        DownloadPlayer.current.play(env, downloadSource(record, file, s) { changes.value++ })
+        DownloadPlayer.current.play(env, downloadSource(record, file, s, ended = {
+            scope.launch {
+                if (env.settings.get(Comfort.delete, false) && s.get(record.key)?.fileName == record.fileName &&
+                    app.kleer.features.kids.KidsGate.shows(record.type, record.metaId)) remove(record.key)
+            }
+        }) { changes.value++ })
     }
 
     /** Why a finished download can't play: its file is gone. */
@@ -290,6 +312,11 @@ internal object DownloadsPane : FeaturePane {
 /** The "Download over mobile data" row for this lane's Settings card (phones only). */
 @Composable internal fun DownloadOverMobileRow(env: SettingsSlotEnv) {
     if (env.television) return
+    app.kleer.ui.ChoiceRow("Download quality", env.settings.collectAsState(Comfort.quality, 0).value,
+        listOf("Automatic" to 0, "Up to 720p" to 720, "Up to 1080p" to 1080, "Up to 4K" to 2160),
+        app.kleer.ui.KleerIcons.Download) { env.settings.set(Comfort.quality, it) }
+    ComfortSwitch(env, Comfort.next, "Download next episode", "Queue one more unwatched episode with each episode you download")
+    ComfortSwitch(env, Comfort.delete, "Delete finished downloads", "Remove the offline file when playback reaches the end")
     val on by env.settings.collectAsState(downloadOverMobileKey, false)
     CinemaListRow("Download over mobile data", supporting = if (on) "On" else "Off: downloads wait for Wi-Fi",
         role = Role.Switch, trailing = { Switch(on, null) }, onClick = { env.settings.set(downloadOverMobileKey, !on) })

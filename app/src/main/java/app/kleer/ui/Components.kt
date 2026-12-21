@@ -1,5 +1,7 @@
 package app.kleer.ui
 
+import androidx.compose.foundation.combinedClickable
+
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.animation.AnimatedVisibility
@@ -156,9 +158,10 @@ internal fun focusRingOutline(shape: androidx.compose.ui.graphics.Shape, size: a
  * the art (search, library); shelves on TV leave titles to the focused-title header instead.
  * Semantics: the whole card is one button named by its title.
  */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable fun PosterCard(title: String, art: String?, onClick: () -> Unit, modifier: Modifier = Modifier,
     width: Dp = cinemaMetrics().posterWidth, caption: String? = null, progress: Float? = null, watched: Boolean = false,
-    badge: String? = null, showTitle: Boolean = !LocalTelevision.current, externalTitle: Boolean = false, onFocus: (Boolean) -> Unit = {}) {
+    badge: String? = null, showTitle: Boolean = !LocalTelevision.current, externalTitle: Boolean = false, actions: (() -> Unit)? = null, onFocus: (Boolean) -> Unit = {}) {
     val tv = LocalTelevision.current
     val name = title.trim().ifEmpty { "Untitled" }
     var focused by remember { mutableStateOf(false) }
@@ -169,7 +172,9 @@ internal fun focusRingOutline(shape: androidx.compose.ui.graphics.Shape, size: a
         .onFocusChanged { focused = it.isFocused; onFocus(it.isFocused) }
         .semantics(mergeDescendants = true) { contentDescription = SafeDiagnostics.displayText(name) }
         // The click target includes the bleed so bring-into-view keeps the scaled ring visible.
-        .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
+        .then(if (tv && actions != null) Modifier.holdToAct(true, onClick, actions) else Modifier)
+        .combinedClickable(interactionSource = interaction, indication = null, role = Role.Button,
+            onLongClickLabel = actions?.let { "Title actions" }, onLongClick = actions, onClick = onClick)
         .padding(horizontal = bleed, vertical = bleed),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).artworkFocus(focused)
@@ -571,6 +576,8 @@ val LocalRowFocused = staticCompositionLocalOf { false }
     val type = LocalCinemaType.current
     // A tap anywhere in the box starts typing. Only the line of text itself did: the icon, the padding above and
     // below it and the rest of the 56dp box looked like the field and did nothing.
+    app.kleer.features.PairedText.register(LocalTelevision.current && focused && enabled &&
+        visualTransformation == VisualTransformation.None, input, onValueChange)
     val field = remember { FocusRequester() }
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {

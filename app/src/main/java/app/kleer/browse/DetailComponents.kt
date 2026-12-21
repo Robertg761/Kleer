@@ -229,6 +229,7 @@ internal fun metaFacts(media: MediaItem): MetaFacts = MetaFacts(
     val tv = LocalTelevision.current
     val state = rememberControlState()
     val focusedTv = state.focused && tv
+    val protected = !watched && app.kleer.features.preference(app.kleer.features.Comfort.spoilers)
     val thumbWidth: Dp = if (tv) 208.dp else 124.dp
     Row(modifier.fillMaxWidth().lookupText(lookupLabel)
         .cinemaControl(state, CinemaShapes.L, if (focusedTv) CinemaColors.Surface3 else CinemaColors.Surface1.copy(alpha = .82f),
@@ -238,7 +239,8 @@ internal fun metaFacts(media: MediaItem): MetaFacts = MetaFacts(
         .padding(if (tv) 10.dp else 8.dp),
         horizontalArrangement = Arrangement.spacedBy(if (tv) 16.dp else 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.width(thumbWidth).aspectRatio(16f / 9f).clip(CinemaShapes.M)) {
-            CinemaArtwork(art, title, Modifier.matchParentSize(), showName = false, contentScale = ContentScale.Crop)
+            if (protected) CinemaText("Hidden", Modifier.align(Alignment.Center), muted = true)
+            else CinemaArtwork(art, title, Modifier.matchParentSize(), showName = false, contentScale = ContentScale.Crop)
             if (focusedTv) PlayDisc(Modifier.align(Alignment.Center))
             if (watched) WatchedTick(Modifier.align(Alignment.TopEnd).padding(6.dp))
         }
@@ -248,7 +250,7 @@ internal fun metaFacts(media: MediaItem): MetaFacts = MetaFacts(
                 ?: "Watched".takeIf { watched })
             if (facts.isNotEmpty()) CinemaText(facts.joinToString("  ·  "), style = CinemaStyle.Caption,
                 color = if (resumeText != null) CinemaColors.Accent else CinemaColors.TextSecondary, maxLines = 1)
-            if (!overview.isNullOrBlank()) CinemaText(overview, style = CinemaStyle.BodyS, color = CinemaColors.TextSecondary,
+            if (!protected && !overview.isNullOrBlank()) CinemaText(overview, style = CinemaStyle.BodyS, color = CinemaColors.TextSecondary,
                 maxLines = if (tv) 3 else 2)
             if (progress != null) ArtworkProgress(progress, Modifier.padding(top = 4.dp), height = 3.dp)
         }

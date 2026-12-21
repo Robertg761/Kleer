@@ -9,6 +9,16 @@ import org.junit.Test
 class EpisodeNavigationTest {
     private fun v(id: String, s: Int?, e: Int?, date: String? = null) = VideoInfo(id, "A story", s, e, date)
     private fun media(vararg videos: VideoInfo) = MediaItem("show", "series", "Show", videos = videos.toList(), payload = buildJsonObject {})
+    @Test fun unwatchedEpisodeFilterRespectsSeasonAndKeepsTheShowAllHeader() {
+        val show = media(v("a", 1, 1).copy(watched = true), v("b", 1, 2), v("c", 2, 1).copy(watched = true))
+        val one = detailRows(show, 1, hideWatched = true)
+        assertEquals(listOf("b"), one.filterIsInstance<DetailRow.Episode>().map { it.video.id })
+        val two = detailRows(show, 2, hideWatched = true)
+        assertTrue(DetailRow.EpisodesHeader in two)
+        assertTrue(two.none { it is DetailRow.Episode })
+        assertEquals(3, detailRows(show, null).count { it is DetailRow.Episode })
+    }
+
     @Test fun labelsIncludeSeasonAndEpisodeWithoutGuessingMissingNumbers() {
         assertEquals("S2 · E3 · A story", episodeLabel(v("a", 2, 3)))
         assertEquals("A story", episodeLabel(v("b", null, null)))

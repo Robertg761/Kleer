@@ -168,7 +168,7 @@ private val OK_KEYS = setOf(Key.DirectionCenter, Key.Enter, Key.NumPadEnter)
  * A remote's OK held down is the long press. The key is taken whole so that letting go after a hold is not also a
  * press: a short press acts when the key comes up, a hold acts once when the key first repeats. Touch is unaffected.
  */
-@Composable private fun Modifier.holdToAct(enabled: Boolean, onClick: () -> Unit, onLongClick: () -> Unit): Modifier {
+@Composable internal fun Modifier.holdToAct(enabled: Boolean, onClick: () -> Unit, onLongClick: () -> Unit): Modifier {
     val held = remember { booleanArrayOf(false, false) } // [down seen, long press done]
     val click by rememberUpdatedState(onClick)
     val longClick by rememberUpdatedState(onLongClick)

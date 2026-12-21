@@ -69,19 +69,19 @@ internal fun resumeSeason(media: MediaItem?, entry: LibraryEntry?): Int? {
 }
 
 /** Specials (season 0) never interleave with the regular run; everything else keeps provider order. */
-private fun visibleEpisodes(media: MediaItem, season: Int?): List<VideoInfo> {
-    val (regular, specials) = media.videos.filter { season == null || it.season == season }.distinctBy { it.id }
+private fun visibleEpisodes(media: MediaItem, season: Int?, hideWatched: Boolean = false): List<VideoInfo> {
+    val (regular, specials) = media.videos.filter { (season == null || it.season == season) && (!hideWatched || !it.watched) }.distinctBy { it.id }
         .partition { (it.season ?: 1) > 0 }
     return regular + specials
 }
 
 internal fun detailRows(media: MediaItem?, season: Int?, about: Boolean = false, more: Boolean = false,
-    shelves: List<String> = emptyList()): List<DetailRow> = buildList {
+    shelves: List<String> = emptyList(), hideWatched: Boolean = false): List<DetailRow> = buildList {
     add(DetailRow.Hero)
     if (media != null && media.videos.isNotEmpty()) {
         add(DetailRow.EpisodesHeader)
         if (media.videos.any { it.season != null }) add(DetailRow.Seasons)
-        visibleEpisodes(media, season).forEach { add(DetailRow.Episode(it)) }
+        visibleEpisodes(media, season, hideWatched).forEach { add(DetailRow.Episode(it)) }
     }
     shelves.forEach { add(DetailRow.Shelf(it)) }
     if (about) add(DetailRow.About)
@@ -170,7 +170,10 @@ private val TvDetailPeek = 64.dp
     // Feature modules' rows of posters (a film's series): they arrive below what is focused and never take focus.
     val shelves = app.kleer.features.featureTitleShelves(media)
     val shelfKeys = shelves.map { it.key }
-    val rows = remember(media, season, about, similar.isNotEmpty(), shelfKeys) { detailRows(media, season, about, similar.isNotEmpty(), shelfKeys) }
+    var hideWatched by rememberSaveable(media?.id) { mutableStateOf(false) }
+    val rows = remember(media, season, about, similar.isNotEmpty(), shelfKeys, hideWatched) {
+        detailRows(media, season, about, similar.isNotEmpty(), shelfKeys, hideWatched)
+    }
 
     // A settled load with no title is held as a skeleton until the core reports a failure or a grace period passes,
     // so the one or two frames between "loading ended" and "title arrived" never flash an error.
@@ -193,9 +196,9 @@ private val TvDetailPeek = 64.dp
     var previousSeason by remember { mutableStateOf(season) }
     val similarNow by rememberUpdatedState(similar)
     val shelvesNow by rememberUpdatedState(shelves)
-    LaunchedEffect(media?.id, entry?.canResume, season) {
+    LaunchedEffect(media?.id, entry?.canResume, season, hideWatched) {
         if (media != null) {
-            val visibleVideos = visibleEpisodes(media, season)
+            val visibleVideos = visibleEpisodes(media, season, hideWatched)
             val seasons = orderedSeasons(media.videos)
             val valid = buildSet {
                 add("back")
@@ -219,7 +222,7 @@ private val TvDetailPeek = 64.dp
                     focusToRestore in app.kleer.features.DrawnTitleButtons) add(focusToRestore)
             }
             val target = if (!initializedFocus) primaryFocus else focusToRestore.takeIf { it in valid } ?: primaryFocus
-            val current = detailRows(media, season, about, similarNow.isNotEmpty(), shelvesNow.map { it.key })
+            val current = detailRows(media, season, about, similarNow.isNotEmpty(), shelvesNow.map { it.key }, hideWatched)
             val itemIndex = current.indexOfFirst { it.key == rowKeyFor(target) }.coerceAtLeast(0)
             // Switching season on a phone keeps the reading position; only TV needs the chip scrolled back into view.
             val seasonOnly = initializedFocus && season != previousSeason
@@ -275,7 +278,7 @@ private val TvDetailPeek = 64.dp
                             val item = shown
                             if (current == 0 && item != null) HeroContent(item, entry, model, { focus }, { focus = it }, onClearProgress, onQuickPlay,
                                 onStreams, expanded, { expanded = !expanded }, onChooseEpisodes = if (television) ({
-                                    val first = visibleEpisodes(item, season).firstOrNull()
+                                    val first = visibleEpisodes(item, season, hideWatched).firstOrNull()
                                     val header = detailRows(item, season, about, similar.isNotEmpty(), shelfKeys).indexOfFirst { it is DetailRow.EpisodesHeader }
                                     if (first != null && header >= 0) scope.launch {
                                         listState.scrollToItem(header)
@@ -310,7 +313,10 @@ private val TvDetailPeek = 64.dp
                         if (television) BackPill("Back", onBack, Modifier.align(Alignment.TopStart).then(restorationFocus("back", { focus }) { focus = it }))
                     }
                     DetailRow.EpisodesHeader -> SectionHeader("Episodes", Modifier.padding(top = 8.dp).animateItem(),
-                        supporting = media?.videos?.size?.let { (if (it == 1) "1 episode" else "$it episodes") +
+                        actionLabel = if (hideWatched) "Show all" else "Hide watched".takeIf { media?.videos?.any { it.watched } == true },
+                        onAction = if (hideWatched || media?.videos?.any { it.watched } == true) ({ hideWatched = !hideWatched }) else null,
+                        supporting = if (hideWatched) "${rows.count { it is DetailRow.Episode }} unwatched"
+                        else media?.videos?.size?.let { (if (it == 1) "1 episode" else "$it episodes") +
                             // Touch has a tick button on every episode, so only the remote needs telling about the hold.
                             if (television) "  ·  hold OK to mark watched" else "" })
                     DetailRow.Seasons -> {
@@ -350,7 +356,7 @@ private val TvDetailPeek = 64.dp
                         // brought back first, then focus is asked of the chip itself (the remembered key alone was set
                         // and then never acted on, which left Up doing nothing at all).
                         val upToSeason = if (television && media.videos.any { it.season != null } &&
-                            visibleEpisodes(item, season).firstOrNull()?.id == video.id) Modifier.onPreviewKeyEvent { event ->
+                            visibleEpisodes(item, season, hideWatched).firstOrNull()?.id == video.id) Modifier.onPreviewKeyEvent { event ->
                             if (event.key == androidx.compose.ui.input.key.Key.DirectionUp) {
                                 if (event.type == KeyEventType.KeyDown) scope.launch {
                                     val seasonsRow = rows.indexOf(DetailRow.Seasons)
@@ -380,7 +386,7 @@ private val TvDetailPeek = 64.dp
                             onClick = { if (onQuickPlay != null) onQuickPlay(item.type, video.id, false) else onStreams(item.type, video.id) },
                             modifier = Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null)
                                 .riseIn(remember { seasonSwitchedAt != 0L && System.nanoTime() - seasonSwitchedAt < SeasonRiseWindowNs },
-                                    visibleEpisodes(item, season).indexOfFirst { it.id == video.id })
+                                    visibleEpisodes(item, season, hideWatched).indexOfFirst { it.id == video.id })
                                 .then(upToSeason).then(restorationFocus("episode:${video.id}", { focus }) { focus = it })
                                 .actionDescription("Play ${item.name}, $label" + if (video.watched) ", watched" else ""),
                             runtime = formatRuntime(item.runtime), watched = video.watched,

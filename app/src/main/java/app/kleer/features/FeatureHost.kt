@@ -48,6 +48,18 @@ internal class FeatureHost(val television: Boolean, val core: CoreFacade, privat
 
     init { FeatureStarter.startOnce(context, core, playback, television) }
 
+    var recentProfile by mutableStateOf<String?>(null)
+    var recent by mutableStateOf<List<app.kleer.core.MediaItem>>(emptyList())
+    @Composable fun TrackTitles(details: app.kleer.core.MediaItem?) {
+        val profile = env.rememberProfileId()
+        LaunchedEffect(profile) { recent = emptyList(); recentProfile = profile }
+        LaunchedEffect(profile, details?.type, details?.id) {
+            if (details != null && !app.kleer.features.kids.KidsGate.kidsNow()) {
+                recent = (listOf(details) + recent).distinctBy { it.type to it.id }.take(12)
+            }
+        }
+    }
+
     // Bound by the shell.
     var openPane: (id: String, argument: String?) -> Unit = { _, _ -> }
     /** Opens [paneId] from Settings, remembering the row (`feature:<slot>\n<pane>`) for Back. */
@@ -55,6 +67,7 @@ internal class FeatureHost(val television: Boolean, val core: CoreFacade, privat
     var back: () -> Unit = {}
     var openTitle: (type: String, id: String) -> Unit = { _, _ -> }
     var play: (type: String, metaId: String, videoId: String) -> Unit = { _, _, _ -> }
+    var handoff: (String, String, String, Long) -> Unit = { _, _, _, _ -> }
     var playDirect: (app.kleer.playback.DirectSource) -> Unit = {}
     var state: () -> BrowseUiState = { model.state.value }
 

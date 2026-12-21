@@ -163,6 +163,7 @@ class Media3Engine internal constructor(
     private var noRangeCache: NoRangeCache? = null
     private var noRangeKey: String? = null
     private var videoOverride: String? = null
+    private var boosting = false
     private var bitstreamAudio = false
     private var bitstreamTracks = 0
     private var directUrl: String? = null
@@ -446,7 +447,7 @@ class Media3Engine internal constructor(
                 if (!active()) return
                 val speed = playbackParameters.speed
                 if (speed.isFinite() && speed > 0f) {
-                    if ((bitstreamAudio || created.isCurrentMediaItemLive) && speed != options.speed) {
+                    if (boosting || (bitstreamAudio || created.isCurrentMediaItemLive) && speed != options.speed) {
                         // The audio sink forced this speed; report it without replacing the saved preference.
                         events?.invoke(EngineEvent.Parameters(speed, persist = false))
                         return
@@ -979,6 +980,13 @@ class Media3Engine internal constructor(
         }
         current.trackSelectionParameters = builder.build()
     }
+    override fun boostSpeed(held: Boolean) = control {
+        val current = player ?: return@control
+        if (boosting == held || held && (bitstreamAudio || current.isCurrentMediaItemLive)) return@control
+        boosting = held
+        current.setPlaybackSpeed(if (held) 2f else options.speed)
+    }
+
     override fun applyOptions(options: PlaybackOptions) = control {
         val previous = this.options
         this.options = options
@@ -1371,6 +1379,7 @@ class Media3Engine internal constructor(
         }
         external = emptyList()
         audioChosen = false
+        boosting = false
         recovery = RecoveryBudget(); hasPlayed = false; videoDecoderName = null; audioDecoderName = null; droppedVideoFrames = 0; recovering = false; startResolved = false; localPreview = null; directUrl = null; liveReconnects = 0; lastLiveReconnectMs = 0L
         externalActive = null; externalLoading = null; subtitleDelayMs = 0; embeddedSubtitleDelay.delayUs = 0; soundDelay.delayUs = 0; manualTextChoice = false
         momentary = false; momentaryJob?.cancel(); momentaryJob = null

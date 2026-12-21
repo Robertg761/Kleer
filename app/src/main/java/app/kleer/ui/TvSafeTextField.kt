@@ -70,6 +70,8 @@ import kotlinx.coroutines.delay
     val requester = focusRequester ?: remember { FocusRequester() }
     var editing by remember { mutableStateOf(false) }
     var focused by remember { mutableStateOf(false) }
+    app.kleer.features.PairedText.register(enabled && focused && editing &&
+        visualTransformation == VisualTransformation.None, input, onValueChange)
     var keyboardSeen by remember { mutableStateOf(false) }
     val imeVisible = WindowInsets.isImeVisible
     fun stopEditing() { editing = false; keyboardSeen = false; keyboard?.hide() }

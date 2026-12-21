@@ -205,6 +205,7 @@ interface PlaybackEngine {
     suspend fun videoIdentity(): VideoIdentity? = null
     /** Null restores automatic (adaptive) quality. */
     fun selectVideo(trackId: String?) {}
+    fun boostSpeed(held: Boolean) {}
     fun setSubtitleDelay(delayMs: Long) {}
     /** Sound timing; positive plays the sound later. Set before [prepare] and at any time during playback. */
     fun setSoundDelay(delayMs: Long) {}
@@ -1170,6 +1171,9 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         if (mutableState.value.phase in setOf(PlaybackPhase.IDLE, PlaybackPhase.FAILED, PlaybackPhase.ENDED)) return
         engine?.selectVideo(trackId)
     }
+    fun boostSpeed(held: Boolean) {
+        if (!held || (state.value.canSetSpeed && !state.value.live)) engine?.boostSpeed(held)
+    }
     fun setSubtitleDelay(delayMs: Long) {
         if (mutableState.value.phase in setOf(PlaybackPhase.IDLE, PlaybackPhase.FAILED, PlaybackPhase.ENDED)) return
         engine?.setSubtitleDelay(delayMs.coerceIn(-MAX_SUBTITLE_DELAY_MS, MAX_SUBTITLE_DELAY_MS))
@@ -1221,6 +1225,11 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         current.seekToLiveEdge()
         if (generation == token && engine === current) updatePosition()
     }
+    private var pauseReport: Deferred<CoreCommandResult>? = null
+    suspend fun awaitPauseReport() {
+        val report = pauseReport ?: return
+        withTimeoutOrNull(2_000) { report.join() }
+    }
     fun pause() {
         if (mutableState.value.parked || mutableState.value.phase in setOf(PlaybackPhase.IDLE, PlaybackPhase.FAILED, PlaybackPhase.ENDED)) return
         val token = generation
@@ -1230,7 +1239,9 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         mutableState.value = mutableState.value.copy(playWhenReady = false)
         current?.pause()
         if (generation != token || engine !== current) return
-        mutableState.value = mutableState.value.copy(phase = PlaybackPhase.PAUSED); report(); updatePosition()
+        pauseReport = report(paused = true)
+        mutableState.value = mutableState.value.copy(phase = PlaybackPhase.PAUSED)
+        updatePosition()
         activeSelection?.let { rewinder.active(it.videoId, it.metaId, paused = true) }
     }
     /** [stepped]: the viewer's own short skip (key step, double tap, skip control), as opposed to a scrub or jump. */

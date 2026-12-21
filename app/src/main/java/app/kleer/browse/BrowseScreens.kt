@@ -121,14 +121,25 @@ private val TvPosterSlot = TvPosterWidth * 1.5f + 28.dp
     val snapshot = if (incoming.discovering) held[0] ?: incoming else incoming.also { held[0] = it }
     // Keep each retry attached to its provider while the core temporarily clears errors during loading.
     val lastFailures = remember { mutableMapOf<String, CatalogRow>() }
-    val state = remember(snapshot) {
-        snapshot.copy(catalogRows = snapshot.catalogRows.map { row ->
+    val host = app.kleer.features.LocalFeatureHost.current
+    val recent = host?.recent?.takeIf { host.recentProfile == host.env.profileId && !app.kleer.features.kids.KidsGate.kidsNow() }.orEmpty().filter { app.kleer.features.kids.KidsGate.shows(it.type, it.id) }
+    val tidy = app.kleer.features.preference(app.kleer.features.Comfort.stale)
+    val lastItems = remember(host?.env?.profileId, app.kleer.features.kids.KidsGate.kidsNow()) { mutableMapOf<String, CatalogRow>() }
+    val state = remember(snapshot, recent, tidy, lastItems) {
+        val shelves = if (recent.isEmpty()) emptyList() else listOf(CatalogRow("kleer:recent", "kleer", "", "recent", "Recently viewed", recent, false))
+        val sorted = recentProgress(snapshot.library, tidy, System.currentTimeMillis())
+        snapshot.copy(library = sorted + snapshot.library.filterNot { it.canResume }, catalogRows = shelves + snapshot.catalogRows.map { row ->
+            val cached = lastItems[row.key]
+            if (!app.kleer.features.kids.KidsGate.kidsNow() && row.loading && row.items.isEmpty() && cached != null && cached.addonKey == row.addonKey)
+                return@map row.copy(items = cached.items)
             val previous = lastFailures[row.key]
             if (row.loading && row.items.isEmpty() && previous?.addonKey == row.addonKey)
                 row.copy(error = previous.error) else row
         })
     }
     SideEffect {
+        lastItems.clear()
+        state.catalogRows.filter { it.items.isNotEmpty() }.associateByTo(lastItems) { it.key }
         lastFailures.clear()
         state.catalogRows.filter { it.error != null && it.items.isEmpty() }.associateByTo(lastFailures) { it.key }
     }
@@ -258,7 +269,7 @@ private fun rowEyebrow(row: CatalogRow) = shelfTitle(row.name, row.type).heading
 
 /** Up to five distinct titles from the first catalog, preferring those with real backdrops. */
 private fun featuredTitles(rows: List<CatalogRow>): List<HeroTitle> {
-    val row = rows.firstOrNull { it.items.isNotEmpty() && app.kleer.features.FeatureRows.feedsHero(it) } ?: return emptyList()
+    val row = rows.firstOrNull { it.key != "kleer:recent" && it.items.isNotEmpty() && app.kleer.features.FeatureRows.feedsHero(it) } ?: return emptyList()
     val eyebrow = rowEyebrow(row)
     val items = row.items.distinctBy { it.type + it.id }
     val withArt = items.filter { it.background != null }
@@ -657,7 +668,7 @@ private fun LazyListScope.homeRows(env: HomeEnv) {
         val row = rows[index]
         val title = titles[index]
         ShelfContent(row, state.addons.firstOrNull { it.key == row.addonKey }?.displayName.orEmpty(), env.focusKey, env.onFocusKey, env.onOpen,
-            onMore = if (app.kleer.features.FeatureRows.isFeatureRow(row)) app.kleer.features.FeatureRows.seeAll(row)
+            onMore = if (row.key == "kleer:recent") null else if (app.kleer.features.FeatureRows.isFeatureRow(row)) app.kleer.features.FeatureRows.seeAll(row)
                 else ({ env.model.openCatalog(row.addonKey, row.type, row.catalogId, emptyMap()) }),
             onRetry = { env.model.retryCatalog(row) }, gutter = env.gutterStart, gutterEnd = env.gutterEnd,
             showProvider = env.showProvider && (title.generic || (repeated[title.heading] ?: 0) > 1),
@@ -749,7 +760,7 @@ internal fun failedShelves(rows: List<CatalogRow>) =
                         .then(restoreFocus(resumeFocusKey(entry), env.focusKey, env.onFocusKey))
                     Box(Modifier.animateItem()) {
                         BackdropCard(entry.name.trim().ifEmpty { "Untitled" }, entry.poster, { env.onResume?.invoke(entry) ?: open() }, card,
-                            supporting = episodeCaption(entry), remaining = remainingLabel(entry),
+                            supporting = listOfNotNull(episodeCaption(entry), app.kleer.features.playedOn(entry)).joinToString(" · ").ifBlank { null }, remaining = remainingLabel(entry),
                             progress = progressFraction(entry), playGlyph = true,
                             description = "Resume ${entry.name.trim().ifEmpty { "Untitled" }}", artAlignment = BiasAlignment(0f, -.35f),
                             onFocus = { focused ->
@@ -840,7 +851,7 @@ internal enum class ShelfPhase { Loading, Content, Error, Empty }
     val television = LocalTelevision.current
     val metrics = cinemaMetrics()
     val provider = addonName.trim().ifEmpty { "Addon" }
-    val heading = remember(row.name, row.type) { shelfTitle(row.name, row.type).heading }
+    val heading = shelfName(row) ?: remember(row.name, row.type) { shelfTitle(row.name, row.type).heading }
     val bleed = metrics.focusBleed
     val posterWidth = if (television) TvPosterWidth else metrics.posterWidth
     val showTitle = !television
@@ -885,18 +896,21 @@ internal enum class ShelfPhase { Loading, Content, Error, Empty }
                         val padStart = (gutter - bleed).coerceAtLeast(0.dp)
                         val padEnd = (gutterEnd - bleed).coerceAtLeast(0.dp)
                         CompositionLocalProvider(LocalBringIntoViewSpec provides rememberRowScroll(padStart, padEnd)) {
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(metrics.cardGap - bleed * 2),
+                            val list = rememberLazyListState()
+                            val navigate = rememberShelfNavigation(items, television, list, onMore != null)
+                            LazyRow(state = list, horizontalArrangement = Arrangement.spacedBy(metrics.cardGap - bleed * 2),
                                 contentPadding = PaddingValues(start = padStart, end = padEnd)) {
                                 items(items, key = { it.type + it.id }) { media ->
                                     PosterCard(media.name, media.poster, { onOpen(media.type, media.id) },
-                                        restoreFocus("${row.key}:${media.id}", focusKey, onFocus),
+                                        restoreFocus("${row.key}:${media.id}", focusKey, onFocus).then(navigate(media)),
+                                        actions = PosterActions(media) { onOpen(media.type, media.id) },
                                         width = posterWidth, showTitle = showTitle, badge = app.kleer.features.HomeCardBadges.of(row.key, media.id),
                                         onFocus = { focused -> if (focused) onPosterFocus(media) })
                                 }
                                 if (onMore != null && television) item(key = "see-all") {
                                     // Remembered like a poster, so Back from the catalog it opened lands here again.
                                     SeeAllCard(posterWidth, exploreDescription, onMore,
-                                        Modifier.animateItem().then(restoreFocus("${row.key}:see-all", focusKey, onFocus)))
+                                        Modifier.animateItem().then(restoreFocus("${row.key}:see-all", focusKey, onFocus)).then(navigate(null)))
                                 }
                             }
                         }

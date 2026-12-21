@@ -1,6 +1,7 @@
 package app.kleer.ui
 
 import androidx.activity.compose.BackHandler
+import app.kleer.settings.collectAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
@@ -61,6 +62,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import app.kleer.player.PlaybackSettingsRuntime
 import app.kleer.imports.*
 import app.kleer.features.FeatureToast
+
+internal val PhoneShortcut = mutableStateOf<String?>(null)
 
 @Composable fun PhoneShell(core: CoreFacade, incomingLink: String?, onLinkConsumed: () -> Unit,
     incomingImport: ImportInput? = null, onImportConsumed: () -> Unit = {}, openPlayerRequest: Int = 0,
@@ -310,11 +313,13 @@ import app.kleer.features.FeatureToast
     LaunchedEffect(state.addons, section, pane, state.discovering) {
         if (pane == "root" && section == "Home" && !state.discovering) model.openHome()
     }
+    var handoffPosition by rememberSaveable { mutableStateOf<Long?>(null) }
     LaunchedEffect(quickState.result) {
         quickState.result?.let { result ->
             if (pane == "preparing" && quick.consume(result)) {
                 model.adoptPlaybackTarget(result)
-                val selection = result.selection
+                val selection = handoffPosition?.let { result.selection?.withResume(it) } ?: result.selection
+                handoffPosition = null
                 if (selection != null) {
                     val look = loadingLook()
                     imports.clearPlayback(); player.play(selection, playbackMetadata(model.state.value.details, selection), SourceChoice.AUTOMATIC, resuming = true)
@@ -325,7 +330,7 @@ import app.kleer.features.FeatureToast
             }
         }
     }
-    fun beginQuick(type: String, metaId: String, videoId: String, startOver: Boolean = false, bingeGroup: String? = null) {
+    fun beginQuick(type: String, metaId: String, videoId: String, startOver: Boolean = false, bingeGroup: String? = null, at: Long? = null) {
         // Every quick play (Continue watching, a feature page, the next episode) passes the kids gate too.
         if (app.kleer.features.kids.KidsGate.refuses(type, metaId)) return
         // A place taken out of Continue Watching is cleared before anything plays, never while it plays.
@@ -337,6 +342,7 @@ import app.kleer.features.FeatureToast
             // A next episode started inside the player keeps the origin of the first one.
             if (pane != "player") playbackOrigin = pane
         }
+        handoffPosition = at
         preparingId = metaId
         preparingVideo = videoId
         pane = "preparing"
@@ -714,7 +720,9 @@ import app.kleer.features.FeatureToast
             }
         }
     } }
+    var quickSettings by remember(pane) { mutableStateOf(false) }
     fun navigate(name: String) {
+        if (name == "Settings" && section == name && pane == "root") { quickSettings = true; return }
         quick.cancel()
         personReturn = null; titleOrigin = null
         if (name == "Addons") openAddons(fromRail = true)
@@ -758,8 +766,39 @@ import app.kleer.features.FeatureToast
     }
     featureHost.openTitle = { type, id -> val from = pane; open(type, id); if (from in app.kleer.features.FeaturePaneRoutes && pane == "details") titleOrigin = from }
     featureHost.play = { type, metaId, videoId -> beginQuick(type, metaId, videoId) }
+    featureHost.handoff = { type, id, video, at -> beginQuick(type, id, video, at = at) }
     featureHost.playDirect = ::beginDirect
+    LaunchedEffect(player) {
+        player.state.map { it.phase }.distinctUntilChanged().collect {
+            if (it == PlaybackPhase.PAUSED) {
+                player.awaitPauseReport()
+                app.kleer.account.AccountRuntime.syncSoon(0)
+            }
+        }
+    }
     featureHost.state = { state }
+    app.kleer.features.TrackDevice(featureHost.env)
+    if (pane == "player" && !pictureInPicture) app.kleer.features.OfferOnPause(featureHost.env)
+    featureHost.TrackTitles(state.details?.takeIf { pane == "details" && it.id == state.metaId })
+    LaunchedEffect(PhoneShortcut.value, pane, state.library, state.catalogLoading) {
+        val target = PhoneShortcut.value ?: return@LaunchedEffect
+        if (television || pane == "profiles") return@LaunchedEffect
+        if (pane in listOf("player", "preparing", "streams")) {
+            PhoneShortcut.value = null
+            return@LaunchedEffect
+        }
+        if (target == "downloads") {
+            PhoneShortcut.value = null
+            openFeaturePane(app.kleer.features.DownloadsPane.id)
+        } else {
+            if (state.library.isEmpty() && state.catalogLoading) return@LaunchedEffect
+            PhoneShortcut.value = null
+            pane = "root"
+            navigate("Home")
+            val entry = state.library.filter { it.canResume && app.kleer.features.kids.KidsGate.shows(it.type, it.id) }.maxByOrNull { it.modifiedAt }
+            if (entry != null) resume(entry) else featureHost.env.showMessage("Nothing to resume yet")
+        }
+    }
     val topInset = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
     // A kids profile's Continue watching and Library show only titles it may open (certifications asked for here,
     // since these rows are not browse lists); everything else shows them all.
@@ -792,8 +831,22 @@ import app.kleer.features.FeatureToast
     val warningsFocus = remember { FocusRequester() }
     // Side and bottom insets belong to the shell. The top inset is per destination, so Home can bleed art under the status bar.
     CompositionLocalProvider(app.kleer.features.LocalFeatureHost provides featureHost) {
-    Box(Modifier.fillMaxSize().background(CinemaBackground)
+    if (quickSettings) CinemaSheet("Quick settings", { quickSettings = false }) { dismiss ->
+        if (!television) {
+            SheetRow("Downloads", { dismiss(); openFeaturePane(app.kleer.features.DownloadsPane.id) })
+            SheetRow("Profiles", { dismiss(); openProfiles("settings") })
+            SheetRow("Addons", { dismiss(); navigate("Addons") })
+        }
+        app.kleer.features.ComfortSettings(featureHost.env)
+    }
+    val safeMargin = if (television && pane != "player")
+        featureHost.settings.collectAsState(app.kleer.features.Comfort.margin, 0).value.coerceIn(0,36) else 0
+    Box(Modifier.fillMaxSize().background(CinemaBackground).padding(safeMargin.dp)
         .then(if (television) Modifier.onFocusChanged { screenHasFocus = it.hasFocus }.onPreviewKeyEvent { event ->
+            if (pane == "root" && event.nativeKeyEvent.keyCode in listOf(android.view.KeyEvent.KEYCODE_SETTINGS, android.view.KeyEvent.KEYCODE_MENU)) {
+                if (event.type == KeyEventType.KeyDown) quickSettings = true
+                return@onPreviewKeyEvent true
+            }
             // A held arrow repeats about twenty times a second, faster than a page can scroll to each new place, so
             // focus drifted to the screen's edges. Repeats are let through at a pace the scrolling keeps up with.
             val arrow = event.key == Key.DirectionUp || event.key == Key.DirectionDown || event.key == Key.DirectionLeft || event.key == Key.DirectionRight

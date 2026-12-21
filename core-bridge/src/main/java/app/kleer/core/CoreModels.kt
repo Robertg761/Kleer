@@ -97,6 +97,8 @@ class MediaItem(val id: String, val type: String, val name: String, val poster: 
      */
     val rating: Float? get() = ((payload["imdbRating"] as? JsonPrimitive)?.contentOrNull?.toFloatOrNull()
         ?: linkNames("imdb").firstOrNull()?.toFloatOrNull())?.takeIf { it in 0f..10f && it > 0f }
+    val alternateTitles: List<String> get() = (displayList("aliases") + displayList("alternativeTitles") +
+        listOfNotNull(displayField("originalTitle"))).take(12)
     val genres: List<String> get() = linkNames("Genres").ifEmpty { displayList("genres").ifEmpty { displayList("genre") } }
     val cast: List<String> get() = linkNames("Cast").ifEmpty { displayList("cast") }
     val directors: List<String> get() = linkNames("Directors").ifEmpty { displayList("director") }

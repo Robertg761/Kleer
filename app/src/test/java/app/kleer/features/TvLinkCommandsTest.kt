@@ -16,6 +16,42 @@ class TvLinkCommandsTest {
     private val playback = MutableStateFlow(PlaybackState())
     private val commands = TvLinkCommands(playback, "Living room TV", waitMs = 100)
 
+    @Test fun playbackCommandsAndHandoffRoundTripWithoutChangingLegacyPlay() {
+        val legacy = TvCommand.Play("movie", "tt1", null)
+        val resume = TvCommand.Play("series", "tt2", "tt2:1:3", 123456L)
+        for (command in TvCommand.Control.entries + listOf(legacy, resume, TvCommand.Type("München 42"))) {
+            assertEquals(command, TvCommand.decode(command.encode()))
+        }
+        assertTrue(resume.encode().startsWith("resume "))
+        assertNull(TvCommand.decode(resume.encode().substringBeforeLast(" ") + " -1"))
+        assertNull(TvCommand.decode(resume.encode().substringBeforeLast(" ") + " 604800001"))
+        assertNull(TvCommand.decode(legacy.encode() + " -1"))
+        assertNull(TvCommand.decode(legacy.encode() + " 999999999999"))
+        assertNull(TvCommand.decode("control Launch"))
+    }
+
+    @Test fun waitingResumePromptUsesTheExactVideoAndPositionAndIsDroppedOnSwitch() = runBlocking {
+        val request = TvCommand.Play("series", "tt1", "tt1:1:4", 42123L)
+        commands.handle(request)
+        val held = requireNotNull(FeatureInbox.pending.value)
+        assertEquals("p|series|tt1|tt1:1:4|42123", held.argument)
+        TvLink.dropHeld()
+        assertNull(FeatureInbox.pending.value)
+    }
+
+    @Test fun textRequiresAnActiveFieldAndTheProfileGateAlwaysWins() = runBlocking {
+        assertFalse(commands.handle(TvCommand.Type("hello")).ok)
+        var received = ""
+        PairedText.active = { received = it }
+        try {
+            assertTrue(commands.handle(TvCommand.Type("hello")).ok)
+            TvLinkCommands.commandGate = { TvReply(false, "blocked") }
+            assertFalse(commands.handle(TvCommand.Type("different")).ok)
+            assertEquals("hello", received)
+            assertFalse(commands.handle(TvCommand.Control.Transfer).ok)
+        } finally { PairedText.active = null }
+    }
+
     @After fun reset() { FeatureInbox.clear(); TvLinkCommands.commandGate = { null }; TvLink.resetForTests() }
 
     @Test fun whileThePlayerIsOpenEveryCommandIsRefusedAtOnceAndNothingIsQueued() = runBlocking {

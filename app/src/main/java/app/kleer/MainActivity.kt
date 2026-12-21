@@ -37,6 +37,25 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
 class MainActivity : ComponentActivity() {
+    private fun installShortcuts() {
+        val shortcuts = getSystemService(android.content.pm.ShortcutManager::class.java) ?: return
+        runCatching {
+            shortcuts.dynamicShortcuts = listOf("Continue watching" to android.R.drawable.ic_media_play,
+                "Downloads" to android.R.drawable.stat_sys_download_done).map { (title, icon) ->
+                android.content.pm.ShortcutInfo.Builder(this, title)
+                    .setShortLabel(title)
+                    .setIcon(android.graphics.drawable.Icon.createWithResource(this, icon))
+                    .setIntent(Intent(this, MainActivity::class.java).setAction("$packageName.$title")).build()
+            }
+        }
+    }
+    private fun shortcut(intent: Intent) {
+        if (television) return
+        when (intent.action) {
+            "$packageName.Continue watching" -> PhoneShortcut.value = "continue"
+            "$packageName.Downloads" -> PhoneShortcut.value = "downloads"
+        }
+    }
     private var openPlayerRequest by mutableIntStateOf(0)
     private var pictureInPicture by mutableStateOf(false)
     private var playback: PlaybackController? = null
@@ -54,6 +73,10 @@ class MainActivity : ComponentActivity() {
         app.kleer.playback.DeviceVideoSupport.warmUp()
         val television = getSystemService(UiModeManager::class.java).currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
         this.television = television
+        if (!television) {
+            if (savedInstanceState == null) shortcut(intent)
+            installShortcuts()
+        }
         setContent {
             var core by remember { mutableStateOf<CoreFacade?>(null) }
             var failed by remember { mutableStateOf<StartupProblem?>(null) }
@@ -87,8 +110,9 @@ class MainActivity : ComponentActivity() {
                     // Re-send PiP params when playback starts/stops and when the real video shape is known,
                     // so auto-enter and an open PiP window use the video's aspect ratio.
                     // Only while the player screen is shown: never shrink the browse UI into an empty PiP window.
-                    kotlinx.coroutines.flow.combine(controller.state, app.kleer.player.PlayerPresence.shown) { state, shown ->
-                        (shown && state.playWhenReady && state.phase in setOf(PlaybackPhase.PLAYING, PlaybackPhase.BUFFERING)) to state.videoAspect
+                    kotlinx.coroutines.flow.combine(controller.state, app.kleer.player.PlayerPresence.shown,
+                        app.kleer.settings.AppSettingsRuntime.get(applicationContext).flow(app.kleer.features.Comfort.autoPip, true)) { state, shown, enabled ->
+                        (enabled && shown && state.playWhenReady && state.phase in setOf(PlaybackPhase.PLAYING, PlaybackPhase.BUFFERING)) to state.videoAspect
                     }.distinctUntilChanged().collect { (playing, aspect) -> updateAutoPictureInPicture(playing, aspect) }
                 }
             }
@@ -203,6 +227,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        shortcut(intent)
         if (intent.action == app.kleer.playback.PlaybackRuntime.ACTION_OPEN_PLAYER) openPlayerRequest++
         pending.accept(intent)
     }

@@ -53,6 +53,7 @@ internal object TvLink {
     @Volatile var secrets: SecretStore? = null
 
     /** Phone: TVs on the network now. */
+    var manualTransfer: Long? = null
     val found = MutableStateFlow<List<FoundTv>>(emptyList())
     /** Phone: TVs this phone is paired with. */
     val pairedTvs = MutableStateFlow<List<LinkPeer>>(emptyList())
@@ -154,7 +155,9 @@ internal object TvLink {
             var tvId = ""
             try {
                 tvId = ownId(env.secrets)
-                val handler = TvLinkCommands(env.playback.state, name)
+                val handler = TvLinkCommands(env.playback.state, name, controller = env.playback,
+                    allowTransfer = { !app.kleer.features.kids.KidsGate.kidsNow() &&
+                        env.settings.get(Comfort.share(app.kleer.settings.currentProfileId(env.core)), false) })
                 val address = withContext(Dispatchers.IO) { homeAddress() }
                 if (address != null) {
                     created = TvLinkServer(tvId, { name }, phones = { phoneList },
@@ -250,13 +253,14 @@ internal class SocketTvRemote(private val scope: CoroutineScope) : TvRemote {
 /**
  * The TV's answer to each command: what to open, through the inbox, as if done with the remote.
  *
- * While the player is open (playing, paused, buffering, starting, ended or failed) every command but a ping is refused at once,
+ * While the player is open, requests to navigate, search or replace a video are refused at once,
  * from [playback], and nothing is queued: a search would type over the film, a play would replace it. Otherwise the
  * request goes to the inbox; if "Who's watching?" holds it, it waits at most [holdMs] and is dropped on a profile
  * switch ([TvLink.dropHeld]).
  */
 internal class TvLinkCommands(private val playback: StateFlow<PlaybackState>, private val tvName: String,
-    private val waitMs: Long = 1_500, private val holdMs: Long = 60_000) {
+    private val waitMs: Long = 1_500, private val holdMs: Long = 60_000, private val controller: app.kleer.playback.PlaybackController? = null,
+    private val allowTransfer: () -> Boolean = { false }) {
 
     companion object {
         /**
@@ -283,14 +287,45 @@ internal class TvLinkCommands(private val playback: StateFlow<PlaybackState>, pr
     suspend fun handle(command: TvCommand): TvReply {
         if (command == TvCommand.Ping) return TvReply(true, "Connected to $tvName")
         commandGate(command)?.let { return it }
+        if (command is TvCommand.Type) {
+            val field = PairedText.active ?: return TvReply(false, "Select a text field on the TV first")
+            field(command.text)
+            return TvReply(true, "Text sent")
+        }
+        if (command is TvCommand.Control) {
+            val c = controller ?: return TvReply(false, "Remote unavailable")
+            val state = playback.value
+            if (state.phase !in setOf(PlaybackPhase.PAUSED, PlaybackPhase.PLAYING, PlaybackPhase.BUFFERING))
+                return TvReply(false, "Start a video on the TV first")
+            when (command) {
+                TvCommand.Control.Transfer -> {
+                    if (!allowTransfer()) return TvReply(false, "Enable phone handoff in TV settings under Phones")
+                    val video = c.nowPlaying.value
+                    if (video == null || state.live || c.directSource.value != null ||
+                        video.type !in setOf("movie", "series") || !app.kleer.features.kids.KidsGate.videoBelongs(video.metaId, video.videoId))
+                        return TvReply(false, "This video cannot be transferred")
+                    val transfer = TvCommand.Play(video.type, video.metaId, video.videoId, state.positionMs).encode()
+                    if (TvCommand.decode(transfer) == null) return TvReply(false, "This video cannot be transferred")
+                    c.pause()
+                    return TvReply(true, transfer)
+                }
+                TvCommand.Control.Resume -> c.resume()
+                TvCommand.Control.Pause -> c.pause()
+                TvCommand.Control.Backward -> c.seekBy(-10_000L)
+                TvCommand.Control.Forward -> c.seekBy(10_000L)
+                TvCommand.Control.Restart -> c.seekTo(0L)
+                TvCommand.Control.Captions -> if (state.preferences.options.subtitlesEnabled) c.selectSubtitle(null) else c.selectSubtitleAutomatically()
+            }
+            return TvReply(true, "Sent to $tvName")
+        }
         if (playback.value.phase in PlayerOpen) return TvReply(false, when (command) {
             is TvCommand.Search -> "$tvName is playing something."
             else -> "Stop what is playing on $tvName first."
         })
         val argument = when (command) {
-            TvCommand.Ping -> null
+            TvCommand.Ping, is TvCommand.Control, is TvCommand.Type -> null
             is TvCommand.Open -> "o|${command.type}|${command.id}"
-            is TvCommand.Play -> "p|${command.type}|${command.id}|${command.videoId ?: command.id}"
+            is TvCommand.Play -> "p|${command.type}|${command.id}|${command.videoId ?: command.id}" + (command.position?.let { "|$it" } ?: "")
             is TvCommand.Search -> { TvLink.search.value = command; null }
         }
         val paneId = if (command is TvCommand.Search) TvSearchPaneId else TvCommandPaneId
@@ -303,7 +338,7 @@ internal class TvLinkCommands(private val playback: StateFlow<PlaybackState>, pr
             return TvReply(false, "Choose who's watching on $tvName first. It starts then, within a minute.")
         }
         return TvReply(true, when (command) {
-            is TvCommand.Play -> "Playing on $tvName"
+            is TvCommand.Play -> if (command.position == null) "Playing on $tvName" else "Choose Resume on $tvName"
             is TvCommand.Open -> "Opened on $tvName"
             else -> "Typing on $tvName"
         })

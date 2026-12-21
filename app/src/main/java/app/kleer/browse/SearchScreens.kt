@@ -198,7 +198,15 @@ internal fun typedSearch(typed: String, current: String): String? {
     }
 
     val hasQuery = state.query.isNotBlank()
-    val allRows = if (discovering) state.catalogRows else state.searchRows
+    val local = remember(state.query, state.catalogRows, state.searchTrendingRows, state.searchRows, state.searchLoading) {
+        if (!hasQuery || discovering || state.searchLoading || state.searchRows.any { it.items.isNotEmpty() }) emptyList()
+        else (state.searchTrendingRows.orEmpty() + state.catalogRows).asSequence().flatMap { it.items.asSequence() }
+            .take(350).filter { media -> (listOf(media.name) + media.alternateTitles).any { similarTitle(state.query, it) } }
+            .distinctBy { it.type to it.id }.take(16).groupBy { it.type }.map { (type, matches) ->
+                app.kleer.core.CatalogRow("local:$type", "kleer", type, "local", "Similar titles", matches, false)
+            }
+    }
+    val allRows = if (discovering) state.catalogRows else state.searchRows + local
     val rows = allRows.filter {
         discovering || resultType == "All" || it.type == if (resultType == "Movies") "movie" else "series"
     }
@@ -713,7 +721,7 @@ private fun LazyGridScope.resultCells(items: List<MediaItem>, prefix: String, sp
         PosterCard(media.name, media.poster, { onOpen(media.type, media.id) },
             Modifier.then(restore).then(steer).then(if (index == 0 && firstResultFocus != null) Modifier.focusRequester(firstResultFocus) else Modifier)
                 .then(if (tv) gridRowEnd(index, items.size, spec.columns) else Modifier),
-            width = spec.posterWidth,
+            width = spec.posterWidth, actions = PosterActions(media) { onOpen(media.type, media.id) },
             caption = listOfNotNull(mediaTypeSingular(media.type), media.releaseInfo).joinToString(" · "), showTitle = true)
     }
 }
