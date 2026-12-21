@@ -110,23 +110,32 @@ keep their test version and are never promoted.
 
 ## Measuring a cold build on GitHub
 
-A push to `ci/cold-build` runs the release workflow on standard GitHub-hosted
-Ubuntu and Windows runners. This branch uses the manual test version, bypasses
-project cache restores and saves, and never creates a release. Like manual
-builds, it signs the APK, so only push reviewed code. The benchmark includes
-queue time through the upload of the last package. Measure publication separately
-on a real release. For the shortest path from scratch, push the version bump
-directly to main after review. A candidate and a second push are optional.
+Push to `ci/cold-build` or dispatch the Release builds workflow on that
+branch to run a cold rehearsal. Use reviewed commits only. This workflow has
+access to the production signing key and creates a temporary, unpublished
+draft named for the run and attempt. It builds the manual test version,
+uploads all five packages to that draft and verifies local SHA-256 digests
+against GitHub's. The coordinator waits for all twelve workers, verifies the
+complete asset list, uploads SHA256SUMS and edits the draft notes. It removes
+only its own draft on exit. If a runner is cancelled abruptly, check for a
+leftover draft before starting another run. There is no public tag or release.
 
-The five native jobs build one library bundle per Android ABI and one core
-per desktop OS. The three packaging jobs start compiling at the same time.
-They fetch only the required artifacts from their own run and verify the
-archive digests and exact file lists. Android assembly uses the generated
-libraries in place of local Cargo and FFmpeg tasks. It still runs R8, release
-lint, APK inspection for all three ABIs and the signing certificate check.
-Each platform uses one Gradle invocation. The packaging task waits for native
-outputs after the Kotlin compilation work. On Windows the ZIP and MSI read
-the same completed app image concurrently.
+Measure from run creation through completion, including queue time, uploads
+and cleanup. The public visibility change must be measured on a real release.
+Run trials sequentially on the same commit to avoid counting a previous trial's
+concurrency lock. Each uses standard GitHub-hosted Linux and Windows runners.
+Cache restores and saves and previous native artifacts are disabled on this branch.
+
+Three Rust and three FFmpeg workers build the Android architectures separately.
+An independent worker runs release lint on the same commit and version.
+Android packaging runs R8, checks all three ABIs and verifies the signing key.
+The two remaining native workers build the desktop cores. Linux cross-compiles
+the Windows DLL using MinGW. The Windows worker uses its packaging JVM to
+load that DLL and call a JNI method before building the MSI and ZIP. The
+Windows MSI uses the JDK 17 WiX template with low cabinet compression. Linux
+builds the tarball and DEB. The three packaging workers verify native artifact
+digests and names before assembly. No package can be published until all
+workers including lint succeed.
 
 The native workers compute a version from the target and Git object IDs of
 their sources, lockfiles, toolchain scripts and build workflow. Ordinary runs can
@@ -138,7 +147,7 @@ this lookup entirely, builds from source and cannot seed another release.
 
 Native artifacts expire after one day on the benchmark branch and 14 days
 elsewhere. Rerun all jobs if they have expired.
-Package artifacts expire after seven days. Published release assets do not
+Manual and candidate package artifacts expire after seven days. Published release assets do not
 use this retention policy.
 
 To inspect queue and build times, run `gh run view RUN_ID --json createdAt,updatedAt,jobs`.

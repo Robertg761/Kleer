@@ -53,9 +53,10 @@ def wait_for_workers():
     while time.monotonic() < deadline:
         jobs = api(f"actions/runs/{os.environ['GITHUB_RUN_ID']}/jobs?per_page=100")["jobs"]
         results = {j["name"].split(" / ")[-1]: j["conclusion"] for j in jobs}
-        for name in required:
-            if results.get(name) not in (None, "success"):
-                raise SystemExit(f"{name} did not pass: {results[name]}")
+        failures = {k: results[k] for k in required if results.get(k) not in (None, "success")}
+        # Let other workers finish their own checks before the rehearsal draft is removed.
+        if failures and not any(results[k] is None for k in required & results.keys()):
+            raise SystemExit(f"Failed workers: {failures}")
         remaining = sorted(k for k in required if results.get(k) != "success")
         if not remaining:
             return

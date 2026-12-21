@@ -4,13 +4,10 @@ $ErrorActionPreference = 'Stop'
 $env:PATH = "$Wix;$env:PATH"
 $resourceDir = Join-Path $env:RUNNER_TEMP 'kleer-msi'
 New-Item -Type Directory -Force $resourceDir, 'build/compose/binaries/main/msi' | Out-Null
-$module = [IO.Compression.ZipFile]::OpenRead("$env:JAVA_HOME/jmods/jdk.jpackage.jmod")
-try {
-    $entry = $module.GetEntry('classes/jdk/jpackage/internal/resources/main.wxs')
-    if (!$entry) { throw 'Missing JDK 17 WiX template' }
-    $reader = [IO.StreamReader]::new($entry.Open())
-    try { $template = $reader.ReadToEnd() } finally { $reader.Dispose() }
-} finally { $module.Dispose() }
+$moduleDir = Join-Path $env:RUNNER_TEMP 'kleer-jpackage'
+& "$env:JAVA_HOME/bin/jmod.exe" extract --dir $moduleDir "$env:JAVA_HOME/jmods/jdk.jpackage.jmod"
+if ($LASTEXITCODE -ne 0) { throw 'Failed to extract JDK 17 packaging resources' }
+$template = Get-Content -Raw "$moduleDir/classes/jdk/jpackage/internal/resources/main.wxs"
 if (!$template.Contains('<Media Id="1"')) { throw 'Unexpected WiX template' }
 $template.Replace('<Media Id="1"', '<Media CompressionLevel="low" Id="1"') |
     Set-Content "$resourceDir/main.wxs" -Encoding utf8NoBOM

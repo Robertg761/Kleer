@@ -9,11 +9,7 @@ set -euo pipefail
 apt_pid=$!
 scripts/ci-toolchains.sh "$@" &
 sdk_pid=$!
-if [[ "${1:-}" == --package ]]; then
-  if [[ -z "${KLEER_ABIS:-}" ]]; then
-    GRADLE_USER_HOME="$PWD/.toolchains/gradle-home" ./gradlew --version
-  fi
-else
+if [[ "${1:-}" != --package ]]; then
   # Fetch locked dependencies while the pinned cross toolchain is being installed.
   CARGO_HOME="$PWD/.toolchains/cargo" cargo +stable fetch --locked \
     --manifest-path vendor/stremio-core-kotlin/Cargo.toml

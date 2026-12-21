@@ -1,6 +1,16 @@
 // CI only. Keep one Gradle task graph per platform and join native workers late.
 def platform = System.getenv("KLEER_PLATFORM")
 gradle.beforeProject { p ->
+    // Plugin downloads may overlap SDK installation. Android projects require a complete SDK.
+    if (p.parent != null && System.getenv("KLEER_READY")) {
+        def marker = new File(System.getenv("KLEER_READY"))
+        def deadline = System.currentTimeMillis() + 300000
+        while (!marker.exists()) {
+            if (new File(marker.path + '.failed').exists() || System.currentTimeMillis() > deadline)
+                throw new GradleException("Android toolchain setup failed or timed out")
+            Thread.sleep(250)
+        }
+    }
     p.tasks.configureEach { task ->
         if (task.name in ['compileReleaseKotlin', 'compileKotlin'] && task.hasProperty('kotlinOptions')) {
             task.kotlinOptions.freeCompilerArgs += [platform in ['android', 'lint'] ? '-Xbackend-threads=3' : '-Xbackend-threads=2']

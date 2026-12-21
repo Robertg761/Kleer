@@ -94,7 +94,6 @@ jobs:
         run: scripts/ci-version.sh
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: '17' }
-      - run: scripts/ci-setup-android.sh --package
       - run: scripts/ci-gradle.sh
 
   android:
@@ -116,13 +115,12 @@ jobs:
             .toolchains/gradle-home/wrapper
           key: android-gradle-${{ hashFiles('gradle/libs.versions.toml', '**/*.gradle.kts', 'gradle/wrapper/**') }}
           restore-keys: android-gradle-
-      - name: Toolchains
-        run: scripts/ci-setup-android.sh --package
       - name: Signing key
         env:
           KEYSTORE: ${{ secrets.KLEER_SIGNING_KEYSTORE }}
         run: |
           if [[ -z "$KEYSTORE" ]]; then echo "::error::Secret KLEER_SIGNING_KEYSTORE is not set"; exit 1; fi
+          mkdir -p .toolchains/android-user
           echo "$KEYSTORE" | base64 -d > .toolchains/android-user/debug.keystore
       - name: Compile, optimize, verify and assemble Android
         env:
