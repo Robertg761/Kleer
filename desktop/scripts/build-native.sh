@@ -22,7 +22,14 @@ mkdir -p "$out" "$work"
 # The bridge logs through Android's liblog; on the desktop those calls go to a no-op.
 cc -c -fPIC -O2 "$desktop/native/android-log-stub.c" -o "$work/android-log-stub.o"
 target_env="CARGO_TARGET_$(echo "$host" | tr 'a-z-' 'A-Z_')_RUSTFLAGS"
-export "$target_env=-C link-arg=$work/android-log-stub.o${KLEER_LLD:+ -C link-arg=-fuse-ld=lld}"
+flags="-C link-arg=$work/android-log-stub.o"
+if [[ "${KLEER_LLD:-}" == 1 ]]; then
+  # GCC searches its -B prefix for ld.lld. Use the copy in the pinned Rust toolchain.
+  linker_dir="$(rustc --print sysroot)/lib/rustlib/$host/bin/gcc-ld"
+  test -x "$linker_dir/ld.lld"
+  flags+=" -C link-arg=-B$linker_dir/ -C link-arg=-fuse-ld=lld"
+fi
+export "$target_env=$flags"
 export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-$(nproc)}"
 # KLEER_CORE_CACHE (release workflow): the library already built from exactly these Rust sources, keyed by their hash.
 cached="${KLEER_CORE_CACHE:-}${KLEER_CORE_CACHE:+/libstremio_core_kotlin.so}"

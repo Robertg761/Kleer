@@ -100,12 +100,12 @@ When ready, fast-forward `main` to that same commit with
 `git push origin HEAD:refs/heads/main`. The first job verifies the three archive
 digests, checks the five package names and compares uploaded checksums against
 the local files before publishing. A verification failure stops publication.
-The sub-five-minute target covers the push to main through publication.
-Preparation takes a full build, and GitHub runner queues can still delay either run.
+Measure the candidate and publication windows separately and include both
+when reporting total release time. Runner queues can delay either run.
 
 A merge commit, squash or rebase changes the commit ID. If no matching build
 has finished, its artifacts have expired, or lookup is unavailable, the normal
-full build runs. Direct version tag pushes also build from source. Manual runs
+full build runs. Direct tag pushes also build all packages. Manual runs
 keep their test version and are never promoted.
 
 ## Measuring a cold build on GitHub
@@ -124,7 +124,20 @@ They fetch only the required artifacts from their own run and verify the
 archive digests and exact file lists. Android assembly uses the generated
 libraries in place of local Cargo and FFmpeg tasks. It still runs R8, release
 lint, APK inspection for all three ABIs and the signing certificate check.
-Native artifacts expire after one day. Rerun all jobs if they have expired.
+Each platform uses one Gradle invocation. The packaging task waits for native
+outputs after the Kotlin compilation work. On Windows the ZIP and MSI read
+the same completed app image concurrently.
+
+The native workers compute a version from the target and Git object IDs of
+their sources, lockfiles, toolchain scripts and build workflow. Ordinary runs can
+reuse an exact match from a successful push to main or release-candidate in this
+repository. The worker verifies GitHub's SHA-256 archive digest and the exact
+library names before passing the bundle to the current run. Missing or expired
+bundles trigger compilation. Corrupt archives fail the job. A cold run skips
+this lookup entirely, builds from source and cannot seed another release.
+
+Native artifacts expire after one day on the benchmark branch and 14 days
+elsewhere. Rerun all jobs if they have expired.
 Package artifacts expire after seven days. Published release assets do not
 use this retention policy.
 

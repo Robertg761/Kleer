@@ -18,9 +18,9 @@ gradle.projectsEvaluated {
         workingDir System.getenv('GITHUB_WORKSPACE')
         commandLine 'python', 'scripts/ci-native.py', platform
         if (platform == 'android') {
-            shouldRunAfter ':app:minifyReleaseWithR8', ':app:lintVitalRelease'
+            mustRunAfter ':app:minifyReleaseWithR8', ':app:lintVitalRelease'
         } else {
-            shouldRunAfter 'compileKotlin'
+            mustRunAfter 'compileKotlin', 'createRuntimeImage', 'jar', 'extractTorrentNative'
         }
     }
     if (platform == 'android') {
@@ -30,6 +30,11 @@ gradle.projectsEvaluated {
     }
 
     if (platform == 'windows') {
+        // Fetch and verify libmpv while the separate Rust worker is compiling.
+        def fetch = project.tasks.register('fetchMpv', Exec) {
+            commandLine 'pwsh', '-NoProfile', '-File', project.file('scripts/fetch-mpv.ps1')
+        }
+        join.configure { dependsOn fetch }
         // Both packages read the completed app image. Never race jpackage creating it.
         def archive
         def output = project.file("../dist/release/kleer-desktop-${project.version}-windows-x64.zip")
