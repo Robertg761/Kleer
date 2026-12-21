@@ -1,17 +1,16 @@
-Kleer 0.1.11 brings a cinematic Home screen to phones and TVs, makes it easier to pick a source and gives you more control over playback.
+Kleer 0.1.12 adds seek previews, smoother navigation and new ways to move between your Android phone and Google TV.
 
-## Home and Library
-- Resume a title or save it to your Library from the featured banner. When an addon is down, working shelves stay up top and you can retry its failed catalogs together.
-- On phones, open Filter & sort for unwatched titles, sorting and Surprise me. Find secondary title actions under More.
-- Find downloads and Real-Debrid files in Library even when you have no saved titles, where available.
-- Browse by genre with the catalog and media type shown. Fixed a desktop crash when opening a genre.
+## Playback
+- Preview scenes as you move along the timeline on supported videos. When a preview is unavailable, you can still seek by time.
+- On phones, hold the picture for temporary 2× playback where supported. Swipe on the left for brightness or on the right for volume.
+- Kleer remembers audio and subtitle timing for each video and profile.
 
-## Choosing what to play
-- See quality, language and size at a glance. Kleer warns you before you choose a source that needs a download, has no reported seeders or exceeds your limits.
-- Look for trailers, ratings and upcoming episodes when available.
-- Manage installed addons first and open Add addon when you want to set one up.
+## Phone and Google TV
+- Pair your phone and TV on the same network to control playback, toggle captions and type in selected TV fields.
+- Continue watching on your paired TV or enable Phone handoff on the TV to pick up on your phone. Keep both apps open during the transfer.
+- Move faster through TV shelves by holding an arrow. Adjust screen margins and the Hold OK action in Viewing and controls.
 
-## Playback and profiles
-- Adjust sound delay, make voices clearer and choose how much to rewind when resuming. On phones in landscape, find available chapters under More.
-- Pair an Android phone with a TV to send a title to the big screen.
-- Explore viewing stats, profile PINs and kids profiles in Settings.
+## Browsing and downloads
+- Hold a poster for quick actions, rename and reorder Home rows, or revisit titles you opened this session.
+- Hide spoilers for unwatched episodes, filter out watched episodes and find close matches when a search comes up empty.
+- Set a download resolution limit on your phone. You can also queue the next unwatched episode or automatically remove finished downloads. Both options are off by default.
