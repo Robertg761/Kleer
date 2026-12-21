@@ -4,6 +4,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.SavedStateHandle
 import app.kleer.core.*
 import kotlinx.coroutines.*
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import kotlinx.coroutines.flow.*
 
 /** Rendering state only. Library, watched state and progress remain owned by the core. */
@@ -57,8 +59,19 @@ class BrowseViewModel internal constructor(private val source: StateFlow<CoreSna
         val addon = savedStateHandle.get<String>("browse.catalog.addon") ?: return null
         val type = savedStateHandle.get<String>("browse.catalog.type") ?: return null
         val id = savedStateHandle.get<String>("browse.catalog.id") ?: return null
-        val extras = savedStateHandle.get<HashMap<String, String>>("browse.catalog.extras").orEmpty()
-        val selections = savedStateHandle.get<HashMap<String, ArrayList<String>>>("browse.catalog.selections").orEmpty()
+        // Android saved older selections as maps. Desktop SavedStateHandle accepts strings on every platform.
+        val extras = when (val value = savedStateHandle.get<Any>("browse.catalog.extras")) {
+            is String -> runCatching { Json.decodeFromString<Map<String, String>>(value) }.getOrNull()
+            is Map<*, *> -> value.entries.mapNotNull { (k, v) -> if (k is String && v is String) k to v else null }.toMap()
+            else -> null
+        }.orEmpty()
+        val selections = when (val value = savedStateHandle.get<Any>("browse.catalog.selections")) {
+            is String -> runCatching { Json.decodeFromString<Map<String, List<String>>>(value) }.getOrNull()
+            is Map<*, *> -> value.entries.mapNotNull { (k, v) ->
+                if (k is String && v is List<*>) k to v.filterIsInstance<String>() else null
+            }.toMap()
+            else -> null
+        }.orEmpty()
         return CatalogSelection(addon, type, id, extras, selections)
     }
     private val mutableState = MutableStateFlow(BrowseUiState(
@@ -137,8 +150,8 @@ class BrowseViewModel internal constructor(private val source: StateFlow<CoreSna
         savedStateHandle["browse.catalog.addon"] = selected?.addonKey
         savedStateHandle["browse.catalog.type"] = selected?.type
         savedStateHandle["browse.catalog.id"] = selected?.catalogId
-        savedStateHandle["browse.catalog.extras"] = selected?.let { HashMap(it.extras) }
-        savedStateHandle["browse.catalog.selections"] = selected?.let { HashMap(it.extraSelections.mapValues { (_, values) -> ArrayList(values) }) }
+        savedStateHandle["browse.catalog.extras"] = selected?.let { Json.encodeToString(it.extras) }
+        savedStateHandle["browse.catalog.selections"] = selected?.let { Json.encodeToString(it.extraSelections) }
     }
     private fun catalogCommand(selected: CatalogSelection, nextPage: Boolean = false, forceReload: Boolean = false) =
         CoreCommand.LoadCatalog(selected.addonKey, selected.type, selected.catalogId, selected.extras,

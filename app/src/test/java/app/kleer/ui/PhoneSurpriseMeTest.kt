@@ -49,6 +49,7 @@ class PhoneSurpriseMeTest {
         compose.setContent { KleerTheme(false) { PhoneShell(standIn, null, {}) } }
         settle(2_000)
         tap("Library")
+        tap("Filter & sort")
         assertTrue(showing("Surprise me"))
         tap("Surprise me")
         settle(1_000)

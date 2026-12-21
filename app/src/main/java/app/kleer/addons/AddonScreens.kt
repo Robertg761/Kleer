@@ -125,11 +125,11 @@ private val PaneModifier = Modifier.widthIn(max = PaneWidth).fillMaxWidth()
 @Composable
 @OptIn(ExperimentalLayoutApi::class)
 fun AddonScreen(core: CoreFacade, controller: AddonController, television: Boolean,
-    incomingLink: String? = null, onLinkConsumed: () -> Unit = {}, onBack: () -> Unit = {}) {
+    incomingLink: String? = null, onLinkConsumed: () -> Unit = {}, onBack: () -> Unit = {}, setupRequested: Boolean = false) {
     val snapshot by core.state.collectAsState()
     AddonContent(snapshot, controller, television, core::dispatchWithResult,
         configurationUrl = { core.configurationUrl(it) }, incomingLink = incomingLink,
-        onLinkConsumed = onLinkConsumed, onBack = onBack,
+        onLinkConsumed = onLinkConsumed, onBack = onBack, setupRequested = setupRequested,
         cometCard = { onPrivateInput ->
             CometSetupCard(core, television, cometInstalled = snapshot.addons.any(CometSetup::isComet), onPrivateInput = onPrivateInput)
         })
@@ -140,6 +140,7 @@ fun AddonScreen(core: CoreFacade, controller: AddonController, television: Boole
 internal fun AddonContent(snapshot: CoreSnapshot, controller: AddonController, television: Boolean,
     dispatch: suspend (CoreCommand) -> CoreCommandResult, configurationUrl: suspend (String) -> String?,
     incomingLink: String? = null, onLinkConsumed: () -> Unit = {}, onBack: () -> Unit = {},
+    setupRequested: Boolean = false,
     /** The "Comet with Real-Debrid" setup card; it reports while a token is on screen so the window stays secure. */
     cometCard: (@Composable (onPrivateInput: (Boolean) -> Unit) -> Unit)? = null) {
     val installer by controller.state.collectAsState()
@@ -147,6 +148,8 @@ internal fun AddonContent(snapshot: CoreSnapshot, controller: AddonController, t
     val context = LocalContext.current
     val motion = LocalMotion.current
     val input = installer.input
+    var adding by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(setupRequested || incomingLink != null) }
+    val showSetup = adding || snapshot.addons.isEmpty() || input.isNotBlank() || installer.loading || installer.preview != null
     val backFocus = remember { FocusRequester() }
     var initialBackFocusPending by remember(television) { mutableStateOf(television) }
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
@@ -236,6 +239,7 @@ internal fun AddonContent(snapshot: CoreSnapshot, controller: AddonController, t
     LaunchedEffect(installer.loading) { if (installer.loading) everLoaded = true }
     LaunchedEffect(installer.message) {
         if (installer.installed) {
+            adding = false
             showSuccessBanner = true
             successJob?.cancel()
             successJob = scope.launch {
@@ -258,7 +262,7 @@ internal fun AddonContent(snapshot: CoreSnapshot, controller: AddonController, t
         controller.submitPreview()
     }
     LaunchedEffect(incomingLink) {
-        if (incomingLink != null) { preview(incomingLink); onLinkConsumed() }
+        if (incomingLink != null) { adding = true; preview(incomingLink); onLinkConsumed() }
     }
     fun back() {
         when {
@@ -267,6 +271,7 @@ internal fun AddonContent(snapshot: CoreSnapshot, controller: AddonController, t
                 removal = null; editing = null; managementMessage = null
             }
             installer.preview != null || installer.loading -> controller.cancelPreview()
+            adding && !setupRequested && snapshot.addons.isNotEmpty() -> { controller.dismiss(); adding = false }
             else -> { cancelConfiguration(); controller.dismiss(); onBack() }
         }
     }
@@ -323,21 +328,29 @@ internal fun AddonContent(snapshot: CoreSnapshot, controller: AddonController, t
                     } else Modifier, variant = ButtonVariant.Glass, size = ButtonSize.Compact, icon = Icons.AutoMirrored.Filled.ArrowBack)
                 Column(Modifier.weight(1f)) {
                     AddonText("Addons", television, heading = true, style = CinemaStyle.Headline)
-                    AddonText("Addons give Kleer its catalogs and sources.", television, muted = true, style = CinemaStyle.BodyM)
+                    AddonText("Changes to installed addons affect all profiles.", television, muted = true, style = CinemaStyle.BodyM)
                 }
             }
         }
-        if (cometCard != null) item(key = "comet") {
+        if (snapshot.addons.isNotEmpty() && !installer.loading && installer.preview == null) item(key = "setup-toggle") {
+            Box(pane) {
+                CinemaButton(if (showSetup) "Close setup" else "Add addon", {
+                    if (showSetup) { cancelConfiguration(); controller.dismiss(); adding = false }
+                    else adding = true
+                }, variant = ButtonVariant.Secondary)
+            }
+        }
+        if (showSetup && cometCard != null) item(key = "comet") {
             Box(pane) { cometCard { cometTokenVisible = it } }
         }
-        item(key = "add") {
+        if (showSetup) item(key = "add") {
             AddonCard(pane.animateItem(fadeInSpec = itemFade, placementSpec = itemMove, fadeOutSpec = itemFade)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     Box(Modifier.size(44.dp).clip(CinemaShapes.Circle).background(CinemaColors.AccentContainer), contentAlignment = Alignment.Center) {
                         Icon(KleerIcons.Extension, null, Modifier.size(22.dp), tint = CinemaColors.Accent)
                     }
                     Column(Modifier.weight(1f)) {
-                        AddonText("Add an addon", television, heading = true)
+                        AddonText("Use a setup link", television, heading = true)
                         AddonText("Paste the setup link from the addon's website.", television, muted = true, style = CinemaStyle.BodyM)
                     }
                 }

@@ -238,6 +238,7 @@ private val TvDetailPeek = 64.dp
     BoxWithConstraints(Modifier.fillMaxSize().background(CinemaColors.Canvas)) {
         val landscape = !television && maxWidth > maxHeight && maxWidth >= 520.dp
         val heroFraction = when {
+            media != null && media.background.isNullOrBlank() && media.poster.isNullOrBlank() -> .32f
             landscape -> .8f
             television -> if (media?.videos?.isEmpty() == false) .72f else .64f
             else -> .6f
@@ -452,9 +453,8 @@ private val TvDetailPeek = 64.dp
 }
 
 /**
- * Primary action plus quiet secondaries. TV keeps every action inline as a labelled pill; phones get one wide
- * primary, three icon buttons and an overflow sheet for the rare actions. Toggle labels and icons live in fixed
- * slots, so saving or marking watched never moves the row.
+ * Keep playback and Save immediately available. Phone actions share a More sheet, and TV keeps
+ * a short row of labeled actions with fixed slots for Save and Watched.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable private fun DetailActions(media: MediaItem, entry: LibraryEntry?, model: BrowseViewModel,
@@ -482,7 +482,7 @@ private val TvDetailPeek = 64.dp
     val play = { video: String -> if (onQuickPlay != null) onQuickPlay(media.type, video, false) else onStreams(media.type, video) }
     val clearProgress = { entry?.let { (onClearProgress ?: model::clearProgress)(it) }; Unit }
     var moreOpen by remember { mutableStateOf(false) }
-    // Feature modules' buttons (app.kleer.features.TitleAction): on a TV the first sits in the row, the rest in More.
+    // On TV the first extra action can sit in the row. Phone actions live in More.
     val featureButtons = app.kleer.features.featureTitleButtons(media, entry?.videoId, first)
     // Not resuming, the row has room for one more pill, not for More and a pill: two or more all go under More.
     val featureInline = if (television && !resuming && featureButtons.size > 1) emptyList() else if (television) featureButtons.take(1) else featureButtons
@@ -547,7 +547,6 @@ private val TvDetailPeek = 64.dp
         return
     }
 
-    val needsMore = resuming
     val primaryLabel = when {
         resuming -> resumeLabel(entry)
         media.videos.isEmpty() -> "Play"
@@ -576,18 +575,20 @@ private val TvDetailPeek = 64.dp
             CinemaButton(if (saved) "Saved" else "Save", toggleLibrary,
                 Modifier.actionDescription(if (saved) "Remove ${media.name} from library" else "Save ${media.name} to library"),
                 variant = if (saved) ButtonVariant.Secondary else glass, size = ButtonSize.Compact, icon = libraryIcon(saved))
-            CinemaButton(if (watched) "Watched" else "Mark watched", toggleWatched,
-                Modifier.actionDescription(if (watched) "Mark ${media.name} unwatched" else "Mark ${media.name} watched"),
-                variant = if (watched) ButtonVariant.Secondary else glass, size = ButtonSize.Compact, icon = watchedIcon(watched))
-            if (needsMore) CinemaButton("More", { moreOpen = true }, Modifier.actionDescription("More actions for ${media.name}"),
+            CinemaButton("More", { moreOpen = true }, Modifier.actionDescription("More actions for ${media.name}"),
                 variant = glass, size = ButtonSize.Compact, icon = Icons.Default.MoreVert)
-            featureButtons.forEach { androidx.compose.runtime.key(it.key) { app.kleer.features.FeatureTitleButton(it) } }
         }
     }
-    if (moreOpen && entry != null) DetailMoreSheet({ moreOpen = false }, media.name) { dismiss ->
-        SheetRow("Start over", { dismiss(); startOver() }, description = "Start ${media.name} over", icon = KleerIcons.Replay)
-        SheetRow("Choose source", { dismiss(); chooseSource() }, description = "Choose source for ${media.name}", icon = KleerIcons.Tune)
-        SheetRow("Remove from Continue Watching", { dismiss(); clearProgress() },
+    if (moreOpen) DetailMoreSheet({ moreOpen = false }, media.name) { dismiss ->
+        if (resuming) {
+            SheetRow("Start over", { dismiss(); startOver() }, description = "Start ${media.name} over", icon = KleerIcons.Replay)
+            SheetRow("Choose source", { dismiss(); chooseSource() }, description = "Choose source for ${media.name}", icon = KleerIcons.Tune)
+        }
+        SheetRow(if (watched) "Mark unwatched" else "Mark watched", { dismiss(); toggleWatched() }, icon = watchedIcon(watched))
+        featureButtons.forEach { shown ->
+            androidx.compose.runtime.key(shown.key) { app.kleer.features.FeatureTitleSheetRow(shown, dismiss) }
+        }
+        if (resuming) SheetRow("Remove from Continue Watching", { dismiss(); clearProgress() },
             description = "Remove ${media.name} from Continue Watching", icon = Icons.Default.Delete, danger = true)
     }
 }
@@ -733,7 +734,7 @@ internal fun watchedIcon(watched: Boolean) = if (watched) Icons.Default.Check el
         }
         // Releases the debrid service still has to fetch sit apart, after everything that starts now.
         if (downloads.isNotEmpty()) item(key = "downloads") {
-            SectionHeader("Need downloading first", Modifier.padding(top = 12.dp).animateItem(), supporting = "${downloads.size}")
+            SectionHeader("May not start immediately", Modifier.padding(top = 12.dp).animateItem(), supporting = "${downloads.size}")
         }
         items(downloads, key = { it.key }) { source ->
             SourceRow(source, provider(source.group), title, { play(source) },
@@ -786,7 +787,7 @@ internal fun watchedIcon(watched: Boolean) = if (watched) Icons.Default.Check el
                         ?: CinemaText(title, style = CinemaStyle.Headline, maxLines = 2)
                     episode?.let { CinemaText(episodeLabel(it), style = CinemaStyle.TitleS, color = CinemaColors.TextSecondary, maxLines = 2) }
                     status()
-                    Box(Modifier.padding(top = 8.dp)) { refresh() }
+                    if (ranked.isNotEmpty()) Box(Modifier.padding(top = 8.dp)) { refresh() }
                 }
                 // A lazy list keeps its place by the key of its first visible item. While sources load that item is a
                 // placeholder, so when the sources arrived above it the list followed it to the bottom: the best match
@@ -814,7 +815,7 @@ internal fun watchedIcon(watched: Boolean) = if (watched) Icons.Default.Check el
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                         BackPill(backLabel, onBack, restorationFocus("back", { focus }, onFocus))
                         Spacer(Modifier.weight(1f))
-                        refresh()
+                        if (ranked.isNotEmpty()) refresh()
                     }
                 }
                 item(key = "heading") {
@@ -872,8 +873,9 @@ internal fun emptySources(groups: List<StreamGroup>, provider: (StreamGroup) -> 
     return when {
         groups.isEmpty() -> EmptySources("No source addons for this title",
             "None of your addons offers sources for it. Add a source addon to find some.", canRetry = false, offerAddon = true)
-        answered.isEmpty() -> EmptySources("Couldn't reach ${names(failed)}",
-            "${if (failed.size == 1) "It" else "They"} didn't answer in time or returned an error, so this says nothing about the title. Try again in a moment.",
+        answered.isEmpty() -> EmptySources("Sources didn’t respond",
+            if (failed.size == 1) "One addon couldn’t connect. Try again in a moment."
+            else "${failed.size} addons couldn’t connect. Try again in a moment.",
             canRetry = true, offerAddon = false)
         failed.isNotEmpty() -> EmptySources("No playable sources yet",
             "${names(answered)} found nothing playable, and ${names(failed)} couldn't be reached. Try again in a moment.",

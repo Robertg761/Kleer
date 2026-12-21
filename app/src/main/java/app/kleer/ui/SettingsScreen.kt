@@ -193,33 +193,49 @@ import app.kleer.update.UpdatePhase
     val state by controller.state.collectAsState()
     val prefs = state.preferences
     fun update(change: (PlaybackPreferences) -> PlaybackPreferences) = controller.updatePreferences(change(controller.state.value.preferences))
-    SettingsCard("Playback", footer = "Applies to everything you play. You can still change these from the player.") {
-        CinemaListRow("Subtitles", supporting = if (prefs.options.subtitlesEnabled) "On when available" else "Off",
-            icon = KleerIcons.Subtitles, role = Role.Switch, trailing = { Switch(prefs.options.subtitlesEnabled, null) },
-            onClick = { update { it.copy(options = it.options.copy(subtitlesEnabled = !it.options.subtitlesEnabled)) } })
-        ChoiceRow(PlaybackSettingNames.SUBTITLE_SIZE, prefs.options.subtitleSize, SubtitleSize.entries.map { it.label() to it }, KleerIcons.Subtitles) { value ->
-            update { it.copy(options = it.options.copy(subtitleSize = value)) }
+    var expanded by rememberSaveable { mutableStateOf("") }
+    SettingsCard("Playback", footer = "These defaults apply to all profiles on this device.") {
+        fun toggle(group: String) { expanded = if (expanded == group) "" else group }
+        CinemaListRow("Audio & subtitles", supporting = if (prefs.options.subtitlesEnabled)
+            "Subtitles on · ${prefs.options.subtitleSize.label()}" else "Subtitles off",
+            icon = KleerIcons.Subtitles, onClick = { toggle("audio") })
+        if (expanded == "audio") {
+            CinemaListRow("Subtitles", supporting = if (prefs.options.subtitlesEnabled) "On when available" else "Off",
+                icon = KleerIcons.Subtitles, role = Role.Switch, trailing = { Switch(prefs.options.subtitlesEnabled, null) },
+                onClick = { update { it.copy(options = it.options.copy(subtitlesEnabled = !it.options.subtitlesEnabled)) } })
+            ChoiceRow(PlaybackSettingNames.SUBTITLE_SIZE, prefs.options.subtitleSize, SubtitleSize.entries.map { it.label() to it }, KleerIcons.Subtitles) { value ->
+                update { it.copy(options = it.options.copy(subtitleSize = value)) }
+            }
+            ChoiceRow(PlaybackSettingNames.SUBTITLE_STYLE, prefs.options.subtitleStyle, SubtitleStyle.entries.map { it.label() to it }, KleerIcons.Tune) { value ->
+                update { it.copy(options = it.options.copy(subtitleStyle = value)) }
+            }
+            ClearerVoicesSettingRow(prefs.options.clearerVoices) { update { it.copy(options = it.options.copy(clearerVoices = !it.options.clearerVoices)) } }
         }
-        ChoiceRow(PlaybackSettingNames.SUBTITLE_STYLE, prefs.options.subtitleStyle, SubtitleStyle.entries.map { it.label() to it }, KleerIcons.Tune) { value ->
-            update { it.copy(options = it.options.copy(subtitleStyle = value)) }
+        CinemaListRow("Skipping & resume",
+            supporting = "Skip ${skipStepLabel(prefs.seekStepMs)} · Rewind ${rewindLabel(prefs.resumeRewindMs).lowercase()}",
+            icon = KleerIcons.Replay, onClick = { toggle("skip") })
+        if (expanded == "skip") {
+            ChoiceRow(INTROS_SETTING, prefs.skipIntros, app.kleer.playback.IntroSkipMode.entries.map { it.label() to it }, KleerIcons.FastForward) { value ->
+                update { it.copy(skipIntros = value) }
+            }
+            ChoiceRow(REWIND_SETTING, prefs.resumeRewindMs, app.kleer.playback.ResumeRewind.CHOICES.map { rewindLabel(it) to it },
+                KleerIcons.Replay) { value -> update { it.copy(resumeRewindMs = value) } }
+            ChoiceRow(SKIP_BACK_SUBTITLES_SETTING, prefs.subtitlesOnSkipBack, listOf("On" to true, "Off" to false),
+                KleerIcons.Subtitles) { value -> update { it.copy(subtitlesOnSkipBack = value) } }
+            ChoiceRow(PlaybackSettingNames.SKIP_STEP, prefs.seekStepMs, (SkipSteps + prefs.seekStepMs).distinct().sorted().map { skipStepLabel(it) to it },
+                KleerIcons.Forward) { value -> update { it.copy(seekStepMs = value) } }
         }
-        ChoiceRow(INTROS_SETTING, prefs.skipIntros, app.kleer.playback.IntroSkipMode.entries.map { it.label() to it }, KleerIcons.FastForward) { value ->
-            update { it.copy(skipIntros = value) }
+        CinemaListRow("Playback defaults", supporting = "${speedLabel(prefs.options.speed)} · ${prefs.options.videoFit.label()} · ${prefs.timeDisplay.label()}",
+            icon = KleerIcons.Speed, onClick = { toggle("video") })
+        if (expanded == "video") {
+            ChoiceRow(PlaybackSettingNames.TIME, prefs.timeDisplay, TimeDisplay.entries.map { it.label() to it }, KleerIcons.Timer) { value ->
+                update { it.copy(timeDisplay = value) }
+            }
+            ChoiceRow(PlaybackSettingNames.SPEED, prefs.options.speed, (PlaybackSpeeds + prefs.options.speed).distinct().sorted().map { speedLabel(it) to it },
+                KleerIcons.Speed) { value -> update { it.copy(options = it.options.copy(speed = value)) } }
+            ChoiceRow(PlaybackSettingNames.PICTURE, prefs.options.videoFit, VideoFit.entries.map { it.label() to it }, KleerIcons.AspectRatio) { value ->
+                update { it.copy(options = it.options.copy(videoFit = value)) }
+            }
         }
-        ChoiceRow(REWIND_SETTING, prefs.resumeRewindMs, app.kleer.playback.ResumeRewind.CHOICES.map { rewindLabel(it) to it },
-            KleerIcons.Replay) { value -> update { it.copy(resumeRewindMs = value) } }
-        ChoiceRow(SKIP_BACK_SUBTITLES_SETTING, prefs.subtitlesOnSkipBack, listOf("On" to true, "Off" to false),
-            KleerIcons.Subtitles) { value -> update { it.copy(subtitlesOnSkipBack = value) } }
-        ChoiceRow(PlaybackSettingNames.SKIP_STEP, prefs.seekStepMs, (SkipSteps + prefs.seekStepMs).distinct().sorted().map { skipStepLabel(it) to it },
-            KleerIcons.Forward) { value -> update { it.copy(seekStepMs = value) } }
-        ChoiceRow(PlaybackSettingNames.TIME, prefs.timeDisplay, TimeDisplay.entries.map { it.label() to it }, KleerIcons.Timer) { value ->
-            update { it.copy(timeDisplay = value) }
-        }
-        ChoiceRow(PlaybackSettingNames.SPEED, prefs.options.speed, (PlaybackSpeeds + prefs.options.speed).distinct().sorted().map { speedLabel(it) to it },
-            KleerIcons.Speed) { value -> update { it.copy(options = it.options.copy(speed = value)) } }
-        ChoiceRow(PlaybackSettingNames.PICTURE, prefs.options.videoFit, VideoFit.entries.map { it.label() to it }, KleerIcons.AspectRatio) { value ->
-            update { it.copy(options = it.options.copy(videoFit = value)) }
-        }
-        ClearerVoicesSettingRow(prefs.options.clearerVoices) { update { it.copy(options = it.options.copy(clearerVoices = !it.options.clearerVoices)) } }
     }
 }

@@ -22,6 +22,7 @@ object CinemaColors {
     val Surface3 = Color(0xFF1F2A37)       // raised: secondary buttons, toasts, dialogs, menus
     val Surface4 = Color(0xFF2A3747)       // pressed neutral, skeleton highlight
     val Outline = Color(0xFF263241)        // hairlines, dividers, card edge
+    val InputOutline = Color(0xFF62788E)
     val OutlineStrong = Color(0xFF4B5A6C)  // resting input border
 
     val Accent = Color(0xFF77E2BB)         // brand mint

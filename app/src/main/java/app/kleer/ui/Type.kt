@@ -60,7 +60,7 @@ val TvTypography = CinemaTypography(
     titleS = ts(17, 22, FontWeight.Medium, .1f), bodyL = ts(18, 27, FontWeight.Normal, .1f),
     bodyM = ts(16, 23, FontWeight.Normal, .15f), bodyS = ts(15, 21, FontWeight.Normal, .2f),
     labelL = ts(17, 22, FontWeight.SemiBold, .15f), labelM = ts(15, 19, FontWeight.Medium, .25f),
-    labelS = ts(12, 15, FontWeight.Bold, 1.2f), caption = ts(14, 18, FontWeight.Normal, .2f))
+    labelS = ts(14, 18, FontWeight.Bold, 1.2f), caption = ts(14, 18, FontWeight.Normal, .2f))
 
 val LocalCinemaType = staticCompositionLocalOf { PhoneTypography }
 /** Wordmark: tracked-out bold caps in the brand accent. */

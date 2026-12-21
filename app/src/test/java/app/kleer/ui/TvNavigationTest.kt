@@ -163,9 +163,9 @@ class TvNavigationTest {
         press(KEYCODE_DPAD_DOWN, "Search", 500)
         // OK on Search goes straight into the field, so the rail folds away.
         press(KEYCODE_DPAD_CENTER, "Search movies and series", 2_000)
-        press(KEYCODE_DPAD_DOWN, "Browse catalog filters")
+        press(KEYCODE_DPAD_DOWN, "Catalogs")
         press(KEYCODE_DPAD_DOWN, "Film 1")
-        press(KEYCODE_DPAD_UP, "Browse catalog filters")
+        press(KEYCODE_DPAD_UP, "Catalogs")
         press(KEYCODE_DPAD_UP, "Search movies and series")
     }
 
@@ -229,7 +229,7 @@ class TvNavigationTest {
         press(KEYCODE_DPAD_DOWN, "Search", 500)
         press(KEYCODE_DPAD_CENTER, "Search movies and series", 2_000)
         // Open a catalog page from the filters (the way a genre opens one).
-        press(KEYCODE_DPAD_DOWN, "Browse catalog filters")
+        press(KEYCODE_DPAD_DOWN, "Catalogs")
         tv.press(KEYCODE_DPAD_CENTER, 800)
         tv.press(KEYCODE_DPAD_DOWN, 800)
         val chip = tv.focused()

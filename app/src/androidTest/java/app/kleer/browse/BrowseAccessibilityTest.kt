@@ -107,7 +107,7 @@ class BrowseAccessibilityTest {
         val commands = mutableListOf<CoreCommand>()
         val model = BrowseViewModel(source, { commands += it }, CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate))
         compose.setContent { KleerTheme(false) { SearchScreen(BrowseUiState(addons = listOf(addon)), model, { _, _ -> }) } }
-        compose.onNodeWithText("Browse catalog filters").performClick()
+        compose.onNodeWithText("Catalogs").performClick()
         compose.onNodeWithText("Filtered Movies").performClick()
         compose.onNodeWithContentDescription("genre: Drama").performScrollTo().performClick()
         compose.onNodeWithContentDescription("genre: Comedy").performScrollTo().performClick()

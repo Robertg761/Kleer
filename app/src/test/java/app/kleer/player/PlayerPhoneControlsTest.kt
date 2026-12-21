@@ -47,6 +47,7 @@ internal fun fixtureSeasons(): List<PlayerSeason> {
  * hidden) and the episode picker behind its own button. Laid out as a phone held sideways and upright.
  */
 abstract class PlayerPhoneControlsBase(private val shots: String) {
+    private val settingsLabel = if (shots == "phone-landscape") "More" else "Playback settings"
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     @Test fun playPauseIsInTheMiddleOfThePictureAndNowhereElse() = withPlayer { _ ->
@@ -208,7 +209,7 @@ abstract class PlayerPhoneControlsBase(private val shots: String) {
         compose.onNodeWithText("Episodes").assertDoesNotExist()
         compose.onNodeWithText("Next episode").assertDoesNotExist()
         compose.onNodeWithText("Pause").assertIsDisplayed()
-        compose.onNodeWithText("Playback settings").assertIsDisplayed()
+        compose.onNodeWithText(settingsLabel).assertIsDisplayed()
         shot("07-film")
     }
 
@@ -232,11 +233,11 @@ abstract class PlayerPhoneControlsBase(private val shots: String) {
         SkipSegment(SkipKind.INTRO, START_MS - 30_000L, START_MS + 60_000L)))) { f ->
         // With the controls up it sits above them, clear of the timeline and the pills.
         val button = compose.onNodeWithText("Skip intro").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        val settings = compose.onNodeWithText("Playback settings").fetchSemanticsNode().boundsInRoot
+        val settings = compose.onNodeWithText(settingsLabel).fetchSemanticsNode().boundsInRoot
         assertTrue("Skip intro (${button.bottom}) is above the bottom controls (${settings.top})", button.bottom <= settings.top)
         shot("20-skip-intro")
         compose.mainClock.advanceTimeBy(6_000) // the controls leave by themselves; the button stays
-        compose.onNodeWithText("Playback settings").assertDoesNotExist()
+        compose.onNodeWithText(settingsLabel).assertDoesNotExist()
         compose.onNodeWithText("Skip intro").assertIsDisplayed()
         shot("21-skip-intro-hidden-controls")
         compose.onNodeWithText("Skip intro").performClick()
@@ -251,7 +252,7 @@ abstract class PlayerPhoneControlsBase(private val shots: String) {
         assertEquals(listOf(START_MS + 60_000L), f.engine.seeks)
         val note = compose.onNodeWithText("Skipped intro").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         compose.onNodeWithText("Skip intro").assertDoesNotExist()
-        val settings = compose.onNodeWithText("Playback settings").fetchSemanticsNode().boundsInRoot
+        val settings = compose.onNodeWithText(settingsLabel).fetchSemanticsNode().boundsInRoot
         assertTrue("The note (${note.bottom}) sits above the bottom controls (${settings.top})", note.bottom <= settings.top)
         compose.onNode(hasText("Skipped intro") and hasClickAction()).assertDoesNotExist()
         shot("22-skipped-intro")

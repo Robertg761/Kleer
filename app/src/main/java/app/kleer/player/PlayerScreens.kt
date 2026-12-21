@@ -281,7 +281,7 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
         restoreFocus = if (restore) when (selector) {
             PlayerSelector.TRACKS, PlayerSelector.SUBTITLE_LANGUAGE, PlayerSelector.SYNC, PlayerSelector.SOUND_SYNC -> PlayerSelector.TRACKS
             PlayerSelector.EPISODES -> PlayerSelector.EPISODES
-            PlayerSelector.CHAPTERS -> PlayerSelector.CHAPTERS
+            PlayerSelector.CHAPTERS -> if (compactControls) PlayerSelector.SETTINGS else PlayerSelector.CHAPTERS
             else -> PlayerSelector.SETTINGS
         } else null
         restoreSubtitleLanguage = null
@@ -294,6 +294,10 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                 selector = PlayerSelector.SETTINGS
                 restoreFocus = closing
             }
+            PlayerSelector.CHAPTERS -> if (compactControls) {
+                selector = PlayerSelector.SETTINGS
+                restoreFocus = closing
+            } else closeAll()
             // A language's subtitle list returns to its row in Audio & subtitles.
             PlayerSelector.SUBTITLE_LANGUAGE -> { restoreSubtitleLanguage = subtitleLanguageMenu; selector = PlayerSelector.TRACKS }
             else -> closeAll()
@@ -1230,11 +1234,11 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                                 // The preparing layer owns the only Cancel until the first picture arrives.
                                 if (started && state.phase == PlaybackPhase.BUFFERING)
                                     PlayerPill("Cancel", Icons.Default.Close, onChooseSource, quiet = true, size = pillSize)
-                                if (state.chapters.isNotEmpty()) PlayerPill(CHAPTERS, ChapterIcon, { open(PlayerSelector.CHAPTERS) },
+                                if (!compact && state.chapters.isNotEmpty()) PlayerPill(CHAPTERS, ChapterIcon, { open(PlayerSelector.CHAPTERS) },
                                     Modifier.focusRequester(launcherFocus.getValue(PlayerSelector.CHAPTERS)), size = pillSize)
                                 PlayerPill("Audio & subtitles", KleerIcons.Subtitles, { open(PlayerSelector.TRACKS) },
                                     Modifier.focusRequester(launcherFocus.getValue(PlayerSelector.TRACKS)), size = pillSize)
-                                PlayerPill("Playback settings", KleerIcons.Tune, { open(PlayerSelector.SETTINGS) },
+                                PlayerPill(if (compact) "More" else "Playback settings", KleerIcons.Tune, { open(PlayerSelector.SETTINGS) },
                                     Modifier.focusRequester(launcherFocus.getValue(PlayerSelector.SETTINGS)), size = pillSize)
                             }
                         }
@@ -1443,12 +1447,16 @@ private fun PlayerPanelBody(kind: PlayerSelector, controller: PlaybackController
         PlayerSelector.CHAPTERS -> CHAPTERS
     }
     PlayerPanelPage(title, when (kind) {
-        PlayerSelector.SETTINGS, PlayerSelector.TRACKS, PlayerSelector.CHAPTERS -> "Close"
+        PlayerSelector.CHAPTERS -> if (compactControls) "Back" else "Close"
+        PlayerSelector.SETTINGS, PlayerSelector.TRACKS -> "Close"
         PlayerSelector.SUBTITLE_LANGUAGE -> "Back to Audio & subtitles"
         else -> "Back to settings"
     }, onClose, fill = side, modifier = if (side) Modifier.fillMaxSize() else Modifier.fillMaxWidth()) {
         when (kind) {
             PlayerSelector.SETTINGS -> {
+                if (compactControls && state.chapters.isNotEmpty()) PanelRow(CHAPTERS,
+                    { onOpen(PlayerSelector.CHAPTERS) }, Modifier.focusRequester(launcherFocus.getValue(PlayerSelector.CHAPTERS)),
+                    icon = ChapterIcon)
                 // Moved out of the compact phone-landscape overlay.
                 if (compactControls && state.failure == null) state.swarmSummary()?.let {
                     CinemaText("Torrent · $it", Modifier.padding(horizontal = 8.dp, vertical = 4.dp), style = CinemaStyle.BodyM,

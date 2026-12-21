@@ -78,9 +78,9 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 
 private const val FeaturedFocusKey = "featured"
-/** The billboard's second action: More info beside Resume, or My list beside More info. */
+/** The second action opens Details for resumed titles and toggles Save otherwise. */
 private const val FeaturedSecondaryFocusKey = "featured:secondary"
-private fun onBillboard(key: String) = key == FeaturedFocusKey || key == FeaturedSecondaryFocusKey
+private fun onBillboard(key: String) = key == FeaturedFocusKey || key == FeaturedSecondaryFocusKey || key == "featured-save"
 /**
  * Home's cards that are laid out now, by focus key. The billboard takes up the title of the card last focused, and
  * Down from it goes back to that card: by position alone it went to the first card of the row, whichever card's
@@ -118,7 +118,20 @@ private val TvPosterSlot = TvPosterWidth * 1.5f + 28.dp
     // Opening a catalog (a shelf's "See all") swaps the shelves for that catalog a frame before Home goes: Home keeps
     // showing its own shelves, so the card that was pressed (and its row's place) is still there for Back to return to.
     val held = remember { arrayOfNulls<BrowseUiState>(1) }
-    val state = if (incoming.discovering) held[0] ?: incoming else incoming.also { held[0] = it }
+    val snapshot = if (incoming.discovering) held[0] ?: incoming else incoming.also { held[0] = it }
+    // Keep each retry attached to its provider while the core temporarily clears errors during loading.
+    val lastFailures = remember { mutableMapOf<String, CatalogRow>() }
+    val state = remember(snapshot) {
+        snapshot.copy(catalogRows = snapshot.catalogRows.map { row ->
+            val previous = lastFailures[row.key]
+            if (row.loading && row.items.isEmpty() && previous?.addonKey == row.addonKey)
+                row.copy(error = previous.error) else row
+        })
+    }
+    SideEffect {
+        lastFailures.clear()
+        state.catalogRows.filter { it.error != null && it.items.isEmpty() }.associateByTo(lastFailures) { it.key }
+    }
     var focus by rememberSaveable { mutableStateOf("") }
     // The card whose title the billboard took up last. Kept with the focus, so a billboard action that opened that
     // title's page comes back to the same title and not to whichever one the rotation is on.
@@ -149,7 +162,12 @@ private val TvPosterSlot = TvPosterWidth * 1.5f + 28.dp
         if (resetFocus) { parked = true; restoring = false }
     }
     val television = LocalTelevision.current
-    val featured = remember(state.catalogRows) { featuredTitles(state.catalogRows) }
+    val featured = remember(state.catalogRows, state.library) {
+        // Keep artless entries in Continue watching, where they do not leave a full-screen blank backdrop.
+        val next = state.library.firstOrNull { it.canResume }?.toHero(state)
+            ?.takeUnless { it.backdrop.isNullOrBlank() && it.poster.isNullOrBlank() }
+        (listOfNotNull(next) + featuredTitles(state.catalogRows)).distinctBy { it.type to it.id }.take(5)
+    }
     val showProvider = remember(state.addons) { state.addons.count { it.enabled && it.catalogs.isNotEmpty() } > 1 }
     val railInset = LocalRailInset.current
     val gutter = cinemaMetrics().gutter
@@ -180,6 +198,17 @@ private val TvPosterSlot = TvPosterWidth * 1.5f + 28.dp
             gutterStart = if (television) railInset + 20.dp else gutter, gutterEnd = if (television) 48.dp else gutter,
             focusKey = focusKey, onFocusKey = onFocusKey, showProvider = showProvider, onOpen = open, onResume = resume,
             onHeroFocus = {}, onAddons = addons, spotlitKey = spotlitKey, onUserKey = endRestore, onClearProgress = clearProgress)
+    }
+    // After a successful retry, transfer the remote to a recovered title only if it is still on Retry.
+    LaunchedEffect(state.catalogRows) {
+        val key = focus
+        if (television && !parked && key.startsWith("retry:")) {
+            val provider = key.removePrefix("retry:")
+            val rows = state.catalogRows.filter { it.addonKey == provider }
+            if (rows.none { it.items.isEmpty() && (it.error != null || it.loading) }) {
+                rows.firstOrNull { it.items.isNotEmpty() }?.let { focus = "${it.key}:${it.items.first().id}" }
+            }
+        }
     }
     val cards = remember { mutableMapOf<String, FocusRequester>() }
     CompositionLocalProvider(LocalHomeCards provides cards, LocalHomeLastFocus provides lastFocus) {
@@ -295,7 +324,7 @@ private fun LibraryEntry.toHero(catalog: MediaItem?): HeroTitle {
     val base = catalog?.toHero(null)
     return HeroTitle(key = "resume:$type:$id", id = id, type = type, name = name.trim().ifEmpty { "Untitled" },
         backdrop = base?.backdrop ?: backdropForPoster(poster), poster = poster ?: base?.poster, logo = base?.logo, synopsis = base?.synopsis,
-        facts = base?.facts ?: MetaFacts(), eyebrow = listOfNotNull("Continue watching", episodeCaption(this)).joinToString(" · "), resume = this)
+        facts = base?.facts ?: MetaFacts(), eyebrow = listOfNotNull("Up next", episodeCaption(this), remainingLabel(this)).joinToString(" · "), resume = this)
 }
 
 @Composable private fun rememberIsResumed(): Boolean {
@@ -414,7 +443,7 @@ private fun Modifier.topFade(height: Dp): Modifier = drawWithContent {
         val rowsNeeded = 12.dp + 46.dp + TvPosterSlot + 8.dp
         val infoHeight = minOf(maxHeight * .46f, maxHeight - rowsNeeded).coerceIn(190.dp, 300.dp)
         // The hero is composed ahead of the list so the primary action is the first thing focus search enters.
-        TvHero(featured, heroFocus, env, infoHeight, maxHeight * .66f)
+        TvHero(featured, heroFocus, env, infoHeight, maxHeight * .76f)
         val pivotPx = with(LocalDensity.current) { 58.dp.toPx() }
         CompositionLocalProvider(LocalBringIntoViewSpec provides remember(pivotPx) { ShelfPivot(pivotPx) }) {
             // Only one shelf fits under the billboard, so the next one down was not laid out when Down was pressed:
@@ -446,9 +475,9 @@ private fun Modifier.topFade(height: Dp): Modifier = drawWithContent {
     val rotate = featured.size > 1 && spotlight == null && !ctaFocused && !reduced && resumed && !exploring
     LaunchedEffect(rotate, featured.size) { if (rotate) while (true) { delay(9_000); index = (index + 1) % featured.size } }
     val hero = spotlight ?: featured.getOrNull(index.mod(featured.size.coerceAtLeast(1)))
-    // A title without a backdrop keeps the previous picture rather than dropping to an empty frame.
-    val backdrop = rememberHeld(hero?.backdrop)
-    val roomy = infoHeight >= 240.dp
+    // Prefer widescreen art, then the current poster while the backdrop loads.
+    val backdrop = rememberHeld(hero?.backdrop ?: hero?.poster)
+    val roomy = infoHeight >= 265.dp && hero?.resume == null
     // Clipped to the hero's own height: the push-in zooms past it and must not show through the shelf gaps.
     Box(Modifier.align(Alignment.TopStart).fillMaxWidth().height(heroHeight).clipToBounds()) {
         HeroBackdrop(backdrop, Modifier.fillMaxSize(), kenBurns = true)
@@ -463,7 +492,7 @@ private fun Modifier.topFade(height: Dp): Modifier = drawWithContent {
         .padding(start = env.gutterStart, end = env.gutterEnd, top = 27.dp)) {
         Box(Modifier.weight(1f).widthIn(max = 560.dp).fillMaxWidth(), contentAlignment = Alignment.BottomStart) {
             if (hero != null) HeroCopy(hero, titleLines = 1, synopsisLines = 2, showSynopsis = roomy, logoWidth = 280.dp, logoHeight = 60.dp)
-            else IntroCopy(Alignment.Start)
+            else IntroCopy(Alignment.Start, env.state.catalogRows.any { it.error != null })
         }
         Spacer(Modifier.height(14.dp))
         if (hero != null) {
@@ -476,16 +505,16 @@ private fun Modifier.topFade(height: Dp): Modifier = drawWithContent {
     }
 }
 
-@Composable private fun IntroCopy(horizontal: Alignment.Horizontal) {
+@Composable private fun IntroCopy(horizontal: Alignment.Horizontal, failed: Boolean) {
     Column(horizontalAlignment = horizontal, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        CinemaText("Your next good watch", style = CinemaStyle.Headline, heading = true)
-        CinemaText("A home for the stories you love.", muted = true)
+        CinemaText(if (failed) "Catalogs couldn’t load" else "Your next good watch", style = CinemaStyle.Headline, heading = true)
+        if (!failed) CinemaText("A home for the stories you love.", muted = true)
     }
 }
 
 /**
  * The billboard's actions. A fresh title offers More info (the details page, where the source is chosen) and a
- * My list toggle; a Continue Watching title offers Resume and More info. The primary keeps one constant focus
+ * Library toggle; a Continue Watching title offers Resume, Details and Save. The primary keeps one constant focus
  * key across titles so the hero never loses focus when it changes.
  */
 @Composable private fun RowScope.HeroActions(hero: HeroTitle, env: HomeEnv, modifier: Modifier, size: ButtonSize = ButtonSize.Regular,
@@ -497,22 +526,25 @@ private fun Modifier.topFade(height: Dp): Modifier = drawWithContent {
     val primary = toCard.then(restoreFocus(FeaturedFocusKey, env.focusKey, env.onFocusKey))
     val secondary = toCard.then(restoreFocus(FeaturedSecondaryFocusKey, env.focusKey, env.onFocusKey))
     val saved = remember(env.state.library, hero.key) { env.state.library.any { it.type == hero.type && it.id == hero.id && it.inLibrary } }
-    // One primary and one secondary button for both kinds of title, so the buttons stay the same two controls when the
-    // billboard changes title under a focused one. As separate branches the focused button was thrown away with its
-    // branch, and focus fell to the rail.
+    // Keep the primary attached as the billboard changes, so focus stays on the title instead of falling to the rail.
     CinemaButton(if (resume != null) "Resume" else "More info",
         { if (resume != null) env.onResume?.invoke(resume) ?: env.onOpen(resume.type, resume.id) else env.onOpen(hero.type, hero.id) },
         modifier.then(primary).semantics {
             contentDescription = SafeDiagnostics.displayText(if (resume != null) "Resume ${hero.name}" else "More info about ${hero.name}")
         }, variant = ButtonVariant.Primary, size = size, icon = if (resume != null) Icons.Default.PlayArrow else Icons.Default.Info)
-    val listed = SafeDiagnostics.displayText(if (saved) "Remove ${hero.name} from my list" else "Add ${hero.name} to my list")
-    // Not Play on a fresh title: "More info" opens the details page, where the source is chosen.
-    if (resume == null && compactSecondary) CinemaIconButton(if (saved) Icons.Default.Check else Icons.Default.Add, listed,
-        { env.model.setLibrary(hero.type, hero.id, !saved) }, modifier.then(secondary), variant = ButtonVariant.Glass, size = size)
-    else CinemaButton(if (resume != null) "More info" else if (saved) "In my list" else "My list",
-        { if (resume != null) env.onOpen(hero.type, hero.id) else env.model.setLibrary(hero.type, hero.id, !saved) },
-        modifier.then(secondary).semantics { contentDescription = if (resume != null) "More info" else listed }, variant = ButtonVariant.Glass, size = size,
-        icon = if (resume != null) Icons.Default.Info else if (saved) Icons.Default.Check else Icons.Default.Add)
+    val listed = SafeDiagnostics.displayText(if (saved) "Remove ${hero.name} from Library" else "Save ${hero.name} to Library")
+    val toggle = { env.model.setLibrary(hero.type, hero.id, !saved) }
+    if (resume != null) {
+        if (compactSecondary) CinemaIconButton(Icons.Default.Info, "Details", { env.onOpen(hero.type, hero.id) },
+            modifier.then(secondary), size = size)
+        else CinemaButton("Details", { env.onOpen(hero.type, hero.id) }, modifier.then(secondary),
+            variant = ButtonVariant.Glass, size = size, icon = if (env.television) Icons.Default.Info else null)
+    }
+    val saveFocus = if (resume == null) secondary else toCard.then(restoreFocus("featured-save", env.focusKey, env.onFocusKey))
+    if (compactSecondary) CinemaIconButton(libraryIcon(saved), listed, toggle, modifier.then(saveFocus), size = size)
+    else CinemaButton(if (saved) "Saved" else "Save", toggle,
+        modifier.then(saveFocus).semantics { contentDescription = listed }, variant = ButtonVariant.Glass,
+        size = size, icon = libraryIcon(saved))
 }
 
 // ----- Phone ---------------------------------------------------------------------------------
@@ -534,13 +566,13 @@ private fun Modifier.topFade(height: Dp): Modifier = drawWithContent {
         // There the billboard takes three quarters of the height, so the first row peeks in under it.
         val short = maxHeight < 480.dp && maxWidth > maxHeight
         val heroHeight = if (short) (maxHeight * .75f).coerceAtLeast(minOf(260.dp, maxHeight)) + statusTop
-            else (maxHeight * .6f).coerceIn(minOf(360.dp, maxHeight), 560.dp) + statusTop
+            else (maxHeight * .52f).coerceIn(minOf(340.dp, maxHeight), 520.dp) + statusTop
         LazyColumn(Modifier.fillMaxSize(), state = listState, verticalArrangement = Arrangement.spacedBy(24.dp),
             contentPadding = PaddingValues(bottom = 16.dp)) {
             if (featured.isNotEmpty()) item(key = "hero") { PhoneHero(env, featured, heroHeight, statusTop, reduced || exploring, resumed, listState) }
             else item(key = "intro") {
                 Box(Modifier.fillMaxWidth().padding(top = statusTop + PhoneTopBarContent + 24.dp, start = env.gutterStart, end = env.gutterEnd)) {
-                    IntroCopy(Alignment.Start)
+                    IntroCopy(Alignment.Start, env.state.catalogRows.any { it.error != null })
                 }
             }
             homeRows(env)
@@ -576,7 +608,7 @@ private fun Modifier.topFade(height: Dp): Modifier = drawWithContent {
                 Box(Modifier.fillMaxSize().background(PhoneHeroLift))
                 if (title != null) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                     .padding(start = env.gutterStart, end = env.gutterEnd, bottom = controls + 28.dp)) {
-                    HeroCopy(title, centered = true, titleLines = 2, synopsisLines = 3, logoWidth = 260.dp, logoHeight = 64.dp,
+                    HeroCopy(title, Modifier.fillMaxWidth(), centered = false, titleLines = 2, showSynopsis = false, logoWidth = 260.dp, logoHeight = 64.dp,
                         animate = false, synopsisChars = 96)
                 }
             }
@@ -585,9 +617,13 @@ private fun Modifier.topFade(height: Dp): Modifier = drawWithContent {
         Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(statusTop + PhoneTopBarContent + 36.dp).background(PhoneHeroCap))
         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = env.gutterStart).padding(bottom = 20.dp)
             .onSizeChanged { controlsPx = it.height },
-            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                HeroActions(hero, env, Modifier, ButtonSize.Large, compactSecondary = true)
+            horizontalAlignment = Alignment.Start, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val compact = maxWidth < 340.dp || LocalDensity.current.fontScale > 1.05f
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    HeroActions(hero, env, Modifier, if (compact) ButtonSize.Regular else ButtonSize.Compact,
+                        compactSecondary = compact)
+                }
             }
             if (featured.size > 1) BillboardDots(featured.size, pager.currentPage)
         }
@@ -613,10 +649,12 @@ private fun LazyListScope.homeRows(env: HomeEnv) {
         }
     }
     // The addon name is only worth showing when titles alone cannot tell two shelves apart.
-    val titles = state.catalogRows.map { shelfTitle(it.name, it.type) }
+    val failures = failedShelves(state.catalogRows)
+    val rows = state.catalogRows.filterNot { it.items.isEmpty() && it.error != null }
+    val titles = rows.map { shelfTitle(it.name, it.type) }
     val repeated = titles.groupingBy { it.heading }.eachCount()
-    items(state.catalogRows.size, key = { state.catalogRows[it].key }) { index ->
-        val row = state.catalogRows[index]
+    items(rows.size, key = { rows[it].key }) { index ->
+        val row = rows[index]
         val title = titles[index]
         ShelfContent(row, state.addons.firstOrNull { it.key == row.addonKey }?.displayName.orEmpty(), env.focusKey, env.onFocusKey, env.onOpen,
             onMore = if (app.kleer.features.FeatureRows.isFeatureRow(row)) app.kleer.features.FeatureRows.seeAll(row)
@@ -626,7 +664,31 @@ private fun LazyListScope.homeRows(env: HomeEnv) {
             onPosterFocus = { media -> env.onHeroFocus(media.toHero(title.heading)) },
             modifier = Modifier.animateItem())
     }
+    failures.forEach { (key, failed) ->
+        item(key = "provider-error:$key") {
+            val provider = state.addons.firstOrNull { it.key == key }?.displayName ?: "Addon"
+            val count = failed.size
+            var expanded by remember { mutableStateOf(false) }
+            val busy = failed.any { it.loading }
+            Column(Modifier.padding(start = env.gutterStart, end = env.gutterEnd)) {
+                InlineBanner(if (count == 1) "1 catalog unavailable" else "$count catalogs unavailable",
+                    tone = FeedbackTone.Warning) {
+                    CinemaButton(if (busy) "Retrying…" else "Retry $provider", {
+                        if (!busy) failed.forEach(env.model::retryCatalog)
+                    }, restoreFocus("retry:$key", env.focusKey, env.onFocusKey), size = ButtonSize.Compact, enabled = !busy)
+                    CinemaIconButton(Icons.Default.Info, if (expanded) "Hide details" else "Details", { expanded = !expanded },
+                        variant = ButtonVariant.Ghost, size = ButtonSize.Compact)
+                }
+                if (expanded) failed.forEach { row ->
+                    CinemaText("${shelfTitle(row.name, row.type).heading} · ${row.error?.message.orEmpty()}", muted = true)
+                }
+            }
+        }
+    }
 }
+
+internal fun failedShelves(rows: List<CatalogRow>) =
+    rows.filter { it.items.isEmpty() && it.error != null }.groupBy { it.addonKey }
 
 @Composable private fun LoadingShelves(env: HomeEnv) {
     Column(Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite; contentDescription = SafeDiagnostics.displayText("Loading catalogs…") },

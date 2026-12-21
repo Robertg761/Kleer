@@ -571,7 +571,8 @@ import app.kleer.imports.*
                                 beforeSwitch = { quick.cancel(); player.stop() },
                                 onLeave = if (profilesGate || profilesState.mustChoose) null else ::leaveProfiles)
                             "account" -> app.kleer.account.AccountScreen(account) { pane = "root" }
-                            "addons" -> AddonScreen(core, addonController, television, incomingLink, onLinkConsumed, ::leaveAddons)
+                            "addons" -> AddonScreen(core, addonController, television, incomingLink, onLinkConsumed, ::leaveAddons,
+                                setupRequested = addonReturnPane == "streams")
                             "details" -> {
                                 val shown = frozenWhileExiting(state)
                                 // Read the model directly: the collected state can trail a navigation by one frame.

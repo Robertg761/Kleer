@@ -890,7 +890,8 @@ import app.kleer.features.FeatureToast
                                 beforeSwitch = { quick.cancel(); player.stop() },
                                 onLeave = if (profilesGate || profilesState.mustChoose) null else ::leaveProfiles)
                             "account" -> app.kleer.account.AccountScreen(account) { pane = "root" }
-                            "addons" -> AddonScreen(core, addonController, television, incomingLink, onLinkConsumed, ::leaveAddons)
+                            "addons" -> AddonScreen(core, addonController, television, incomingLink, onLinkConsumed, ::leaveAddons,
+                                setupRequested = addonReturnPane == "streams")
                             in app.kleer.features.FeaturePaneRoutes -> holder.SaveableStateProvider(destination) {
                                 app.kleer.features.FeaturePaneContent(destination, featureHost) { if (pane == destination) pane = "root" }
                             }

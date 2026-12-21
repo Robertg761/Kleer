@@ -91,6 +91,7 @@ class PhoneFeatureSeamsTest {
         tap(SeamTestModule.OPEN_TITLE)
         assertTrue(showing("The title's page"))
         for (label in listOf("Play on TV", "Download")) {
+            tap("More actions for The title's page")
             val node = compose.onAllNodes(hasContentDescription("$label The title's page")).fetchSemanticsNodes().singleOrNull()
             assertTrue(label, node != null)
             // Laid out at full size inside the screen, not squeezed to nothing.
@@ -98,6 +99,7 @@ class PhoneFeatureSeamsTest {
             tap("$label The title's page")
         }
         assertEquals(listOf("Play on TV", "Download"), module.pressed)
+        tap("More actions for The title's page")
         assertTrue(compose.onAllNodes(hasContentDescription("Test action for The title's page")).fetchSemanticsNodes().isNotEmpty())
     }
 

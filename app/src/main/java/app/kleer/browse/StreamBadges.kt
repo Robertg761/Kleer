@@ -10,7 +10,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -270,10 +272,10 @@ private fun badgeSpecs(display: StreamDisplay, foreign: Boolean, outside: Boolea
     val q = display.quality
     if (q.instant) add(BadgeSpec("Instant", BadgeTone.Accent, KleerIcons.Bolt))
     // Why a sharp release sits low in the list: it was made for another market.
-    if (foreign) languageLabel(q.languages)?.let { add(BadgeSpec(it, BadgeTone.Outline)) }
+    languageLabel(q.languages)?.let { add(BadgeSpec(it, if (foreign) BadgeTone.Outline else BadgeTone.Neutral)) }
     // Why a source the viewer's own limits leave out is listed low: shown only when a limit is set.
     if (outside) add(BadgeSpec("Above your limit", BadgeTone.Outline))
-    if (q.needsDownload) add(BadgeSpec("Needs download", BadgeTone.Outline))
+    sourceDelay(display)?.let { add(BadgeSpec(it, BadgeTone.Outline)) }
     if (q.lowQuality) add(BadgeSpec("Cam", BadgeTone.Outline))
     q.resolutionLabel?.let { add(BadgeSpec(it, BadgeTone.Neutral)) }
     if (q.dolbyVision) add(BadgeSpec("Dolby Vision", BadgeTone.Outline))
@@ -314,7 +316,11 @@ internal fun sourceBadgeTexts(display: StreamDisplay, foreign: Boolean, outside:
 @OptIn(ExperimentalLayoutApi::class)
 @Composable internal fun SourceBadges(display: StreamDisplay, modifier: Modifier = Modifier, onLight: Boolean = false,
     foreign: Boolean = false, outside: Boolean = false) {
-    val specs = badgeSpecs(display, foreign, outside)
+    val q = display.quality
+    val specs = remember(display, foreign, outside) {
+        val summary = setOf("Instant", "Cam", q.resolutionLabel, languageLabel(q.languages), q.size, display.kind, "Direct")
+        badgeSpecs(display, foreign, outside).filter { it.text in summary }
+    }
     if (specs.isEmpty()) return
     FlowRow(modifier, horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         specs.forEach { SourceBadge(it, onLight) }
@@ -331,81 +337,91 @@ internal fun sourceDescription(display: StreamDisplay, provider: String, context
     val facts = listOfNotNull(
         if (best) "best match" else null,
         display.headline.takeIf { it.isNotBlank() && it != display.title },
-        display.release, q.resolutionLabel, if (q.hdr) "HDR" else null, if (q.dolbyVision) "Dolby Vision" else null, q.audio, q.size,
+        display.release, q.resolutionLabel, languageLabel(q.languages), if (q.hdr) "HDR" else null, if (q.dolbyVision) "Dolby Vision" else null, q.audio, q.size,
         q.seeders?.let { if (it == 1) "1 seed" else "$it seeds" }, if (q.instant) "instant" else null,
-        if (q.needsDownload) "needs download before it plays" else null, display.kind.takeIf { display.playable },
+        if (q.needsDownload) "needs download before it plays" else sourceDelay(display), display.kind.takeIf { display.playable },
         // The "Above your limit" badge, said too ([SourcePreferences]).
         if (outside) "above your limit" else null)
     return "Select ${display.title} from $provider for $contextTitle" + if (facts.isEmpty()) "" else ", " + facts.joinToString(", ")
 }
 
-/**
- * One ranked source. The whole row is the control. Its spoken name is [sourceDescription] and its merged text
- * includes "Select X" so existing lookups keep working.
- */
-@Composable internal fun SourceRow(source: RankedSource, provider: String, contextTitle: String, onClick: () -> Unit,
-    modifier: Modifier = Modifier) {
-    val tv = LocalTelevision.current
+/** A transfer and a torrent without peers require different explanations. */
+internal fun sourceDelay(display: StreamDisplay): String? = when {
+    display.quality.needsDownload -> "Needs download"
+    sourceTier(display) == 0 -> "No seeders reported"
+    else -> null
+}
+
+private fun RankedSource.warning() = listOfNotNull(sourceDelay(display),
+    "Above your limit".takeIf { outsideLimits }).joinToString(" · ").ifEmpty { null }
+
+/** Delayed choices must be reviewed before starting a transfer. The original row keeps its focus. */
+@Composable private fun SourceDetails(source: RankedSource, provider: String, onClick: () -> Unit, close: () -> Unit) {
+    val focus = remember { FocusRequester() }
     val display = source.display
-    val state = rememberControlState()
-    val focusedTv = state.focused && tv
-    val primary = if (focusedTv) CinemaColors.OnLight else CinemaColors.TextPrimary
-    val secondary = if (focusedTv) CinemaColors.OnLight.copy(alpha = .7f) else CinemaColors.TextTertiary
-    Row(modifier.fillMaxWidth().actionDescription(sourceDescription(display, provider, contextTitle, outside = source.outsideLimits))
-        .lookupText("Select ${display.title}")
-        .cinemaControl(state, CinemaShapes.L, if (focusedTv) CinemaColors.FocusFill else CinemaColors.Surface1.copy(alpha = .86f),
-            null, true, Role.Button, null, onClick, focusScale = 1.02f, glow = false)
-        .padding(horizontal = 16.dp, vertical = if (tv) 10.dp else 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (tv) Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            // A television row is three single lines (about 80dp), so five or six fit on the screen: the headline with
-            // its addon, the file's own name (what tells rows from one addon apart) and any note, then the badges.
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                CinemaText(display.headline, Modifier.weight(1f, fill = false), style = CinemaStyle.TitleS, color = primary, maxLines = 1)
-                CinemaText(provider, style = CinemaStyle.Caption, color = secondary, maxLines = 1)
-            }
-            listOfNotNull(display.release, compatibilityNote(source)).takeIf { it.isNotEmpty() }?.let {
-                CinemaText(it.joinToString("  ·  "), style = CinemaStyle.Caption, color = secondary, maxLines = 1)
-            }
-            SourceBadges(display, Modifier.heightIn(max = 22.dp).clipToBounds(), onLight = focusedTv, foreign = source.foreign, outside = source.outsideLimits)
-        } else Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            CinemaText(display.headline, style = CinemaStyle.TitleS, color = primary, maxLines = 2)
-            // The file's own name: with one addon every row carries the same headline, and this is what tells them apart.
-            display.release?.let { CinemaText(it, style = CinemaStyle.Caption, color = secondary, maxLines = 2) }
-            SourceBadges(display, onLight = focusedTv, foreign = source.foreign, outside = source.outsideLimits)
-            compatibilityNote(source)?.let { CinemaText(it, style = CinemaStyle.Caption, color = secondary, maxLines = 2) }
-            CinemaText(provider, style = CinemaStyle.Caption, color = secondary, maxLines = 1)
-        }
-        Icon(Icons.Default.PlayArrow, null, Modifier.size(26.dp), tint = if (focusedTv) CinemaColors.OnLight else CinemaColors.TextSecondary)
+    CinemaSheet(provider, close, focus) { dismiss ->
+        CinemaText(display.headline, style = CinemaStyle.TitleM)
+        display.release?.let { CinemaText(it, muted = true) }
+        CinemaText(sourceBadgeTexts(display, source.foreign, source.outsideLimits).joinToString(" · "))
+        compatibilityNote(source)?.let { CinemaText(it, color = CinemaColors.Warning) }
+        if (display.quality.needsDownload) CinemaText("The provider needs to download this file before playback. This can take several minutes.")
+        else if (sourceDelay(display) != null) CinemaText("Playback may stall until a peer has the file.")
+        SheetRow(if (display.quality.needsDownload) "Start download and play" else "Play this source",
+            { dismiss(); onClick() }, Modifier.focusRequester(focus), icon = Icons.Default.PlayArrow)
+        SheetRow("Cancel", dismiss)
     }
 }
 
-/** The recommended source: a featured card with the one primary action of the picker. */
+@Composable internal fun SourceRow(source: RankedSource, provider: String, contextTitle: String, onClick: () -> Unit,
+    modifier: Modifier = Modifier) {
+    val display = source.display
+    val state = rememberControlState()
+    val focused = state.focused && LocalTelevision.current
+    var details by remember(source.key, source.stream) { mutableStateOf(false) }
+    val warning = source.warning()
+    val primary = if (focused) CinemaColors.OnLight else CinemaColors.TextPrimary
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).then(modifier).fillMaxWidth().actionDescription(sourceDescription(display, provider, contextTitle, outside = source.outsideLimits))
+            .lookupText("Select ${display.title}")
+            .cinemaControl(state, CinemaShapes.L, if (focused) CinemaColors.FocusFill else CinemaColors.Surface1,
+                null, true, Role.Button, null, { if (warning == null) onClick() else details = true }, focusScale = 1.02f, glow = false)
+            .padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            warning?.let { CinemaText(it, style = CinemaStyle.LabelM, color = if (focused) primary else CinemaColors.Warning) }
+            CinemaText(display.headline, style = CinemaStyle.TitleS, color = primary, maxLines = 2)
+            SourceBadges(display, onLight = focused, foreign = source.foreign, outside = source.outsideLimits)
+            CinemaText(listOfNotNull(provider, compatibilityNote(source)).joinToString(" · "), style = CinemaStyle.Caption,
+                color = if (focused) primary else CinemaColors.TextSecondary)
+        }
+        if (warning == null) CinemaIconButton(Icons.Default.Info, "Source details for ${display.headline}",
+            { details = true }, variant = ButtonVariant.Ghost)
+    }
+    if (details) SourceDetails(source, provider, onClick) { details = false }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable internal fun BestMatchCard(source: RankedSource, provider: String, contextTitle: String, onClick: () -> Unit,
     modifier: Modifier = Modifier, buttonModifier: Modifier = Modifier) {
     val display = source.display
-    val tv = LocalTelevision.current
-    Column(modifier.fillMaxWidth().clip(CinemaShapes.L).background(CinemaColors.Surface2.copy(alpha = .92f))
-        .border(1.dp, CinemaColors.Accent.copy(alpha = .45f), CinemaShapes.L).padding(if (tv) 16.dp else 20.dp),
-        verticalArrangement = Arrangement.spacedBy(if (tv) 6.dp else 10.dp)) {
-        if (tv) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            CinemaBadge("Best match", tone = BadgeTone.Accent)
-            CinemaText(provider, style = CinemaStyle.Caption, color = CinemaColors.TextTertiary, maxLines = 1)
-        } else CinemaBadge("Best match", tone = BadgeTone.Accent)
-        CinemaText(display.headline, style = CinemaStyle.TitleM, maxLines = if (tv) 1 else 2)
-        if (tv) listOfNotNull(display.release, compatibilityNote(source)).takeIf { it.isNotEmpty() }?.let {
-            CinemaText(it.joinToString("  ·  "), style = CinemaStyle.BodyS, color = CinemaColors.TextTertiary, maxLines = 1)
-        } else display.release?.let { CinemaText(it, style = CinemaStyle.BodyS, color = CinemaColors.TextTertiary, maxLines = 2) }
-        SourceBadges(display, if (tv) Modifier.heightIn(max = 22.dp).clipToBounds() else Modifier, foreign = source.foreign, outside = source.outsideLimits)
-        if (!tv) {
-            compatibilityNote(source)?.let { CinemaText(it, style = CinemaStyle.BodyS, color = CinemaColors.TextTertiary, maxLines = 2) }
-            CinemaText(provider, style = CinemaStyle.Caption, color = CinemaColors.TextTertiary, maxLines = 1)
+    val warning = source.warning()
+    var details by remember(source.key, source.stream) { mutableStateOf(false) }
+    Column(modifier.fillMaxWidth().clip(CinemaShapes.L).background(CinemaColors.Surface2)
+        .border(1.dp, CinemaColors.Accent.copy(alpha = .45f), CinemaShapes.L).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (warning == null) CinemaBadge("Best match", tone = BadgeTone.Accent)
+        else CinemaText(warning, style = CinemaStyle.LabelL, color = CinemaColors.Warning)
+        CinemaText(display.headline, style = CinemaStyle.TitleM, maxLines = 2)
+        SourceBadges(display, foreign = source.foreign, outside = source.outsideLimits)
+        CinemaText(listOfNotNull(provider, compatibilityNote(source)).joinToString(" · "), style = CinemaStyle.BodyS, muted = true)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            CinemaButton(if (warning == null) "Play best match" else "Review source",
+                { if (warning == null) onClick() else details = true },
+                buttonModifier.actionDescription(sourceDescription(display, provider, contextTitle, best = warning == null, outside = source.outsideLimits))
+                    .lookupText("Select ${display.title}"),
+                variant = ButtonVariant.Primary, icon = if (warning == null) Icons.Default.PlayArrow else Icons.Default.Info)
+            if (warning == null) CinemaButton("Details", { details = true }, variant = ButtonVariant.Ghost)
         }
-        CinemaButton("Play best match", onClick,
-            buttonModifier.padding(top = 4.dp).actionDescription(sourceDescription(display, provider, contextTitle, best = true, outside = source.outsideLimits))
-                .lookupText("Select ${display.title}"),
-            variant = ButtonVariant.Primary, size = if (tv) ButtonSize.Regular else ButtonSize.Large, icon = Icons.Default.PlayArrow)
     }
+    if (details) SourceDetails(source, provider, onClick) { details = false }
 }
 
 /** What this device may struggle with in a playable source (codec, HDR, resolution), from the cached decoder probe. */

@@ -157,7 +157,7 @@ internal fun focusRingOutline(shape: androidx.compose.ui.graphics.Shape, size: a
  */
 @Composable fun PosterCard(title: String, art: String?, onClick: () -> Unit, modifier: Modifier = Modifier,
     width: Dp = cinemaMetrics().posterWidth, caption: String? = null, progress: Float? = null, watched: Boolean = false,
-    badge: String? = null, showTitle: Boolean = !LocalTelevision.current, onFocus: (Boolean) -> Unit = {}) {
+    badge: String? = null, showTitle: Boolean = !LocalTelevision.current, externalTitle: Boolean = false, onFocus: (Boolean) -> Unit = {}) {
     val tv = LocalTelevision.current
     val name = title.trim().ifEmpty { "Untitled" }
     var focused by remember { mutableStateOf(false) }
@@ -173,7 +173,9 @@ internal fun focusRingOutline(shape: androidx.compose.ui.graphics.Shape, size: a
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).artworkFocus(focused)
             .then(if (tv) Modifier else Modifier.clip(CinemaShapes.Card).indication(interaction, LocalIndication.current))) {
-            CinemaArtwork(art, name, Modifier.matchParentSize())
+            CinemaArtwork(art, name, Modifier.matchParentSize(), showName = !showTitle && !externalTitle)
+            if (art.isNullOrBlank() && (showTitle || externalTitle)) Icon(KleerIcons.VideoLibrary, null,
+                Modifier.align(Alignment.Center).size(32.dp), tint = CinemaColors.TextSecondary)
             if (badge != null) CinemaBadge(badge, Modifier.align(Alignment.TopStart).padding(8.dp), BadgeTone.Scrim)
             if (watched) Box(Modifier.align(Alignment.TopEnd).padding(8.dp).size(24.dp).clip(CinemaShapes.Circle)
                 .background(Color.Black.copy(alpha = .6f)), contentAlignment = Alignment.Center) {
@@ -379,6 +381,7 @@ fun remainingLabel(positionMs: Long, durationMs: Long): String? {
 fun resumeFromLabel(positionMs: Long): String = "Resume from ${durationWords(positionMs / 60_000)}"
 
 /** Centered empty state with an icon medallion. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable fun EmptyState(title: String, message: String, modifier: Modifier = Modifier, icon: ImageVector? = null,
     actions: @Composable RowScope.() -> Unit = {}) {
     Column(modifier.fillMaxWidth().padding(vertical = 32.dp, horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally,
@@ -389,7 +392,8 @@ fun resumeFromLabel(positionMs: Long): String = "Resume from ${durationWords(pos
         }
         CinemaText(title, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = CinemaStyle.TitleL, textAlign = TextAlign.Center, semanticHeading = true)
         CinemaText(message, Modifier.widthIn(max = 460.dp), style = CinemaStyle.BodyM, color = CinemaColors.TextSecondary, textAlign = TextAlign.Center)
-        Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically, content = actions)
+        FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) { actions() }
     }
 }
 
@@ -575,7 +579,7 @@ val LocalRowFocused = staticCompositionLocalOf { false }
                 detectTapGestures { runCatching { field.requestFocus() }; keyboard?.show() }
             } else Modifier)
             .background(if (focused) CinemaColors.Surface3 else CinemaColors.Surface2)
-            .border(if (focused) 2.dp else 1.dp, if (focused) CinemaColors.Accent else CinemaColors.Outline, CinemaShapes.M)
+            .border(if (focused) 2.dp else 1.dp, if (focused) CinemaColors.Accent else CinemaColors.InputOutline, CinemaShapes.M)
             .padding(start = 16.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             leadingIcon?.let { Icon(it, null, Modifier.size(22.dp), tint = if (focused) CinemaColors.Accent else CinemaColors.TextTertiary) }
             Box(Modifier.weight(1f).padding(vertical = 14.dp)) {

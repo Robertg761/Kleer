@@ -11,10 +11,15 @@ import kotlinx.coroutines.withContext
 
 /** Account lane: account, profiles and sign-in. */
 internal object AccountFeatures : FeatureModule {
-    override val settings: List<SettingsSlot> = listOf(ViewingStatsSettings, TvLinkTvSettings, TvLinkPhoneSettings, SimklSettings, app.kleer.features.kids.KidsSettings)
+    override val settings: List<SettingsSlot> = buildList {
+        add(ViewingStatsSettings)
+        if (TvLinkPlatform.supported) { add(TvLinkTvSettings); add(TvLinkPhoneSettings) }
+        add(SimklSettings)
+        add(app.kleer.features.kids.KidsSettings)
+    }
     override val panes: List<FeaturePane> = listOf(ViewingStatsPage, TvCommandPage, TvPairPage, TvSearchPage, PhoneTvPage, app.kleer.features.kids.ProfileLockPage)
-    override val titleActions: List<TitleAction> = listOf(PlayOnTvAction)
-    override val episodeActions: List<EpisodeAction> = listOf(PlayEpisodeOnTv)
+    override val titleActions: List<TitleAction> = listOf(PlayOnTvAction).filter { TvLinkPlatform.supported }
+    override val episodeActions: List<EpisodeAction> = listOf(PlayEpisodeOnTv).filter { TvLinkPlatform.supported }
     override val homeRows: List<HomeRowsTransform> = listOf(SimklWatchlistRow)
     override val filters: List<ContentFilter> = listOf(app.kleer.features.kids.KidsFilter)
 
@@ -23,7 +28,7 @@ internal object AccountFeatures : FeatureModule {
         app.kleer.features.kids.KidsRuntime.useFolder(java.io.File(env.context.cacheDir, "certifications"))
         app.kleer.features.kids.KidsGate.install(env.settings, env::profileId, app.kleer.features.kids.KidsRuntime.lookup(env.secrets))
         // Play on TV: the TV listens and the phone looks for TVs, only while Kleer is in the foreground.
-        TvLink.start(env)
+        if (TvLinkPlatform.supported) TvLink.start(env)
         // Simkl: watched marks out, the watchlist in; does nothing without a client id and a connected profile.
         SimklSync.start(env)
         val log = ViewingLog.get(env.context)

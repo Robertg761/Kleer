@@ -173,30 +173,46 @@ internal fun LibraryEntry.caption(): String = when {
                                 if (tv) "  ·  hold OK for more" else "",
                             Modifier.padding(bottom = 3.dp), style = CinemaStyle.Caption, color = CinemaColors.TextTertiary, tabular = true)
                     }
-                    // TV: Up into the chips lands on the one that is selected, not the one nearest by position.
-                    // TV: one line in reading order (it scrolls rather than wraps); each item's Left and Right are chained,
-                    // the last one ends the row. Right used to drop to a poster in the grid below.
-                    if (saved.isNotEmpty()) app.kleer.features.LibraryChipsRow(tv, if (tv) Modifier.focusProperties { enter = { chipFocus[filter] ?: FocusRequester.Default } }
-                        .focusGroup() else Modifier) {
-                        // Real-Debrid (a feature page) ends the row when this profile has a key.
-                        val realDebrid = app.kleer.features.rememberRealDebridButtonShown()
-                        val links = remember { LibraryFilters.map { chipFocus.getValue(it) } + List(4) { FocusRequester() } }
-                        val chain = app.kleer.features.FocusChain(if (realDebrid) links else links.dropLast(1))
-                        fun link(index: Int) = if (tv) chain.link(index) else Modifier
+                    // File access belongs to the device or account, independently of saved titles.
+                    val realDebrid = app.kleer.features.rememberRealDebridButtonShown()
+                    if (!tv || realDebrid) app.kleer.features.LibraryChipsRow(tv, Modifier) {
+                        app.kleer.features.DownloadsLibraryButton()
+                        if (realDebrid) app.kleer.features.RealDebridLibraryButton(if (tv)
+                            restorationFocus("real-debrid", { focus }) { focus = it } else Modifier)
+                    }
+                    if (saved.isNotEmpty() && !tv) {
+                        var filtersOpen by rememberSaveable { mutableStateOf(false) }
+                        app.kleer.features.LibraryChipsRow(false, Modifier) {
+                            LibraryFilters.take(3).forEach { label ->
+                                CinemaChip(label, filter == label, { filter = label })
+                            }
+                            val count = listOf(filter == "In progress", unwatched.on, sort != LibrarySorts.first()).count { it }
+                            CinemaButton("Filter & sort" + if (count > 0) " ($count)" else "", { filtersOpen = !filtersOpen },
+                                variant = ButtonVariant.Ghost, size = ButtonSize.Compact, icon = KleerIcons.Tune)
+                        }
+                        if (filtersOpen) app.kleer.features.LibraryChipsRow(false, Modifier) {
+                            CinemaChip("In progress", filter == "In progress", { filter = if (filter == "In progress") "All" else "In progress" })
+                            app.kleer.features.LibraryUnwatchedChip(unwatched, Modifier)
+                            CinemaButton("Sort: $sort", { sortOpen = true }, variant = ButtonVariant.Ghost, size = ButtonSize.Compact)
+                            app.kleer.features.SurpriseMeButton(saved, filter, onOpen)
+                        }
+                    }
+                    // Up from the posters returns to the selected filter. Right stops at the last action.
+                    if (saved.isNotEmpty() && tv) app.kleer.features.LibraryChipsRow(tv,
+                        Modifier.focusProperties { enter = { chipFocus[filter] ?: FocusRequester.Default } }.focusGroup()) {
+                        val links = remember { LibraryFilters.map { chipFocus.getValue(it) } + List(3) { FocusRequester() } }
+                        val chain = app.kleer.features.FocusChain(links)
+                        fun link(index: Int) = chain.link(index)
                         LibraryFilters.forEachIndexed { index, label -> CinemaChip(label, filter == label, { filter = label }, link(index)) }
                         app.kleer.features.LibraryUnwatchedChip(unwatched, link(LibraryFilters.size))
                         CinemaButton("Sort: $sort", { sortOpen = true }, link(LibraryFilters.size + 1),
                             variant = ButtonVariant.Ghost, size = ButtonSize.Compact, icon = KleerIcons.Tune)
-                        app.kleer.features.SurpriseMeButton(saved, filter, onOpen, if (tv) restorationFocus("surprise", { focus }) { focus = it }
-                            .then(link(LibraryFilters.size + 2)) else Modifier)
-                        if (realDebrid) app.kleer.features.RealDebridLibraryButton(if (tv) restorationFocus("real-debrid", { focus }) { focus = it }
-                            .then(link(LibraryFilters.size + 3)) else Modifier)
-                        // Phones only: draws nothing on a TV, so it never joins the TV's focus chain.
-                        app.kleer.features.DownloadsLibraryButton()
+                        app.kleer.features.SurpriseMeButton(saved, filter, onOpen, restorationFocus("surprise", { focus }) { focus = it }
+                            .then(link(LibraryFilters.size + 2)))
                     }
                 }
             }
-            val continuing = saved.filter { it.canResume }
+            val continuing = visible.filter { it.canResume }
             if (continuing.isNotEmpty() && filter == "All") item(key = "continue", span = { GridItemSpan(maxLineSpan) }) {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     SectionHeader("Continue watching", Modifier.padding(horizontal = spec.bleed))
@@ -230,7 +246,7 @@ internal fun LibraryEntry.caption(): String = when {
                 }
             }
             if (visible.isEmpty()) full("empty") {
-                if (saved.isEmpty()) EmptyState("Your next favorite belongs here.",
+                if (saved.isEmpty()) EmptyState("No saved titles yet",
                     "Save a title from its details and come back whenever you’re ready.", icon = KleerIcons.VideoLibrary) {
                     if (onBrowseHome != null) CinemaButton("Browse Home", onBrowseHome, variant = ButtonVariant.Primary)
                 } else EmptyState("No titles in this view.", "Choose another filter to see your saved titles.", icon = KleerIcons.VideoLibrary) {
@@ -250,7 +266,7 @@ internal fun LibraryEntry.caption(): String = when {
                                     if (event.type == KeyEventType.KeyDown && (up || event.key == Key.DirectionDown)) steer(index, up) else false
                                 } else Modifier,
                             width = spec.posterWidth, progress = entry.progress(), watched = entry.watched && !entry.canResume,
-                            showTitle = false)
+                            showTitle = false, externalTitle = true)
                         // Touch: a transparent layer over the art adds long-press to open the actions without
                         // double-firing the card's own tap. The card underneath stays the accessible control.
                         if (!tv) Box(Modifier.matchParentSize().clip(CinemaShapes.Card).clearAndSetSemantics { }

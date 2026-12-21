@@ -77,12 +77,14 @@ internal fun catalogChipLabel(name: String, type: String): String {
 internal class GenreSource(val addonKey: String, val type: String, val catalogId: String, val genres: List<String>)
 
 /** Genres come from the first enabled catalog that declares a `genre` extra with options. */
-internal fun genreSource(addons: List<AddonInfo>): GenreSource? = addons.asSequence().filter { it.enabled }.flatMap { addon ->
+internal fun genreSource(addons: List<AddonInfo>): GenreSource? = genreSources(addons).firstOrNull()
+
+private fun genreSources(addons: List<AddonInfo>) = addons.asSequence().filter { it.enabled }.flatMap { addon ->
     addon.catalogs.asSequence().mapNotNull { catalog ->
         val genre = catalog.extra.firstOrNull { it.name == "genre" && it.options.isNotEmpty() } ?: return@mapNotNull null
         GenreSource(addon.key, catalog.type, catalog.id, genre.options.distinct())
     }
-}.firstOrNull()
+}.toList()
 
 /** How long typing pauses before a phone runs the search. */
 internal const val TypedSearchDelayMs = 350L
@@ -225,7 +227,10 @@ internal fun typedSearch(typed: String, current: String): String? {
     } }
     // An empty answer from one catalog arrives as an "unavailable" error; only real failures warrant a warning.
     val failedRows = allRows.filter { row -> row.error?.let { it.category != app.kleer.core.CoreErrorCategory.UNAVAILABLE } == true }
-    val genres = remember(state.addons) { genreSource(state.addons) }
+    val catalogsWithGenres = remember(state.addons) { genreSources(state.addons) }
+    var genreKey by rememberSaveable { mutableStateOf("") }
+    fun GenreSource.key() = "$addonKey/$type/$catalogId"
+    val genres = catalogsWithGenres.firstOrNull { it.key() == genreKey } ?: catalogsWithGenres.firstOrNull()
     val genreArt = remember(state.catalogRows, genres) { genres?.let { genreArtwork(state.catalogRows, it.genres) }.orEmpty() }
     val trending = if (!discovering && !hasQuery) (state.searchTrendingRows ?: state.catalogRows).firstOrNull { it.items.isNotEmpty() } else null
     val chooserVisible = showCatalogs && (discovering || !hasQuery)
@@ -346,7 +351,7 @@ internal fun typedSearch(typed: String, current: String): String? {
                     if (!loading && count > 0) CinemaText(if (count == 1) "1 result" else "$count results",
                         Modifier.align(Alignment.CenterVertically).padding(start = 4.dp).statusRegion(),
                         style = CinemaStyle.Caption, color = CinemaColors.TextTertiary, tabular = true)
-                } else CinemaButton(if (showCatalogs) "Hide catalog filters" else "Browse catalog filters", { showCatalogs = !showCatalogs },
+                } else CinemaButton(if (showCatalogs) "Hide catalogs" else "Catalogs", { showCatalogs = !showCatalogs },
                     Modifier.focusRequester(underField).then(if (tv) Modifier.rowEnd() else Modifier),
                     variant = ButtonVariant.Secondary, size = ButtonSize.Compact, icon = KleerIcons.Tune)
             }
@@ -447,7 +452,23 @@ internal fun typedSearch(typed: String, current: String): String? {
                         }
                     }
                     if (genres != null) {
-                        full("genre-header") { SectionHeader("Browse by genre") }
+                        full("genre-header") {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                SectionHeader(when (genres.type) {
+                                    "movie" -> "Movie genres"
+                                    "series" -> "Series genres"
+                                    else -> "Browse by genre"
+                                })
+                                fun label(source: GenreSource): String {
+                                    val addon = state.addons.first { it.key == source.addonKey }
+                                    val catalog = addon.catalogs.first { it.id == source.catalogId && it.type == source.type }
+                                    return "${addon.displayName} · ${shelfTitle(catalog.name, source.type).heading}"
+                                }
+                                if (catalogsWithGenres.size == 1) CinemaText(label(genres), muted = true)
+                                else ChoiceRow("Genre catalog", genres.key(), catalogsWithGenres.map { label(it) to it.key() },
+                                    KleerIcons.Tune) { genreKey = it }
+                            }
+                        }
                         val perRow = (screenWidth / 190.dp).toInt().coerceIn(2, 5)
                         genres.genres.chunked(perRow).forEachIndexed { index, chunk ->
                             full("genre-row-$index") {
@@ -501,16 +522,16 @@ internal fun typedSearch(typed: String, current: String): String? {
                     val filtered = !discovering && resultType != "All" && allRows.any { it.items.isNotEmpty() }
                     when {
                         discovering -> EmptyState("Nothing here yet",
-                            if (failedRows.isNotEmpty()) "This catalog isn’t responding. Refresh to try again." else "No titles match these catalog filters.",
+                            if (failedRows.isNotEmpty()) "This catalog isn’t responding. Try again in a moment." else "No titles match these catalog filters.",
                             icon = KleerIcons.Tune) {
                             if (failedRows.isNotEmpty()) CinemaButton("Retry catalog", { failedRows.first().let(model::retryCatalog) },
-                                variant = ButtonVariant.Secondary)
+                                variant = ButtonVariant.Primary)
                             CinemaButton("Clear catalog filters", {
                                 extraValues = hashMapOf(); extraSelections = hashMapOf()
                                 state.selectedCatalog?.let { active ->
                                     model.openCatalog(active.addonKey, active.type, active.catalogId, emptyMap())
                                 }
-                            }, variant = ButtonVariant.Primary)
+                            }, variant = if (failedRows.isEmpty()) ButtonVariant.Primary else ButtonVariant.Secondary)
                         }
                         !providers -> EmptyState("No search addons", "None of your enabled addons can search.",
                             icon = Icons.Default.Search) {

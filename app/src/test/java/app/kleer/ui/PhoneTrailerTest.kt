@@ -56,6 +56,7 @@ class PhoneTrailerTest {
         var waited = 0
         while (compose.onAllNodes(poster).fetchSemanticsNodes().isEmpty() && waited++ < 60) settle(100)
         tap(poster); settle(1_000)
+        tap(hasContentDescription("More actions for", substring = true))
     }
 
     @Test fun noTrailersNoButton() {

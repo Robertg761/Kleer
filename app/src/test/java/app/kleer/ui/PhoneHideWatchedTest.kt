@@ -73,6 +73,7 @@ class PhoneHideWatchedTest {
     @Test fun theLibrarysUnwatchedChip() {
         start()
         tap("Library")
+        tap("Filter & sort")
         assertTrue(showing("Film 2"))
         tap("Unwatched")
         assertFalse(showing("Film 2"))

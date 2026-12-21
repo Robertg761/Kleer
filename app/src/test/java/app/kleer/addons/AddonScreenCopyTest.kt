@@ -45,6 +45,13 @@ class AddonScreenCopyTest {
         }
     }
 
+    @Test fun installedListOpensBeforeSetup() {
+        render()
+        compose.onNodeWithTag("addon-manifest-input").assertDoesNotExist()
+        compose.onNodeWithText("Add addon").performClick()
+        scrollTo(hasTestTag("addon-manifest-input")).assertExists()
+    }
+
     private fun scrollTo(matcher: SemanticsMatcher): SemanticsNodeInteraction {
         compose.onNode(hasScrollToIndexAction()).performScrollToNode(matcher)
         return compose.onNode(matcher)
