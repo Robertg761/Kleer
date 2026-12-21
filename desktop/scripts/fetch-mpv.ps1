@@ -12,7 +12,19 @@ function Get-Sha256([string]$path) {
     try { ([System.BitConverter]::ToString($sha.ComputeHash($stream)) -replace '-', '').ToLower() } finally { $stream.Dispose() }
 }
 if (-not (Test-Path $archive) -or (Get-Sha256 $archive) -ne $mpvSha256) {
-    Invoke-WebRequest -UseBasicParsing -UserAgent 'Wget' -Uri $mpvUrl -OutFile $archive
+    $ProgressPreference = 'SilentlyContinue'
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+        try {
+            Invoke-WebRequest -UseBasicParsing -UserAgent 'Wget' -TimeoutSec 75 -Uri $mpvUrl -OutFile "$archive.part"
+            break
+        } catch {
+            if ($attempt -eq 3) { throw }
+            Write-Warning "libmpv download interrupted, retrying ($attempt/3)"
+            Start-Sleep -Seconds 2
+        }
+    }
+    if ((Get-Sha256 "$archive.part") -ne $mpvSha256) { throw "libmpv download hash mismatch" }
+    Move-Item -Force "$archive.part" $archive
 }
 $actual = Get-Sha256 $archive
 if ($actual -ne $mpvSha256) { throw "libmpv archive hash $actual, expected $mpvSha256" }

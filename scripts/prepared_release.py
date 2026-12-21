@@ -7,6 +7,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import time
 import zipfile
 
 from version import version
@@ -43,8 +44,18 @@ def find_build(repo, sha, expected):
 
 def restore(repo, artifact, names, destination):
     with tempfile.TemporaryFile() as archive:
-        subprocess.run(["gh", "api", f"repos/{repo}/actions/artifacts/{artifact['id']}/zip"],
-                       stdout=archive, check=True)
+        # GitHub can list an artifact briefly before its download endpoint is ready.
+        for attempt in range(5):
+            try:
+                subprocess.run(["gh", "api", f"repos/{repo}/actions/artifacts/{artifact['id']}/zip"],
+                               stdout=archive, check=True)
+                break
+            except subprocess.CalledProcessError:
+                if attempt == 4:
+                    raise
+                archive.seek(0)
+                archive.truncate()
+                time.sleep(2 ** (attempt + 1))
         archive.seek(0)
         digest = hashlib.file_digest(archive, "sha256").hexdigest()
         if artifact["digest"] != f"sha256:{digest}":

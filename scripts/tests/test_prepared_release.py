@@ -52,7 +52,7 @@ class PreparedReleaseTest(unittest.TestCase):
         self.artifacts.pop(0)
         self.assertFalse(self.lookup())
 
-    def restore(self, files, corrupt=False):
+    def restore(self, files, corrupt=False, transient=False):
         contents = io.BytesIO()
         with zipfile.ZipFile(contents, "w") as bundle:
             for name in files:
@@ -62,10 +62,20 @@ class PreparedReleaseTest(unittest.TestCase):
         artifact["digest"] = "sha256:" + hashlib.sha256(data).hexdigest()
 
         def download(command, stdout, check):
+            nonlocal transient
+            if transient:
+                transient = False
+                stdout.write(b"partial response")
+                raise subprocess.CalledProcessError(1, command)
             stdout.write(data + b"x" if corrupt else data)
 
         with patch.object(subprocess, "run", side_effect=download):
             release.restore(self.repo, artifact, self.expected["kleer-android"], self.root)
+
+    def test_download_retries_without_reusing_partial_data(self):
+        with patch.object(release.time, "sleep") as sleep:
+            self.restore(self.expected["kleer-android"], transient=True)
+            sleep.assert_called_once_with(2)
 
     def test_archive_integrity(self):
         files = self.expected["kleer-android"]

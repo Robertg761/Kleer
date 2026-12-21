@@ -1,4 +1,5 @@
 """Join the concurrent native builds from this Actions run before packaging."""
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -6,9 +7,8 @@ import subprocess
 import sys
 import time
 
-from prepared_release import restore
-
 from native_bundle import ABIS, bundle, files
+from prepared_release import restore
 
 
 def wait_for(repo, run, targets):
@@ -34,10 +34,14 @@ def collect(platform):
     targets = ABIS if platform == "android" else (platform,)
     names = {target: bundle(target) for target in targets}
     found = wait_for(repo, os.environ["GITHUB_RUN_ID"], names.values())
-    for target, name in names.items():
+
+    def download(target):
         directory = Path("app/build/ci-native") / target if platform == "android" else Path(".core-cache")
         directory.mkdir(parents=True, exist_ok=True)
-        restore(repo, found[name], files(target), directory)
+        restore(repo, found[names[target]], files(target), directory)
+
+    with ThreadPoolExecutor(max_workers=len(targets)) as pool:
+        list(pool.map(download, targets))
 
 
 if __name__ == "__main__":
