@@ -1,19 +1,17 @@
-Kleer 0.1.10 makes the app lighter and faster, keeps posters between launches, and fixes a few remote and account problems.
+Kleer 0.1.11 brings a cinematic Home screen to phones and TVs, makes it easier to pick a source and gives you more control over playback.
 
-## Faster
-- Kleer no longer copies all of its data many times a second while you browse. Navigation and playback should feel smoother, especially on slower TVs.
-- While a video plays, your place is saved every 30 seconds instead of every 5, and right away when you pause, seek or stop.
-- Home no longer waits on a Cinemeta update check when the app starts.
-- Posters, backdrops and logos from the public image sites stay on the device, so Home and title pages draw them right away after a restart.
+## Home and Library
+- Resume a title or save it to your Library from the featured banner. When an addon is down, working shelves stay up top and you can retry its failed catalogs together.
+- On phones, open Filter & sort for unwatched titles, sorting and Surprise me. Find secondary title actions under More.
+- Find downloads and Real-Debrid files in Library even when you have no saved titles, where available.
+- Browse by genre with the catalog and media type shown. Fixed a desktop crash when opening a genre.
 
-## TV remote
-- After you pick an actor's name on a title page, Back returns to that title, and Back from the title goes to where you opened it. It used to go back to the actor's results.
-- Back on Addons in the side menu (or on your profile) goes to Home first instead of closing Kleer.
-- Down from the last episode lands on the first cast name.
+## Choosing what to play
+- See quality, language and size at a glance. Kleer warns you before you choose a source that needs a download, has no reported seeders or exceeds your limits.
+- Look for trailers, ratings and upcoming episodes when available.
+- Manage installed addons first and open Add addon when you want to set one up.
 
-## Accounts and profiles
-- Switching profiles while the connection drops no longer leaves the old profile showing as the one in use.
-- If Kleer can't send a sign-in code, it says so instead of saying the code didn't work.
-
-## Reliability
-- Fixed a crash that could happen when playback restarted itself while Kleer was in the background.
+## Playback and profiles
+- Adjust sound delay, make voices clearer and choose how much to rewind when resuming. On phones in landscape, find available chapters under More.
+- Pair an Android phone with a TV to send a title to the big screen.
+- Explore viewing stats, profile PINs and kids profiles in Settings.
