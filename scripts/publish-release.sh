@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+tag="${RELEASE_TAG:-v$VERSION}"
 { cat RELEASE_NOTES.md; printf '\n<!-- downloads -->\n\n---\n\n'; } > notes.md
 cat >> notes.md <<'EOF'
 **Android (TV and phone):** `kleer-android-*.apk` (arm64, armv7, x86_64), one APK for both. Signed with the same key as local builds, so `adb install -r` keeps the app's data.
@@ -9,7 +10,7 @@ cat >> notes.md <<'EOF'
 **Linux:** needs libmpv from the system (Arch: `mpv`, Debian/Ubuntu: `libmpv2`). Unpack the `.tar.gz` and run `./install.sh`, or install the `.deb`.
 EOF
 # SHA256SUMS from the digests GitHub computed for the uploaded files.
-id=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=30" --jq ".[] | select(.tag_name == \"v$VERSION\") | .id" | head -1)
+id=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=30" --jq ".[] | select(.tag_name == \"$tag\" and .draft == true) | .id" | head -1)
 gh api "repos/$GITHUB_REPOSITORY/releases/$id/assets?per_page=100" \
   --jq '.[] | select(.name != "SHA256SUMS") | "\(.digest | sub("^sha256:"; ""))  \(.name)"' > SHA256SUMS
 cat SHA256SUMS
@@ -33,6 +34,13 @@ PYTHON
 if [[ "${PREPARED:-}" == true ]]; then
   (cd dist/prepared && sha256sum --check ../../SHA256SUMS)
 fi
-gh release upload "v$VERSION" SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY"
-gh release edit "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Kleer $VERSION" \
+gh release upload "$tag" SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY"
+if [[ "${REHEARSE:-}" == true ]]; then
+  [[ "$tag" == "kleer-benchmark-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" ]]
+  gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --notes-file notes.md --draft=true
+  echo "Draft ready for publication. Benchmark stops here."
+  exit 0
+fi
+[[ "$tag" == "v$VERSION" ]]
+gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Kleer $VERSION" \
   --notes-file notes.md --draft=false --latest

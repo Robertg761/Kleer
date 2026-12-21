@@ -31,17 +31,19 @@ def wait_for(repo, run, targets):
 
 def collect(platform):
     repo = os.environ["GITHUB_REPOSITORY"]
-    targets = ABIS if platform == "android" else (platform,)
+    targets = ABIS + tuple("ffmpeg-" + abi for abi in ABIS) if platform == "android" else (platform,)
     names = {target: bundle(target) for target in targets}
     found = wait_for(repo, os.environ["GITHUB_RUN_ID"], names.values())
 
     def download(target):
-        directory = Path("app/build/ci-native") / target if platform == "android" else Path(".core-cache")
+        directory = Path("app/build/ci-native") / target.removeprefix("ffmpeg-") if platform == "android" else Path(".core-cache")
         directory.mkdir(parents=True, exist_ok=True)
         restore(repo, found[names[target]], files(target), directory)
 
     with ThreadPoolExecutor(max_workers=len(targets)) as pool:
         list(pool.map(download, targets))
+    if platform == "windows":
+        subprocess.run(["java", "scripts/Core.java", ".core-cache/stremio_core_kotlin.dll"], check=True)
 
 
 if __name__ == "__main__":

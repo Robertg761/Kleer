@@ -16,8 +16,13 @@ mkdir -p "$tools/bin" "$tools/android-user"
 ln -sfn "${JAVA_HOME:?JAVA_HOME must point at JDK 17}" "$tools/jdk"
 
 sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:?ANDROID_HOME is not set}}"
-yes | "$sdk/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
-"$sdk/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018" >/dev/null
+missing=()
+[[ -f "$sdk/platforms/android-35/android.jar" ]] || missing+=("platforms;android-35")
+[[ -x "$sdk/build-tools/35.0.0/apksigner" && -x "$sdk/build-tools/35.0.0/aapt2" ]] || missing+=("build-tools;35.0.0")
+[[ -f "$sdk/ndk/27.2.12479018/source.properties" ]] || missing+=("ndk;27.2.12479018")
+if (( ${#missing[@]} )); then
+  "$sdk/cmdline-tools/latest/bin/sdkmanager" --install "${missing[@]}" >/dev/null
+fi
 ln -sfn "$sdk" "$tools/android-sdk"
 
 # The packaging worker only builds the small C helper and can use the host linker.

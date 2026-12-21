@@ -15,19 +15,26 @@ FFMPEG = "libffmpegJNI.so"
 
 def files(target):
     if target in ABIS:
-        return {CORE, FFMPEG}
+        return {CORE}
+    if target.removeprefix("ffmpeg-") in ABIS:
+        return {FFMPEG}
     return {"windows": {"stremio_core_kotlin.dll"}, "linux": {CORE}}[target]
 
 
 def bundle(target):
-    paths = ["vendor/stremio-core", "vendor/stremio-core-kotlin", "scripts/native_bundle.py",
-             ".github/workflows/build-packages.yml"]
-    if target in ABIS:
-        paths += ["scripts/" + name + ".sh" for name in ("build-native", "android-env", "android-clang",
-                  "ci-toolchains", "ci-setup-android", "build-ffmpeg")]
-        paths.append("vendor/media3-decoder-ffmpeg/jni")
+    paths = ["scripts/native_bundle.py", ".github/workflows/build-packages.yml"]
+    if target.startswith("ffmpeg-"):
+        paths += ["scripts/build-ffmpeg.sh", "vendor/media3-decoder-ffmpeg/jni"]
     else:
-        paths += ["desktop/native", "desktop/scripts/build-native." + ("ps1" if target == "windows" else "sh")]
+        paths += ["vendor/stremio-core", "vendor/stremio-core-kotlin"]
+    if target.removeprefix("ffmpeg-") in ABIS:
+        paths += ["scripts/" + name + ".sh" for name in ("android-env", "android-clang",
+                  "ci-toolchains", "ci-setup-android")]
+        if target in ABIS:
+            paths.append("scripts/build-native.sh")
+    else:
+        paths += ["desktop/native", "scripts/ci-windows-core.sh" if target == "windows"
+                  else "desktop/scripts/build-native.sh"]
     tree = subprocess.check_output(["git", "ls-tree", "-rz", "HEAD", "--", *paths])
     return f"native-{target}-{hashlib.sha256(tree).hexdigest()}"
 

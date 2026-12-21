@@ -27,8 +27,8 @@ def archive(files):
 class NativeJoinTest(unittest.TestCase):
     def test_android(self):
         blobs, artifacts = {}, []
-        for i, abi in enumerate(ci["ABIS"]):
-            data = archive({lib: abi for lib in ["libstremio_core_kotlin.so", "libffmpegJNI.so"]})
+        for i, abi in enumerate(ci["ABIS"] + tuple("ffmpeg-" + a for a in ci["ABIS"])):
+            data = archive({lib: abi.removeprefix("ffmpeg-") for lib in ci["files"](abi)})
             blobs[str(i)] = data
             artifacts.append(dict(id=i, name="native-" + abi + "-v1", expired=False,
                                   digest="sha256:" + hashlib.sha256(data).hexdigest()))

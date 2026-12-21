@@ -32,8 +32,14 @@ concurrency:
 
 jobs:
   # Benchmarks, candidates and manual builds can start all workers immediately.
+  benchmark:
+    if: github.ref == 'refs/heads/ci/cold-build'
+    uses: ./.github/workflows/build-packages.yml
+    secrets:
+      KLEER_SIGNING_KEYSTORE: ${{ secrets.KLEER_SIGNING_KEYSTORE }}
+
   prepare:
-    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/ci/cold-build' || github.ref == 'refs/heads/release-candidate'
+    if: github.ref != 'refs/heads/ci/cold-build' && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/release-candidate')
     permissions:
       contents: read
       actions: read
@@ -93,15 +99,3 @@ jobs:
       publish: true
     secrets:
       KLEER_SIGNING_KEYSTORE: ${{ secrets.KLEER_SIGNING_KEYSTORE }}
-
-  release:
-    needs: [version, packages]
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with: { sparse-checkout: scripts }
-      - name: Publish
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.version.outputs.name }}
-        run: bash scripts/publish-release.sh
