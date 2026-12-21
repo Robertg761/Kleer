@@ -12,8 +12,12 @@ gradle.beforeProject { p ->
         }
     }
     p.tasks.configureEach { task ->
+        if (task.name == 'compileReleaseKotlin') {
+            task.doFirst { t -> t.logger.lifecycle("Kleer compile start ${t.path}") }
+            task.doLast { t -> t.logger.lifecycle("Kleer compile end ${t.path}") }
+        }
         if (task.name in ['compileReleaseKotlin', 'compileKotlin'] && task.hasProperty('kotlinOptions')) {
-            task.kotlinOptions.freeCompilerArgs += [platform in ['android', 'lint'] ? '-Xbackend-threads=3' : '-Xbackend-threads=2']
+            task.kotlinOptions.freeCompilerArgs += [p.path == ':app' ? '-Xbackend-threads=3' : '-Xbackend-threads=2']
         }
     }
     if (platform == 'android' && p.path == ':app') {

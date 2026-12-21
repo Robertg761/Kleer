@@ -92,6 +92,7 @@ dependencies {
     constraints { implementation("org.jetbrains.kotlin:kotlin-stdlib:1.8.22") }
     implementation(project(":core-bridge"))
     implementation(project(":playback"))
+    implementation(project(":ui-foundation"))
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
     implementation(libs.compose.material3)

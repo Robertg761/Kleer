@@ -53,20 +53,6 @@ internal object Comfort {
     }
 }
 
-/** The paired keyboard never reads the TV field. Only the active, editable field accepts replacement text. */
-internal object PairedText {
-    var active: ((String) -> Unit)? = null
-    @Composable fun register(enabled: Boolean, input: FieldInput, change: (String) -> Unit) {
-        if (!enabled || input !in setOf(FieldInput.Text, FieldInput.Name, FieldInput.Email)) return
-        val latest by rememberUpdatedState(change)
-        DisposableEffect(Unit) {
-            val receiver: (String) -> Unit = { latest(it) }
-            active = receiver
-            onDispose { if (active === receiver) active = null }
-        }
-    }
-}
-
 private fun placeKey(profile: String, type: String, id: String, video: String) =
     stringPreferencesKey(profileKeyName(profile, "place_" + java.util.UUID.nameUUIDFromBytes("$type/$id/$video".toByteArray())))
 

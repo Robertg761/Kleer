@@ -12,6 +12,7 @@ group = "app.kleer"
 version = (findProperty("kleer.version") as String?) ?: "0.1.1"
 
 val repo = rootDir.parentFile
+val foundation = repo.resolve("ui-foundation/src/main/java")
 val shared = repo.resolve("app/src/main/java")
 val bridge = repo.resolve("core-bridge/src/main/java")
 val playback = repo.resolve("playback/src/main/java")
@@ -24,12 +25,13 @@ kotlin {
         kotlin.srcDir("src/overrides/kotlin")
         kotlin.srcDir(bridge)
         kotlin.srcDir(playback)
+        kotlin.srcDir(foundation)
         kotlin.srcDir(shared)
     }
 }
 
 // Android-only sources the desktop build leaves out entirely (Media3/ExoPlayer, Android services, the Activity).
-// Shared files the desktop changes live under src/overrides/kotlin instead; everything else in app/, core-bridge/
+// Shared files the desktop changes live under src/overrides/kotlin instead; everything else in app/, ui-foundation/, core-bridge/
 // and playback/ compiles as is.
 val androidOnly = listOf(
     // playback: Media3/ExoPlayer and Android services
@@ -51,7 +53,7 @@ val androidOnly = listOf(
 )
 // A file under src/overrides/kotlin replaces the shared file at the same relative path.
 val overrides = file("src/overrides/kotlin")
-val sharedRoots = listOf(shared, bridge, playback)
+val sharedRoots = listOf(shared, bridge, playback, foundation)
 sourceSets.main {
     kotlin.exclude { element ->
         val file = element.file

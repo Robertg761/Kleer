@@ -36,5 +36,5 @@ internal object ArtworkCache {
 }
 
 /** Disk caching for one picture request, by [ArtworkCache]'s rule. */
-internal fun ImageRequest.Builder.artworkDiskCache(url: String?): ImageRequest.Builder =
+fun ImageRequest.Builder.artworkDiskCache(url: String?): ImageRequest.Builder =
     diskCachePolicy(ArtworkCache.policy(url))
