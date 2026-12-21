@@ -17,7 +17,7 @@ name: Release builds
 
 on:
   push:
-    branches: [main, release-candidate]
+    branches: [main, release-candidate, ci/cold-build]
     tags: ['v*']
   workflow_dispatch:
   # GitHub drops a cache nobody used for 7 days; this keeps the built Stremio core libraries (below) from expiring
@@ -31,8 +31,11 @@ permissions:
 
 # One release run at a time: a second push waits, then finds the release published and skips.
 concurrency:
-  group: ${{ github.ref == 'refs/heads/release-candidate' && 'prepare-release' || 'release' }}
+  group: ${{ github.ref == 'refs/heads/ci/cold-build' && 'cold-build' || github.ref == 'refs/heads/release-candidate' && 'prepare-release' || 'release' }}
   cancel-in-progress: false
+
+env:
+  COLD: ${{ github.ref == 'refs/heads/ci/cold-build' }}
 
 jobs:
   version:
@@ -57,7 +60,7 @@ jobs:
           fi
           if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then
             build=false; publish=false
-          elif [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+          elif [[ "$GITHUB_EVENT_NAME" == workflow_dispatch || "$GITHUB_REF" == refs/heads/ci/cold-build ]]; then
             # Manual builds: 0.0.<run number>, below any release so a release always installs over them.
             name="0.0.${GITHUB_RUN_NUMBER}"; code=1; build=true; publish=false
           elif [[ "$GITHUB_REF" == refs/heads/release-candidate ]]; then
@@ -93,23 +96,65 @@ jobs:
           gh release upload "v$VERSION" dist/prepared/* --clobber --repo "$GITHUB_REPOSITORY"
           PREPARED=true bash scripts/publish-release.sh
 
-  # Scheduled runs only: touch the core library caches so they do not expire.
-  keep-core-cache:
-    if: github.event_name == 'schedule'
+  native:
+    needs: version
+    if: needs.version.outputs.build == 'true' || github.event_name == 'schedule'
+    name: native-${{ matrix.target }}
+    runs-on: ${{ matrix.target == 'windows' && 'windows-latest' || 'ubuntu-latest' }}
+    permissions:
+      contents: read
     strategy:
+      fail-fast: false
       matrix:
-        include:
-          - { os: ubuntu-latest, name: android }
-          - { os: ubuntu-latest, name: linux }
-          - { os: windows-latest, name: windows }
-    runs-on: ${{ matrix.os }}
+        target: [arm64-v8a, armeabi-v7a, x86_64, linux, windows]
+    timeout-minutes: 35
+    env:
+      KLEER_CORE_CACHE: ${{ github.workspace }}/.core-cache
+      CARGO_BUILD_JOBS: 4
+      ANDROID_TARGET: ${{ matrix.target != 'linux' && matrix.target != 'windows' }}
     steps:
       - uses: actions/checkout@v4
-      - name: Touch core-${{ matrix.name }}
-        uses: actions/cache/restore@v4
+      - uses: actions/cache@v4
+        id: core
+        if: env.COLD != 'true'
         with:
-          path: .core-cache
-          key: ${{ matrix.name == 'android' && format('core-android-{0}', hashFiles('vendor/stremio-core/**', 'vendor/stremio-core-kotlin/**', '!**/target/**', 'scripts/build-native.sh', 'scripts/android-env.sh', 'scripts/android-clang.sh', 'scripts/ci-toolchains.sh')) || matrix.name == 'linux' && format('core-linux-{0}', hashFiles('vendor/stremio-core/**', 'vendor/stremio-core-kotlin/**', '!**/target/**', 'desktop/scripts/build-native.sh', 'desktop/native/**')) || format('core-windows-{0}', hashFiles('vendor/stremio-core/**', 'vendor/stremio-core-kotlin/**', '!**/target/**', 'desktop/scripts/build-native.ps1', 'desktop/native/**')) }}
+          path: native-out
+          key: native-${{ matrix.target }}-${{ hashFiles('vendor/stremio-core/**', 'vendor/stremio-core-kotlin/**', '!**/target/**', 'scripts/build-native.sh', 'scripts/android-env.sh', 'scripts/android-clang.sh', 'scripts/ci-toolchains.sh', 'scripts/build-ffmpeg.sh', 'vendor/media3-decoder-ffmpeg/jni/**', 'desktop/scripts/build-native.*', 'desktop/native/**') }}
+      - name: Build Android native libraries
+        if: github.event_name != 'schedule' && env.ANDROID_TARGET == 'true' && steps.core.outputs.cache-hit != 'true'
+        env:
+          KLEER_ABIS: ${{ matrix.target }}
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q clang lld llvm
+          scripts/ci-toolchains.sh
+          scripts/build-native.sh
+          scripts/build-ffmpeg.sh
+          mkdir native-out
+          cp ".core-cache/$KLEER_ABIS/libstremio_core_kotlin.so" "playback/build/generated/ffmpegJniLibs/$KLEER_ABIS/libffmpegJNI.so" native-out/
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: github.event_name != 'schedule' && matrix.target == 'windows' && steps.core.outputs.cache-hit != 'true'
+      - name: Build desktop core
+        if: github.event_name != 'schedule' && env.ANDROID_TARGET != 'true' && steps.core.outputs.cache-hit != 'true'
+        shell: bash
+        env:
+          KLEER_CORE_ONLY: '1'
+        run: |
+          rustup toolchain install 1.85.1 --profile minimal
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            pwsh -NoProfile -File desktop/scripts/build-native.ps1
+          else
+            bash desktop/scripts/build-native.sh
+          fi
+          mv .core-cache native-out
+      - uses: actions/upload-artifact@v4
+        if: github.event_name != 'schedule'
+        with:
+          name: native-${{ matrix.target }}
+          path: native-out/*
+          retention-days: 1
+          overwrite: true
+          if-no-files-found: error
 
   android:
     needs: version
@@ -117,34 +162,22 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
-      CARGO_BUILD_JOBS: 4
-      KLEER_CORE_CACHE: ${{ github.workspace }}/.core-cache
+      VERSION: ${{ needs.version.outputs.name }}
+      VERSION_CODE: ${{ needs.version.outputs.code }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: '17' }
       - name: Host compilers
         run: sudo apt-get update -q && sudo apt-get install -y -q clang lld llvm
-      # The Stremio core (Rust) is most of a cold build. Built libraries are kept by a hash of exactly the sources and
-      # build scripts that make them, so a release that does not touch them skips cargo entirely.
       - uses: actions/cache@v4
-        id: core
-        with:
-          path: .core-cache
-          key: core-android-${{ hashFiles('vendor/stremio-core/**', 'vendor/stremio-core-kotlin/**', '!**/target/**', 'scripts/build-native.sh', 'scripts/android-env.sh', 'scripts/android-clang.sh', 'scripts/ci-toolchains.sh') }}
-      - uses: actions/cache/restore@v4
-        id: cache
+        if: env.COLD != 'true'
         with:
           path: |
-            .toolchains/rustup
-            .toolchains/cargo/registry
-            .toolchains/cargo/git
-            .toolchains/ffmpeg
             .toolchains/gradle-home/caches
             .toolchains/gradle-home/wrapper
-            vendor/stremio-core-kotlin/target
-          key: android-${{ hashFiles('vendor/stremio-core-kotlin/Cargo.lock', 'scripts/build-ffmpeg.sh', 'gradle/libs.versions.toml', '**/*.gradle.kts') }}
-          restore-keys: android-
+          key: android-gradle-${{ hashFiles('gradle/libs.versions.toml', '**/*.gradle.kts', 'gradle/wrapper/**') }}
+          restore-keys: android-gradle-
       - name: Toolchains
         run: scripts/ci-toolchains.sh
       - name: Signing key
@@ -153,14 +186,22 @@ jobs:
         run: |
           if [[ -z "$KEYSTORE" ]]; then echo "::error::Secret KLEER_SIGNING_KEYSTORE is not set"; exit 1; fi
           echo "$KEYSTORE" | base64 -d > .toolchains/android-user/debug.keystore
+      # First invocation does only bytecode work. The second consumes verified JNI outputs.
+      - name: Compile and optimize Android
+        run: scripts/ci-gradle.sh :app:minifyReleaseWithR8
+      - name: Collect Android native libraries
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci-native.py android
       - name: Build release APK
-        run: scripts/android-build.sh gradle --build-cache :app:assembleRelease "-Pkleer.version=${{ needs.version.outputs.name }}" "-Pkleer.versionCode=${{ needs.version.outputs.code }}"
+        run: scripts/ci-gradle.sh :app:assembleRelease
       - name: Collect
         env:
           # SHA-256 of the certificate (CN=Android Debug, made 2026-10-11) that every release so far is signed with.
           KLEER_RELEASE_CERT_SHA256: f9219fe6ac028d8214a1b77b49733bbb673574733c0dd0cf96188ebc70e87527
         run: |
           mkdir -p dist/release
+          python3 scripts/ci-native.py check-apk app/build/outputs/apk/release/app-release.apk
           cp app/build/outputs/apk/release/app-release.apk "dist/release/kleer-android-${{ needs.version.outputs.name }}.apk"
           # Installed apps only take an update signed with the key they were installed with, so a release must never
           # go out with any other key (a missing or replaced secret, or a fresh debug key, would strand every device).
@@ -169,19 +210,6 @@ jobs:
           if ! echo "$certs" | grep -qx "Signer #1 certificate SHA-256 digest: $KLEER_RELEASE_CERT_SHA256"; then
             echo "::error::The APK is not signed with Kleer's release key ($KLEER_RELEASE_CERT_SHA256). Check the KLEER_SIGNING_KEYSTORE secret."; exit 1
           fi
-      # Saved even when the build fails, so a retry does not recompile the Rust core from scratch.
-      - uses: actions/cache/save@v4
-        if: always() && steps.cache.outputs.cache-hit != 'true'
-        with:
-          path: |
-            .toolchains/rustup
-            .toolchains/cargo/registry
-            .toolchains/cargo/git
-            .toolchains/ffmpeg
-            .toolchains/gradle-home/caches
-            .toolchains/gradle-home/wrapper
-            vendor/stremio-core-kotlin/target
-          key: android-${{ hashFiles('vendor/stremio-core-kotlin/Cargo.lock', 'scripts/build-ffmpeg.sh', 'gradle/libs.versions.toml', '**/*.gradle.kts') }}
       - name: Upload to the draft release
         if: needs.version.outputs.publish == 'true'
         env:
@@ -203,27 +231,17 @@ jobs:
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: '17' }
       - uses: gradle/actions/setup-gradle@v4
+        if: env.COLD != 'true'
       - name: Rust 1.85.1
         run: rustup toolchain install 1.85.1 --profile minimal
-      # The Stremio core (Rust) is most of a cold build. Built libraries are kept by a hash of exactly the sources and
-      # build scripts that make them, so a release that does not touch them skips cargo entirely.
-      - uses: actions/cache@v4
-        id: core
-        with:
-          path: .core-cache
-          key: core-linux-${{ hashFiles('vendor/stremio-core/**', 'vendor/stremio-core-kotlin/**', '!**/target/**', 'desktop/scripts/build-native.sh', 'desktop/native/**') }}
-      - uses: actions/cache/restore@v4
-        id: cache
-        if: steps.core.outputs.cache-hit != 'true'
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            vendor/stremio-core-kotlin/target
-          key: desktop-linux-${{ hashFiles('vendor/stremio-core-kotlin/Cargo.lock') }}
-          restore-keys: desktop-linux-
+      - name: Compile desktop while Cargo runs
+        run: ./gradlew -p desktop --daemon --build-cache compileKotlin "-Pkleer.version=${{ needs.version.outputs.name }}"
+      - name: Collect desktop core
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python scripts/ci-native.py linux
       - name: Build
-        run: ./gradlew -p desktop --no-daemon --build-cache createDistributable packageDeb "-Pkleer.version=${{ needs.version.outputs.name }}"
+        run: ./gradlew -p desktop --daemon --build-cache createDistributable packageDeb "-Pkleer.version=${{ needs.version.outputs.name }}"
       - name: Collect
         run: |
           v="${{ needs.version.outputs.name }}"
@@ -233,15 +251,6 @@ jobs:
           cp desktop/scripts/install.sh desktop/packaging/kleer.png desktop/src/main/resources/kleer.svg "$stage/"
           tar -C dist -czf "dist/release/kleer-desktop-$v-linux-x86_64.tar.gz" "kleer-desktop-$v-linux-x86_64"
           cp desktop/build/compose/binaries/main/deb/*.deb "dist/release/kleer-desktop-$v-linux-x86_64.deb"
-      # Saved even when the build fails, so a retry does not recompile the Rust core from scratch.
-      - uses: actions/cache/save@v4
-        if: always() && steps.core.outputs.cache-hit != 'true' && steps.cache.outputs.cache-hit != 'true'
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            vendor/stremio-core-kotlin/target
-          key: desktop-linux-${{ hashFiles('vendor/stremio-core-kotlin/Cargo.lock') }}
       - name: Upload to the draft release
         if: needs.version.outputs.publish == 'true'
         env:
@@ -257,40 +266,22 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 120
     env:
-      # OpenSSL is built from source (openssl-sys "vendored"): it needs Strawberry Perl, not Git's MSYS perl.
-      OPENSSL_SRC_PERL: C:\Strawberry\perl\bin\perl.exe
       KLEER_CORE_CACHE: ${{ github.workspace }}\.core-cache
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: '17' }
       - uses: gradle/actions/setup-gradle@v4
+        if: env.COLD != 'true'
       - uses: ilammy/msvc-dev-cmd@v1
-      # The Stremio core (Rust) is most of a cold build. Built libraries are kept by a hash of exactly the sources and
-      # build scripts that make them, so a release that does not touch them skips cargo entirely.
-      - uses: actions/cache@v4
-        id: core
-        with:
-          path: .core-cache
-          key: core-windows-${{ hashFiles('vendor/stremio-core/**', 'vendor/stremio-core-kotlin/**', '!**/target/**', 'desktop/scripts/build-native.ps1', 'desktop/native/**') }}
-      - uses: ilammy/setup-nasm@v1
-        if: steps.core.outputs.cache-hit != 'true'
-      - name: Rust 1.85.1
-        if: steps.core.outputs.cache-hit != 'true'
-        run: rustup toolchain install 1.85.1 --profile minimal --target x86_64-pc-windows-msvc
-      - uses: actions/cache/restore@v4
-        id: cache
-        if: steps.core.outputs.cache-hit != 'true'
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            vendor/stremio-core-kotlin/target
-            desktop/build/native/mpv-dev.7z
-          key: desktop-windows-${{ hashFiles('vendor/stremio-core-kotlin/Cargo.lock', 'desktop/scripts/build-native.ps1') }}
-          restore-keys: desktop-windows-
+      - name: Compile desktop while Cargo runs
+        run: ./gradlew.bat -p desktop --daemon --build-cache compileKotlin "-Pkleer.version=${{ needs.version.outputs.name }}"
+      - name: Collect desktop core
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python scripts/ci-native.py windows
       - name: Build
-        run: ./gradlew.bat -p desktop --no-daemon --build-cache createDistributable packageMsi "-Pkleer.version=${{ needs.version.outputs.name }}"
+        run: ./gradlew.bat -p desktop --daemon --build-cache createDistributable packageMsi "-Pkleer.version=${{ needs.version.outputs.name }}"
       - name: Collect
         shell: pwsh
         run: |
@@ -298,16 +289,6 @@ jobs:
           New-Item -ItemType Directory -Force dist/release | Out-Null
           Compress-Archive -Path desktop/build/compose/binaries/main/app/Kleer -DestinationPath "dist/release/kleer-desktop-$v-windows-x64.zip"
           Copy-Item (Get-ChildItem desktop/build/compose/binaries/main/msi/*.msi | Select-Object -First 1) "dist/release/kleer-desktop-$v-windows-x64.msi"
-      # Saved even when the build fails, so a retry does not recompile the Rust core from scratch.
-      - uses: actions/cache/save@v4
-        if: always() && steps.core.outputs.cache-hit != 'true' && steps.cache.outputs.cache-hit != 'true'
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            vendor/stremio-core-kotlin/target
-            desktop/build/native/mpv-dev.7z
-          key: desktop-windows-${{ hashFiles('vendor/stremio-core-kotlin/Cargo.lock', 'desktop/scripts/build-native.ps1') }}
       - name: Upload to the draft release
         if: needs.version.outputs.publish == 'true'
         shell: bash
@@ -320,7 +301,7 @@ jobs:
 
   release:
     if: needs.version.outputs.publish == 'true'
-    needs: [version, android, desktop-linux, desktop-windows]
+    needs: [version, native, android, desktop-linux, desktop-windows]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

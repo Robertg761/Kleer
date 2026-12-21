@@ -73,7 +73,6 @@ futures.workspace = true
 # Http Request handling
 http = { workspace = true, optional = true }
 reqwest = { workspace = true, features = ["json", "rustls-tls"], optional = true }
-openssl = { workspace = true, features = ["vendored"], optional = true }
 http-cache-reqwest = { workspace = true, optional = true }
 reqwest-middleware = { workspace = true, optional = true }
 
@@ -95,3 +94,7 @@ glob.workspace = true
 # [patch.'https://github.com/Stremio/stremio-core']
 # stremio-core = { path = "../core" }
 # stremio-core-web = { path = "../core/stremio-core-web" }
+
+# Windows native-tls uses Schannel. Keep vendored OpenSSL for the Unix targets.
+[target.'cfg(not(target_os = "windows"))'.dependencies]
+openssl = { workspace = true, features = ["vendored"], optional = true }

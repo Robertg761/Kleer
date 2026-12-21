@@ -42,6 +42,7 @@ if ($cached -and (Test-Path $cached)) {
     }
 }
 
+if ($env:KLEER_CORE_ONLY -eq "1") { return }
 $javaHome = $env:JAVA_HOME
 if (-not $javaHome) { throw 'JAVA_HOME must point at a JDK 17' }
 Invoke-Checked 'cl.exe' @('/nologo', '/LD', '/O2', '/MT', "/I$javaHome\include", "/I$javaHome\include\win32",

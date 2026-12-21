@@ -33,6 +33,7 @@ def find_build(repo, sha, expected):
                 and (run.get("head_repository") or {}).get("full_name") == repo):
             continue
         artifacts = api(f"runs/{run['id']}/artifacts")["artifacts"]
+        artifacts = [a for a in artifacts if not a["name"].startswith("native-")]
         if (len(artifacts) == len(expected) and {a["name"] for a in artifacts} == expected
                 and all(not a["expired"] and a.get("digest") for a in artifacts)):
             print(f"Using release-candidate run {run['id']} for {sha}")
