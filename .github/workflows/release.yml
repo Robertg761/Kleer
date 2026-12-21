@@ -190,9 +190,9 @@ jobs:
         run: |
           if [[ -z "$KEYSTORE" ]]; then echo "::error::Secret KLEER_SIGNING_KEYSTORE is not set"; exit 1; fi
           echo "$KEYSTORE" | base64 -d > .toolchains/android-user/debug.keystore
-      # First invocation does only bytecode work. The second consumes verified JNI outputs.
+      # Schedule release lint alongside optimization. Final assembly still checks all inputs.
       - name: Compile and optimize Android
-        run: scripts/ci-gradle.sh :app:minifyReleaseWithR8
+        run: scripts/ci-gradle.sh :app:minifyReleaseWithR8 :app:lintVitalRelease
       - name: Collect Android native libraries
         env:
           GH_TOKEN: ${{ github.token }}
