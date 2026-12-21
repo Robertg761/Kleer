@@ -222,6 +222,8 @@ import app.kleer.update.UpdatePhase
                 KleerIcons.Replay) { value -> update { it.copy(resumeRewindMs = value) } }
             ChoiceRow(SKIP_BACK_SUBTITLES_SETTING, prefs.subtitlesOnSkipBack, listOf("On" to true, "Off" to false),
                 KleerIcons.Subtitles) { value -> update { it.copy(subtitlesOnSkipBack = value) } }
+            if (app.kleer.playback.SeekPreviewSupport.available) ChoiceRow("Seek previews", prefs.seekPreviews,
+                listOf("On" to true, "Off" to false), KleerIcons.Forward) { value -> update { it.copy(seekPreviews = value) } }
             ChoiceRow(PlaybackSettingNames.SKIP_STEP, prefs.seekStepMs, (SkipSteps + prefs.seekStepMs).distinct().sorted().map { skipStepLabel(it) to it },
                 KleerIcons.Forward) { value -> update { it.copy(seekStepMs = value) } }
         }

@@ -176,6 +176,7 @@ class PlaybackRequest(val selection: SelectedStream, val subtitles: List<Externa
     override fun toString() = "PlaybackRequest([private])"
 }
 interface PlaybackEngine {
+    fun seekPreviewSource(): SeekPreviewSource? = null
     val bufferedPositionMs: Long get() = positionMs
     fun applyOptions(options: PlaybackOptions) {}
     fun bindSessionControls(seekTo: (Long) -> Unit, seekBy: (Long) -> Unit) {}
@@ -277,6 +278,8 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         pause()
     }
     private var engine: PlaybackEngine? = null
+    fun seekPreviewSource(token: Long): SeekPreviewSource? =
+        if (token == generation && state.value.preferences.seekPreviews && !state.value.live) engine?.seekPreviewSource() else null
     // The mounted view belongs to the UI lifetime, which can span engine startup/replacement.
     private var videoView: androidx.media3.ui.PlayerView? = null
     private var generation = 0L

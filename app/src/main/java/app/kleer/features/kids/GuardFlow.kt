@@ -14,7 +14,7 @@ internal sealed interface GuardChange {
 
 internal data class GuardFlowState(val prompt: String, val message: String? = null, val done: Boolean = false,
     /** Shown when the change cannot be made at all (no MDBList key, the main profile). */
-    val refused: String? = null)
+    val refused: String? = null, val saving: Boolean = false)
 
 /**
  * The PIN entries a change takes, one pad at a time:
@@ -62,8 +62,19 @@ internal class GuardFlow(private val guard: ProfileGuard, private val profile: S
     }
 
     /** One complete PIN from the pad. */
+    private val lock = kotlinx.coroutines.sync.Mutex()
+
     suspend fun enter(pin: String) {
-        when (val step = current ?: return) {
+        if (!lock.tryLock()) return
+        try {
+            accept(pin)
+        } finally { lock.unlock() }
+    }
+
+    private suspend fun accept(pin: String) {
+        val previous = mutable.value
+        val stepBeforeSave = current ?: return
+        when (val step = stepBeforeSave) {
             is Step.Verify -> {
                 var last: PinResult? = null
                 for (who in step.accepts) { last = guard.check(who, pin); if (last == PinResult.Right) break }
@@ -77,12 +88,27 @@ internal class GuardFlow(private val guard: ProfileGuard, private val profile: S
                 } else { chosen[step.forProfile] = pin; advance(null) }
             }
         }
-        if (mutable.value.done) apply()
+        if (current == null) {
+            mutable.value = previous.copy(saving = true, message = "Saving…")
+            try {
+                apply()
+                mutable.value = GuardFlowState("", done = true)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                current = stepBeforeSave
+                mutable.value = previous
+                throw cancelled
+            } catch (_: Exception) {
+                current = stepBeforeSave
+                mutable.value = previous.copy(message = "Couldn’t save changes. Enter the PIN again to retry.")
+            }
+        }
     }
 
     private fun advance(message: String?) {
         val next = steps.removeFirstOrNull()
+        val initial = current == null
         current = next
+        if (next == null && !initial) return
         mutable.value = when (next) {
             null -> GuardFlowState("", done = true)
             is Step.Verify -> GuardFlowState(next.prompt, message)

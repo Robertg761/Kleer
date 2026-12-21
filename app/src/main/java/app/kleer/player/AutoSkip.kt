@@ -70,8 +70,6 @@ internal class AutoSkipper {
      * jump. Call it next to the seek. Without this, a chapter landing just before an intro would be "played into" a
      * tick later and skipped by itself.
      *
-     * Not called yet in this branch: the Chapters list lives in another stack and calls it (through the player's
-     * `watchFrom`) once the stacks are joined (review finding 92-2).
      */
     fun choseToWatch(positionMs: Long, segments: SkipSegments) {
         for (segment in segments.segments) {

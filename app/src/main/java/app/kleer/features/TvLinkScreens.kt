@@ -38,7 +38,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 
@@ -125,14 +126,32 @@ internal object TvSearchPage : FeaturePane {
         val tv = LocalTelevision.current
         val first = remember { FocusRequester() }
         DisposableEffect(Unit) { showing = true; onDispose { showing = false } }
-        LaunchedEffect(Unit) {
-            TvLink.search.filterNotNull().debounce(250).collect { if (it.text.isNotBlank()) env.model.search(it.text, remember = it.done) }
+        val query = typed?.text.orEmpty().trim()
+        LaunchedEffect(typed) {
+            if (query.isNotEmpty() && typed?.done != true) delay(160)
+            env.model.search(query, remember = typed?.done == true)
         }
-        val rows = env.state.searchRows.filter { it.items.isNotEmpty() }
-        LaunchedEffect(typed?.done, rows.isNotEmpty()) { if (typed?.done == true && rows.isNotEmpty()) { delay(100); runCatching { first.requestFocus() } } }
+        val matching = query.isNotEmpty() && env.state.query == query
+        val results = if (matching) env.state.searchRows else emptyList()
+        val rows = results.filter { it.items.isNotEmpty() }
+        LaunchedEffect(typed, rows.isNotEmpty()) {
+            if (typed?.done == true && rows.isNotEmpty()) {
+                androidx.compose.runtime.withFrameNanos { }
+                runCatching { first.requestFocus() }
+            }
+        }
         FeaturePaneScaffold("Search", env, subtitle = typed?.text?.ifBlank { null }?.let { "“$it” typed on your phone" } ?: "Type on your phone") {
             if (rows.isEmpty()) item(key = "none") {
-                CinemaText(if (typed?.text.isNullOrBlank()) "Waiting for your phone…" else "Searching…", muted = true, style = CinemaStyle.BodyL)
+                val failed = results.any { row -> row.error?.let { it.category != app.kleer.core.CoreErrorCategory.UNAVAILABLE } == true } || matching && env.state.message != null
+                val label = when {
+                    query.isEmpty() -> "Waiting for your phone…"
+                    !matching || env.state.searchLoading -> "Searching…"
+                    failed -> "Search failed"
+                    results.isEmpty() && env.state.addons.none { it.enabled && it.catalogs.any { c -> "search" in c.extraNames || c.extra.any { extra -> extra.name == "search" } } } -> "No search addons"
+                    else -> "No results for “$query”"
+                }
+                CinemaText(label, muted = true, style = CinemaStyle.BodyL)
+                if (failed && !env.state.searchLoading) CinemaButton("Retry", { env.model.search(query) }, rememberFocusOnAppear(tv))
             }
             rows.forEachIndexed { rowIndex, row ->
                 item(key = "row:${row.key}") {
@@ -247,10 +266,16 @@ internal object PhoneTvPage : FeaturePane {
         var typingOn by remember { mutableStateOf<String?>(null) }
         var text by remember { mutableStateOf("") }
         val typingTv = reachable.firstOrNull { it.second.id == typingOn }
-        LaunchedEffect(typingTv, text) {
+        val sends = remember { Mutex() }
+        var submitted by remember { mutableStateOf(false) }
+        LaunchedEffect(typingTv, text, submitted) {
+            if (submitted) return@LaunchedEffect
             val target = typingTv ?: return@LaunchedEffect
-            delay(300)
-            TvLink.remote?.send(target.first, target.second, TvCommand.Search(text, done = false))
+            val edit = text
+            if (edit.isNotEmpty()) delay(200)
+            sends.withLock {
+                if (!submitted && edit == text) TvLink.remote?.send(target.first, target.second, TvCommand.Search(edit, done = false))
+            }
         }
         FeaturePaneScaffold(if (play != null) "Play on TV" else "Your TV", env,
             subtitle = "The TV plays with the profile watching on it.") {
@@ -272,8 +297,12 @@ internal object PhoneTvPage : FeaturePane {
             } }
             if (typingTv != null) item(key = "type") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    CinemaTextField(text, { text = it }, "Type on ${typingTv.second.name}", Modifier.fillMaxWidth(), onImeAction = {
-                        scope.launch { val r = TvLink.remote?.send(typingTv.first, typingTv.second, TvCommand.Search(text, done = true)); status = r?.message }
+                    CinemaTextField(text, { submitted = false; text = it }, "Type on ${typingTv.second.name}", Modifier.fillMaxWidth(), onImeAction = {
+                        submitted = true
+                        val final = text
+                        scope.launch { sends.withLock {
+                            if (submitted && final == text) status = TvLink.remote?.send(typingTv.first, typingTv.second, TvCommand.Search(final, done = true))?.message
+                        } }
                     })
                 }
             }
@@ -284,8 +313,7 @@ internal object PhoneTvPage : FeaturePane {
                         scope.launch { val reply = TvLink.remote?.send(tv, peer, TvCommand.Play(play[1], play[2], play[3])); env.showMessage(reply?.message ?: "Could not reach ${peer.name}."); if (reply?.ok == true) env.back() }
                     }) else {
                         CinemaListRow("Type on ${peer.name}", supporting = "What you type shows in the TV's Search", icon = KleerIcons.Tv, onClick = {
-                            typingOn = peer.id; text = ""
-                            scope.launch { TvLink.remote?.send(tv, peer, TvCommand.Search("", done = false)) }
+                            typingOn = peer.id; text = ""; submitted = false
                         })
                     }
                 }

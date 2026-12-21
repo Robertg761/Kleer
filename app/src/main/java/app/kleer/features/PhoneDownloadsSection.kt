@@ -8,6 +8,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -90,7 +91,7 @@ internal object PhoneDownloads {
 
     fun refresh(core: CoreFacade, settings: AppSettings) {
         val s = store ?: return; val t = transfers ?: return
-        s.refresh(t) { expired -> scope.launch { s.settleRestart(expired.key, start(core, settings, expired, again = true)) } }
+        s.refresh(t) { expired -> scope.launch { start(core, settings, expired, again = true) } }
         changes.value++
     }
 
@@ -101,6 +102,17 @@ internal object PhoneDownloads {
     suspend fun start(core: CoreFacade, settings: AppSettings, record: DownloadRecord, again: Boolean = false): String {
         val s = store ?: return "Downloads aren't available"
         val t = transfers ?: return "Downloads aren't available"
+        val token = s.reserve(record.key, record.state == DownloadState.Failed, again)
+            ?: return "Already handled in Downloads"
+        return try {
+            enqueue(core, settings, record, again, s, t, token).also { result ->
+                if (again && s.owns(record.key, token)) s.settleRestart(record.key, result)
+            }
+        } finally { s.release(record.key, token) }
+    }
+
+    private suspend fun enqueue(core: CoreFacade, settings: AppSettings, record: DownloadRecord, again: Boolean,
+        s: DownloadStore, t: Transfers, token: Any): String {
         if (!withContext(Dispatchers.IO) { t.online() }) return "No connection. Try again when the phone is online"
         var snapshot = core.state.value
         fun groups() = snapshot.streams.filter { it.type == record.type && it.videoId == record.videoId }
@@ -112,22 +124,25 @@ internal object PhoneDownloads {
         }
         val source = downloadableSource(rankedSources(groups()), null) { true }
         if (source == null) {
-            if (again) s.update(record.key) { it.copy(state = DownloadState.Failed, reason = "The source's link expired") }
             changes.value++
-            return "This source can't be downloaded"
+            return if (again) "The source's link expired" else "This source can't be downloaded"
         }
         val size = source.display.quality.sizeBytes
         if (!hasRoomFor(size, withContext(Dispatchers.IO) { t.freeBytes() })) return "Not enough space on the phone"
         val url = downloadUrl(source.stream)!!
-        val name = DownloadRecord.fileNameFor(record.key, url.substringBefore('?').substringAfterLast('.', "").takeIf { it.length in 2..4 })
+        val name = DownloadRecord.fileNameFor(record.key + "/" + java.util.UUID.randomUUID(), url.substringBefore('?').substringAfterLast('.', "").takeIf { it.length in 2..4 })
         val mobile = settings.get(downloadOverMobileKey, false)
         val id = withContext(Dispatchers.IO) {
-            t.deleteFile(name)
+            if (!s.owns(record.key, token)) return@withContext -1L
             t.enqueue(TransferRequest(url, downloadHeaders(source.stream).orEmpty(), name, record.title, record.episodeLabel, mobile))
         }
         if (id < 0) return "The download could not start"
-        s.put(record.copy(fileName = name, systemId = id, state = DownloadState.Queued, reason = null, bytes = 0,
-            totalBytes = size ?: -1, createdAt = if (record.createdAt > 0) record.createdAt else System.currentTimeMillis()))
+        val accepted = s.publish(record.copy(fileName = name, systemId = id, state = DownloadState.Queued, reason = null, bytes = 0,
+            totalBytes = size ?: -1, createdAt = if (record.createdAt > 0) record.createdAt else System.currentTimeMillis()), token)
+        if (!accepted) {
+            withContext(Dispatchers.IO) { t.remove(id); t.deleteFile(name) }
+            return "Download cancelled"
+        }
         changes.value++
         return if (mobile) "Downloading ${record.title}" else "Downloading ${record.title} over Wi-Fi"
     }
@@ -167,15 +182,16 @@ internal object PhoneDownloads {
     fun remove(key: String) {
         val s = store ?: return; val t = transfers ?: return
         val r = s.get(key) ?: return
+        s.remove(key)
+        changes.value++
         scope.launch(Dispatchers.IO) {
             if (r.systemId >= 0) t.remove(r.systemId)
             t.deleteFile(r.fileName)
-            s.remove(key)
-            changes.value++
+
         }
     }
 
-    fun removeAll() = store?.all()?.forEach { remove(it.key) }
+
 }
 
 /** A film's "Download" button on phones. */
@@ -184,6 +200,10 @@ internal object DownloadTitleAction : TitleAction {
     override val placement = Placement.PhoneOnly
     @Composable override fun button(target: TitleTarget, env: FeatureEnv): TitleButton? {
         if (target.media.type != "movie" || PhoneDownloads.store == null) return null
+        val revision by PhoneDownloads.changes.collectAsState()
+        val existing = remember(revision, target.media.id) { PhoneDownloads.store?.get(target.media.id) }
+        if (existing != null) return TitleButton("View in Downloads", app.kleer.ui.KleerIcons.Download,
+            "View ${target.media.name} in Downloads") { env.openPane(DownloadsPane.id) }
         return TitleButton("Download", app.kleer.ui.KleerIcons.Download, "Download ${target.media.name} to watch offline") {
             PhoneDownloads.begin(env, "movie", target.media, null)
         }
@@ -224,28 +244,42 @@ internal object DownloadsPane : FeaturePane {
         val wanted = remember(all) { all.map { it.type to it.metaId }.distinct() }
         LaunchedEffect(wanted) { app.kleer.features.kids.KidsGate.want(wanted) }
         val used = remember(tick, poll) { store?.usedBytes() ?: 0 }
+        var confirmation by remember { mutableStateOf<List<String>?>(null) }
+        confirmation?.let { keys ->
+            app.kleer.ui.CinemaSheet("Remove ${keys.size} downloads from this phone?", { confirmation = null }) { dismiss ->
+                app.kleer.ui.CinemaText("This removes ${sizeWords(used)} across all profiles.")
+                app.kleer.ui.SheetRow("Cancel", dismiss)
+                app.kleer.ui.SheetRow("Remove all", {
+                    dismiss()
+                    val current = store?.all().orEmpty()
+                    if (current.map { it.key } == keys && app.kleer.features.kids.KidsGate.downloads(current).size == keys.size)
+                        keys.forEach(PhoneDownloads::remove)
+                    else env.showMessage("Downloads changed. Review them before removing.")
+                }, danger = true)
+            }
+        }
         FeaturePaneScaffold("Downloads", env, subtitle = if (list.isEmpty()) null else "${sizeWords(used)} used on this phone") {
             if (list.isEmpty()) item(key = "empty") {
-                EmptyState("Nothing downloaded yet", "On a film's page choose Download, or hold an episode and choose Download.")
+                EmptyState("Nothing downloaded yet", "On a film’s page choose More → Download, or hold an episode and choose Download.")
             } else {
                 item(key = "offline-note") {
                     EmptyState("Watch without a connection", "Subtitles inside the file work offline. Subtitles from addons need a connection.")
                 }
                 items(list, key = { it.key }) { record ->
                     val name = listOfNotNull(record.title, record.episodeLabel).joinToString(" · ")
-                    CinemaListRow(name, Modifier.widthIn(max = 640.dp).fillMaxWidth(), supporting = downloadStatusWords(record), onClick = {
-                        when (record.state) {
-                            DownloadState.Done -> PhoneDownloads.play(env, record)
-                            DownloadState.Failed -> PhoneDownloads.retry(env, record)
-                            else -> Unit
-                        }
-                    })
+                    val action: (() -> Unit)? = when (record.state) {
+                        DownloadState.Done -> { { PhoneDownloads.play(env, record) } }
+                        DownloadState.Failed -> { { PhoneDownloads.retry(env, record) } }
+                        else -> null
+                    }
+                    CinemaListRow(name, Modifier.widthIn(max = 640.dp).fillMaxWidth(), supporting = downloadStatusWords(record),
+                        chevron = action != null, onClick = action)
                     CinemaButton(if (record.state == DownloadState.Failed) "Remove" else "Remove download", { PhoneDownloads.remove(record.key) },
                         variant = ButtonVariant.Ghost, size = ButtonSize.Compact)
                 }
                 // Not while some are hidden from this profile: it would remove those too.
                 if (list.size == all.size) item(key = "remove-all") {
-                    CinemaButton("Remove all downloads", { PhoneDownloads.removeAll() }, variant = ButtonVariant.Ghost, size = ButtonSize.Compact)
+                    CinemaButton("Remove all downloads", { confirmation = list.map { it.key } }, variant = ButtonVariant.Ghost, size = ButtonSize.Compact)
                 }
             }
         }

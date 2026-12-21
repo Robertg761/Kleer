@@ -111,7 +111,7 @@ private const val KenBurnsMs = 7_000
     // The push-in scales past the picture's own bounds; never let it spill over the shelves below.
     AnimatedContent(url, modifier.clipToBounds(), label = "hero backdrop", transitionSpec = {
         // Incoming fades over a fully opaque outgoing picture; the outgoing one is removed afterwards.
-        fadeIn(motion.tween(fadeMs, easing = Motion.Standard)) togetherWith fadeOut(motion.tween(1, delay = fadeMs))
+        fadeIn(motion.tween(fadeMs, easing = Motion.Standard)) togetherWith fadeOut(if (motion.reduced) tween(1, delayMillis = 100) else motion.tween(1, delay = fadeMs))
     }) { current ->
         if (current == null) Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(CinemaColors.Surface2, CinemaColors.Canvas))))
         else KenBurns(kenBurns && !motion.reduced) {
@@ -213,8 +213,8 @@ internal fun heroSynopsis(text: String, maxChars: Int): String {
     val rise = with(androidx.compose.ui.platform.LocalDensity.current) { 14.dp.roundToPx() }
     AnimatedContent(hero, modifier, label = "hero copy", contentAlignment = if (centered) Alignment.BottomCenter else Alignment.BottomStart,
         contentKey = { it.key }, transitionSpec = {
-            (fadeIn(motion.tween(Motion.Long, Motion.Short, Motion.Decelerate)) +
-                slideInVertically(motion.tween(Motion.Long, Motion.Short, Motion.Decelerate)) { if (motion.reduced) 0 else rise }) togetherWith
+            (fadeIn(motion.tween(185, 0, Motion.Decelerate)) +
+                slideInVertically(motion.tween(185, 0, Motion.Decelerate)) { if (motion.reduced) 0 else rise }) togetherWith
                 fadeOut(motion.tween(Motion.Short, easing = Motion.Linear)) using SizeTransform(clip = false) { _, _ -> androidx.compose.animation.core.snap() }
         }) { title ->
         HeroCopyBody(title, centered, titleLines, synopsisLines, synopsisChars, logoWidth, logoHeight, showSynopsis)

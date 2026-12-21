@@ -2,6 +2,7 @@ package app.kleer.features.kids
 
 import app.kleer.features.SecretStore
 import app.kleer.settings.AppSettings
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -26,6 +27,35 @@ class GuardFlowTest {
         change.enter("1234"); change.enter("5555"); change.enter("5555")
         assertTrue(change.state.value.done)
         assertEquals(PinResult.Right, guard.check("kid", "5555"))
+    }
+
+    @Test fun savingWaitsForStorageAndFailureCanBeRetried() = runBlocking {
+        val started = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val resume = kotlinx.coroutines.CompletableDeferred<Unit>()
+        var fail = true
+        val store = object : SecretStore {
+            override suspend fun get(name: String): String? = null
+            override suspend fun set(name: String, value: String?) {
+                started.complete(Unit)
+                resume.await()
+                if (fail) error("Storage unavailable")
+            }
+        }
+        val profile = ProfileGuard(AppSettings.inMemory(), store)
+        val flow = GuardFlow(profile, "kid", "Mia", "main", "Robert", GuardChange.SetPin, true)
+        flow.enter("1234")
+        val job = launch { flow.enter("1234") }
+        started.await()
+        assertFalse(flow.state.value.done)
+        assertTrue(flow.state.value.saving)
+        resume.complete(Unit)
+        job.join()
+        assertFalse(flow.state.value.done)
+        assertFalse(profile.hasPin("kid"))
+        fail = false
+        flow.enter("1234")
+        assertTrue(flow.state.value.done)
+        assertTrue(profile.hasPin("kid"))
     }
 
     @Test fun theMainPinRemovesAForgottenPin() = runBlocking {

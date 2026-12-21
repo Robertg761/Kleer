@@ -166,6 +166,7 @@ class Media3Engine internal constructor(
     private var bitstreamAudio = false
     private var bitstreamTracks = 0
     private var directUrl: String? = null
+    private var localPreview: Uri? = null
     private var liveReconnects = 0
     private var lastLiveReconnectMs = 0L
     private var exactStart = false
@@ -234,6 +235,7 @@ class Media3Engine internal constructor(
                 // A direct source on this device (DirectSource): a plain file or content data source, no network.
                 val url = requireNotNull(payload.text("url"))
                 if (!isLocalUri(url)) { fail(token, PlaybackFailure.UNSUPPORTED_SOURCE); return }
+                localPreview = Uri.parse(url)
                 val name = payload.objectValue("behaviorHints").text("filename")
                 val container = containerFromHints(url, null, name) ?: StreamContainer.PROGRESSIVE
                 createPlayer(token, Uri.parse(url), androidx.media3.datasource.DefaultDataSource.Factory(context), container, null,
@@ -1140,6 +1142,14 @@ class Media3Engine internal constructor(
         }
         maybeAutoSelectExternal()
     }
+    override fun seekPreviewSource(): SeekPreviewSource? {
+        val current = player ?: return null
+        if (!timelineReady || session != null || current.isCurrentMediaItemLive || !current.isCurrentMediaItemSeekable) return null
+        localPreview?.let { return SeekPreviewSource(context, it) }
+        if (rangeIgnored || directContainer != StreamContainer.PROGRESSIVE) return null
+        return SeekPreviewSource(context, null, directClient ?: return null, directUrl ?: return null)
+    }
+
     /**
      * Chapter marks of a progressive HTTP(S) file with working Range: a few small background ranges (see [httpChapters]).
      * Torrents are left out (no chapter read may compete with or force pieces) and so are servers that ignore Range
@@ -1361,7 +1371,7 @@ class Media3Engine internal constructor(
         }
         external = emptyList()
         audioChosen = false
-        recovery = RecoveryBudget(); hasPlayed = false; videoDecoderName = null; audioDecoderName = null; droppedVideoFrames = 0; recovering = false; startResolved = false; directUrl = null; liveReconnects = 0; lastLiveReconnectMs = 0L
+        recovery = RecoveryBudget(); hasPlayed = false; videoDecoderName = null; audioDecoderName = null; droppedVideoFrames = 0; recovering = false; startResolved = false; localPreview = null; directUrl = null; liveReconnects = 0; lastLiveReconnectMs = 0L
         externalActive = null; externalLoading = null; subtitleDelayMs = 0; embeddedSubtitleDelay.delayUs = 0; soundDelay.delayUs = 0; manualTextChoice = false
         momentary = false; momentaryJob?.cancel(); momentaryJob = null
         activeEntry = null; loadingEntry = null; activeAutomatic = false; loadingAutomatic = false; hashChecked = false

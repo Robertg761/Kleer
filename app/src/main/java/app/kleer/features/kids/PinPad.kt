@@ -1,5 +1,7 @@
 package app.kleer.features.kids
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -9,7 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
@@ -47,22 +49,21 @@ import app.kleer.ui.CinemaText
  * clears what was typed. [onCancel] is the Cancel key; Back is the caller's (it should cancel too).
  */
 @Composable internal fun PinPad(title: String, message: String?, onPin: (String) -> Unit, onCancel: () -> Unit,
-    modifier: Modifier = Modifier, subtitle: String? = null) {
-    var typed by remember { mutableStateOf("") }
+    modifier: Modifier = Modifier, subtitle: String? = null, enabled: Boolean = true) {
+    var typed by remember(title, message) { mutableStateOf("") }
     val first = remember { FocusRequester() }
-    LaunchedEffect(message) { if (message != null) typed = "" }
     LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
     fun press(digit: Char) {
-        if (typed.length >= ProfilePin.Length) return
+        if (!enabled || typed.length >= ProfilePin.Length) return
         typed += digit
-        if (typed.length == ProfilePin.Length) { val pin = typed; onPin(pin) }
+        if (typed.length == ProfilePin.Length) { val pin = typed; typed = ""; onPin(pin) }
     }
     Box(modifier.fillMaxSize().testTag("pin-pad").onPreviewKeyEvent { e ->
         if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
         val digit = DigitKeys[e.key] ?: return@onPreviewKeyEvent false
         press(digit); true
     }, contentAlignment = Alignment.Center) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
             CinemaText(title, heading = true, style = CinemaStyle.Headline, textAlign = TextAlign.Center)
             subtitle?.let { Spacer(Modifier.height(6.dp)); CinemaText(it, muted = true, style = CinemaStyle.BodyM, textAlign = TextAlign.Center) }
             Spacer(Modifier.height(16.dp))
@@ -78,17 +79,17 @@ import app.kleer.ui.CinemaText
             Spacer(Modifier.height(10.dp))
             Column(verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 listOf("123", "456", "789").forEach { row ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.widthIn(max = 396.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         row.forEach { d ->
-                            CinemaButton(d.toString(), { press(d) }, Modifier.width(72.dp).testTag("pin-key-$d")
-                                .then(if (d == '1') Modifier.focusRequester(first) else Modifier))
+                            CinemaButton(d.toString(), { press(d) }, Modifier.weight(1f).testTag("pin-key-$d")
+                                .then(if (d == '1') Modifier.focusRequester(first) else Modifier), enabled = enabled)
                         }
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    CinemaButton("Cancel", onCancel, Modifier.width(72.dp).testTag("pin-cancel"), variant = ButtonVariant.Ghost)
-                    CinemaButton("0", { press('0') }, Modifier.width(72.dp).testTag("pin-key-0"))
-                    CinemaButton("Delete", { typed = typed.dropLast(1) }, Modifier.width(72.dp).testTag("pin-delete"), variant = ButtonVariant.Ghost)
+                Row(Modifier.widthIn(max = 396.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CinemaButton("Cancel", onCancel, Modifier.weight(1f).testTag("pin-cancel"), enabled = enabled, variant = ButtonVariant.Ghost)
+                    CinemaButton("0", { press('0') }, Modifier.weight(1f).testTag("pin-key-0"), enabled = enabled)
+                    CinemaButton("Delete", { typed = typed.dropLast(1) }, Modifier.weight(1f).testTag("pin-delete"), variant = ButtonVariant.Ghost)
                 }
             }
         }

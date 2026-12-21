@@ -159,8 +159,28 @@ class PhoneDownloadsTest {
     }
 
     @Test fun fileNamesCarryNoAddonText() {
-        assertEquals("tt1-tt1-1-2.mp4", DownloadRecord.fileNameFor("tt1/tt1:1:2", "MP4"))
-        assertEquals("tt9.mkv", DownloadRecord.fileNameFor("tt9", "php?x"))
+        val name = DownloadRecord.fileNameFor("tt1/tt1:1:2", "MP4")
+        assertTrue(name.endsWith(".mp4"))
+        assertFalse(name.contains("tt1"))
+        assertTrue(DownloadRecord.fileNameFor("tt9", "php?x").endsWith(".mkv"))
+        assertFalse(DownloadRecord.fileNameFor("studio:42", "mp4") == DownloadRecord.fileNameFor("studio-42", "mp4"))
+    }
+
+    @Test fun duplicateAndStaleTransfersCannotReplaceTheCurrentRecord() {
+        val s = store().first
+        val first = s.reserve("a", false, false)!!
+        assertNull(s.reserve("a", false, false))
+        assertTrue(s.publish(record("a", 1, DownloadState.Done), first))
+        assertNull(s.reserve("a", false, false))
+        s.put(record("a", -1, DownloadState.Queued))
+        val retry = s.reserve("a", false, true)!!
+        assertTrue(s.owns("a", retry))
+        s.remove("a")
+        assertFalse(s.owns("a", retry))
+        val next = s.reserve("a", false, false)!!
+        assertFalse(s.publish(record("a", 2), retry))
+        assertTrue(s.publish(record("a", 3), next))
+        assertEquals(3L, s.get("a")!!.systemId)
     }
 
     @Test fun nothingOnATelevision() {

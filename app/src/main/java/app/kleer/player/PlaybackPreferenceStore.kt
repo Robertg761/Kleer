@@ -36,6 +36,7 @@ class DataStorePlaybackPreferenceStore(private val dataStore: DataStore<Preferen
             stored[speedKey] = preferences.options.speed
             stored[videoFitKey] = preferences.options.videoFit.name
             stored[seekStepKey] = preferences.seekStepMs
+            stored[seekPreviewsKey] = preferences.seekPreviews
             stored[progressiveSeekingKey] = preferences.progressiveSeeking
             stored[timeDisplayKey] = preferences.timeDisplay.name
             stored[introSkipModeKey] = preferences.skipIntros.name
@@ -79,6 +80,7 @@ class DataStorePlaybackPreferenceStore(private val dataStore: DataStore<Preferen
             ?: defaults.timeDisplay
         val validFields = PlaybackPreferences(
             options = options,
+            seekPreviews = values[seekPreviewsKey] as? Boolean ?: defaults.seekPreviews,
             progressiveSeeking = values[progressiveSeekingKey] as? Boolean ?: defaults.progressiveSeeking,
             timeDisplay = timeDisplay,
             skipIntros = introSkipMode(values[introSkipModeKey], values[skipIntrosKey]) ?: defaults.skipIntros,
@@ -97,6 +99,7 @@ class DataStorePlaybackPreferenceStore(private val dataStore: DataStore<Preferen
         val speedKey = floatPreferencesKey("playback_speed")
         val videoFitKey = stringPreferencesKey("playback_video_fit")
         val seekStepKey = longPreferencesKey("playback_seek_step_ms")
+        val seekPreviewsKey = booleanPreferencesKey("playback_seek_previews")
         val progressiveSeekingKey = booleanPreferencesKey("playback_progressive_seeking")
         val timeDisplayKey = stringPreferencesKey("playback_time_display")
         val skipIntrosKey = booleanPreferencesKey("playback_skip_intros")

@@ -65,6 +65,7 @@ data class PlaybackPreferences(
     val resumeRewindMs: Long = ResumeRewind.DEFAULT_MS,
     /** With subtitles Off, a short skip back shows them until playback passes that place ([SkipBackSubtitles]). */
     val subtitlesOnSkipBack: Boolean = true,
+    val seekPreviews: Boolean = true,
 ) {
     init {
         require(seekStepMs in supportedSeekStepsMs) { "Unsupported playback seek step" }

@@ -68,21 +68,21 @@ import kotlinx.coroutines.delay
 // Pane and section hosts
 // ---------------------------------------------------------------------------------------------
 
-/** Depth of a pane. Direction of a transition follows depth, so Back plays the reverse of the way in. */
-private fun paneRank(pane: String) = when (pane) { "root" -> 0; "details" -> 1; "streams" -> 2; else -> 3 }
-
-private fun AnimatedContentTransitionScope<String>.paneTransition(tv: Boolean, reduced: Boolean): ContentTransform {
-    val forward = paneRank(targetState) > paneRank(initialState)
-    val transform: ContentTransform = when {
-        reduced -> fadeIn(tween(100)) togetherWith fadeOut(tween(60))
-        tv -> (fadeIn(tween(Motion.Medium, Motion.Micro, Motion.Decelerate)) +
-            scaleIn(tween(Motion.Long, Motion.Micro, Motion.Decelerate), initialScale = if (forward) .96f else 1.04f)) togetherWith
-            (fadeOut(tween(Motion.Micro, easing = Motion.Linear)) +
-                scaleOut(tween(Motion.Short, easing = Motion.Accelerate), targetScale = if (forward) 1.04f else .96f))
-        else -> (fadeIn(tween(Motion.Medium, Motion.Micro, Motion.Decelerate)) +
-            slideInHorizontally(tween(Motion.Long, easing = Motion.Decelerate)) { w -> if (forward) w / 12 else -w / 12 }) togetherWith
-            (fadeOut(tween(Motion.Micro, easing = Motion.Linear)) +
-                slideOutHorizontally(tween(Motion.Short, easing = Motion.Accelerate)) { w -> if (forward) -w / 12 else w / 12 })
+/** Returning to the previous destination reverses the push, including nested feature routes. */
+private fun AnimatedContentTransitionScope<String>.paneTransition(tv: Boolean, reduced: Boolean, back: Boolean, travel: Int): ContentTransform {
+    val forward = !back
+    val transform = when {
+        reduced -> fadeIn(tween(75)) togetherWith fadeOut(tween(1, delayMillis = 75))
+        tv && back -> fadeIn(tween(1)) togetherWith (fadeOut(tween(155)) +
+            scaleOut(tween(185, easing = Motion.Decelerate), targetScale = 1.012f))
+        tv -> (fadeIn(tween(180, easing = Motion.Decelerate)) +
+            scaleIn(tween(210, easing = Motion.Decelerate), initialScale = .985f)) togetherWith
+            fadeOut(tween(1, delayMillis = 180))
+        forward -> (fadeIn(tween(175, easing = Motion.Decelerate)) +
+            slideInHorizontally(tween(215, easing = Motion.Decelerate)) { minOf(it / 20, travel) }) togetherWith
+            fadeOut(tween(1, delayMillis = 215))
+        else -> fadeIn(tween(1)) togetherWith (fadeOut(tween(150)) +
+            slideOutHorizontally(tween(175, easing = Motion.Standard)) { minOf(it / 20, travel) })
     }
     // The deeper screen is above; on Back the leaving one stays above while it fades.
     return transform.using(null).apply { targetContentZIndex = if (forward) 1f else 0f }
@@ -96,7 +96,17 @@ private fun AnimatedContentTransitionScope<String>.paneTransition(tv: Boolean, r
 @Composable internal fun PaneHost(pane: String, modifier: Modifier = Modifier, content: @Composable AnimatedContentScope.(String) -> Unit) {
     val tv = LocalTelevision.current
     val motion = LocalMotion.current
-    AnimatedContent(pane, modifier.fillMaxSize(), label = "pane", transitionSpec = { paneTransition(tv, motion.reduced) }) { destination ->
+    val travel = with(androidx.compose.ui.platform.LocalDensity.current) { 20.dp.roundToPx() }
+    val history = remember { mutableListOf<String>() }
+    val back = remember(pane) {
+        val returning = pane == "root" || pane in history
+        if (pane == "root") history.clear()
+        else if (returning) history.subList(history.lastIndexOf(pane), history.size).clear()
+        history.add(pane)
+        if (history.size > 24) history.removeAt(0)
+        returning
+    }
+    AnimatedContent(pane, modifier.fillMaxSize(), label = "pane", transitionSpec = { paneTransition(tv, motion.reduced, back, travel) }) { destination ->
         val exiting = isExiting()
         Box(Modifier.fillMaxSize().inert(exiting)) {
             CompositionLocalProvider(LocalPaneExiting provides exiting) { content(destination) }
@@ -111,10 +121,11 @@ private fun AnimatedContentTransitionScope<String>.paneTransition(tv: Boolean, r
  */
 @Composable internal fun SectionHost(section: String, modifier: Modifier = Modifier, content: @Composable AnimatedContentScope.(String) -> Unit) {
     val motion = LocalMotion.current
+    val rise = with(androidx.compose.ui.platform.LocalDensity.current) { 12.dp.roundToPx() }
     AnimatedContent(section, modifier.fillMaxSize(), label = "section", transitionSpec = {
         val transform: ContentTransform = if (motion.reduced) fadeIn(tween(100)) togetherWith fadeOut(tween(1, delayMillis = 100))
         else (fadeIn(tween(200, easing = Motion.Decelerate)) +
-            slideInVertically(tween(Motion.Long, easing = Motion.Decelerate)) { it / 40 }) togetherWith
+            slideInVertically(tween(200, easing = Motion.Decelerate)) { minOf(it / 40, rise) }) togetherWith
             fadeOut(tween(1, delayMillis = 200))
         transform.apply { targetContentZIndex = 1f }
     }) { destination -> Box(Modifier.fillMaxSize().inert(isExiting())) { content(destination) } }

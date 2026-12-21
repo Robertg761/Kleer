@@ -101,6 +101,8 @@ class PlayerTvOverlayTest {
         press(KeyEvent.KEYCODE_DPAD_DOWN)
         compose.onNodeWithContentDescription("Show controls").assertExists()
         press(KeyEvent.KEYCODE_DPAD_RIGHT)
+        assertTrue(f.engine.seeks.isEmpty())
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
         compose.waitUntil(5_000) { f.engine.seeks.isNotEmpty() }
         assertEquals(START_MS + 10_000L, f.engine.seeks.single())
         seek().assertIsDisplayed().assertIsFocused()
@@ -122,6 +124,7 @@ class PlayerTvOverlayTest {
         press(KeyEvent.KEYCODE_DPAD_DOWN)
         press(KeyEvent.KEYCODE_DPAD_LEFT)
         press(KeyEvent.KEYCODE_DPAD_LEFT)
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
         compose.waitUntil(5_000) { f.engine.seeks.size >= 1 && f.controller.state.value.subtitlesForAMomentUntilMs != null }
         assertEquals("shown once, kept to where the viewer skipped back from", 1, f.engine.moments)
         assertEquals(START_MS + 2_000L, f.controller.state.value.subtitlesForAMomentUntilMs)
@@ -132,9 +135,30 @@ class PlayerTvOverlayTest {
         assertFalse(f.controller.state.value.preferences.options.subtitlesEnabled)
     }
 
+    @Test fun previewCancelsWithoutSeekingAndOkCommitsAccumulatedStepsOnce() = withPlayer { f ->
+        press(KeyEvent.KEYCODE_DPAD_RIGHT)
+        press(KeyEvent.KEYCODE_BACK)
+        assertTrue(f.engine.seeks.isEmpty())
+        seek().assertIsFocused()
+        repeat(2) { press(KeyEvent.KEYCODE_DPAD_RIGHT) }
+        assertTrue(f.engine.seeks.isEmpty())
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        assertEquals(listOf(START_MS + 20_000L), f.engine.seeks)
+    }
+
+    @Test fun turningOffPreviewsRestoresImmediateRemoteSteps() = withPlayer { f ->
+        compose.runOnIdle {
+            f.controller.updatePreferences(f.controller.state.value.preferences.copy(seekPreviews = false))
+        }
+        press(KeyEvent.KEYCODE_DPAD_RIGHT)
+        compose.waitUntil(5_000) { f.engine.seeks.isNotEmpty() }
+        assertEquals(listOf(START_MS + 10_000L), f.engine.seeks)
+    }
+
     @Test fun theTimelineAloneLeavesQuicklyAfterASeek() = withPlayer { f ->
         press(KeyEvent.KEYCODE_DPAD_DOWN)
         press(KeyEvent.KEYCODE_DPAD_LEFT)
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
         seek().assertIsDisplayed()
         compose.mainClock.advanceTimeBy(2_500)
         seek().assertDoesNotExist()
@@ -161,6 +185,8 @@ class PlayerTvOverlayTest {
     @Test fun backWhileTheTimelineAloneIsShowingHidesItAndStaysInThePlayer() = withPlayer { f ->
         press(KeyEvent.KEYCODE_DPAD_DOWN)
         press(KeyEvent.KEYCODE_DPAD_RIGHT)
+        assertTrue(f.engine.seeks.isEmpty())
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
         compose.waitUntil(5_000) { f.engine.seeks.isNotEmpty() }
         seek().assertIsDisplayed()
         press(KeyEvent.KEYCODE_BACK)

@@ -18,7 +18,7 @@ sealed interface AccountStep {
     /** Signed out, choosing how to sign in. */
     data object Start : AccountStep
     data object Email : AccountStep
-    data class Code(val email: String) : AccountStep
+    data class Code(val email: String, val resend: Int = 0) : AccountStep
     /** A TV showing its QR code while it waits for a phone. */
     data class TvCode(val code: String, val url: String) : AccountStep
     data object SignedIn : AccountStep
@@ -54,6 +54,7 @@ class AccountController(private val scope: CoroutineScope, private val sync: Acc
     private val mutable = MutableStateFlow(AccountUiState(sync.email.value,
         if (sync.email.value != null) AccountStep.SignedIn else AccountStep.Start))
     val state: StateFlow<AccountUiState> = mutable.asStateFlow()
+    private var emailJob: Job? = null
     private var tvJob: Job? = null
     /** A TV code to approve once this phone has signed in. */
     private var pendingTvCode: String? = null
@@ -81,11 +82,13 @@ class AccountController(private val scope: CoroutineScope, private val sync: Acc
     private fun run(doing: String? = null, block: suspend () -> Unit) {
         if (mutable.value.busy) return
         mutable.update { it.copy(busy = true, doing = doing, message = null) }
-        scope.launch {
+        val task = scope.launch {
             val message = try { block(); null } catch (cancelled: CancellationException) { throw cancelled }
                 catch (e: Exception) { AccountMessage.failure(e) }
-            mutable.update { it.copy(busy = false, doing = null, message = message ?: it.message) }
+            if (coroutineContext[Job]?.isActive == true)
+                mutable.update { it.copy(busy = false, doing = null, message = message ?: it.message) }
         }
+        if (doing == Doing.CODE) emailJob = task
     }
 
     private fun go(step: AccountStep, message: AccountMessage? = null) = mutable.update { it.copy(step = step, message = message) }
@@ -98,14 +101,17 @@ class AccountController(private val scope: CoroutineScope, private val sync: Acc
         val trimmed = email.trim()
         if (!trimmed.contains('@') || trimmed.length < 5) { mutable.update { it.copy(message = AccountMessage.error("Enter the email you want to use.")) }; return }
         // Asked again from the code step: nothing on screen changes, so say that it was sent.
-        val again = mutable.value.step is AccountStep.Code
+        val previous = mutable.value.step as? AccountStep.Code
+        val again = previous != null
         run(Doing.CODE) {
             sync.requestCode(trimmed)
-            go(AccountStep.Code(trimmed), if (again) AccountMessage.success("A new code is on its way to $trimmed.") else null)
+            if (kotlin.coroutines.coroutineContext[Job]?.isActive != true) return@run
+            go(AccountStep.Code(trimmed, previous?.let { it.resend + 1 } ?: 0), if (again) AccountMessage.success("A new code is on its way to $trimmed.") else null)
         }
     }
 
     fun verify(code: String) {
+        if (code.length != 6 || !code.all(Char::isDigit)) return
         val email = (mutable.value.step as? AccountStep.Code)?.email ?: return
         run(Doing.VERIFY) {
             sync.signInWithCode(email, code)
@@ -115,6 +121,10 @@ class AccountController(private val scope: CoroutineScope, private val sync: Acc
     }
 
     fun back() {
+        if (mutable.value.doing == Doing.CODE) {
+            emailJob?.cancel()
+            mutable.update { it.copy(busy = false, doing = null) }
+        }
         stopTv()
         go(when (mutable.value.step) {
             is AccountStep.Code -> AccountStep.Email

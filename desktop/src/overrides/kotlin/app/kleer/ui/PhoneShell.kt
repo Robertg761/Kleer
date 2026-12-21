@@ -177,18 +177,18 @@ import app.kleer.imports.*
     // The last loading look, by title and video: kept across a moment of missing details (see loadingLook).
     val lookMemory = remember { arrayOfNulls<Any>(2) }
 
-    // Shell-level black, drawn only: fade to black, swap, then reveal. Playback stays outside every animated layer.
+    // Shell-level black, drawn only: soften the swap without a black frame. Playback stays outside every animated layer.
     val scrim = remember { Animatable(0f) }
     var leavingPlayer by remember { mutableStateOf(false) }
-    fun throughBlack(swap: () -> Unit) {
+    fun revealPlayerChange(swap: () -> Unit) {
         if (motion.reduced) { swap(); return }
-        // Cut to black and swap in the same frame, then fade the new screen in. The swap is never deferred: a Back
+        // Dim briefly and swap in the same frame, then fade the new screen in. The swap is never deferred: a Back
         // pressed during a fade-out would otherwise act on the old pane while the delayed swap still happened.
         scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
-            scrim.snapTo(1f)
+            scrim.snapTo(.22f)
             swap()
             withFrameNanos { }
-            scrim.animateTo(0f, motion.tween(Motion.Long, easing = Motion.Standard))
+            scrim.animateTo(0f, motion.tween(180, easing = Motion.Standard))
         }
     }
 
@@ -243,7 +243,7 @@ import app.kleer.imports.*
         imports.pending(input); pane = "imports"; onImportConsumed()
     } }
     LaunchedEffect(importState.launch) { importState.launch?.let { selection ->
-        if (imports.consumeLaunch(selection)) { player.play(selection, playbackMetadata(null, selection), SourceChoice.PICKED_SLOW); throughBlack { pane = "player" } }
+        if (imports.consumeLaunch(selection)) { player.play(selection, playbackMetadata(null, selection), SourceChoice.PICKED_SLOW); revealPlayerChange { pane = "player" } }
     } }
     LaunchedEffect(Unit) {
         if (pane == "preparing" && !quickState.loading && quickState.result == null) pane = "root"
@@ -318,7 +318,7 @@ import app.kleer.imports.*
     fun leavePlayerThroughBlack() {
         if (leavingPlayer) return
         leavingPlayer = true
-        throughBlack { try { if (pane == "player") leavePlayer() } finally { leavingPlayer = false } }
+        revealPlayerChange { try { if (pane == "player") leavePlayer() } finally { leavingPlayer = false } }
     }
     fun leaveAddons() {
         if (pane != "addons") return // A second Back during the exit fade must not re-route.
@@ -357,7 +357,7 @@ import app.kleer.imports.*
                 if (target == null) leavePlayerThroughBlack()
                 else if (!leavingPlayer) {
                     leavingPlayer = true
-                    throughBlack { try { if (pane == "player") { player.stop(); pane = target } } finally { leavingPlayer = false } }
+                    revealPlayerChange { try { if (pane == "player") { player.stop(); pane = target } } finally { leavingPlayer = false } }
                 }
             }
             "imports" -> if (!imports.back()) { imports.cancel(); pane = "root" }
@@ -519,7 +519,7 @@ import app.kleer.imports.*
                 if (pane == "player") Box(Modifier.fillMaxSize().then(if (television) Modifier else topInset)) {
                     PlayerScreen(player, onChooseSource = ::leavePlayerThroughBlack,
                         onRefreshSources = if (imports.hasPlayback || state.details == null || state.videoId == null) null else {
-                            { stopPlaybackForSourcePicker(player, model); model.retryStreams(); throughBlack { pane = "streams" } }
+                            { stopPlaybackForSourcePicker(player, model); model.retryStreams(); revealPlayerChange { pane = "streams" } }
                         },
                         onStopPlayback = {
                             if (imports.hasPlayback) { returnImport(); pane = "imports" }
@@ -588,7 +588,7 @@ import app.kleer.imports.*
                                         player.updatePreferences(player.state.value.preferences.copy(preferredAddonKey = addonKey))
                                     }
                                     playbackOrigin = "streams"
-                                    imports.clearPlayback(); player.play(selection, playbackMetadata(shown.details, selection), pickedChoice(selection.stream), resuming = true); throughBlack { pane = "player" } }, onSetupProvider = { openAddons("streams") }) }
+                                    imports.clearPlayback(); player.play(selection, playbackMetadata(shown.details, selection), pickedChoice(selection.stream), resuming = true); revealPlayerChange { pane = "player" } }, onSetupProvider = { openAddons("streams") }) }
                             }
                             else -> if (television) Box(Modifier.fillMaxSize().onPreviewKeyEvent { userKeyed = true; false }) {
                                 // Composed before the content so its initial-focus request runs first and content focus

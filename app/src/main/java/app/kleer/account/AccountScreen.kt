@@ -112,11 +112,11 @@ private fun AccountMessage.Tone.feedback() = when (this) {
 }
 
 @Composable private fun CodeStep(c: AccountController, step: AccountStep.Code, busy: Boolean, doing: String?, focus: FocusRequester) {
-    var code by remember { mutableStateOf("") }
+    var code by remember(step) { mutableStateOf("") }
     Title("Check your email")
     Body("Type the 6-digit code we sent to ${step.email}.")
     TvSafeTextField(code, { code = it.filter(Char::isDigit).take(6) }, "Code", fieldModifier = Modifier.testTag("account-code"),
-        focusRequester = focus, placeholder = "123456", enabled = !busy, imeAction = ImeAction.Done, input = FieldInput.OneTimeCode, onImeAction = { c.verify(code) })
+        focusRequester = focus, placeholder = "123456", enabled = !busy, imeAction = ImeAction.Done, input = FieldInput.OneTimeCode, onImeAction = { if (!busy && code.length == 6) c.verify(code) })
     CinemaButton(if (doing == AccountController.Doing.VERIFY) "Signing in…" else "Sign in", { c.verify(code) }, Modifier.fillMaxWidth(),
         variant = ButtonVariant.Primary, enabled = !busy && code.length == 6)
     CinemaButton(if (doing == AccountController.Doing.CODE) "Sending…" else "Send a new code", { c.sendCode(step.email) },

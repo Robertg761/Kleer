@@ -470,7 +470,7 @@ private fun Modifier.topFade(height: Dp): Modifier = drawWithContent {
     // billboard's buttons by then (Down and a quick Up), the billboard keeps the title those buttons are showing.
     val onButtons = rememberUpdatedState(ctaFocused)
     LaunchedEffect(heroFocus) {
-        snapshotFlow { heroFocus.pending }.filterNotNull().distinctUntilChanged().collectLatest { delay(350); if (!onButtons.value) spotlight = it }
+        snapshotFlow { heroFocus.pending }.filterNotNull().distinctUntilChanged().collectLatest { delay(160); if (!onButtons.value) spotlight = it }
     }
     val rotate = featured.size > 1 && spotlight == null && !ctaFocused && !reduced && resumed && !exploring
     LaunchedEffect(rotate, featured.size) { if (rotate) while (true) { delay(9_000); index = (index + 1) % featured.size } }
@@ -480,7 +480,7 @@ private fun Modifier.topFade(height: Dp): Modifier = drawWithContent {
     val roomy = infoHeight >= 265.dp && hero?.resume == null
     // Clipped to the hero's own height: the push-in zooms past it and must not show through the shelf gaps.
     Box(Modifier.align(Alignment.TopStart).fillMaxWidth().height(heroHeight).clipToBounds()) {
-        HeroBackdrop(backdrop, Modifier.fillMaxSize(), kenBurns = true)
+        HeroBackdrop(backdrop, Modifier.fillMaxSize(), kenBurns = true, fadeMs = if (spotlight == null) Motion.Billboard else 320)
         // One cached picture for all three: the art moves under them on every frame of its push-in.
         Box(Modifier.fillMaxSize().cachedLayer()) {
             Box(Modifier.fillMaxSize().background(CinemaScrims.heroTop))

@@ -213,7 +213,7 @@ private val RotateIcon: ImageVector by lazy {
     LaunchedEffect(pulse) {
         if (pulse > 0 && !motion.reduced) {
             ring.snapTo(0f)
-            ring.animateTo(1f, tween(Motion.XLong, easing = Motion.Decelerate))
+            ring.animateTo(1f, tween(215, easing = Motion.Decelerate))
         }
     }
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically) {
@@ -224,9 +224,9 @@ private val RotateIcon: ImageVector by lazy {
         }) { tint ->
             AnimatedContent(playing, transitionSpec = {
                 (fadeIn(motion.tween(Motion.Short, easing = Motion.Decelerate)) +
-                    scaleIn(motion.tween(Motion.Medium, easing = Motion.Decelerate), initialScale = .5f)) togetherWith
+                    scaleIn(motion.tween(150, easing = Motion.Decelerate), initialScale = if (motion.reduced) 1f else .85f)) togetherWith
                     (fadeOut(motion.tween(Motion.Micro, easing = Motion.Linear)) +
-                        scaleOut(motion.tween(Motion.Short, easing = Motion.Accelerate), targetScale = .5f)) using SizeTransform(clip = false)
+                        scaleOut(motion.tween(Motion.Short, easing = Motion.Accelerate), targetScale = if (motion.reduced) 1f else .85f)) using SizeTransform(clip = false)
             }, contentAlignment = Alignment.Center, label = "play pause") { isPlaying ->
                 Icon(if (isPlaying) KleerIcons.Pause else Icons.Default.PlayArrow, null, Modifier.size(main * .5f), tint = tint)
             }

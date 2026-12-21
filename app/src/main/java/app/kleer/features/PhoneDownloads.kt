@@ -42,7 +42,8 @@ internal data class DownloadRecord(
         fun keyOf(type: String, metaId: String, videoId: String) = if (type == "series") "$metaId/$videoId" else metaId
         /** A file name made of letters and digits only, so no addon text reaches the file system. */
         fun fileNameFor(key: String, extension: String?): String {
-            val safe = key.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9]+"), "-").trim('-').take(80).ifEmpty { "video" }
+            // Distinct provider IDs can normalize to the same basename. Existing records retain their stored names.
+            val safe = java.util.UUID.nameUUIDFromBytes(key.toByteArray()).toString()
             val ext = extension?.lowercase(Locale.ROOT)?.takeIf { it.matches(Regex("[a-z0-9]{2,4}")) } ?: "mkv"
             return "$safe.$ext"
         }
@@ -149,10 +150,30 @@ internal class DownloadStore(private val read: () -> String?, private val write:
     fun get(key: String) = all().firstOrNull { it.key == key }
     fun usedBytes(): Long = all().sumOf { if (it.state == DownloadState.Done) it.totalBytes.coerceAtLeast(it.bytes) else it.bytes }
 
+    private val pending = mutableMapOf<String, Any>()
+    fun reserve(key: String, retry: Boolean, expired: Boolean): Any? = synchronized(lock) {
+        val existing = get(key)
+        if (key in pending || when {
+            expired -> existing?.state != DownloadState.Queued || existing.systemId >= 0
+            retry -> existing?.state != DownloadState.Failed
+            else -> existing != null
+        }) null else Any().also { pending[key] = it }
+    }
+    fun owns(key: String, token: Any) = synchronized(lock) { pending[key] === token }
+    fun release(key: String, token: Any) = synchronized(lock) { pending.remove(key, token) }
+    fun publish(record: DownloadRecord, token: Any): Boolean = synchronized(lock) {
+        if (!pending.remove(record.key, token)) return false
+        put(record)
+        true
+    }
+
     fun put(record: DownloadRecord) = edit { list -> listOf(record) + list.filterNot { it.key == record.key } }
     fun update(key: String, change: (DownloadRecord) -> DownloadRecord) = edit { list -> list.map { if (it.key == key) change(it) else it } }
-    fun remove(key: String) = edit { list -> list.filterNot { it.key == key } }
-    fun clear() = edit { emptyList() }
+    fun remove(key: String) = synchronized(lock) {
+        pending.remove(key)
+        edit { list -> list.filterNot { it.key == key } }
+    }
+    fun clear() = synchronized(lock) { pending.clear(); edit { emptyList() } }
     fun position(key: String, positionMs: Long, durationMs: Long) = update(key) { it.copy(positionMs = positionMs.coerceAtLeast(0), durationMs = durationMs.coerceAtLeast(0)) }
 
     /** Takes the system's answers for the transfers still running. A finished one is renamed and handed over. */

@@ -70,6 +70,8 @@ import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -181,8 +183,8 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
     // holds still between real changes, so a tick (or every repeat of a held seek key) no longer recomposes the player.
     val ticking = controller.state.collectAsState()
     val state by remember { derivedStateOf { ticking.value.copy(positionMs = 0, bufferedPositionMs = 0) } }
-    val input = rememberSeekInputOwner(controller)
-    val previewing by remember(input) { derivedStateOf { input.gesture.previewMs != null } }
+    val input = rememberSeekInputOwner(controller, television)
+    val previewing by remember(input) { derivedStateOf { input.previewMs != null } }
     DisposableEffect(Unit) {
         PlayerPresence.shown.value = true
         onDispose { PlayerPresence.shown.value = false }
@@ -237,7 +239,7 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
     var resumeDismissedFor by remember { mutableLongStateOf(-1L) }
     var nextCancelledFor by remember { mutableLongStateOf(-1L) }
     var nextCountdown by remember { mutableStateOf<Int?>(null) }
-    var seekFeedback by remember { mutableStateOf<Pair<Boolean, Long>?>(null) }
+    var seekFeedback by remember(state.sourceGeneration) { mutableStateOf<Pair<Long, Long>?>(null) }
     var swarmEmpty by remember { mutableStateOf(false) }
     val waitingForPeers = state.sourceStatus in setOf(TorrentPlaybackStatus.FINDING_PEERS, TorrentPlaybackStatus.STALLED) &&
         (state.torrentPeers ?: 0) == 0 && state.phase in setOf(PlaybackPhase.RESOLVING, PlaybackPhase.BUFFERING)
@@ -266,7 +268,9 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
     // After the panel's exit animation, focus must be on the opener, never fall back to the top-left Back arrow.
     LaunchedEffect(settle) {
         val target = settle ?: return@LaunchedEffect
-        delay(Motion.Medium + 120L)
+        val lastPress = lastInteraction
+        delay(150)
+        if (lastPress != lastInteraction) { settle = null; return@LaunchedEffect }
         if (controlsVisible && selector == null && !bottomFocus[0] && !pictureInPicture)
             runCatching { launcherFocus.getValue(target).requestFocus() }
         settle = null
@@ -323,7 +327,7 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
     LaunchedEffect(lockHint) { if (lockHint) { delay(2_000); lockHint = false } }
     val speedAvailable = state.canChooseSpeed()
     // Functions, not values: they read the ticking position, so they are called only where the time is drawn.
-    fun position(): Long = input.gesture.previewMs ?: ticking.value.positionMs
+    fun position(): Long = input.previewMs ?: ticking.value.positionMs
     val duration = state.knownDuration()
     val latestClock by rememberUpdatedState(wallClockMs)
     var now by remember { mutableLongStateOf(wallClockMs()) }
@@ -495,7 +499,7 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
     val skipNow by remember { derivedStateOf {
         val now = ticking.value
         if (now.live || now.phase !in setOf(PlaybackPhase.PLAYING, PlaybackPhase.PAUSED, PlaybackPhase.BUFFERING)) null
-        else skips.value.at(input.gesture.previewMs ?: now.positionMs)
+        else skips.value.at(input.previewMs ?: now.positionMs)
             // Skipping by themselves: no button for a part that is about to be jumped past (AutoSkip.kt).
             ?.takeIf { !autoSkipping || autoSkipper.offersButton(it) }
     } }
@@ -511,7 +515,7 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
     val creditsNext by remember { derivedStateOf {
         val now = ticking.value
         val length = now.knownDuration()
-        val at = input.gesture.previewMs ?: now.positionMs
+        val at = input.previewMs ?: now.positionMs
         // Where the databases say the credits begin, when they do; otherwise the last half minute or so.
         val creditsStart = skips.value.creditsStartMs
         hasNextEpisode && !now.live && !now.shortSource && length != null && creditsDismissedFor != now.sourceGeneration &&
@@ -532,15 +536,14 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
     }
     /**
      * The viewer chose to watch from [positionMs] (a chapter): an intro or recap there, or starting a moment later, is
-     * theirs, with the Skip button instead of a jump ([AutoSkipper.choseToWatch]). The Chapters list calls this once
-     * the stacks are joined.
+     * theirs, with the Skip button instead of a jump ([AutoSkipper.choseToWatch]). The Chapters list calls this before seeking.
      */
-    @Suppress("UNUSED") fun watchFrom(positionMs: Long) {
+    fun watchFrom(positionMs: Long) {
         autoSkipper.choseToWatch(positionMs, skips.value)
         controller.seekTo(positionMs)
     }
     var skippedNote by remember { mutableStateOf<SkipNote?>(null) }
-    AutoSkipEffect(autoSkipping, autoSkipper, ticking, { skips.value }, { input.gesture.previewMs != null }) { segment ->
+    AutoSkipEffect(autoSkipping, autoSkipper, ticking, { skips.value }, { input.previewMs != null }) { segment ->
         if (skip(segment)) skippedNote = SkipNote(segment.kind)
     }
     LaunchedEffect(skippedNote) { if (skippedNote != null) { delay(AutoSkipper.NOTE_MS); skippedNote = null } }
@@ -549,6 +552,7 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
     val skipFloating = started && skipNow != null && skipNow != skipDismissed && !controlsLocked && !pictureInPicture && selector == null &&
         (!television || !controlsVisible)
     BackHandler(television && skipFloating && !creditsNext) { skipDismissed = skipNow }
+    BackHandler(television && previewing && selector == null) { input.cancel() }
     // The strip's Skip button. When the part is over it leaves, but if it has focus the timeline takes focus first:
     // removed while focused, the button would hand focus to whatever sits next to it.
     var stripSkip by remember { mutableStateOf<SkipSegment?>(null) }
@@ -571,8 +575,12 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
     fun doubleTapSeek(x: Float, width: Int) {
         if (!controller.state.value.canSeekRelative() || width <= 0) return
         val forward = x > width / 2f
+        val before = controller.state.value.positionMs
         input.seekStep(forward)
-        seekFeedback = forward to SystemClock.uptimeMillis()
+        val delta = controller.state.value.positionMs - before
+        val previous = seekFeedback?.first ?: 0L
+        val total = if (forward == (previous > 0)) previous + delta else delta
+        seekFeedback = total to SystemClock.uptimeMillis()
     }
     /**
      * Remote/headset media keys. The media session handles them in the background; on the player
@@ -643,6 +651,7 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
     val playbackDetails = androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     CompositionLocalProvider(LocalTelevision provides television, LocalPlaybackDetails provides playbackDetails) {
         BoxWithConstraints(modifier.fillMaxSize().background(Color.Black)
+            .onGloballyPositioned { input.overlayOrigin = it.positionInRoot() }
             .onPreviewKeyEvent { event ->
                 lastInteraction = SystemClock.uptimeMillis()
                 controller.unattendedAutoplays = 0
@@ -650,6 +659,10 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                 if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) resumedByRemote = false
                 when {
                     pictureInPicture || selector != null -> false
+                    television && input.previewMs != null && event.key in setOf(Key.DirectionCenter, Key.Enter, Key.NumPadEnter) -> {
+                        if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) input.confirm()
+                        true
+                    }
                     // The remote's CC key toggles subtitles without opening a menu.
                     code == KeyEvent.KEYCODE_CAPTIONS && active -> {
                         if (event.type == KeyEventType.KeyDown) { toggleCaptions(); showControls() }
@@ -692,6 +705,8 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                 }
             }) {
             val motion = LocalMotion.current
+            val rise = with(androidx.compose.ui.platform.LocalDensity.current) { if (motion.reduced) 0 else 12.dp.roundToPx() }
+            val panelTravel = with(androidx.compose.ui.platform.LocalDensity.current) { if (motion.reduced) 0 else 28.dp.roundToPx() }
             val gutter = playerGutter()
             // Phone landscape and other short, wide windows (PhoneShell's compactHeight rule). TV keeps its 10-foot layout.
             val compact = !television && maxHeight < 480.dp && maxWidth > 540.dp
@@ -704,7 +719,7 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
             val centerTransport = !television && !pictureInPicture && !syncOpen && !controlsLocked && active && !preparing &&
                 state.failure == null
             // A menu has the screen to itself: the transport steps back, as the television's strip does.
-            val centerShown = centerTransport && controlsVisible && !panelOpen
+            val centerShown = centerTransport && controlsVisible && !panelOpen && !previewing
             val roomy = !compact && minOf(maxWidth, maxHeight) >= 600.dp
             val centerMain = if (roomy) 84.dp else if (compact) 64.dp else 72.dp
             val centerSide = if (roomy) 60.dp else if (compact) 48.dp else 52.dp
@@ -773,9 +788,12 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                 heldBusy?.let { PlayerBusyChip(it) }
             }
 
-            seekFeedback?.takeIf { !pictureInPicture }?.let { (forward, _) ->
-                CinemaText(secondsWords(state.preferences.seekStepMs / 1000 * if (forward) 1 else -1, signed = true),
-                    Modifier.align(if (forward) Alignment.CenterEnd else Alignment.CenterStart).padding(horizontal = 48.dp)
+            val heldFeedback = rememberHeld(seekFeedback)
+            AnimatedVisibility(seekFeedback != null && !pictureInPicture,
+                Modifier.align(if ((heldFeedback?.first ?: 0L) >= 0) Alignment.CenterEnd else Alignment.CenterStart),
+                enter = fadeIn(motion.tween(85)), exit = fadeOut(motion.tween(125))) {
+                CinemaText(secondsWords((heldFeedback?.first ?: 0L) / 1000, signed = true),
+                    Modifier.padding(horizontal = 48.dp)
                         // A narrow screen has the seek discs under these words: they go just above the transport's line.
                         .offset(y = if (centerTransport && maxWidth < 600.dp) -(centerMain / 2 + 40.dp) else 0.dp)
                         .clip(CinemaShapes.Pill).background(Color.Black.copy(alpha = .55f)).padding(horizontal = 16.dp, vertical = 8.dp)
@@ -939,13 +957,13 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                     .size(width = centerMain + (centerGap - 8.dp) * 2, height = centerMain * 3)
                     .pointerInput(Unit) { detectTapGestures(onTap = { touchPlayPause() }) })
 
-                val enter = fadeIn(motion.tween(Motion.Medium, easing = Motion.Decelerate))
-                val exit = fadeOut(motion.tween(Motion.Short, easing = Motion.Linear))
+                val enter = fadeIn(motion.tween(180, easing = Motion.Decelerate))
+                val exit = fadeOut(motion.tween(130, easing = Motion.Linear))
                 // A television has no top bar: the remote's Back hides the overlay and then leaves, and the title sits
                 // in the strip at the bottom.
                 AnimatedVisibility(controlsVisible && !television, Modifier.align(Alignment.TopCenter),
-                    enter = enter + slideInVertically(motion.tween(Motion.Medium, easing = Motion.Decelerate)) { -it / 3 },
-                    exit = exit + slideOutVertically(motion.tween(Motion.Short, easing = Motion.Accelerate)) { -it / 4 }) {
+                    enter = enter + slideInVertically(motion.tween(180, easing = Motion.Decelerate)) { -rise },
+                    exit = exit + slideOutVertically(motion.tween(130, easing = Motion.Accelerate)) { -rise }) {
                     PlayerTopBar(headline.first, headline.second,
                         sleepRemaining?.let { "Sleep in ${sleepLeft(it)}" }, onBack = onBack ?: onChooseSource,
                         onPictureInPicture = onPictureInPicture?.takeIf { active && state.phase != PlaybackPhase.RESOLVING }
@@ -960,8 +978,8 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                 }
 
                 AnimatedVisibility(centerShown, Modifier.align(Alignment.Center),
-                    enter = enter + scaleIn(motion.tween(Motion.Medium, easing = Motion.Decelerate), initialScale = .88f),
-                    exit = exit + scaleOut(motion.tween(Motion.Short, easing = Motion.Accelerate), targetScale = .94f)) {
+                    enter = enter + scaleIn(motion.tween(180, easing = Motion.Decelerate), initialScale = if (motion.reduced) 1f else .96f),
+                    exit = exit + scaleOut(motion.tween(130, easing = Motion.Accelerate), targetScale = if (motion.reduced) 1f else .97f)) {
                     PlayerCenterTransport(state.playWhenReady, state.preferences.seekStepMs / 1000, state.canSeekRelative(),
                         touchToggles, onToggle = ::touchPlayPause, onRewind = { input.seekStep(false) },
                         onForward = { input.seekStep(true) },
@@ -1064,8 +1082,8 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                 // The scrubber and buttons give way to the ended/failed card instead of competing with it, and to the
                 // preparing layer: its status and Cancel sat on top of the seek bar and the transport buttons.
                 AnimatedVisibility(controlsVisible && active && !preparing, Modifier.align(Alignment.BottomCenter),
-                    enter = enter + slideInVertically(motion.tween(Motion.Medium, easing = Motion.Decelerate)) { it / 5 },
-                    exit = exit + slideOutVertically(motion.tween(Motion.Short, easing = Motion.Accelerate)) { it / 8 }) {
+                    enter = enter + slideInVertically(motion.tween(180, easing = Motion.Decelerate)) { rise },
+                    exit = exit + slideOutVertically(motion.tween(130, easing = Motion.Accelerate)) { rise }) {
                     val narrow = maxWidth < 760.dp
                     // A phone held upright fits Audio & subtitles and Playback settings on one line at the smaller size.
                     val pillSize = if (compact || maxWidth < 480.dp) ButtonSize.Compact else ButtonSize.Regular
@@ -1134,7 +1152,10 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                                 }
                             }) { slot ->
                             SeekControl(input, ticking.value, slot.focusRequester(seekFocus)
-                                .semantics { onClick(label = if (state.playWhenReady) "Pause" else "Play") { remotePlayPause(); true } }
+                                .semantics { onClick(label = if (previewing) "Seek here" else if (state.playWhenReady) "Pause" else "Play") {
+                                    if (previewing) input.confirm() else remotePlayPause()
+                                    true
+                                } }
                                 .onKeyEvent { event ->
                                     val down = event.type == KeyEventType.KeyDown
                                     when (event.key) {
@@ -1304,22 +1325,22 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                     else minOf(420.dp, maxWidth - 48.dp)
                 AnimatedVisibility(panelOpen,
                     Modifier.align(if (side) Alignment.CenterEnd else Alignment.BottomCenter),
-                    enter = fadeIn(motion.tween(Motion.Medium, easing = Motion.Decelerate)) + (if (side)
-                        slideInHorizontally(motion.tween(Motion.Medium, easing = Motion.Decelerate)) { it / 2 }
-                    else slideInVertically(motion.tween(Motion.Medium, easing = Motion.Decelerate)) { it / 2 }),
-                    exit = fadeOut(motion.tween(Motion.Short, easing = Motion.Linear)) + (if (side)
-                        slideOutHorizontally(motion.tween(Motion.Short, easing = Motion.Accelerate)) { it / 2 }
-                    else slideOutVertically(motion.tween(Motion.Short, easing = Motion.Accelerate)) { it / 2 })) {
+                    enter = fadeIn(motion.tween(200, easing = Motion.Decelerate)) + (if (side)
+                        slideInHorizontally(motion.tween(200, easing = Motion.Decelerate)) { panelTravel }
+                    else slideInVertically(motion.tween(200, easing = Motion.Decelerate)) { panelTravel }),
+                    exit = fadeOut(motion.tween(135, easing = Motion.Linear)) + (if (side)
+                        slideOutHorizontally(motion.tween(135, easing = Motion.Accelerate)) { panelTravel }
+                    else slideOutVertically(motion.tween(135, easing = Motion.Accelerate)) { panelTravel })) {
                     val exiting = isExiting()
                     PlayerPanelSurface(side, Modifier.inert(exiting).then(if (side) Modifier.fillMaxHeight().width(panelWidth)
                         else Modifier.widthIn(max = 640.dp).fillMaxWidth().heightIn(max = maxHeight * .9f))) {
                         AnimatedContent(held, Modifier.then(if (side) Modifier.fillMaxSize() else Modifier.fillMaxWidth()),
                             transitionSpec = {
                                 val forward = targetState != PlayerSelector.SETTINGS && initialState != PlayerSelector.SUBTITLE_LANGUAGE
-                                (fadeIn(motion.tween(Motion.Medium, Motion.Micro, Motion.Decelerate)) +
-                                    slideInHorizontally(motion.tween(Motion.Medium, easing = Motion.Decelerate)) { if (forward) it / 4 else -it / 4 }) togetherWith
-                                    (fadeOut(motion.tween(Motion.Short, easing = Motion.Linear)) +
-                                        slideOutHorizontally(motion.tween(Motion.Short, easing = Motion.Accelerate)) { if (forward) -it / 4 else it / 4 }) using
+                                (fadeIn(motion.tween(165, 0, Motion.Decelerate)) +
+                                    slideInHorizontally(motion.tween(200, easing = Motion.Decelerate)) { if (forward) rise else -rise }) togetherWith
+                                    (fadeOut(motion.tween(135, easing = Motion.Linear)) +
+                                        slideOutHorizontally(motion.tween(135, easing = Motion.Accelerate)) { if (forward) -rise else rise }) using
                                     SizeTransform(clip = true)
                             }, label = "player panel page") { kind ->
                             if (kind == PlayerSelector.EPISODES) EpisodePicker(seasons, headline.first, state.playWhenReady,
@@ -1341,13 +1362,15 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                                     onOpenSubtitleLanguage = ::openSubtitleLanguage,
                                     onOpenSync = { selector = PlayerSelector.SYNC; controlsVisible = false },
                                     onOpenSoundSync = { selector = PlayerSelector.SOUND_SYNC; controlsVisible = false },
-                                    compactControls = compact, onStopPlayback = onStopPlayback, previousEpisodeLabel = previousEpisodeLabel,
+                                    onChapter = ::watchFrom, compactControls = compact, onStopPlayback = onStopPlayback, previousEpisodeLabel = previousEpisodeLabel,
                                     onPreviousEpisode = onPreviousEpisode, skipAvailable = skipLookup != null)
                             }
                         }
                     }
                 }
             }
+            if (controlsVisible && previewing && !pictureInPicture && !panelOpen && !controlsLocked)
+                SeekBubble(input, state)
         }
     }
 }
@@ -1408,7 +1431,7 @@ private fun PlayerPanelBody(kind: PlayerSelector, controller: PlaybackController
     subtitleLanguage: String?, restoreSubtitleLanguage: String?, subtitleLanguageFocus: FocusRequester,
     clearSubtitleRestore: () -> Unit, onOpenSubtitleLanguage: (String) -> Unit, onOpenSync: () -> Unit,
     onOpenSoundSync: () -> Unit,
-    compactControls: Boolean, onStopPlayback: (() -> Unit)?,
+    onChapter: (Long) -> Unit, compactControls: Boolean, onStopPlayback: (() -> Unit)?,
     previousEpisodeLabel: String?, onPreviousEpisode: () -> Unit, skipAvailable: Boolean) {
     val currentChoiceFocus = remember(kind) { FocusRequester() }
     val pendingRestore by rememberUpdatedState(restoreFocus)
@@ -1511,7 +1534,7 @@ private fun PlayerPanelBody(kind: PlayerSelector, controller: PlaybackController
             PlayerSelector.SYNC, PlayerSelector.SOUND_SYNC -> Unit // Rendered as a non-modal strip over the video.
             PlayerSelector.EPISODES -> Unit // The episode picker is its own page (EpisodePicker).
             PlayerSelector.CHAPTERS -> ChapterChoices(state.chapters, controller.state.value.positionMs, ::focusCurrent) { startMs ->
-                controller.seekTo(startMs); onCloseAll(true)
+                onChapter(startMs); onCloseAll(true)
             }
             PlayerSelector.SLEEP -> {
                 CinemaText("Pause playback after a while. Stopping or changing videos clears this timer.",
@@ -1550,6 +1573,11 @@ private fun PlayerPanelBody(kind: PlayerSelector, controller: PlaybackController
                     PanelRow(skipStepLabel(step), { onAccept { it.copy(seekStepMs = step) } }, focusCurrent(selected), selected = selected)
                 }
                 // A separate toggle stays on this page until a step is chosen.
+                PanelSwitchRow("Seek previews", state.preferences.seekPreviews, {
+                    val current = controller.state.value.preferences
+                    controller.updatePreferences(current.copy(seekPreviews = !current.seekPreviews))
+                }, supporting = if (television) "Left or right to preview, OK to seek, Back to cancel"
+                    else "Drag to preview. Slide up for finer control.")
                 val progressive = state.preferences.progressiveSeeking
                 PanelSwitchRow("Progressive seeking", progressive, {
                     val current = controller.state.value.preferences

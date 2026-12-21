@@ -678,8 +678,8 @@ internal fun watchedIcon(watched: Boolean) = if (watched) Icons.Default.Check el
     }
     val episode = state.details?.videos?.firstOrNull { it.id == state.videoId }
     val hPad = if (television) 48.dp else 20.dp
-    val refresh: @Composable () -> Unit = {
-        CinemaButton("Refresh sources", { model.reloadStreams() }, Modifier.actionDescription("Refresh sources for $title"),
+    val refresh: @Composable (Boolean) -> Unit = { compact ->
+        CinemaButton(if (compact) "Refresh" else "Refresh sources", { model.reloadStreams() }, Modifier.actionDescription("Refresh sources for $title"),
             variant = ButtonVariant.Glass, size = ButtonSize.Compact, icon = Icons.Default.Refresh, enabled = !state.streamsLoading)
     }
     // Loading finished with nothing playable: why (no addon, an addon that failed, nothing found) and what to do next.
@@ -787,7 +787,7 @@ internal fun watchedIcon(watched: Boolean) = if (watched) Icons.Default.Check el
                         ?: CinemaText(title, style = CinemaStyle.Headline, maxLines = 2)
                     episode?.let { CinemaText(episodeLabel(it), style = CinemaStyle.TitleS, color = CinemaColors.TextSecondary, maxLines = 2) }
                     status()
-                    if (ranked.isNotEmpty()) Box(Modifier.padding(top = 8.dp)) { refresh() }
+                    if (ranked.isNotEmpty()) Box(Modifier.padding(top = 8.dp)) { refresh(false) }
                 }
                 // A lazy list keeps its place by the key of its first visible item. While sources load that item is a
                 // placeholder, so when the sources arrived above it the list followed it to the bottom: the best match
@@ -811,11 +811,13 @@ internal fun watchedIcon(watched: Boolean) = if (watched) Icons.Default.Check el
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = hPad, end = hPad, top = 12.dp, bottom = 40.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 pinnedHeader(false, key = "toolbar") {
-                    // Back and Refresh share one row; provider setup moves into the empty state.
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        BackPill(backLabel, onBack, restorationFocus("back", { focus }, onFocus))
-                        Spacer(Modifier.weight(1f))
-                        if (ranked.isNotEmpty()) refresh()
+                    BoxWithConstraints(Modifier.fillMaxWidth()) {
+                        val compact = maxWidth < 340.dp || androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.15f
+                        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            BackPill(if (compact) "Back" else backLabel, onBack,
+                                restorationFocus("back", { focus }, onFocus).actionDescription(backLabel))
+                            if (ranked.isNotEmpty()) refresh(compact)
+                        }
                     }
                 }
                 item(key = "heading") {

@@ -5,6 +5,15 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.ViewTreeObserver
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.layout.ContentScale
+import app.kleer.ui.LocalTelevision
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -13,6 +22,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
@@ -46,6 +57,9 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.kleer.playback.*
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -62,9 +76,50 @@ internal class SeekInputOwner(
     private val controller: PlaybackController,
     private val view: View,
     private val lifecycle: Lifecycle,
+    private val television: Boolean = false,
 ) {
     var gesture by mutableStateOf(SeekGesture())
         private set
+    var overlayOrigin by mutableStateOf(Offset.Zero)
+    var barOrigin by mutableStateOf(Offset.Zero)
+    var barWidth by mutableIntStateOf(0)
+    private var pending by mutableStateOf<SeekGestureCommit?>(null)
+    val previewMs: Long? get() = gesture.previewMs ?: pending?.targetMs
+    val awaitingConfirmation get() = pending != null
+    private var source: SeekPreviewSource? = null
+    private var sourceToken = -1L
+    private val frames = android.util.LruCache<Long, android.graphics.Bitmap>(20)
+
+    fun previewSource(token: Long): SeekPreviewSource? {
+        if (sourceToken != token) {
+            sourceToken = token
+            source = null
+            frames.evictAll()
+        }
+        if (source == null) source = controller.seekPreviewSource(token)
+        return source
+    }
+
+    suspend fun thumbnail(token: Long, position: Long): android.graphics.Bitmap? {
+        val reader = previewSource(token) ?: return null
+        val bucket = position / (if (reader.remote) 5000L else 1500L)
+        frames.get(bucket)?.let { return it }
+        delay(if (reader.remote) 170L else 65L)
+        val frame = reader.frame(position) ?: return null
+        if (controller.state.value.sourceGeneration != token || sourceToken != token || disposed) return null
+        frames.put(bucket, frame)
+        return frame
+    }
+
+    fun confirm() {
+        val now = context()
+        val token = pending?.sourceGeneration ?: gesture.expiry?.sourceGeneration
+        val target = previewMs
+        cancel()
+        if (now.enabled && token == now.sourceGeneration && target != null)
+            controller.seekTo(seekTarget(target, 0L, now.durationMs), stepped = true)
+    }
+
     var focused by mutableStateOf(false)
         private set
     private var windowFocused = view.hasWindowFocus()
@@ -85,12 +140,14 @@ internal class SeekInputOwner(
 
     private fun context(key: Boolean = false): SeekGestureContext {
         val current = controller.state.value
-        return SeekGestureContext(current.sourceGeneration, current.positionMs,
+        val position = pending?.takeIf { key && it.sourceGeneration == current.sourceGeneration }?.targetMs ?: current.positionMs
+        return SeekGestureContext(current.sourceGeneration, position,
             current.knownDuration(), current.seekability, current.preferences,
             current.canSeekRelative() && available(key))
     }
 
     fun cancel() {
+        pending = null
         gesture = gesture.reduce(context(), SeekGestureEvent.Cancel, SystemClock.uptimeMillis()).state
         ownedPress = null
     }
@@ -126,9 +183,16 @@ internal class SeekInputOwner(
         if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) cancel()
     }
 
-    fun dispose() { cancel(); disposed = true }
+    fun dispose() { cancel(); disposed = true; source = null; frames.evictAll() }
 
     fun contextChanged() {
+        val now = context()
+        if (pending != null && (pending?.sourceGeneration != now.sourceGeneration || !now.enabled ||
+                !now.preferences.seekPreviews || now.durationMs == null)) pending = null
+        if (sourceToken != now.sourceGeneration || !now.preferences.seekPreviews) {
+            source = null
+            frames.evictAll()
+        }
         gesture = gesture.reduce(context(), SeekGestureEvent.ContextChanged, SystemClock.uptimeMillis()).state
     }
 
@@ -136,6 +200,8 @@ internal class SeekInputOwner(
         val before = context(key)
         val result = gesture.reduce(before, event, SystemClock.uptimeMillis())
         gesture = result.state
+        if (event is SeekGestureEvent.KeyDown && gesture.previewMs != null || event is SeekGestureEvent.DragStart)
+            pending = null
         result.commit?.let { commit ->
             // Check again at the engine boundary, including mutations before recomposition.
             val current = context(key)
@@ -144,6 +210,11 @@ internal class SeekInputOwner(
                 current.seekability == before.seekability &&
                 (key || current.durationMs != null)) {
                 // A key press is the viewer's own skip; a drag is a scrub ([app.kleer.playback.SkipBackSubtitles]).
+                if (television && key && current.preferences.seekPreviews && current.durationMs != null &&
+                    ownedPress?.keyCode in listOf(KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT)) {
+                    pending = commit
+                    return
+                }
                 controller.seekTo(seekTarget(commit.targetMs, 0, current.durationMs), stepped = key)
             }
         }
@@ -235,10 +306,13 @@ internal class SeekInputOwner(
 }
 
 @Composable
-internal fun rememberSeekInputOwner(controller: PlaybackController): SeekInputOwner {
+internal fun rememberSeekInputOwner(controller: PlaybackController, television: Boolean = LocalTelevision.current): SeekInputOwner {
     val view = LocalView.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val owner = remember(controller, view, lifecycle) { SeekInputOwner(controller, view, lifecycle) }
+    val owner = remember(controller, view, lifecycle, television) { SeekInputOwner(controller, view, lifecycle, television) }
+    LaunchedEffect(owner, owner.awaitingConfirmation, if (owner.awaitingConfirmation) owner.previewMs else null) {
+        if (owner.awaitingConfirmation) { delay(15_000); owner.cancel() }
+    }
     DisposableEffect(owner, view, lifecycle) {
         val tree = view.viewTreeObserver
         val windowListener = ViewTreeObserver.OnWindowFocusChangeListener(owner::windowFocusChanged)
@@ -276,11 +350,11 @@ internal fun SeekControl(owner: SeekInputOwner, state: PlaybackState, modifier: 
     /** The television timeline: a thinner track and thumb, and focusable even when the source cannot seek. */
     slim: Boolean = false) {
     val duration = state.knownDuration()
-    val position = owner.gesture.previewMs ?: state.positionMs
+    val position = owner.previewMs ?: state.positionMs
     val fraction = duration?.let { (position.coerceIn(0, it).toDouble() / it).toFloat() } ?: 0f
     val buffered = duration?.let { (state.bufferedPositionMs.coerceIn(0, it).toDouble() / it).toFloat() } ?: 0f
     val enabled = state.canSeekRelative()
-    val previewing = owner.gesture.previewMs != null
+    val previewing = owner.previewMs != null
     val motion = LocalMotion.current
     // Focus and scrubbing share one "engaged" value: the track thickens and the thumb grows with a halo.
     val engaged = animateFloatAsState(if (enabled && (owner.focused || previewing)) 1f else 0f,
@@ -300,6 +374,7 @@ internal fun SeekControl(owner: SeekInputOwner, state: PlaybackState, modifier: 
     // Chapter marks change only with the file or its duration, never with the position.
     val marks = remember(state.chapters, duration) { chapterMarks(state.chapters, duration) }
     Box(modifier.fillMaxWidth().height(barHeight).onSizeChanged { widthPx = it.width }
+        .onGloballyPositioned { owner.barOrigin = it.positionInRoot(); owner.barWidth = it.size.width }
         .semantics {
             contentDescription = "Seek position"
             stateDescription = when {
@@ -327,6 +402,7 @@ internal fun SeekControl(owner: SeekInputOwner, state: PlaybackState, modifier: 
         .pointerInput(owner) {
             var dragId: Long? = null
             var x = 0f
+            var originY = 0f
             fun fraction(): Double {
                 // Match the pixel rounding used by the Canvas padding below.
                 val inset = SeekTrackInset.roundToPx()
@@ -337,10 +413,12 @@ internal fun SeekControl(owner: SeekInputOwner, state: PlaybackState, modifier: 
                 detectHorizontalDragGestures(
                     onDragStart = { offset ->
                         x = offset.x
+                        originY = offset.y
                         dragId = owner.beginDrag(fraction())
                     },
-                    onHorizontalDrag = { change, _ ->
-                        x = change.position.x
+                    onHorizontalDrag = { change, delta ->
+                        val precision = originY - change.position.y > 48.dp.toPx()
+                        x = (x + delta * if (precision) .18f else 1f).coerceIn(0f, size.width.toFloat())
                         dragId?.let { owner.dragTo(it, fraction()); change.consume() }
                     },
                     onDragEnd = { dragId?.let { owner.endDrag(it, canceled = false) }; dragId = null },
@@ -382,31 +460,56 @@ internal fun SeekControl(owner: SeekInputOwner, state: PlaybackState, modifier: 
                 drawCircle(played, radius, Offset(x(f), y))
             }
         }
-        if (previewing && duration != null) SeekBubble(seekBubbleText(state.chapters, position), fraction, engaged)
     }
 }
 
-/**
- * Time label floating above the thumb while scrubbing or seeking with the remote. It takes no layout space (it is
- * placed above the 48 dp control, inside the overlay's top padding) and is invisible to accessibility, which already
- * hears the position through the control's own state.
- */
-private val SeekBubbleMaxWidth = 320.dp
-
-@Composable private fun SeekBubble(text: String, fraction: Float, engaged: State<Float>) {
-    CinemaText(text, Modifier
+/** Draw above the scrolling controls so the viewport never clips the thumbnail. */
+@Composable internal fun SeekBubble(owner: SeekInputOwner, state: PlaybackState) {
+    val position = owner.previewMs ?: return
+    val duration = state.knownDuration() ?: return
+    val fraction = (position.toDouble() / duration).coerceIn(0.0, 1.0).toFloat()
+    val text = seekBubbleText(state.chapters, position)
+    val tv = LocalTelevision.current
+    val motion = LocalMotion.current
+    val enabled = state.preferences.seekPreviews && !state.live
+    val token = state.sourceGeneration
+    val reader = if (enabled) owner.previewSource(token) else null
+    val interval = if (reader?.remote == true) 5000L else 1500L
+    val bucket = position / interval
+    var image by remember(reader, token) { mutableStateOf<Pair<Long, android.graphics.Bitmap>?>(null) }
+    LaunchedEffect(reader, token, owner) {
+        if (reader == null) return@LaunchedEffect
+        // Finish one decode while skimming, then jump directly to the latest requested frame.
+        androidx.compose.runtime.snapshotFlow { owner.previewMs }
+            .filterNotNull().distinctUntilChangedBy { it / interval }.conflate()
+            .collect { target ->
+                image = owner.thumbnail(token, target)?.let { target / interval to it }
+            }
+    }
+    Column(Modifier
         .layout { measurable, constraints ->
             // A long chapter name ends in "…" instead of running across the whole screen.
-            val placeable = measurable.measure(Constraints(maxWidth = minOf(constraints.maxWidth, SeekBubbleMaxWidth.roundToPx())))
+            val placeable = measurable.measure(Constraints(maxWidth = minOf(constraints.maxWidth, 320.dp.roundToPx())))
             val inset = SeekTrackInset.roundToPx()
-            val track = (constraints.maxWidth - inset * 2).coerceAtLeast(0)
-            val x = (inset + track * fraction - placeable.width / 2f).toInt()
+            val origin = owner.barOrigin - owner.overlayOrigin
+            val track = (owner.barWidth - inset * 2).coerceAtLeast(0)
+            val x = (origin.x + inset + track * fraction - placeable.width / 2f).toInt()
                 .coerceIn(0, (constraints.maxWidth - placeable.width).coerceAtLeast(0))
-            layout(0, 0) { placeable.place(IntOffset(x, -placeable.height - 2.dp.roundToPx())) }
+            val y = (origin.y.toInt() - placeable.height - 2.dp.roundToPx()).coerceAtLeast(0)
+            layout(constraints.maxWidth, constraints.maxHeight) { placeable.place(IntOffset(x, y)) }
         }
-        .graphicsLayer { alpha = engaged.value }
         .clip(RoundedCornerShape(10.dp)).background(CinemaColors.Surface4)
+        .border(1.dp, CinemaColors.Accent.copy(alpha = .65f), RoundedCornerShape(10.dp))
         .padding(horizontal = 10.dp, vertical = 4.dp)
-        .clearAndSetSemantics { },
-        style = CinemaStyle.LabelL, tabular = true, maxLines = 1)
+        .clearAndSetSemantics { }, horizontalAlignment = Alignment.CenterHorizontally) {
+        val bitmap = image?.takeIf { kotlin.math.abs(it.first - bucket) <= 1 }?.second
+        if (reader != null && bitmap != null) {
+            androidx.compose.animation.Crossfade(bitmap, animationSpec = motion.tween(105), label = "Seek frame") { frame ->
+                Image(frame.asImageBitmap(), null, Modifier.width(if (tv) 168.dp else 132.dp)
+                    .aspectRatio(16f / 9).clip(RoundedCornerShape(6.dp)), contentScale = ContentScale.Fit)
+            }
+        }
+        CinemaText(text, style = CinemaStyle.LabelL, tabular = true, maxLines = 1)
+        if (tv && enabled) CinemaText("OK to seek · Back to cancel", style = CinemaStyle.LabelS)
+    }
 }

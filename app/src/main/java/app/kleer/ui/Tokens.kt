@@ -70,7 +70,7 @@ object CinemaSpace {
 val PhoneMetrics = CinemaMetrics(gutter = 20.dp, shelfGap = 28.dp, headerGap = 12.dp, cardGap = 12.dp,
     posterWidth = 118.dp, backdropWidth = 248.dp, focusBleed = 0.dp, minTarget = 48.dp, focusScale = 1f)
 val TvMetrics = CinemaMetrics(gutter = 40.dp, shelfGap = 30.dp, headerGap = 10.dp, cardGap = 16.dp,
-    posterWidth = 136.dp, backdropWidth = 256.dp, focusBleed = 14.dp, minTarget = 48.dp, focusScale = 1.07f)
+    posterWidth = 136.dp, backdropWidth = 256.dp, focusBleed = 14.dp, minTarget = 48.dp, focusScale = 1.04f)
 
 @Composable @ReadOnlyComposable fun cinemaMetrics(): CinemaMetrics = if (LocalTelevision.current) TvMetrics else PhoneMetrics
 

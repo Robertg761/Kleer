@@ -91,7 +91,7 @@ internal object ProfileLockPage : FeaturePane {
             state.refused?.let { env.showMessage(it); env.back() }
             if (state.done) { env.showMessage(doneMessage(change)); env.back() }
         }
-        if (state.refused == null && !state.done) PinPad(state.prompt, state.message, onPin = { scope.launch { flow.enter(it) } }, onCancel = env::back)
+        if (state.refused == null && !state.done) PinPad(state.prompt, state.message, enabled = !state.saving, onPin = { scope.launch { flow.enter(it) } }, onCancel = env::back)
     }
 
     private fun doneMessage(change: GuardChange) = when (change) {

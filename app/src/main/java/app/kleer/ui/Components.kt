@@ -79,22 +79,23 @@ import app.kleer.core.SafeDiagnostics
 @Composable fun Modifier.artworkFocus(focused: Boolean, shape: androidx.compose.ui.graphics.Shape = CinemaShapes.Card,
     scale: Float = cinemaMetrics().focusScale): Modifier {
     val motion = LocalMotion.current
-    val lift by animateFloatAsState(if (focused) 1f else 0f, motion.spring(if (focused) Motion.FocusIn else Motion.FocusOut), label = "lift")
+    val lift by animateFloatAsState(if (focused) 1f else 0f,
+        if (motion.reduced) androidx.compose.animation.core.snap() else motion.tween(150, easing = Motion.Decelerate), label = "lift")
     val tv = LocalTelevision.current
     return this
         .graphicsLayer {
-            val s = 1f + (scale - 1f) * lift
+            val s = if (motion.reduced) 1f else 1f + (scale - 1f) * lift
             scaleX = s; scaleY = s
         }
         .then(if (focused && tv) Modifier.shadow(CinemaElevation.FocusGlow, shape, clip = false,
             ambientColor = CinemaColors.Accent, spotColor = CinemaColors.Accent) else Modifier)
         .drawBehind {
             // A halo ring just outside the artwork edge, so it never covers the image.
-            if (lift > 0.01f) {
+            if (focused || lift > 0.01f) {
                 val stroke = 3.dp.toPx()
                 val gap = 3.dp.toPx()
                 drawOutline(focusRingOutline(shape, size, gap, layoutDirection, this),
-                    CinemaColors.FocusRing.copy(alpha = lift.coerceIn(0f, 1f)), style = androidx.compose.ui.graphics.drawscope.Stroke(stroke))
+                    CinemaColors.FocusRing.copy(alpha = if (focused) 1f else lift.coerceIn(0f, 1f)), style = androidx.compose.ui.graphics.drawscope.Stroke(stroke))
             }
         }
 }

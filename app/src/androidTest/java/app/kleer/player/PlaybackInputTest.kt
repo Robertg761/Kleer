@@ -293,6 +293,8 @@ class PlaybackInputTest {
         press(KeyEvent.KEYCODE_DPAD_RIGHT)
         seek().assertIsDisplayed()
         compose.onNodeWithText("Audio & subtitles").assertDoesNotExist()
+        assertTrue(f.engine.seeks.isEmpty())
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
         compose.waitUntil(5_000) { f.engine.seeks.isNotEmpty() }
         press(KeyEvent.KEYCODE_DPAD_UP) // Up brings the rest of the overlay.
         compose.onNodeWithText("Audio & subtitles").assertIsDisplayed()

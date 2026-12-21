@@ -19,7 +19,7 @@ class PlaybackPreferenceStoreTest {
 
     @Test fun languagesSubtitleAppearanceAndOpaqueProviderSurviveReopenedDataStore() = runBlocking<Unit> {
         val file = File(temporary.root, "language-appearance.preferences_pb")
-        val expected = PlaybackPreferences(options = PlaybackOptions(speed = 1.25f,
+        val expected = PlaybackPreferences(seekPreviews = false, options = PlaybackOptions(speed = 1.25f,
             preferredAudioLanguage = "pt-br", preferredSubtitleLanguage = "en", subtitlesEnabled = false,
             subtitleSize = SubtitleSize.LARGE, subtitleStyle = SubtitleStyle.HIGH_CONTRAST),
             preferredAddonKey = "0123456789abcdef".repeat(4))
