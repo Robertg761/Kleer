@@ -14,6 +14,8 @@ import app.kleer.core.ImportedSource
 import java.io.File
 import java.util.Locale
 import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.*
 
 /**
@@ -33,6 +35,8 @@ class MpvEngine(private val cacheDir: File) : PlaybackEngine {
     private var external = emptyList<ExternalSubtitle>()
     /** External subtitle ids already handed to mpv, mapped to mpv's track id. */
     private val loadedExternal = HashMap<String, Long>()
+    private val subtitleLoads = Mutex()
+    private val registered = mutableSetOf<String>()
     private var torrent: TorrentSession? = null
     private var stream: TorrentHttpStream? = null
     private var preparation: Job? = null
@@ -234,7 +238,7 @@ class MpvEngine(private val cacheDir: File) : PlaybackEngine {
                     listener(EngineEvent.StartPosition(0))
                 }
                 publishTracks(target)
-                selectPreferredExternal(target)
+                registerExternal(target)
             }
             Mpv.Event.PlaybackRestart -> report(listener)
             is Mpv.Event.EndFile -> when (event.reason) {
@@ -306,7 +310,7 @@ class MpvEngine(private val cacheDir: File) : PlaybackEngine {
                 }
             }
         }
-        // Addon subtitles are listed before they are fetched; mpv loads one when it is chosen.
+        // Keep addon entries stable while mpv registers their native tracks.
         val selectedSub = list.firstOrNull { it.jsonObject.text("type") == "sub" && it.jsonObject["selected"]?.jsonPrimitive?.booleanOrNull == true }
             ?.jsonObject?.long("id")
         for (subtitle in external) {
@@ -333,33 +337,42 @@ class MpvEngine(private val cacheDir: File) : PlaybackEngine {
     private fun languageName(language: String?): String? =
         language?.let { Locale.forLanguageTag(it).getDisplayLanguage(Locale.getDefault()).takeIf { name -> name.isNotBlank() && name != it } }
 
-    /** When the file has no subtitle in the preferred language, the matching addon subtitle is loaded and shown. */
-    private fun selectPreferredExternal(target: Mpv) {
-        if (!options.subtitlesEnabled) return
-        val preferred = normalizePlaybackLanguage(options.preferredSubtitleLanguage) ?: return
-        val list = runCatching { Json.parseToJsonElement(target.get("track-list") ?: "[]").jsonArray }.getOrNull() ?: return
-        val embedded = list.any { it.jsonObject.text("type") == "sub" && samePlaybackLanguage(it.jsonObject.text("lang"), preferred) }
-        if (embedded) return
-        external.firstOrNull { samePlaybackLanguage(it.language, preferred) && !it.forced }?.let { loadExternal(target, it, select = true) }
+    /** The desktop picker is mpv's own track menu. Register late results as well as the initial list. */
+    private fun registerExternal(target: Mpv) {
+        val preferred = normalizePlaybackLanguage(options.preferredSubtitleLanguage).takeIf { options.subtitlesEnabled }
+        val match = preferred?.let { lang ->
+            val tracks = runCatching { Json.parseToJsonElement(target.get("track-list") ?: "[]").jsonArray }.getOrNull()
+            tracks?.any { it.jsonObject.text("type") == "sub" && samePlaybackLanguage(it.jsonObject.text("lang"), lang) } == true
+        } == true
+        registerAddonTracks(external, registered, preferred.takeUnless { match }) { track, select ->
+            loadExternal(target, track, select)
+        }
     }
 
     private fun loadExternal(target: Mpv, subtitle: ExternalSubtitle, select: Boolean) {
         loadedExternal[subtitle.id]?.let { id -> if (select) target.set("sid", id.toString()); return }
         val token = generation
-        events?.invoke(EngineEvent.SubtitleStatus(loading = true, delayMs = subtitleDelay))
         scope.launch {
-            val added = withContext(Dispatchers.IO) {
-                target.command("sub-add", subtitle.url, if (select) "select" else "auto", subtitle.name ?: subtitle.language, subtitle.language)
+            // sub-add appends a track. Serialize the command and id lookup so concurrent results cannot swap ids.
+            subtitleLoads.withLock {
+                if (token != generation) return@launch
+                loadedExternal[subtitle.id]?.let { id -> if (select) target.set("sid", id.toString()); return@launch }
+                if (select) events?.invoke(EngineEvent.SubtitleStatus(loading = true, delayMs = subtitleDelay))
+                val added = withContext(Dispatchers.IO) {
+                    target.command("sub-add", subtitle.url, if (select) "select" else "auto", subtitle.name ?: subtitle.language, subtitle.language)
+                }
+                if (token != generation) return@launch
+                if (added) {
+                    val list = runCatching { Json.parseToJsonElement(target.get("track-list") ?: "[]").jsonArray }.getOrNull()
+                    list?.lastOrNull { it.jsonObject.text("type") == "sub" && it.jsonObject["external"]?.jsonPrimitive?.booleanOrNull == true }
+                        ?.jsonObject?.long("id")?.let { loadedExternal[subtitle.id] = it }
+                }
+                if (select) {
+                    events?.invoke(EngineEvent.SubtitleStatus(loading = false, delayMs = subtitleDelay))
+                    if (!added) events?.invoke(EngineEvent.Warnings(listOf(PlaybackWarning(PlaybackWarningKind.SUBTITLE_UNAVAILABLE))))
+                }
+                publishTracks(target)
             }
-            if (token != generation) return@launch
-            if (added) {
-                val list = runCatching { Json.parseToJsonElement(target.get("track-list") ?: "[]").jsonArray }.getOrNull()
-                list?.lastOrNull { it.jsonObject.text("type") == "sub" && it.jsonObject["external"]?.jsonPrimitive?.booleanOrNull == true }
-                    ?.jsonObject?.long("id")?.let { loadedExternal[subtitle.id] = it }
-            }
-            events?.invoke(EngineEvent.SubtitleStatus(loading = false, delayMs = subtitleDelay))
-            if (!added) events?.invoke(EngineEvent.Warnings(listOf(PlaybackWarning(PlaybackWarningKind.SUBTITLE_UNAVAILABLE))))
-            publishTracks(target)
         }
     }
 
@@ -391,7 +404,7 @@ class MpvEngine(private val cacheDir: File) : PlaybackEngine {
     override fun selectVideo(trackId: String?) { trackId?.removePrefix("v:")?.toLongOrNull()?.let { mpv?.set("vid", it.toString()) } }
     override fun addSubtitles(tracks: List<ExternalSubtitle>) {
         external = (external + tracks).distinctBy { it.url }
-        mpv?.let { if (loaded) { publishTracks(it); selectPreferredExternal(it) } }
+        mpv?.let { if (loaded) { publishTracks(it); registerExternal(it) } }
     }
     override fun setSubtitleDelay(delayMs: Long) { subtitleDelay = delayMs; mpv?.set("sub-delay", (delayMs / 1000.0).toString()) }
     override fun updateSeekStep(stepMs: Long) { seekStep = stepMs }
@@ -446,6 +459,7 @@ class MpvEngine(private val cacheDir: File) : PlaybackEngine {
         loaded = false; ended = false; buffering = false
         position = 0; duration = 0; cached = 0; lastAspect = 0f
         loadedExternal.clear()
+        registered.clear()
         val oldMpv = mpv; mpv = null
         val drewInto = drawingInto
         drawingInto = null
@@ -472,6 +486,14 @@ class MpvEngine(private val cacheDir: File) : PlaybackEngine {
     }
 
     init { DesktopVideo.engineCreated(this) }
+}
+
+/** Give a preferred track priority once, without overriding a manual choice when more addons answer. */
+internal fun registerAddonTracks(tracks: List<ExternalSubtitle>, registered: MutableSet<String>, preferred: String?,
+    add: (ExternalSubtitle, Boolean) -> Unit) {
+    val match = preferred?.let { lang -> tracks.firstOrNull { !it.forced && samePlaybackLanguage(it.language, lang) } }
+    if (match != null && registered.add(match.id)) add(match, true)
+    for (track in tracks) if (registered.add(track.id)) add(track, false)
 }
 
 private fun JsonObject.text(key: String) = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
