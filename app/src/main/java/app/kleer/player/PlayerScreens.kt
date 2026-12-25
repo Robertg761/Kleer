@@ -1000,7 +1000,7 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                     .then(if (television) Modifier.clickable(remember { MutableInteractionSource() }, null, enabled = !controlsVisible,
                         role = Role.Button, onClickLabel = "Show controls") { showControls() }
                     // Tap shows controls; double-tap on the left/right half seeks one step.
-                    else swipe.pointerInput(controlsVisible, state.sourceGeneration) {
+                    else if (preparing) Modifier else swipe.pointerInput(controlsVisible, state.sourceGeneration) {
                         if (!controlsVisible) detectTapGestures(onPress = { endBoost() }, onLongPress = { startBoost() }, onTap = { showControls() },
                             onDoubleTap = { doubleTapSeek(it.x, size.width) })
                     }.focusable())
@@ -1031,7 +1031,7 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                     }
                 }
                 // Touch: tapping the picture hides the controls; double-tap still seeks.
-                if (!television && controlsVisible) Box(Modifier.fillMaxSize().then(swipe).pointerInput(active, state.sourceGeneration) {
+                if (!television && !preparing && controlsVisible) Box(Modifier.fillMaxSize().then(swipe).pointerInput(active, state.sourceGeneration) {
                     detectTapGestures(onPress = { endBoost() }, onLongPress = { startBoost() }, onTap = { if (active && selector == null) controlsVisible = false },
                         onDoubleTap = { doubleTapSeek(it.x, size.width) })
                 })
