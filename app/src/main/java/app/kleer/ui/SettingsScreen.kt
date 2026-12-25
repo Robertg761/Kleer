@@ -173,7 +173,9 @@ import app.kleer.update.UpdatePhase
     val onUpdateRow = remember { booleanArrayOf(false) }
     val toCheck = remember(available == null) { available == null && onUpdateRow[0] }
     LaunchedEffect(toCheck) { if (toCheck) { onUpdateRow[0] = false; withFrameNanos { }; runCatching { check.requestFocus() } } }
-    SettingsCard("App updates", footer = "Updates come from Kleer's releases on GitHub. Android asks before installing one.") {
+    SettingsCard("App updates", footer = if (state.supported)
+        "Updates come from Kleer's releases on GitHub. Android asks before installing one."
+    else "Download updates from Kleer's releases on GitHub.") {
         if (available != null) CinemaListRow("Update to ${available.version}", Modifier.onFocusChanged { onUpdateRow[0] = it.isFocused }, supporting = when (state.phase) {
             UpdatePhase.DOWNLOADING -> "Downloading… ${(state.progress * 100).toInt()}%"
             UpdatePhase.VERIFYING -> "Checking the download…"
