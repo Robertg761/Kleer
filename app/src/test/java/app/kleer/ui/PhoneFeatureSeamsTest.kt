@@ -69,6 +69,17 @@ class PhoneFeatureSeamsTest {
         assertTrue(showing(SeamTestModule.PAGE_ROW))
     }
 
+    @Test fun unpairedPhoneCanReachTvPairing() {
+        FeatureRegistry.installForTests(listOf(module, object : app.kleer.features.FeatureModule {
+            override val settings = listOf(app.kleer.features.TvLinkPhoneSettings)
+        }))
+        start()
+        compose.onNode(hasScrollToKeyAction()).performScrollToKey("feature:tv-link-tv")
+        settle(500)
+        assertTrue(showing("YOUR TV"))
+        assertTrue(showing("Connect a TV on this Wi-Fi"))
+    }
+
     @Test fun theSystemBackClosesThePageAndATitleItOpenedReturnsToIt() {
         start()
         tap(SeamTestModule.PAGE_ROW)

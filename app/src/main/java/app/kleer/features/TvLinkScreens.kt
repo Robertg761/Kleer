@@ -405,12 +405,11 @@ internal object PhoneTvPage : FeaturePane {
     }
 }
 
-/** Phone Settings: "Your TV", while a TV is paired or one is on the network. */
+/** Pairing starts here. Discovery runs while the phone TV page is open. */
 internal object TvLinkPhoneSettings : SettingsSlot {
     override val id = "tv-link-tv"
     @Composable override fun shows(env: SettingsSlotEnv): Boolean =
-        !env.television && !app.kleer.features.kids.KidsMode.rememberActive(env) &&
-            (TvLink.pairedTvs.collectAsState().value.isNotEmpty() || TvLink.found.collectAsState().value.isNotEmpty())
+        !env.television && !app.kleer.features.kids.KidsMode.rememberActive(env)
     @Composable override fun Content(env: SettingsSlotEnv) {
         val paired by TvLink.pairedTvs.collectAsState()
         SettingsCard("Your TV") {
