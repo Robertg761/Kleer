@@ -60,6 +60,29 @@ class PhoneDetailTest {
         shot("episodes")
     }
 
+    @Test fun filteringWatchedEpisodesKeepsTheHeaderInPlace() {
+        val standIn = TvShellDriver.standInCore().also { core = it }
+        val show = app.kleer.core.MediaItem("show", "series", "Show", videos = (1..12).map {
+            app.kleer.core.VideoInfo("show:1:$it", "Chapter $it", 1, it, null, watched = it == 1)
+        }, payload = kotlinx.serialization.json.JsonObject(emptyMap()))
+        val model = BrowseViewModel(standIn)
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            KleerTheme(false) {
+                DetailScreen(BrowseUiState(metaId = show.id, details = show), model, onBack = {}, onStreams = { _, _ -> })
+            }
+        }
+        settle(800)
+        compose.onNodeWithText("Hide watched").performScrollTo()
+        compose.onRoot().performTouchInput { swipeUp(startY = bottom * .75f, endY = bottom * .6f) }
+        settle(800)
+        val header = compose.onNodeWithText("Hide watched").assertIsDisplayed()
+        val top = header.fetchSemanticsNode().boundsInRoot.top
+        header.performSemanticsAction(SemanticsActions.OnClick)
+        settle(800)
+        assertEquals(top, compose.onNodeWithText("Show all").assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top, 2f)
+    }
+
     @Test fun markingOneEpisodeWatchedCanBeUndone() {
         openShow()
         val tick = hasContentDescription("Mark S1 · E1 · Chapter 1.1 watched")

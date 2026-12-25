@@ -196,7 +196,8 @@ private val TvDetailPeek = 64.dp
     var previousSeason by remember { mutableStateOf(season) }
     val similarNow by rememberUpdatedState(similar)
     val shelvesNow by rememberUpdatedState(shelves)
-    LaunchedEffect(media?.id, entry?.canResume, season, hideWatched) {
+    // Restore on entry or season navigation. Filtering and progress updates keep the current viewport.
+    LaunchedEffect(media?.id, season) {
         if (media != null) {
             val visibleVideos = visibleEpisodes(media, season, hideWatched)
             val seasons = orderedSeasons(media.videos)
