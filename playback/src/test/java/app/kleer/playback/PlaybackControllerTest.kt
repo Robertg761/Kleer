@@ -29,7 +29,8 @@ class PlaybackControllerTest {
             else this.positionMs = positionMs
         }
         override fun selectAudio(trackId: String) {}
-        override fun selectSubtitle(trackId: String?) {}
+        var selectedSubtitle: String? = null
+        override fun selectSubtitle(trackId: String?) { selectedSubtitle = trackId }
         override fun addSubtitles(tracks: List<ExternalSubtitle>) { addedSubtitles.addAll(tracks) }
         override fun release() { released = true }
     }
@@ -42,6 +43,38 @@ class PlaybackControllerTest {
         controller.pause(); controller.resume()
         assertEquals(PlaybackPhase.BUFFERING, controller.state.value.phase)
         assertTrue(controller.state.value.playWhenReady)
+    }
+
+    @Test fun captionsRestoreTheAddonTrackWithoutForgettingItsLanguage() = runTest {
+        val engine = Engine()
+        val controller = PlaybackController(backgroundScope, { engine }, { CoreCommandResult.Success })
+        controller.play(selection()); runCurrent()
+        val track = PlaybackTrack("external:one", "Spanish", selected = true, language = "es")
+        engine.listener(EngineEvent.Tracks(emptyList(), listOf(track)))
+        controller.selectSubtitle(track.id)
+        controller.toggleCaptions()
+        assertFalse(controller.state.value.preferences.options.subtitlesEnabled)
+        engine.listener(EngineEvent.Tracks(emptyList(), listOf(track.copy(selected = false))))
+        controller.toggleCaptions()
+        assertEquals(track.id, engine.selectedSubtitle)
+        assertTrue(controller.state.value.preferences.options.subtitlesEnabled)
+        assertEquals("es", controller.state.value.preferences.options.preferredSubtitleLanguage)
+    }
+
+    @Test fun captionsRestoreThePendingAddonEvenWhileEmbeddedTextIsVisible() = runTest {
+        val engine = Engine()
+        val controller = PlaybackController(backgroundScope, { engine }, { CoreCommandResult.Success })
+        controller.play(selection()); runCurrent()
+        val embedded = PlaybackTrack("embedded", "English", selected = true, language = "en")
+        val addon = PlaybackTrack("external:two", "French", selected = true, language = "fr", pendingSelection = true)
+        engine.listener(EngineEvent.Tracks(emptyList(), listOf(embedded, addon)))
+        controller.selectSubtitle(addon.id)
+        controller.toggleCaptions()
+        engine.listener(EngineEvent.Tracks(emptyList(), listOf(embedded.copy(selected = false),
+            addon.copy(selected = false, pendingSelection = false))))
+        controller.toggleCaptions()
+        assertEquals(addon.id, engine.selectedSubtitle)
+        assertEquals("fr", controller.state.value.preferences.options.preferredSubtitleLanguage)
     }
 
     @Test fun manualLanguageChoicesPersistAcrossSourceChangesAndAutomaticResetsThem() = runTest {

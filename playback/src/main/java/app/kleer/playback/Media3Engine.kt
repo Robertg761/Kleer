@@ -835,7 +835,8 @@ class Media3Engine internal constructor(
         val externalLabels = externalSubtitleLabels(ordered)
         val externalChoices = ordered.mapIndexed { index, subtitle ->
             PlaybackTrack("external:${subtitle.id}", externalLabels[index],
-                externalActive == subtitle.id || externalLoading == subtitle.id, normalizePlaybackLanguage(subtitle.language))
+                externalActive == subtitle.id || externalLoading == subtitle.id, normalizePlaybackLanguage(subtitle.language),
+                pendingSelection = externalLoading == subtitle.id)
         }
         events?.invoke(EngineEvent.Tracks(trackList(C.TRACK_TYPE_AUDIO), trackList(C.TRACK_TYPE_TEXT) + externalChoices,
             videoChoices(), videoOverride == null))
@@ -1118,6 +1119,12 @@ class Media3Engine internal constructor(
         player?.let { current -> current.trackSelectionParameters = current.trackSelectionParameters.buildUpon()
             .subtitlesOff().build() }
         emitTracks()
+    }
+    override fun resumeSubtitleSelection() {
+        // applyOptions will re-enable text and consider matching addon results, including ones still arriving.
+        manualTextChoice = false
+        autoExternalTried.clear()
+        autoTorrentFailed = false
     }
     override fun selectSubtitleAutomatically() {
         manualTextChoice = true

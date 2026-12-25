@@ -73,7 +73,9 @@ data class NowPlaying(val type: String, val metaId: String, val videoId: String)
 enum class TorrentPlaybackStatus { FINDING_PEERS, BUFFERING, READY, STALLED, PAUSED }
 data class PlaybackTrack(val id: String, val label: String, val selected: Boolean = false, val language: String? = null,
     /** Audio channels when the engine knows them, else 0. */
-    val channels: Int = 0)
+    val channels: Int = 0,
+    /** A new subtitle can be loading while the previous track is still visible. */
+    val pendingSelection: Boolean = false)
 data class PlaybackState(val phase: PlaybackPhase = PlaybackPhase.IDLE, val positionMs: Long = 0,
     val durationMs: Long = 0, val audio: List<PlaybackTrack> = emptyList(), val subtitles: List<PlaybackTrack> = emptyList(),
     val failure: PlaybackFailure? = null, val progressFailure: CoreErrorCategory? = null, val canRetryProgress: Boolean = false,
@@ -195,6 +197,7 @@ interface PlaybackEngine {
     fun selectSubtitle(trackId: String?)
     fun selectAudioAutomatically() {}
     fun selectSubtitleAutomatically() {}
+    fun resumeSubtitleSelection() {}
     fun addSubtitles(tracks: List<ExternalSubtitle>) {}
     /**
      * Results of the request that carried the video hash: hash-matched subtitles lead their addon's list,
@@ -1326,6 +1329,27 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         updatePreferences(preferences.copy(options = preferences.options.copy(preferredAudioLanguage = null)))
         if (generation == token && engine === current) current?.selectAudioAutomatically()
     }
+    private var captionsTrack: String? = null
+
+    /** CC toggles visibility. Only the explicit Automatic menu item forgets a language. */
+    fun toggleCaptions() {
+        val playback = state.value
+        val preferences = playback.preferences
+        if (preferences.options.subtitlesEnabled) {
+            captionsTrack = playback.subtitles.firstOrNull { it.pendingSelection }?.id
+                ?: playback.subtitles.firstOrNull { it.selected }?.id
+            selectSubtitle(null)
+            return
+        }
+        val track = captionsTrack?.takeIf { id -> playback.subtitles.any { it.id == id } }
+        captionsTrack = null
+        if (track != null) selectSubtitle(track)
+        else {
+            engine?.resumeSubtitleSelection()
+            updatePreferences(preferences.copy(options = preferences.options.copy(subtitlesEnabled = true)))
+        }
+    }
+
     fun selectSubtitleAutomatically() {
         val current = engine
         val token = generation
@@ -1408,6 +1432,7 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         }
         shutdownAcknowledgment = acknowledged
         acknowledged.start()
+        captionsTrack = null
         if (!endService) { activeSelection = null; activeMetadata = null; lastProgress = null }
         if (endService) onStopped()
         if (endService && retained == null) { direct = null; directSourceState.value = null }
