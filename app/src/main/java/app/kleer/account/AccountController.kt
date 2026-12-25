@@ -153,6 +153,10 @@ class AccountController(private val scope: CoroutineScope, private val sync: Acc
                     delay(pollIntervalMs)
                     val done = try { sync.pollTvSignIn(start) } catch (cancelled: CancellationException) { throw cancelled }
                         catch (_: AccountException.Offline) { false } catch (_: AccountException.Expired) { break }
+                        catch (e: Exception) {
+                            go(AccountStep.Start, AccountMessage.failure(e))
+                            return@launch
+                        }
                     if (done) { go(AccountStep.SignedIn); askIfShared(); return@launch }
                 }
             }
