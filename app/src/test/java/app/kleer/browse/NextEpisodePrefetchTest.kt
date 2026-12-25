@@ -199,6 +199,7 @@ class NextEpisodePrefetchTest {
         h.quick.prepare("series", "show", e2, startOver = true, bingeGroup = "comet|x") { stopped = true; true }
         assertTrue(stopped)
         assertTrue("still finding a source", h.quick.state.value.loading)
+        h.quick.nextEpisode.playerLeft() // The player effect leaves composition as preparation starts.
         assertFalse(h.quick.state.value.prepared)
         assertTrue("nothing is asked again, no reload from zero", h.commands.isEmpty())
         assertTrue(h.quick.nextEpisode.holds("show", e2))
