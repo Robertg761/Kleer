@@ -94,6 +94,21 @@ class PhoneFeatureSeamsTest {
         assertTrue(showing(SeamTestModule.PAGE_ROW))
     }
 
+    @Test fun serviceKeysDisappearWhenKidsModeTurnsOn() {
+        val settings = app.kleer.settings.AppSettings.inMemory()
+        app.kleer.settings.AppSettingsRuntime.install(settings)
+        try {
+            FeatureRegistry.installForTests(listOf(module, app.kleer.features.TitlePageFeatures))
+            start()
+            compose.onNode(hasScrollToKeyAction()).performScrollToKey("feature:service-keys")
+            settle(500)
+            assertTrue(showing("SERVICE KEYS"))
+            settings.set(app.kleer.features.kids.ProfileGuard.kidsKey(app.kleer.settings.GuestProfileId), true)
+            settle(500)
+            assertFalse(showing("SERVICE KEYS"))
+        } finally { app.kleer.settings.AppSettingsRuntime.install(null) }
+    }
+
     /** Three module buttons (the planned Trailer, Play on TV and Download) all show and answer a tap. */
     private fun threeButtons() {
         module.moreActions = listOf("Play on TV", "Download")

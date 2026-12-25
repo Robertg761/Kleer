@@ -70,6 +70,7 @@ internal object ServiceKeyCopy {
  */
 internal object ServiceKeysSettings : SettingsSlot {
     override val id = "service-keys"
+    @Composable override fun shows(env: SettingsSlotEnv) = !app.kleer.features.kids.KidsMode.rememberActive(env)
 
     @Composable override fun Content(env: SettingsSlotEnv) {
         var editing by remember { mutableStateOf<Service?>(null) }
