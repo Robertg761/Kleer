@@ -103,6 +103,18 @@ class PhoneFeatureSeamsTest {
         assertTrue(compose.onAllNodes(hasContentDescription("Test action for The title's page")).fetchSemanticsNodes().isNotEmpty())
     }
 
+    @Test fun backFromACatalogOpenedInSearchReturnsToSearch() {
+        start()
+        tap("Search")
+        tap("Catalogs")
+        tap(app.kleer.browse.catalogChipLabel("Popular", "movie"))
+        assertTrue(compose.onAllNodes(hasContentDescription("Search titles")).fetchSemanticsNodes().isNotEmpty())
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        settle(1_500)
+        assertTrue(showing("Browse catalogs"))
+        assertTrue(compose.onAllNodes(hasContentDescription("Search titles")).fetchSemanticsNodes().isEmpty())
+    }
+
     @Test fun threeTitleButtonsFitInPortrait() = threeButtons()
 
     @Config(qualifiers = "w852dp-h393dp-land-xxhdpi")

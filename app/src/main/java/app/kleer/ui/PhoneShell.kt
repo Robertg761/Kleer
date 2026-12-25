@@ -558,13 +558,12 @@ internal val PhoneShortcut = mutableStateOf<String?>(null)
             }
             personReturn = null; personTrail = emptyList()
         }
-        else if (!television) { section = "Home"; model.openHome() }
-        // Television: Back on a catalog or genre page closes that page first, and returns to where it was opened.
-        // It used to go to the rail with the page still showing, one level short.
-        else if (section == "Search" && state.discovering && !railHasFocus) {
+        // Close Discover before applying the phone's section-level Back behavior.
+        else if (section == "Search" && state.discovering && (!television || !railHasFocus)) {
             if (catalogFrom == "Home") { section = "Home"; model.openHome() } else model.search("")
             catalogReturn++
         }
+        else if (!television) { section = "Home"; model.openHome() }
         else if (homeRailElsewhere) runCatching { railFocus.getValue("Home").requestFocus() }
         // Back in a section's content goes to that section on the rail; Back on the rail goes Home.
         else if (section != "Home" && !railHasFocus) runCatching { railFocus.getValue(section).requestFocus() }
