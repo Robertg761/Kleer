@@ -122,6 +122,8 @@ object PlayerPresence { val shown = kotlinx.coroutines.flow.MutableStateFlow(fal
 internal val SleepTimerChoices = listOf(15, 30, 60, 90).map { it * 60_000L }
 /** Time left on the sleep timer, rounded up to the minute: "25m", "1h 5m". */
 internal fun sleepLeft(remainingMs: Long): String = durationWords((remainingMs + 59_999) / 60_000)
+internal const val usesKleerPlaybackControls = true
+
 internal fun subtitleDelayLabel(delayMs: Long): String = when {
     delayMs == 0L -> "In sync"
     else -> String.format(java.util.Locale.ROOT, "%+.2fs %s", delayMs / 1000.0, if (delayMs > 0) "later" else "earlier")

@@ -205,6 +205,7 @@ class MpvEngine(private val cacheDir: File) : PlaybackEngine {
 
     private fun load(target: Mpv, source: Target, request: PlaybackRequest) {
         applyOptionsTo(target, request.options)
+        bindSeekKeys(target)
         target.set("http-header-fields", source.headers.entries.joinToString(",") { (key, value) ->
             "$key: $value".replace("\\", "\\\\").replace(",", "\\,") })
         startMs = request.resumeMs.coerceAtLeast(0)
@@ -407,7 +408,16 @@ class MpvEngine(private val cacheDir: File) : PlaybackEngine {
         mpv?.let { if (loaded) { publishTracks(it); registerExternal(it) } }
     }
     override fun setSubtitleDelay(delayMs: Long) { subtitleDelay = delayMs; mpv?.set("sub-delay", (delayMs / 1000.0).toString()) }
-    override fun updateSeekStep(stepMs: Long) { seekStep = stepMs }
+    override fun updateSeekStep(stepMs: Long) {
+        seekStep = stepMs
+        mpv?.let(::bindSeekKeys)
+    }
+
+    private fun bindSeekKeys(target: Mpv) {
+        val seconds = seekStep / 1000.0
+        target.command("keybind", "LEFT", "seek -$seconds relative+exact")
+        target.command("keybind", "RIGHT", "seek $seconds relative+exact")
+    }
     override fun applyOptions(options: PlaybackOptions) { this.options = options; mpv?.let { applyOptionsTo(it, options) } }
 
     private fun applyOptionsTo(target: Mpv, options: PlaybackOptions) {

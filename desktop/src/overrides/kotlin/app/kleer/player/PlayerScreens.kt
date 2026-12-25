@@ -29,6 +29,8 @@ import kotlinx.coroutines.delay
 /** True while a player screen is composed. */
 object PlayerPresence { val shown = kotlinx.coroutines.flow.MutableStateFlow(false) }
 
+internal const val usesKleerPlaybackControls = false
+
 internal fun subtitleDelayLabel(delayMs: Long): String = when {
     delayMs == 0L -> "In sync"
     else -> String.format(java.util.Locale.ROOT, "%+.2f s %s", delayMs / 1000.0, if (delayMs > 0) "later" else "earlier")
