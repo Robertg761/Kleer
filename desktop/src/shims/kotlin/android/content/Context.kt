@@ -66,10 +66,12 @@ object DesktopDirs {
     private fun windows(name: String, fallback: String): File = System.getenv(name)?.let(::File) ?: File(home, fallback)
     val data: File by lazy {
         if (app.kleer.desktop.Platform.windows) windows("APPDATA", "AppData/Roaming").resolve("Kleer")
+        else if (app.kleer.desktop.Platform.mac) File(home, "Library/Application Support/Kleer")
         else xdg("XDG_DATA_HOME", ".local/share").resolve("kleer")
     }
     val cache: File by lazy {
         if (app.kleer.desktop.Platform.windows) windows("LOCALAPPDATA", "AppData/Local").resolve("Kleer/Cache")
+        else if (app.kleer.desktop.Platform.mac) File(home, "Library/Caches/Kleer")
         else xdg("XDG_CACHE_HOME", ".cache").resolve("kleer")
     }
 }

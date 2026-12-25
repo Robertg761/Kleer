@@ -18,12 +18,12 @@ Current TV builds are [kleer-tv-release.apk](dist/tv-polish/kleer-tv-release.apk
 
 ## Desktop app and release builds
 
-`desktop/` builds Kleer for Linux and Windows from these same sources (Compose Multiplatform, playback through
+`desktop/` builds Kleer for Linux, Windows and Apple Silicon Macs from these same sources (Compose Multiplatform, playback through
 libmpv); see [desktop/README.md](desktop/README.md). On this workstation, `desktop/scripts/install.sh` builds and
 installs it.
 
-GitHub Actions ([release.yml](.github/workflows/release.yml)) builds the TV APK and the desktop app for Linux and
-Windows. Like Sonder, the version lives in `app/build.gradle.kts` (`val kleerVersion = "X.Y.Z"`): a push to main whose
+GitHub Actions ([release.yml](.github/workflows/release.yml)) builds the TV APK and the desktop app for Linux, Windows and
+Apple Silicon Macs. Like Sonder, the version lives in `app/build.gradle.kts` (`val kleerVersion = "X.Y.Z"`): a push to main whose
 version has no release yet publishes release `vX.Y.Z` with all of them, its notes taken from
 [RELEASE_NOTES.md](RELEASE_NOTES.md). So shipping a release is raising the version and updating the notes on main. The
 app checks the latest release once a day (Settings → App updates) and downloads, verifies and installs a newer APK

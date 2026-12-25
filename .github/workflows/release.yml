@@ -1,4 +1,4 @@
-# Release builds of Kleer: the Android TV/phone APK and the desktop app for Linux and Windows.
+# Release builds of Kleer: the Android TV/phone APK and the desktop app for Linux, Windows and macOS.
 #
 # Set up like Sonder: the version lives in app/build.gradle.kts (`val kleerVersion = "X.Y.Z"`). Every push to main
 # checks it, and when GitHub has no release vX.Y.Z yet, builds everything and publishes the release (which creates the
@@ -7,8 +7,9 @@
 #   kleer-android-X.Y.Z.apk            signed with the KLEER_SIGNING_KEYSTORE secret (installs over existing builds)
 #   kleer-desktop-X.Y.Z-windows-x64.msi / -windows-x64.zip
 #   kleer-desktop-X.Y.Z-linux-x86_64.tar.gz (with install.sh) / .deb   (needs the system's libmpv: mpv / libmpv2)
+#   kleer-desktop-X.Y.Z-macos-arm64.dmg (Apple Silicon, ad-hoc signed)
 # Its notes are RELEASE_NOTES.md (shown in the app's update card) followed by the download instructions.
-# Push to release-candidate to prepare all five packages before fast-forwarding main (docs/building.md).
+# Push to release-candidate to prepare all six packages before fast-forwarding main (docs/building.md).
 # Run it by hand (Actions → Release builds → Run workflow) to build the same files as workflow artifacts only.
 #
 # Secret KLEER_SIGNING_KEYSTORE: base64 of the keystore the APK is signed with. It never leaves the secret; the app only
@@ -251,6 +252,41 @@ jobs:
         if: needs.version.outputs.publish != 'true'
         with: { name: kleer-desktop-linux, path: dist/release/*, if-no-files-found: error, compression-level: 0, overwrite: true }
 
+  desktop-macos:
+    needs: version
+    if: needs.version.outputs.build == 'true'
+    runs-on: macos-15
+    timeout-minutes: 90
+    env:
+      VERSION: ${{ needs.version.outputs.name }}
+      KLEER_CORE_CACHE: ${{ github.workspace }}/.core-cache
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17', architecture: aarch64 }
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Rust 1.85.1
+        run: rustup toolchain install 1.85.1 --profile minimal
+      - uses: actions/cache@v4
+        with:
+          path: .core-cache
+          key: core-macos-arm64-${{ hashFiles('vendor/stremio-core/**', 'vendor/stremio-core-kotlin/**', '!**/target/**', 'desktop/scripts/build-native.sh', 'desktop/native/**') }}
+      - name: Test playback, build and verify the Apple Silicon disk image
+        run: desktop/scripts/package-macos.sh "$VERSION"
+      - name: Upload to the draft release
+        if: needs.version.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "v$VERSION" "dist/release/kleer-desktop-$VERSION-macos-arm64.dmg" --clobber --repo "$GITHUB_REPOSITORY"
+      - uses: actions/upload-artifact@v4
+        if: needs.version.outputs.publish != 'true'
+        with:
+          name: kleer-desktop-macos
+          path: dist/release/kleer-desktop-${{ needs.version.outputs.name }}-macos-arm64.dmg
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+
   desktop-windows:
     needs: version
     if: needs.version.outputs.build == 'true'
@@ -320,7 +356,7 @@ jobs:
 
   release:
     if: needs.version.outputs.publish == 'true'
-    needs: [version, android, desktop-linux, desktop-windows]
+    needs: [version, android, desktop-linux, desktop-windows, desktop-macos]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

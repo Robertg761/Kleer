@@ -18,6 +18,7 @@ def packages(v):
     return {
         "kleer-android": {f"kleer-android-{v}.apk"},
         "kleer-desktop-linux": {linux + ".tar.gz", linux + ".deb"},
+        "kleer-desktop-macos": {f"kleer-desktop-{v}-macos-arm64.dmg"},
         "kleer-desktop-windows": {windows + ".msi", windows + ".zip"},
     }
 
@@ -45,7 +46,10 @@ def restore(repo, artifact, names, destination):
         subprocess.run(["gh", "api", f"repos/{repo}/actions/artifacts/{artifact['id']}/zip"],
                        stdout=archive, check=True)
         archive.seek(0)
-        digest = hashlib.file_digest(archive, "sha256").hexdigest()
+        checksum = hashlib.sha256()
+        for chunk in iter(lambda: archive.read(1024 * 1024), b""):
+            checksum.update(chunk)
+        digest = checksum.hexdigest()
         if artifact["digest"] != f"sha256:{digest}":
             raise ValueError(f"Digest mismatch for {artifact['name']}")
         with zipfile.ZipFile(archive) as bundle:
@@ -71,7 +75,7 @@ def main():
         return
     destination = Path("dist/prepared")
     destination.mkdir(parents=True)
-    with ThreadPoolExecutor(max_workers=3) as pool:
+    with ThreadPoolExecutor(max_workers=len(expected)) as pool:
         jobs = [pool.submit(restore, repo, a, expected[a["name"]], destination) for a in artifacts]
         for job in jobs:
             job.result()

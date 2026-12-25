@@ -36,6 +36,12 @@ class PreparedReleaseTest(unittest.TestCase):
     def test_same_commit(self):
         self.assertEqual(self.lookup(), self.artifacts)
 
+    def test_mac_image_required_for_candidate(self):
+        self.assertEqual(release.packages("0.2.3")["kleer-desktop-macos"],
+                         {"kleer-desktop-0.2.3-macos-arm64.dmg"})
+        self.artifacts = [a for a in self.artifacts if a["name"] != "kleer-desktop-macos"]
+        self.assertFalse(self.lookup())
+
     def test_untrusted_runs(self):
         for key, value in [("head_sha", "other"), ("head_branch", "main"), ("event", "workflow_dispatch"),
                            ("conclusion", "failure"), ("head_repository", {"full_name": "fork/Kleer"})]:
@@ -92,9 +98,10 @@ esac
         for name in set().union(*self.expected.values()):
             (dist / name).write_bytes(b"package")
             sums.append(hashlib.sha256(b"package").hexdigest() + "  " + name + "\n")
-        env = dict(os.environ, PATH=f"{self.root}:/usr/bin:/bin", VERSION=release.version(),
+        env = dict(os.environ, PATH=f"{self.root}:/usr/bin:/bin:/sbin", VERSION=release.version(),
                    GITHUB_REPOSITORY=self.repo, GITHUB_SHA="abc", PREPARED="true")
-        for lines, ok in [(sums[:-1], False), (["0"*64 + sums[0][64:]] + sums[1:], False), (sums, True)]:
+        without_mac = [line for line in sums if not line.endswith("-macos-arm64.dmg\n")]
+        for lines, ok in [(without_mac, False), (["0"*64 + sums[0][64:]] + sums[1:], False), (sums, True)]:
             (self.root / "sums").write_text("".join(lines))
             result = subprocess.run(["bash", "scripts/publish-release.sh"], cwd=self.root, env=env,
                                     capture_output=True, text=True)

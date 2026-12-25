@@ -156,14 +156,14 @@ class MpvEngine(private val cacheDir: File) : PlaybackEngine {
         if (log != null) { option("log-file", log); option("msg-level", "all=v") } else option("msg-level", "all=no")
         option("idle", "yes")
         option("keep-open", "yes")
-        option("force-window", "yes")
+        option("force-window", if (app.kleer.desktop.Platform.mac) "no" else "yes")
         option("osc", "yes")
         option("input-default-bindings", "yes")
         // Keys reach the embedded mpv from Kleer's window (MpvKeys); its own window takes them directly.
         option("input-vo-keyboard", if (window == null) "yes" else "no")
         option("ytdl", "no")
-        option("vo", "gpu-next")
-        option("hwdec", "auto-safe")
+        option("vo", if (app.kleer.desktop.Platform.mac) "libmpv" else "gpu-next")
+        option("hwdec", if (app.kleer.desktop.Platform.mac) "auto-copy" else "auto-safe")
         option("user-agent", "Kleer/0.1")
         option("cache", "yes")
         option("demuxer-max-bytes", "512MiB")
@@ -362,6 +362,10 @@ class MpvEngine(private val cacheDir: File) : PlaybackEngine {
 
     // Controls ----------------------------------------------------------------------------------------------------
 
+    internal fun mouse(x: Int, y: Int, click: Boolean) {
+        if (click) mpv?.command("mouse", x.toString(), y.toString(), "0")
+        else mpv?.command("mouse", x.toString(), y.toString())
+    }
     internal fun keypress(name: String) { mpv?.command("keypress", name) }
 
     override fun play() { paused = false; torrent?.resume(); mpv?.set("pause", "no") }

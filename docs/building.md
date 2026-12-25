@@ -93,12 +93,12 @@ For a short publication window, protect the `release-candidate` branch like `mai
 It uses the production signing key. From the reviewed commit with the final
 version and release notes, run `git push origin HEAD:refs/heads/release-candidate`.
 Wait for **Release builds** on that branch to succeed. This builds the signed
-phone/TV APK and four desktop packages as GitHub Actions artifacts. It creates
+phone/TV APK and five desktop packages as GitHub Actions artifacts. It creates
 neither a draft nor a tag.
 
 When ready, fast-forward `main` to that same commit with
-`git push origin HEAD:refs/heads/main`. The first job verifies the three archive
-digests, checks the five package names and compares uploaded checksums against
+`git push origin HEAD:refs/heads/main`. The first job verifies the four archive
+digests, checks the six package names and compares uploaded checksums against
 the local files before publishing. A verification failure stops publication.
 The sub-five-minute target covers the push to main through publication.
 Preparation takes a full build, and GitHub runner queues can still delay either run.
@@ -107,3 +107,10 @@ A merge commit, squash or rebase changes the commit ID. If no matching build
 has finished, its artifacts have expired, or lookup is unavailable, the normal
 full build runs. Direct version tag pushes also build from source. Manual runs
 keep their test version and are never promoted.
+
+The macOS job uses an Apple Silicon runner, JDK 17 and Rust 1.85.1. It tests video
+rendering and checks the app signature, version and arm64 libraries inside the
+mounted disk image. The `kleer-desktop-macos` artifact contains one file,
+`kleer-desktop-X.Y.Z-macos-arm64.dmg`. A missing image prevents publication.
+The app is ad-hoc signed and has no Apple notarization. See the
+[Mac build instructions](../desktop/README.md#macos-apple-silicon) to reproduce it.

@@ -61,16 +61,20 @@ sourceSets.main {
     }
 }
 
-// Native libraries are built for the OS Gradle runs on: Linux or Windows, x86_64.
+// Native libraries are built for the OS Gradle runs on: Linux/Windows x64 or macOS arm64.
 val windows = System.getProperty("os.name").startsWith("Windows")
-val nativeOs = if (windows) "windows" else "linux"
-val appResourcesNative = layout.buildDirectory.dir("appResources/$nativeOs-x64")
+val mac = System.getProperty("os.name").startsWith("Mac")
+if (mac) require(System.getProperty("os.arch") == "aarch64") { "Use an Apple Silicon JDK" }
+val nativeOs = if (mac) "macos" else if (windows) "windows" else "linux"
+val arch = if (mac) "arm64" else "x64"
+val appResourcesNative = layout.buildDirectory.dir("appResources/$nativeOs-$arch")
 
-// libtorrent's x86_64 JNI library, taken out of its jar next to Kleer's own (Main points libtorrent4j.jni.path at it).
+// libtorrent's JNI library, taken out of its jar next to Kleer's own (Main points libtorrent4j.jni.path at it).
 val torrentNative by configurations.creating
 val extractTorrentNative by tasks.registering(Sync::class) {
     from(torrentNative.elements.map { jars -> jars.map { zipTree(it) } }) {
-        include("lib/x86_64/libtorrent4j.so", "lib/x86_64/libtorrent4j.dll"); eachFile { path = name }
+        include("lib/x86_64/libtorrent4j.so", "lib/x86_64/libtorrent4j.dll", "lib/arm64/libtorrent4j.dylib")
+        eachFile { path = name }
     }
     includeEmptyDirs = false
     into(layout.buildDirectory.dir("torrentNative"))
@@ -105,7 +109,7 @@ dependencies {
     implementation("com.google.zxing:core:3.5.3")
     implementation("androidx.datastore:datastore-preferences-core:1.1.7")
     implementation("org.libtorrent4j:libtorrent4j:2.1.0-39")
-    torrentNative("org.libtorrent4j:libtorrent4j-${if (windows) "windows" else "linux"}:2.1.0-39")
+    torrentNative("org.libtorrent4j:libtorrent4j-$nativeOs:2.1.0-39")
     implementation("net.java.dev.jna:jna:5.15.0")
     testImplementation(kotlin("test"))
 }
@@ -114,16 +118,23 @@ compose.desktop {
     application {
         mainClass = "app.kleer.desktop.MainKt"
         // awtAppClassName gives the window the X11 class "kleer" (window rules, .desktop StartupWMClass).
-        jvmArgs += listOf("-Dkleer.version=${project.version}", "--add-opens=java.desktop/sun.awt.X11=ALL-UNNAMED")
+        jvmArgs += "-Dkleer.version=${project.version}"
+        if (!mac && !windows) jvmArgs += "--add-opens=java.desktop/sun.awt.X11=ALL-UNNAMED"
         nativeDistributions {
             appResourcesRootDir.set(layout.buildDirectory.dir("appResources"))
-            targetFormats(TargetFormat.Deb, TargetFormat.Msi)
+            targetFormats(TargetFormat.Deb, TargetFormat.Msi, TargetFormat.Dmg)
             packageName = "Kleer"
             packageVersion = project.version.toString()
             vendor = "Kleer"
             description = "Kleer media player"
             // Beyond the default jlink set: suggestRuntimeModules, plus DNS (java.naming) and EC TLS ciphers (jdk.crypto.ec).
             modules("java.instrument", "jdk.httpserver", "jdk.unsupported", "java.naming", "jdk.crypto.ec")
+            macOS {
+                bundleID = "app.kleer.desktop"
+                // jpackage requires a positive major version even for pre-1.0 releases.
+                packageVersion = project.version.toString().replaceFirst(Regex("^0[.]"), "1.")
+                iconFile.set(project.file("packaging/kleer.icns"))
+            }
             linux { iconFile.set(project.file("packaging/kleer.png")); debMaintainer = "kleer@users.noreply.github.com" }
             windows {
                 iconFile.set(project.file("packaging/kleer.ico"))
@@ -133,4 +144,9 @@ compose.desktop {
             }
         }
     }
+}
+
+if (mac) tasks.test {
+    dependsOn(buildNative)
+    systemProperty("jna.library.path", appResourcesNative.get().asFile.absolutePath)
 }

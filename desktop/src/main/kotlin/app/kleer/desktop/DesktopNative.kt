@@ -16,7 +16,7 @@ object DesktopNative {
      */
     fun prepareTorrent() {
         resources?.let { System.setProperty("jna.library.path", it.absolutePath) } // libmpv-2.dll on Windows
-        val library = resources?.resolve(if (Platform.windows) "libtorrent4j.dll" else "libtorrent4j.so")?.takeIf { it.isFile } ?: return
+        val library = resources?.resolve(if (Platform.windows) "libtorrent4j.dll" else System.mapLibraryName("torrent4j"))?.takeIf { it.isFile } ?: return
         System.setProperty("libtorrent4j.jni.path", library.absolutePath)
         System.load(library.absolutePath)
     }

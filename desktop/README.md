@@ -1,8 +1,28 @@
-# Kleer for the desktop (Linux and Windows)
+# Kleer for the desktop (Linux, Windows and Apple Silicon Macs)
 
 A desktop build of Kleer from the same sources as the Android/Google TV app. It runs the television layout in a
 window (Compose Multiplatform), uses the same Stremio core, addons, library, progress and torrent engine, and plays
 through libmpv instead of Media3.
+
+## macOS (Apple Silicon)
+
+Use an arm64 JDK 17 with JAVA_HOME set, Xcode Command Line Tools and Rust 1.85.1 via rustup.
+From the repo root run `desktop/scripts/package-macos.sh`. The first build needs network
+access. The script runs a local video test, signs the bundle ad hoc, and verifies the disk image at
+`dist/release/kleer-desktop-X.Y.Z-macos-arm64.dmg`. Drag Kleer.app from the mounted image to Applications.
+The bundled Java runtime, libtorrent4j and libmpv require no separate installation.
+
+The player uses libmpv software rendering in a Swing panel. Use Space to pause, arrows to seek,
+F for fullscreen and Escape to return. Data lives in `~/Library/Application Support/Kleer`
+and cache files in `~/Library/Caches/Kleer`. The packaging script preserves the display version
+and uses a positive major number for the internal jpackage build version.
+
+`scripts/mac-libs.sh` extracts the arm64 dylibs from the checksum-pinned
+[IINA 1.5.2 image](https://github.com/iina/iina/releases/tag/v1.5.2) and adjusts their library
+search paths. Check the bundled libraries’ license and source requirements before distribution.
+The release workflow uses ad-hoc signing. Gatekeeper may block downloaded builds.
+
+## Linux and Windows
 
 ```sh
 desktop/scripts/install.sh          # build and install to ~/.local/opt/kleer, `kleer` launcher and app-menu entry

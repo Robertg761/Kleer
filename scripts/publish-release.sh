@@ -6,6 +6,8 @@ cat >> notes.md <<'EOF'
 
 **Windows:** `*.msi` installs for the current user (Start menu entry); the `.zip` runs from any folder (`Kleer\Kleer.exe`).
 
+**macOS (Apple Silicon):** Open `*-macos-arm64.dmg` and drag Kleer to Applications. This build is ad-hoc signed and has no Apple notarization. macOS may block it on first launch.
+
 **Linux:** needs libmpv from the system (Arch: `mpv`, Debian/Ubuntu: `libmpv2`). Unpack the `.tar.gz` and run `./install.sh`, or install the `.deb`.
 EOF
 # SHA256SUMS from the digests GitHub computed for the uploaded files.

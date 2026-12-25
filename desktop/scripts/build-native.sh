@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# Builds Kleer's two native libraries for this Linux x86_64 host into desktop/build/appResources/linux-x64:
-#   libstremio_core_kotlin.so  the pinned Stremio core and its JNI bridge (vendor/stremio-core-kotlin)
-#   libkleer_piececopy.so      the torrent piece-copy JNI helper (playback/src/main/cpp/piece_copy.c)
+# Builds Kleer's two native libraries for Linux x64 or Apple Silicon:
+#   libstremio_core_kotlin.$ext  the pinned Stremio core and its JNI bridge (vendor/stremio-core-kotlin)
+#   libkleer_piececopy.$ext      the torrent piece-copy JNI helper (playback/src/main/cpp/piece_copy.c)
 # Uses the workspace toolchains (scripts/android-env.sh) when they are bootstrapped; otherwise (CI) JAVA_HOME and a
 # Rust 1.85.1 toolchain on PATH. Windows uses build-native.ps1.
 set -euo pipefail
 desktop="$(cd "$(dirname "$0")/.." && pwd)"
 root="$(cd "$desktop/.." && pwd)"
-if [[ -x "$root/.toolchains/cargo/bin/cargo" ]]; then
+if [[ "$(uname)" == Linux && -x "$root/.toolchains/cargo/bin/cargo" ]]; then
   source "$root/scripts/android-env.sh"
 else
   export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$root/vendor/stremio-core-kotlin/target}"
@@ -15,7 +15,19 @@ else
   export CARGO_PROFILE_RELEASE_LTO="${CARGO_PROFILE_RELEASE_LTO:-false}" CARGO_PROFILE_RELEASE_DEBUG="${CARGO_PROFILE_RELEASE_DEBUG:-0}"
 fi
 host="$(rustc -vV | sed -n 's/^host: //p')"
-out="$desktop/build/appResources/linux-x64"
+platform=linux-x64
+ext=so
+jni=linux
+jobs="$(getconf _NPROCESSORS_ONLN)"
+if [[ "$host" == aarch64-apple-darwin ]]; then
+  platform=macos-arm64
+  ext=dylib
+  jni=darwin
+  if [[ ! -f "$desktop/build/appResources/$platform/libmpv.2.dylib" ]]; then
+    bash "$desktop/scripts/mac-libs.sh"
+  fi
+fi
+out="$desktop/build/appResources/$platform"
 work="$desktop/build/native"
 mkdir -p "$out" "$work"
 
@@ -23,19 +35,19 @@ mkdir -p "$out" "$work"
 cc -c -fPIC -O2 "$desktop/native/android-log-stub.c" -o "$work/android-log-stub.o"
 target_env="CARGO_TARGET_$(echo "$host" | tr 'a-z-' 'A-Z_')_RUSTFLAGS"
 export "$target_env=-C link-arg=$work/android-log-stub.o"
-export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-$(nproc)}"
+export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-$jobs}"
 # KLEER_CORE_CACHE (release workflow): the library already built from exactly these Rust sources, keyed by their hash.
-cached="${KLEER_CORE_CACHE:-}${KLEER_CORE_CACHE:+/libstremio_core_kotlin.so}"
+cached="${KLEER_CORE_CACHE:-}${KLEER_CORE_CACHE:+/libstremio_core_kotlin.$ext}"
 if [[ -n "$cached" && -f "$cached" ]]; then
   echo "Stremio core from the build cache"
   install -m 0755 "$cached" "$out/"
 else
   cargo build --locked --manifest-path "$root/vendor/stremio-core-kotlin/Cargo.toml" -p stremio-core-kotlin --release --target "$host"
-  install -m 0755 "$CARGO_TARGET_DIR/$host/release/libstremio_core_kotlin.so" "$out/"
-  if [[ -n "$cached" ]]; then mkdir -p "$(dirname "$cached")"; install -m 0755 "$out/libstremio_core_kotlin.so" "$cached"; fi
+  install -m 0755 "$CARGO_TARGET_DIR/$host/release/libstremio_core_kotlin.$ext" "$out/"
+  if [[ -n "$cached" ]]; then mkdir -p "$(dirname "$cached")"; install -m 0755 "$out/libstremio_core_kotlin.$ext" "$cached"; fi
 fi
 
 java_home="${JAVA_HOME:?JAVA_HOME must point at a JDK 17}"
-cc -shared -fPIC -O2 -I"$java_home/include" -I"$java_home/include/linux" \
-  "$root/playback/src/main/cpp/piece_copy.c" -o "$out/libkleer_piececopy.so"
+cc -shared -fPIC -O2 -I"$java_home/include" -I"$java_home/include/$jni" \
+  "$root/playback/src/main/cpp/piece_copy.c" -o "$out/libkleer_piececopy.$ext"
 echo "Native libraries in $out"

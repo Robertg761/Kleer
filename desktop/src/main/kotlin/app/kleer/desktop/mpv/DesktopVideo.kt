@@ -24,7 +24,7 @@ object DesktopVideo {
     val separateWindow: Boolean get() = System.getenv("KLEER_MPV_WINDOW") == "separate"
 
     internal suspend fun awaitSurface(): Long? =
-        if (separateWindow) null else withTimeoutOrNull(5_000) { surface.filterNotNull().first() }
+        if (app.kleer.desktop.Platform.mac || separateWindow) null else withTimeoutOrNull(5_000) { surface.filterNotNull().first() }
 
     /** The canvas became displayable. */
     fun surfaceShown(windowId: Long) { surface.value = windowId }
@@ -45,6 +45,9 @@ object DesktopVideo {
     internal fun command(name: String) { mutableCommands.tryEmit(name) }
     /** Sends a key to the engine that is drawing (the newest one). */
     fun keypress(name: String) { synchronized(engines) { engines.lastOrNull() }?.keypress(name) }
+    internal fun mouse(x: Int, y: Int, click: Boolean = false) {
+        synchronized(engines) { engines.lastOrNull() }?.mouse(x, y, click)
+    }
     internal fun engineCreated(engine: MpvEngine) = synchronized(engines) { engines.add(engine) }
     internal fun engineReleased(engine: MpvEngine) = synchronized(engines) { engines.remove(engine) }
 }

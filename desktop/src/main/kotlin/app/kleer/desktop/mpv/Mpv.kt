@@ -8,6 +8,10 @@ import com.sun.jna.ptr.DoubleByReference
 /** The libmpv client API calls Kleer uses (mpv/client.h, API 2.x). */
 @Suppress("FunctionName")
 internal interface LibMpv : Library {
+    fun mpv_render_context_create(out: com.sun.jna.ptr.PointerByReference, handle: Pointer, params: Pointer): Int
+    fun mpv_render_context_update(context: Pointer): Long
+    fun mpv_render_context_render(context: Pointer, params: Pointer): Int
+    fun mpv_render_context_free(context: Pointer)
     fun mpv_create(): Pointer?
     fun mpv_initialize(handle: Pointer): Int
     fun mpv_terminate_destroy(handle: Pointer)
@@ -31,6 +35,7 @@ internal interface LibMpv : Library {
         val instance: LibMpv by lazy {
             // Windows: libmpv-2.dll ships in the app's resources (jna.library.path, set in Main). Linux: the system's.
             if (app.kleer.desktop.Platform.windows) Native.load("libmpv-2", LibMpv::class.java)
+            else if (app.kleer.desktop.Platform.mac) Native.load("mpv.2", LibMpv::class.java)
             else Native.load("mpv", LibMpv::class.java, mapOf(Library.OPTION_OPEN_FLAGS to 2))
         }
         const val FORMAT_NONE = 0
@@ -77,7 +82,16 @@ internal class Mpv private constructor(private val handle: Pointer) {
     }
 
     fun option(name: String, value: String) = check(api.mpv_set_option_string(handle, name, value), "option $name")
-    fun initialize() = check(api.mpv_initialize(handle), "initialize")
+    private var renderer: MacVideo? = null
+    fun initialize() {
+        try {
+            check(api.mpv_initialize(handle), "initialize")
+            if (app.kleer.desktop.Platform.mac) renderer = MacVideo(handle)
+        } catch (error: Throwable) {
+            destroy()
+            throw error
+        }
+    }
     fun set(name: String, value: String): Boolean = !destroyed && api.mpv_set_property_string(handle, name, value) >= 0
     fun get(name: String): String? {
         if (destroyed) return null
@@ -99,7 +113,7 @@ internal class Mpv private constructor(private val handle: Pointer) {
             try {
                 while (true) {
                     val event = next() ?: continue
-                    if (event == Event.Shutdown) { destroyed = true; api.mpv_terminate_destroy(handle); X11Errors.restoreAwtHandler(); finished.countDown(); onEvent(event); break }
+                    if (event == Event.Shutdown) { destroyed = true; renderer?.close(); api.mpv_terminate_destroy(handle); X11Errors.restoreAwtHandler(); finished.countDown(); onEvent(event); break }
                     onEvent(event)
                 }
             } finally { finished.countDown() }
@@ -143,7 +157,7 @@ internal class Mpv private constructor(private val handle: Pointer) {
         if (loop) {
             api.mpv_command(handle, arrayOf("quit", null))
             finished.await(5, java.util.concurrent.TimeUnit.SECONDS)
-        } else { api.mpv_terminate_destroy(handle); X11Errors.restoreAwtHandler(); finished.countDown() }
+        } else { renderer?.close(); api.mpv_terminate_destroy(handle); X11Errors.restoreAwtHandler(); finished.countDown() }
     }
 
     private fun check(result: Int, what: String) { if (result < 0) throw MpvException("$what: ${api.mpv_error_string(result)}") }
@@ -151,7 +165,7 @@ internal class Mpv private constructor(private val handle: Pointer) {
     companion object {
         fun create(): Mpv {
             // libmpv requires the C numeric locale on POSIX; the JVM may have set another one.
-            if (!app.kleer.desktop.Platform.windows) runCatching { CLib.setlocale(CLib.LC_NUMERIC, "C") }
+            if (!app.kleer.desktop.Platform.windows) runCatching { CLib.setlocale(if (app.kleer.desktop.Platform.mac) 4 else CLib.LC_NUMERIC, "C") }
             return Mpv(LibMpv.instance.mpv_create() ?: throw MpvException("mpv_create failed"))
         }
         fun available(): Boolean = try { LibMpv.instance; true } catch (_: Throwable) { false }

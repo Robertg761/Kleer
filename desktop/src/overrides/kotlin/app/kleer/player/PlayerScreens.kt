@@ -167,7 +167,9 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                 interactive = true, pictureInPicture = false, cancelLooksFocused = false)
         }
         // The canvas exists for the whole player screen (mpv is created against it) and is shown only with a picture.
-        val canvas = remember { VideoCanvas() }
+        val canvas = remember {
+            if (app.kleer.desktop.Platform.mac) app.kleer.desktop.mpv.MacVideoPanel() else VideoCanvas()
+        }
         SwingPanel(factory = { canvas }, modifier = Modifier.fillMaxSize(), background = Color.Black,
             update = { it.isVisible = videoVisible })
     }
