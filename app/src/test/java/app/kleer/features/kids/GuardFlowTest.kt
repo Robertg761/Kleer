@@ -77,6 +77,14 @@ class GuardFlowTest {
         off.enter("2468"); assertTrue(off.state.value.done); assertFalse(guard.isKids("kid"))
     }
 
+    @Test fun kidsOffIsAppliedWhenTheMainPinWasRemoved() = runBlocking {
+        guard.setPin("main", "2468")
+        guard.setKids("kid", true)
+        guard.setPin("main", null)
+        assertTrue(flow(GuardChange.KidsOff).state.value.done)
+        assertFalse(guard.isKids("kid"))
+    }
+
     @Test fun kidsModeNeedsAKeyAndIsNotForTheMainProfile() {
         assertEquals("Needs an MDBList key (Settings > Service keys).", flow(GuardChange.KidsOn(KidsLimit.Kids), key = false).state.value.refused)
         assertEquals("The main profile can't be a kids profile.", flow(GuardChange.KidsOn(KidsLimit.Kids), profile = "main").state.value.refused)
