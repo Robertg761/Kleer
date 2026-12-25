@@ -71,6 +71,16 @@ class TvProfilesTest {
         }
     }
 
+    @Test fun externalSearchCannotDismissTheProfileChooser() {
+        signedIn("Robert", "Sam")
+        driver.start(core, initialFocus = "Robert")
+        app.kleer.platform.PlatformInbox.post(app.kleer.platform.PlatformRequest.Search("Film"))
+        driver.settle(600)
+        assertTrue(app.kleer.platform.PlatformInbox.pending.value == null)
+        assertTrue(onProfiles())
+        assertEquals("Robert", driver.focused())
+    }
+
     @Test fun whoIsWatchingAtStartKeepsFocusWithinReachAndBackLeavesTheApp() {
         signedIn("Robert", "Sam", "Kids")
         driver.start(core, initialFocus = "Robert")

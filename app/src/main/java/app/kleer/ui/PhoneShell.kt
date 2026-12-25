@@ -274,10 +274,13 @@ internal val PhoneShortcut = mutableStateOf<String?>(null)
         if (player.state.value.phase !in setOf(PlaybackPhase.IDLE, PlaybackPhase.FAILED, PlaybackPhase.ENDED)) player.stop()
         imports.returned()
     }
+    // Read the live gate again after any suspended lookup. Discard requests received while locked.
+    fun profilesLocked() = pane == "profiles" || profiles.state.value.mustChoose
     LaunchedEffect(incomingLink) { if (incomingLink != null) {
         // An addon link installs for everyone on the account: never from a kids profile.
+        if (profilesLocked()) { onLinkConsumed(); return@LaunchedEffect }
         app.kleer.features.kids.KidsGate.awaitReady()
-        if (app.kleer.features.kids.KidsGate.refusesTool()) { onLinkConsumed(); return@LaunchedEffect }
+        if (profilesLocked() || app.kleer.features.kids.KidsGate.refusesTool()) { onLinkConsumed(); return@LaunchedEffect }
         quick.cancel()
         if (imports.hasPlayback) returnImport() else player.stop()
         imports.cancel(); imports.clearPlayback()
@@ -286,8 +289,9 @@ internal val PhoneShortcut = mutableStateOf<String?>(null)
     } }
     LaunchedEffect(incomingImport) { incomingImport?.let { input ->
         // A shared link, magnet or torrent has no age rating: a kids profile never opens one.
+        if (profilesLocked()) { onImportConsumed(); return@let }
         app.kleer.features.kids.KidsGate.awaitReady()
-        if (app.kleer.features.kids.KidsGate.refusesTool()) { onImportConsumed(); return@let }
+        if (profilesLocked() || app.kleer.features.kids.KidsGate.refusesTool()) { onImportConsumed(); return@let }
         quick.cancel()
         if (imports.hasPlayback) returnImport() else player.stop()
         imports.pending(input); pane = "imports"; onImportConsumed()
@@ -626,8 +630,8 @@ internal val PhoneShortcut = mutableStateOf<String?>(null)
         // screens it gets its own mode back at once.
         if (!inPlayback) app.kleer.playback.releaseDisplayMode()
     }
-    /** Risk for a PIN/kids gate: requests from outside (Watch Next, TV search) call this even over "Who's watching?" and leave the gate (review C1). */
     fun open(type: String, id: String) {
+        if (profilesLocked()) return
         // A kids profile refuses titles it may not show, whoever asked (app.kleer.features.kids.KidsGate).
         if (app.kleer.features.kids.KidsGate.refuses(type, id)) return
         quick.cancel()
@@ -656,12 +660,14 @@ internal val PhoneShortcut = mutableStateOf<String?>(null)
     val resumeLibrary by rememberUpdatedState(state.library)
     LaunchedEffect(incomingResume) {
         val (type, id) = incomingResume ?: return@LaunchedEffect
+        if (profilesLocked()) { onResumeConsumed(); return@LaunchedEffect }
         app.kleer.features.kids.KidsGate.awaitReady()
-        if (app.kleer.features.kids.KidsGate.refuses(type, id)) { onResumeConsumed(); return@LaunchedEffect }
+        if (profilesLocked() || app.kleer.features.kids.KidsGate.refuses(type, id)) { onResumeConsumed(); return@LaunchedEffect }
         val entry = kotlinx.coroutines.withTimeoutOrNull(5_000) {
             snapshotFlow { resumeLibrary.firstOrNull { it.id == id && it.type == type } }.filterNotNull().first()
         }
         onResumeConsumed()
+        if (profilesLocked()) return@LaunchedEffect
         val playingIt = pane == "player" && model.state.value.metaId == id && !imports.hasPlayback
         when {
             playingIt -> Unit
@@ -695,6 +701,7 @@ internal val PhoneShortcut = mutableStateOf<String?>(null)
     // opens as from the TV's Continue watching row; "play X" shows Search for X, then the title X names (Back returns
     // to those results). See app.kleer.platform.
     LaunchedEffect(Unit) { app.kleer.platform.receivePlatformRequests { request ->
+        if (profilesLocked()) return@receivePlatformRequests
         if (request is app.kleer.platform.PlatformRequest.OpenTitle && pane == "player" && !imports.hasPlayback &&
             model.state.value.metaId == request.id) return@receivePlatformRequests
         quick.cancel()
