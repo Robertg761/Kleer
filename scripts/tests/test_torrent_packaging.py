@@ -49,17 +49,19 @@ class TorrentPackagingTests(unittest.TestCase):
 
     def libraries(self, abi):
         return {f'lib/{abi}/{name}': elf(abi) for name in (
-            'libstremio_core_kotlin.so', 'libtorrent4j.so', 'libkleer_piececopy.so')}
+            'libstremio_core_kotlin.so', 'libtorrent4j.so', 'libkleer_piececopy.so', 'libffmpegJNI.so')}
 
     def test_arm32_4k_load_is_accepted_with_16k_zip_alignment(self):
         self.inspect(self.libraries('armeabi-v7a'), ['armeabi-v7a'])
 
-    def test_missing_torrent_or_copier_abi_is_rejected(self):
-        for missing in ('libtorrent4j.so', 'libkleer_piececopy.so'):
-            entries = self.libraries('arm64-v8a')
-            del entries[f'lib/arm64-v8a/{missing}']
-            with self.assertRaisesRegex(ValueError, 'Missing'):
-                self.inspect(entries, ['arm64-v8a'])
+    def test_each_native_library_is_required(self):
+        for missing in self.libraries('arm64-v8a'):
+            with self.subTest(missing=missing):
+                entries = self.libraries('arm64-v8a')
+                del entries[missing]
+                with self.assertRaises(ValueError) as error:
+                    self.inspect(entries, ['arm64-v8a'])
+                self.assertEqual(str(error.exception), f'Missing native libraries/ABIs: {missing}')
 
     def test_wrong_elf_class_is_rejected_even_if_machine_matches(self):
         entries = self.libraries('x86_64')

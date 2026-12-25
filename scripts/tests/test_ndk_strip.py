@@ -19,6 +19,8 @@ def bootstrap_module():
     return module
 
 
+# Resolve only the trusted temporary directory (macOS /var is a symlink).
+# Links created beneath it must still reach the extractor unchanged.
 class ZipExtractionTests(unittest.TestCase):
     def _archive(self, path, entries):
         with zipfile.ZipFile(path, 'w') as archive:
@@ -30,7 +32,7 @@ class ZipExtractionTests(unittest.TestCase):
 
     def test_preserves_symlinks_and_modes_on_fresh_extract_and_replay(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = pathlib.Path(tmp)
+            root = pathlib.Path(tmp).resolve()
             archive = root / 'tools.zip'
             self._archive(archive, [('bin/tool', b'original', stat.S_IFREG | 0o755),
                                     ('bin/alias', b'tool', stat.S_IFLNK | 0o777)])
@@ -42,7 +44,7 @@ class ZipExtractionTests(unittest.TestCase):
 
     def test_rejects_member_and_symlink_escapes(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = pathlib.Path(tmp)
+            root = pathlib.Path(tmp).resolve()
             for name, payload, mode in [('../escape', b'bad', stat.S_IFREG | 0o644),
                                          ('alias', b'../escape', stat.S_IFLNK | 0o777),
                                          ('alias', b'/tmp/escape', stat.S_IFLNK | 0o777)]:
@@ -55,7 +57,7 @@ class ZipExtractionTests(unittest.TestCase):
 
     def test_rejects_existing_parent_symlink_without_writing_through_it(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = pathlib.Path(tmp)
+            root = pathlib.Path(tmp).resolve()
             (root / 'out').mkdir()
             (root / 'external').mkdir()
             (root / 'out/bin').symlink_to(root / 'external', target_is_directory=True)
@@ -67,7 +69,7 @@ class ZipExtractionTests(unittest.TestCase):
 
     def test_replaces_leaf_symlink_without_mutating_its_target(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = pathlib.Path(tmp)
+            root = pathlib.Path(tmp).resolve()
             (root / 'out').mkdir()
             external = root / 'external'
             external.write_bytes(b'keep')
@@ -81,7 +83,7 @@ class ZipExtractionTests(unittest.TestCase):
 
     def test_rejects_root_symlink_and_indirect_symlink_escape(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = pathlib.Path(tmp)
+            root = pathlib.Path(tmp).resolve()
             (root / 'external').mkdir()
             (root / 'linked-root').symlink_to(root / 'external', target_is_directory=True)
             archive = root / 'tools.zip'
@@ -97,7 +99,7 @@ class ZipExtractionTests(unittest.TestCase):
 
     def test_rejects_symlink_in_destination_root_ancestors(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = pathlib.Path(tmp)
+            root = pathlib.Path(tmp).resolve()
             (root / 'external').mkdir()
             (root / 'linked-root').symlink_to(root / 'external', target_is_directory=True)
             archive = root / 'tools.zip'
@@ -117,7 +119,7 @@ class NdkStripTests(unittest.TestCase):
             mode = archive.getinfo(member + 'llvm-objcopy').external_attr >> 16
             link = archive.read(member + 'llvm-strip').decode()
         with tempfile.TemporaryDirectory(prefix='kleer ndk ') as tmp:
-            base = pathlib.Path(tmp)
+            base = pathlib.Path(tmp).resolve()
             (base / 'downloads').mkdir()
             (base / 'downloads/ndk.zip').symlink_to((TOOLS / 'downloads/ndk.zip').resolve())
             external = base / 'unrelated'

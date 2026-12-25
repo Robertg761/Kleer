@@ -25,7 +25,16 @@ doctor() {
 }
 gradle() {
   mkdir -p "$KLEER_TOOLCHAINS"
-  flock "${KLEER_GRADLE_LOCK:-$KLEER_TOOLCHAINS/gradle-build.lock}" "$KLEER_ROOT/gradlew" -p "$KLEER_ROOT" --no-daemon \
+  # Use the same advisory lock on Linux and macOS, where the flock CLI is absent.
+  python3 -c '
+import fcntl
+import subprocess
+import sys
+
+with open(sys.argv[1], "a") as lock:
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    sys.exit(subprocess.call(sys.argv[2:]))
+' "${KLEER_GRADLE_LOCK:-$KLEER_TOOLCHAINS/gradle-build.lock}" "$KLEER_ROOT/gradlew" -p "$KLEER_ROOT" --no-daemon \
     "-Pandroid.aapt2FromMavenOverride=$KLEER_TOOLCHAINS/bin/aapt2" "$@"
 }
 export_foundation() {
