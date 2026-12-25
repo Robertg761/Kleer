@@ -3,6 +3,7 @@ package app.kleer.core
 
 import android.content.Context
 import com.stremio.core.Storage
+import app.kleer.desktop.replaceFile
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.file.Files
@@ -45,7 +46,7 @@ class CoreStorage internal constructor(private val directory: File, private val 
             val envelope = byteArrayOf(1) + cipher.iv + cipher.doFinal(value)
             val pending = File(directory, "$key.pending")
             FileOutputStream(pending).use { it.write(envelope); it.fd.sync() }
-            check(pending.renameTo(target))
+            pending.replaceFile(target)
         } catch (_: Exception) { throw CoreStorageException() }
     }
     override fun get(key: String): Storage.Result<String?> = try {
