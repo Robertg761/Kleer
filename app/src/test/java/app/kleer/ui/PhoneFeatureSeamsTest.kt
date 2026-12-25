@@ -57,6 +57,13 @@ class PhoneFeatureSeamsTest {
         settle(500)
     }
 
+    @Test fun signedOutQuickSettingsHasNoProfileChooser() {
+        start()
+        tap("Settings")
+        assertTrue(showing("Quick settings"))
+        assertFalse(showing("Profiles"))
+    }
+
     @Test fun theRowOpensThePageAndItsBackButtonReturnsToSettings() {
         start()
         tap(SeamTestModule.PAGE_ROW)
