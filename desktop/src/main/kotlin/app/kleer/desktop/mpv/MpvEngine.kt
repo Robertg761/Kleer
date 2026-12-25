@@ -90,6 +90,9 @@ class MpvEngine(private val cacheDir: File) : PlaybackEngine {
                 startEvents(created, token)
                 load(created, target, request)
             } catch (_: CancellationException) {
+            } catch (_: UnsatisfiedLinkError) {
+                // A missing libmpv (or one of its dependencies) fails before the event loop starts.
+                fail(token, PlaybackFailure.SOURCE)
             } catch (error: Exception) {
                 fail(token, torrentFailure(error) ?: PlaybackFailure.SOURCE)
             }
