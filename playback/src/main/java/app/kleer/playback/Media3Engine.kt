@@ -835,7 +835,8 @@ class Media3Engine internal constructor(
         val externalLabels = externalSubtitleLabels(ordered)
         val externalChoices = ordered.mapIndexed { index, subtitle ->
             PlaybackTrack("external:${subtitle.id}", externalLabels[index],
-                externalActive == subtitle.id || externalLoading == subtitle.id, normalizePlaybackLanguage(subtitle.language))
+                externalActive == subtitle.id || externalLoading == subtitle.id, normalizePlaybackLanguage(subtitle.language),
+                pendingSelection = externalLoading == subtitle.id)
         }
         events?.invoke(EngineEvent.Tracks(trackList(C.TRACK_TYPE_AUDIO), trackList(C.TRACK_TYPE_TEXT) + externalChoices,
             videoChoices(), videoOverride == null))

@@ -61,6 +61,22 @@ class PlaybackControllerTest {
         assertEquals("es", controller.state.value.preferences.options.preferredSubtitleLanguage)
     }
 
+    @Test fun captionsRestoreThePendingAddonEvenWhileEmbeddedTextIsVisible() = runTest {
+        val engine = Engine()
+        val controller = PlaybackController(backgroundScope, { engine }, { CoreCommandResult.Success })
+        controller.play(selection()); runCurrent()
+        val embedded = PlaybackTrack("embedded", "English", selected = true, language = "en")
+        val addon = PlaybackTrack("external:two", "French", selected = true, language = "fr", pendingSelection = true)
+        engine.listener(EngineEvent.Tracks(emptyList(), listOf(embedded, addon)))
+        controller.selectSubtitle(addon.id)
+        controller.toggleCaptions()
+        engine.listener(EngineEvent.Tracks(emptyList(), listOf(embedded.copy(selected = false),
+            addon.copy(selected = false, pendingSelection = false))))
+        controller.toggleCaptions()
+        assertEquals(addon.id, engine.selectedSubtitle)
+        assertEquals("fr", controller.state.value.preferences.options.preferredSubtitleLanguage)
+    }
+
     @Test fun manualLanguageChoicesPersistAcrossSourceChangesAndAutomaticResetsThem() = runTest {
         val engine = Engine()
         val controller = PlaybackController(backgroundScope, { engine }, { CoreCommandResult.Success })
