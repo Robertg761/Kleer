@@ -7,6 +7,9 @@ import app.kleer.core.account.HttpTransport
 import app.kleer.ui.TvShellDriver
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -23,6 +26,27 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34])
 class AccountSyncThreadTest {
     private val config = AccountConfig("https://standin.test", "test", "https://web.test")
+
+    @Test fun tvPollFailureReturnsToSignInWithAnError() {
+        val core = TvShellDriver.standInCore()
+        var polled = false
+        val transport = HttpTransport { url, _, _ ->
+            if (url.endsWith("tv/start")) 200 to """{"result":{"code":"TEST","pollSecret":"secret","url":"https://web.test"}}"""
+            else { polled = url.endsWith("tv/poll"); 503 to "{}" }
+        }
+        try {
+            runBlocking {
+                val account = AccountController(this, AccountSync(core, AccountClient(config, transport), "test"), true, 1)
+                try {
+                    account.showTvCode()
+                    val failed = withTimeout(5_000) { account.state.first { it.message != null } }
+                    assertTrue(polled)
+                    assertEquals(AccountStep.Start, failed.step)
+                    assertEquals(AccountMessage.Tone.Error, failed.message?.tone)
+                } finally { coroutineContext.cancelChildren() }
+            }
+        } finally { core.close() }
+    }
 
     @Test fun askingForASignInCodeNeverUsesTheCallersThread() {
         val core = TvShellDriver.standInCore()
