@@ -102,6 +102,13 @@ import app.kleer.ui.*
 import java.util.Date
 import kotlinx.coroutines.delay
 
+internal fun playbackOrientation(landscapeOverride: Boolean?, videoAspect: Float?): Int = when {
+    landscapeOverride == true -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+    landscapeOverride == false -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+    videoAspect != null && videoAspect < 1f -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+    else -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+}
+
 private enum class PlayerSelector { SETTINGS, TRACKS, SUBTITLE_LANGUAGE, SLEEP, SPEED, PICTURE, SEEK, TIME, SYNC, EPISODES, SOUND_SYNC, CHAPTERS }
 private fun PlaybackState.canChooseSpeed(): Boolean =
     phase !in setOf(PlaybackPhase.IDLE, PlaybackPhase.FAILED, PlaybackPhase.ENDED) &&
@@ -439,17 +446,13 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
         } finally { level = null }
     }
     val rotatable = autoLandscape && !television && hostActivity != null && configuration.smallestScreenWidthDp < 600
-    var landscapeWanted by remember { mutableStateOf(true) }
+    var landscapeOverride by remember { mutableStateOf<Boolean?>(null) }
+    val landscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
     val videoAspect = state.videoAspect
-    LaunchedEffect(hostActivity, rotatable, landscapeWanted, videoAspect, pictureInPicture) {
+    LaunchedEffect(hostActivity, rotatable, landscapeOverride, videoAspect, pictureInPicture) {
         val activity = hostActivity ?: return@LaunchedEffect
         if (!rotatable || pictureInPicture || activity.isInMultiWindowMode) return@LaunchedEffect
-        activity.requestedOrientation = when {
-            !landscapeWanted -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-            // A portrait video is left to the sensor; a landscape (or not yet known) one plays in landscape.
-            videoAspect != null && videoAspect < 1f -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-            else -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        }
+        activity.requestedOrientation = playbackOrientation(landscapeOverride, videoAspect)
     }
     // Elapsed sits left of the bar; the right label follows the chosen time display.
     fun elapsedLabel(): String = formatPlaybackTime(position())
@@ -1059,8 +1062,8 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                         // Compact: no title band while playing; Back, Hide controls and the rest stay.
                         showTitle = started && (!compact || !state.playWhenReady ||
                             state.phase !in setOf(PlaybackPhase.PLAYING, PlaybackPhase.BUFFERING)),
-                        rotateLabel = if (landscapeWanted) "Rotate to portrait" else "Rotate to landscape",
-                        onRotate = if (rotatable) { { landscapeWanted = !landscapeWanted } } else null)
+                        rotateLabel = if (landscape) "Rotate to portrait" else "Rotate to landscape",
+                        onRotate = if (rotatable) { { landscapeOverride = !landscape } } else null)
                 }
 
                 AnimatedVisibility(centerShown, Modifier.align(Alignment.Center),
