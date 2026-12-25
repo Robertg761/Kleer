@@ -1,5 +1,6 @@
 package android.content
 
+import app.kleer.desktop.replaceFile
 import java.io.File
 import java.util.Properties
 
@@ -19,7 +20,7 @@ class SharedPreferences internal constructor(private val file: File) {
                 file.parentFile.mkdirs()
                 val pending = File(file.parentFile, file.name + ".pending")
                 pending.outputStream().use { values.store(it, null) }
-                check(pending.renameTo(file))
+                pending.replaceFile(file)
             }.isSuccess
         }
     }
