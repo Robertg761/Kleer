@@ -963,6 +963,7 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
     fun retry() {
         // The viewer asked: every automatic limit starts over, on the source that last worked.
         chain?.fresh()
+        direct?.refreshed = false
         restartFailed(chain?.preferred ?: activeSelection)
     }
     private fun restartFailed(selection: SelectedStream?, recovery: PlaybackRecovery? = null) {
