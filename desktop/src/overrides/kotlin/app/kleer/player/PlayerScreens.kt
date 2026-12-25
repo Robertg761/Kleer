@@ -152,6 +152,13 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
     BackHandler { if (picking) closePicker(true) else if (DesktopWindow.fullscreen.value) DesktopWindow.setFullscreen(false) else leave() }
 
     Box(modifier.fillMaxSize().background(Color.Black)) {
+        // The canvas exists for the whole player screen (mpv is created against it) and is shown only with a picture.
+        val canvas = remember {
+            if (app.kleer.desktop.Platform.mac) app.kleer.desktop.mpv.MacVideoPanel() else VideoCanvas()
+        }
+        SwingPanel(factory = { canvas }, modifier = Modifier.fillMaxSize(), background = Color.Black,
+            update = { it.isVisible = videoVisible })
+        // SwingPanel clears its bounds even while hidden. Draw Compose overlays above it.
         when {
             picking -> Box(Modifier.fillMaxSize().background(CinemaColors.Canvas), contentAlignment = Alignment.Center) {
                 EpisodePicker(seasons, title, playing = false, progress = { null },
@@ -166,12 +173,6 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                 state.busyStatus() ?: state.recoveryStatus() ?: LOADING_STATUS, leave, remember { FocusRequester() },
                 interactive = true, pictureInPicture = false, cancelLooksFocused = false)
         }
-        // The canvas exists for the whole player screen (mpv is created against it) and is shown only with a picture.
-        val canvas = remember {
-            if (app.kleer.desktop.Platform.mac) app.kleer.desktop.mpv.MacVideoPanel() else VideoCanvas()
-        }
-        SwingPanel(factory = { canvas }, modifier = Modifier.fillMaxSize(), background = Color.Black,
-            update = { it.isVisible = videoVisible })
     }
 }
 
