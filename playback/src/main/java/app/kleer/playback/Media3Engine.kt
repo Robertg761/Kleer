@@ -1119,6 +1119,12 @@ class Media3Engine internal constructor(
             .subtitlesOff().build() }
         emitTracks()
     }
+    override fun resumeSubtitleSelection() {
+        // applyOptions will re-enable text and consider matching addon results, including ones still arriving.
+        manualTextChoice = false
+        autoExternalTried.clear()
+        autoTorrentFailed = false
+    }
     override fun selectSubtitleAutomatically() {
         manualTextChoice = true
         endMomentaryTracking()

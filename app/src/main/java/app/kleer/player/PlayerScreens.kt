@@ -724,10 +724,6 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
         if (current.playWhenReady) controller.pause() else { controller.resume(); resumedByTouch = true }
         touchToggles++
     }
-    fun toggleCaptions() {
-        if (controller.state.value.preferences.options.subtitlesEnabled) controller.selectSubtitle(null)
-        else controller.selectSubtitleAutomatically()
-    }
     val playbackDetails = androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     CompositionLocalProvider(LocalTelevision provides television, LocalPlaybackDetails provides playbackDetails) {
         BoxWithConstraints(modifier.fillMaxSize().background(Color.Black)
@@ -749,7 +745,7 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                     }
                     // The remote's CC key toggles subtitles without opening a menu.
                     code == KeyEvent.KEYCODE_CAPTIONS && active -> {
-                        if (event.type == KeyEventType.KeyDown) { toggleCaptions(); showControls() }
+                        if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) { controller.toggleCaptions(); showControls() }
                         true
                     }
                     // The remote's Next key starts the next episode when there is one.

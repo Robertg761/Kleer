@@ -314,7 +314,7 @@ internal class TvLinkCommands(private val playback: StateFlow<PlaybackState>, pr
                 TvCommand.Control.Backward -> c.seekBy(-10_000L)
                 TvCommand.Control.Forward -> c.seekBy(10_000L)
                 TvCommand.Control.Restart -> c.seekTo(0L)
-                TvCommand.Control.Captions -> if (state.preferences.options.subtitlesEnabled) c.selectSubtitle(null) else c.selectSubtitleAutomatically()
+                TvCommand.Control.Captions -> c.toggleCaptions()
             }
             return TvReply(true, "Sent to $tvName")
         }
