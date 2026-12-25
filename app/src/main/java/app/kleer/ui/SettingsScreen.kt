@@ -215,22 +215,23 @@ import app.kleer.update.UpdatePhase
             supporting = "Skip ${skipStepLabel(prefs.seekStepMs)} · Rewind ${rewindLabel(prefs.resumeRewindMs).lowercase()}",
             icon = KleerIcons.Replay, onClick = { toggle("skip") })
         if (expanded == "skip") {
-            ChoiceRow(INTROS_SETTING, prefs.skipIntros, app.kleer.playback.IntroSkipMode.entries.map { it.label() to it }, KleerIcons.FastForward) { value ->
+            if (app.kleer.player.usesKleerPlaybackControls) ChoiceRow(INTROS_SETTING, prefs.skipIntros, app.kleer.playback.IntroSkipMode.entries.map { it.label() to it }, KleerIcons.FastForward) { value ->
                 update { it.copy(skipIntros = value) }
             }
             ChoiceRow(REWIND_SETTING, prefs.resumeRewindMs, app.kleer.playback.ResumeRewind.CHOICES.map { rewindLabel(it) to it },
                 KleerIcons.Replay) { value -> update { it.copy(resumeRewindMs = value) } }
-            ChoiceRow(SKIP_BACK_SUBTITLES_SETTING, prefs.subtitlesOnSkipBack, listOf("On" to true, "Off" to false),
+            if (app.kleer.player.usesKleerPlaybackControls) ChoiceRow(SKIP_BACK_SUBTITLES_SETTING, prefs.subtitlesOnSkipBack, listOf("On" to true, "Off" to false),
                 KleerIcons.Subtitles) { value -> update { it.copy(subtitlesOnSkipBack = value) } }
             if (app.kleer.playback.SeekPreviewSupport.available) ChoiceRow("Seek previews", prefs.seekPreviews,
                 listOf("On" to true, "Off" to false), KleerIcons.Forward) { value -> update { it.copy(seekPreviews = value) } }
             ChoiceRow(PlaybackSettingNames.SKIP_STEP, prefs.seekStepMs, (SkipSteps + prefs.seekStepMs).distinct().sorted().map { skipStepLabel(it) to it },
                 KleerIcons.Forward) { value -> update { it.copy(seekStepMs = value) } }
         }
-        CinemaListRow("Playback defaults", supporting = "${speedLabel(prefs.options.speed)} · ${prefs.options.videoFit.label()} · ${prefs.timeDisplay.label()}",
+        CinemaListRow("Playback defaults", supporting = listOfNotNull(speedLabel(prefs.options.speed),
+            prefs.options.videoFit.label(), prefs.timeDisplay.label().takeIf { app.kleer.player.usesKleerPlaybackControls }).joinToString(" · "),
             icon = KleerIcons.Speed, onClick = { toggle("video") })
         if (expanded == "video") {
-            ChoiceRow(PlaybackSettingNames.TIME, prefs.timeDisplay, TimeDisplay.entries.map { it.label() to it }, KleerIcons.Timer) { value ->
+            if (app.kleer.player.usesKleerPlaybackControls) ChoiceRow(PlaybackSettingNames.TIME, prefs.timeDisplay, TimeDisplay.entries.map { it.label() to it }, KleerIcons.Timer) { value ->
                 update { it.copy(timeDisplay = value) }
             }
             ChoiceRow(PlaybackSettingNames.SPEED, prefs.options.speed, (PlaybackSpeeds + prefs.options.speed).distinct().sorted().map { speedLabel(it) to it },
