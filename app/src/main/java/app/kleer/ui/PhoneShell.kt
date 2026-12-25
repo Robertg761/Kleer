@@ -840,7 +840,7 @@ internal val PhoneShortcut = mutableStateOf<String?>(null)
     if (quickSettings) CinemaSheet("Quick settings", { quickSettings = false }) { dismiss ->
         if (!television) {
             SheetRow("Downloads", { dismiss(); openFeaturePane(app.kleer.features.DownloadsPane.id) })
-            SheetRow("Profiles", { dismiss(); openProfiles("settings") })
+            if (accountEmail != null) SheetRow("Profiles", { dismiss(); openProfiles("settings") })
             SheetRow("Addons", { dismiss(); navigate("Addons") })
         }
         app.kleer.features.ComfortSettings(featureHost.env)
