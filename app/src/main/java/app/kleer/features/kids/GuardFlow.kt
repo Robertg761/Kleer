@@ -58,7 +58,11 @@ internal class GuardFlow(private val guard: ProfileGuard, private val profile: S
             }
         }
         mutable = MutableStateFlow(GuardFlowState("", refused = refusal))
-        if (refusal == null) advance(null)
+        if (refusal == null) {
+            // With no main PIN there is no pad submission to commit this change.
+            if (change == GuardChange.KidsOff && steps.isEmpty()) guard.setKids(profile, false)
+            advance(null)
+        }
     }
 
     /** One complete PIN from the pad. */
