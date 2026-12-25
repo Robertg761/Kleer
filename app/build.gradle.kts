@@ -4,7 +4,7 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 /** Kleer's version, X.Y.Z. scripts/version.py reads it from this line. */
-val kleerVersion = "0.1.12"
+val kleerVersion = "0.1.13"
 
 android {
     namespace = "app.kleer"
