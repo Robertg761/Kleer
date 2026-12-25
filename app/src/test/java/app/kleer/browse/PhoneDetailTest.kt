@@ -37,6 +37,15 @@ class PhoneDetailTest {
 
     @After fun close() { core?.close() }
 
+    @Test fun restoredSourcePickerOffersRetryWhenDetailsFail() {
+        val standIn = TvShellDriver.standInCore().also { core = it }
+        val model = BrowseViewModel(standIn)
+        val state = BrowseUiState(metaId = "show", videoId = "show:1:1", detailsLoading = false)
+        compose.setContent { KleerTheme(false) { StreamPickerScreen(state, model, {}, {}) } }
+        compose.onNodeWithText("Try again").assertIsDisplayed().assertHasClickAction()
+        compose.onNodeWithText("Add a source addon").assertDoesNotExist()
+    }
+
     @Test fun theResumeLabelIsNotCutShort() {
         openShow()
         assertNotCutShort(hasText("Resume S1", substring = true))

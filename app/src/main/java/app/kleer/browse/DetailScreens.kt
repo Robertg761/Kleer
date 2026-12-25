@@ -668,14 +668,6 @@ internal fun watchedIcon(watched: Boolean) = if (watched) Icons.Default.Check el
     LaunchedEffect(ranked.isNotEmpty()) {
         if (ranked.isNotEmpty() && !autoFocused) { autoFocused = true; if (focus == "back" || focus == "addon" || focus == "retry") focus = "best" }
     }
-    // TV: a list that came back empty puts the remote on the way out of it, not on Back. That is also where the remote
-    // returns after "Add a source addon": the list reloads, and while it does focus has nowhere better than Back.
-    LaunchedEffect(state.streamsLoading, ranked.isEmpty(), state.details != null) {
-        if (television && !state.streamsLoading && ranked.isEmpty() && state.details != null && focus == "back") {
-            delay(300)
-            if (ranked.isEmpty() && focus == "back") emptySources(state.streams, ::provider).let { focus = if (it.canRetry) "retry" else "addon" }
-        }
-    }
     var unavailableOpen by rememberSaveable(state.videoId) { mutableStateOf(false) }
     var revealUnavailable by remember(state.videoId) { mutableIntStateOf(0) }
     val title = state.details?.name.orEmpty()
@@ -689,7 +681,20 @@ internal fun watchedIcon(watched: Boolean) = if (watched) Icons.Default.Check el
             variant = ButtonVariant.Glass, size = ButtonSize.Compact, icon = Icons.Default.Refresh, enabled = !state.streamsLoading)
     }
     // Loading finished with nothing playable: why (no addon, an addon that failed, nothing found) and what to do next.
-    val empty = if (!state.streamsLoading && ranked.isEmpty() && state.details != null) emptySources(state.streams, ::provider) else null
+    val empty = when {
+        state.streamsLoading || ranked.isNotEmpty() -> null
+        state.details != null -> emptySources(state.streams, ::provider)
+        state.detailsLoading -> null
+        else -> EmptySources("Couldn’t load title details", "Try again to find sources for this title.",
+            canRetry = true, offerAddon = false)
+    }
+    // Once an empty result settles, focus the recovery action that is actually on screen.
+    LaunchedEffect(empty) {
+        if (television && empty != null && focus == "back") {
+            delay(300)
+            if (focus == "back") focus = if (empty.canRetry) "retry" else "addon"
+        }
+    }
     val status: @Composable () -> Unit = {
         // One line says what happened: a message that nothing was found is not shown over "Finding sources…", and
         // the list's own "nothing returned" line is left out when a message already says so.
