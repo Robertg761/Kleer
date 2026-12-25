@@ -66,6 +66,7 @@ class NextEpisodePrefetch internal constructor(private val scope: CoroutineScope
     }
     private class Entry(val target: Target, val startedAt: Long, val inputs: Any?) {
         var job: Job? = null
+        var claimed = false
         /** Past the wait for the episode playing's providers: the next episode's listing is being asked for. */
         @Volatile var asking = false
         var done = false
@@ -151,6 +152,7 @@ class NextEpisodePrefetch internal constructor(private val scope: CoroutineScope
             clear()
             return null
         }
+        current.claimed = true
         if (current.done) return current.selection?.let { chosen -> Claimed(ready = true) { chosen.withResume(0) } }
             ?: run { clear(); null }
         val job = current.job
@@ -163,6 +165,9 @@ class NextEpisodePrefetch internal constructor(private val scope: CoroutineScope
 
     /** The Play [claim] handed a choice to for [videoId] is done (started or failed): the choice is forgotten. */
     internal fun release(metaId: String, videoId: String) { if (holds(metaId, videoId)) clear() }
+
+    /** QuickPlay owns a claimed lookup until it consumes the result or cancels preparation. */
+    internal fun playerLeft() { if (entry?.claimed != true) clear() }
 
     /** Forgets every choice and stops one being made. */
     fun clear() {
@@ -243,7 +248,7 @@ internal class CreditsStart(private val lookup: SkipLookup,
             ?.let { CreditsStart(it) }
     }
     val direct by player.directSource.collectAsState()
-    DisposableEffect(prefetch) { onDispose { prefetch.clear() } }
+    DisposableEffect(prefetch) { onDispose { prefetch.playerLeft() } }
     LaunchedEffect(prefetch, player, enabled, direct, details?.type, details?.id, videoId, next?.id, credits) {
         if (!enabled || direct != null || details == null || next == null) return@LaunchedEffect
         lookAheadWhileDue(player.state, credits) { prefetch.prepare(details.type, details.id, next.id, player.currentBingeGroup) }
