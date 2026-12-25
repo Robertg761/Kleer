@@ -163,6 +163,20 @@ class DirectPlaybackTest {
         assertEquals("no addon was asked for subtitles", 0, rig.subtitleAsks)
     }
 
+    @Test fun retryAllowsAnotherRefreshAfterATransientFailure() = runTest {
+        val rig = Rig(this)
+        var attempts = 0
+        rig.controller.playDirect(source(refresh = { if (++attempts == 1) null else "https://dl.test/fresh.mkv" }))
+        runCurrent()
+        rig.last.listener(EngineEvent.Failed(PlaybackFailure.EXPIRED)); runCurrent()
+        assertEquals(PlaybackPhase.FAILED, rig.state.phase)
+        rig.controller.retry(); runCurrent()
+        rig.last.listener(EngineEvent.Failed(PlaybackFailure.EXPIRED)); runCurrent()
+        assertEquals(2, attempts)
+        assertEquals("https://dl.test/fresh.mkv", directUrlOf(rig.last.request!!.selection))
+        assertNothingReachedTheCore(rig)
+    }
+
     @Test fun aRefreshAfterPlayingAgainIsAllowed() = runTest {
         val rig = Rig(this)
         var asked = 0
