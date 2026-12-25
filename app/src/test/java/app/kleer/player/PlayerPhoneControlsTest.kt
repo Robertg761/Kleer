@@ -50,6 +50,15 @@ abstract class PlayerPhoneControlsBase(private val shots: String) {
     private val settingsLabel = if (shots == "phone-landscape") "More" else "Playback settings"
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
+    @Test fun tapCancelWhileWaitingForTheFirstPicture() {
+        var left = false
+        withPlayer(preparing = true, leave = { left = true }) {
+            compose.onNodeWithText("Cancel").assertIsDisplayed().performTouchInput { click() }
+            compose.waitForIdle()
+            assertTrue(left)
+        }
+    }
+
     @Test fun playPauseIsInTheMiddleOfThePictureAndNowhereElse() = withPlayer { _ ->
         val button = compose.onNodeWithText("Pause").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         val root = compose.onRoot().fetchSemanticsNode().boundsInRoot
@@ -280,9 +289,9 @@ abstract class PlayerPhoneControlsBase(private val shots: String) {
 
     private fun withPlayer(seasons: List<PlayerSeason> = fixtureSeasons(), nextEpisodeLabel: String? = "S1 · E4 · Call Me Red",
         onNext: () -> Unit = {}, onPlayEpisode: (String) -> Unit = {}, skips: SkipSegments? = null,
-        introSkip: IntroSkipMode = IntroSkipMode.BUTTON, test: (Fixture) -> Unit) {
+        introSkip: IntroSkipMode = IntroSkipMode.BUTTON, preparing: Boolean = false, leave: () -> Unit = {}, test: (Fixture) -> Unit) {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-        val engine = Engine()
+        val engine = Engine(preparing)
         lateinit var controller: PlaybackController
         compose.runOnUiThread {
             controller = PlaybackController(scope, { engine }, { CoreCommandResult.Success })
@@ -293,7 +302,7 @@ abstract class PlayerPhoneControlsBase(private val shots: String) {
         try {
             compose.setContent {
                 KleerTheme(false) {
-                    PlayerScreen(controller, {}, television = false, title = "Dexter: Resurrection",
+                    PlayerScreen(controller, leave, television = false, title = "Dexter: Resurrection",
                         episodeLabel = "S1 · E3 · Backseat Driver", nextEpisodeLabel = nextEpisodeLabel, onNextEpisode = onNext,
                         autoLandscape = false, onPictureInPicture = {}, seasons = seasons,
                         previousEpisodeLabel = "S1 · E2 · Camera Shy", onPlayEpisode = onPlayEpisode,
@@ -319,7 +328,7 @@ abstract class PlayerPhoneControlsBase(private val shots: String) {
         }
     }
 
-    internal class Engine : PlaybackEngine {
+    internal class Engine(private val preparing: Boolean = false) : PlaybackEngine {
         var emit: (EngineEvent) -> Unit = {}
         val seeks = mutableListOf<Long>()
         var pauses = 0
@@ -330,7 +339,7 @@ abstract class PlayerPhoneControlsBase(private val shots: String) {
         override fun prepare(request: PlaybackRequest, listener: (EngineEvent) -> Unit) {
             emit = listener
             listener(EngineEvent.Capabilities(true, Seekability.SEEKABLE))
-            listener(EngineEvent.Playing)
+            if (!preparing) listener(EngineEvent.Playing)
         }
         override fun play() { emit(EngineEvent.Playing) }
         override fun pause() { pauses++; emit(EngineEvent.Paused) }
