@@ -11,7 +11,10 @@
 | Search | If providers return no titles, Kleer looks for close spellings in up to 350 loaded catalog items, including alternate names when provided. |
 | Spoilers | Turn on Hide spoilers in Viewing and controls to conceal unwatched episode images and descriptions. Choose Hide watched on a series to filter its episodes. Show all restores them. |
 | TV navigation | Hold an arrow to move faster along a shelf. Loop poster rows wraps to the first card after the last item, including See all. Adjust Screen margins and the Hold OK action in Viewing and controls. |
-| Quick settings | Select Settings again while there to open the compact menu. On phones this also puts profiles, downloads and addons within reach. A TV Menu button opens playback settings during a video. |
+| TV Menu button | Press Menu on a Continue watching card or Library poster for that title’s actions. On the sidebar, Menu opens Quick settings. During playback it opens playback settings. |
+| Quick settings | Select Settings again while there to open the compact menu. On phones this also puts profiles, downloads and addons within reach. |
+| Real-Debrid on TV | With a key configured, move right along the Library filters to Real-Debrid. You can also open it when the Library is empty. Back from playback returns to the selected file. |
+| Chapters | On a phone in compact landscape, open More → Chapters. Chapter jumps become available when the video has chapters and supports seeking. On TV, OK still pauses during an intro if seeking is unavailable. |
 | Playback | Hold the picture on a phone for temporary 2× speed when supported. Release to return to the chosen rate. Swipe controls adjust window brightness on the left and media volume on the right. Vibrations and exit confirmation are optional. |
 | Audio and subtitles | Timing corrections are remembered per profile and catalog video. Reset timing clears the correction. Language choices and playback defaults stay on the device. |
 | Loudness equalization | Turn it on in Settings → Playback or in the player’s Audio & subtitles menu. It softens loud scenes and lifts quiet dialogue. Surround sound plays in stereo. The player explains when audio passthrough prevents equalization. |

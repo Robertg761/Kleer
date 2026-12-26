@@ -74,15 +74,11 @@ class TvReviewFixesTest {
     @Test fun addonsOpensOnItsFirstControlAndASwitchLeadsToItsOwnActions() {
         tv.start()
         rail("Addons")
-        tv.press(KEYCODE_DPAD_CENTER, 1_200)
-        assertNotEquals("Back", tv.focused())
-        var tries = 0
-        while (!tv.focused().startsWith("Disable ") && tries++ < 8) tv.press(KEYCODE_DPAD_DOWN, 350)
-        val addon = tv.focused().removePrefix("Disable ")
-        assertTrue("no addon switch reached, on ${tv.focused()}", tv.focused().startsWith("Disable "))
-        // By distance alone Down from the switch landed on "Remove".
-        press(KEYCODE_DPAD_DOWN, "Edit label for $addon")
-        press(KEYCODE_DPAD_UP, "Disable $addon")
+        press(KEYCODE_DPAD_CENTER, "Add addon", 1_200)
+        press(KEYCODE_DPAD_DOWN, "Disable Provider")
+        press(KEYCODE_DPAD_DOWN, "Edit label for Provider")
+        press(KEYCODE_DPAD_UP, "Disable Provider")
+        press(KEYCODE_DPAD_UP, "Add addon")
     }
 
     /** Open torrent opened on "Back" too; it starts on the link field. */

@@ -40,11 +40,11 @@ internal fun chapterMarks(chapters: List<Chapter>, durationMs: Long?): FloatArra
  * Choosing one seeks there like any seek the viewer makes.
  */
 @Composable
-internal fun ChapterChoices(chapters: List<Chapter>, positionMs: Long, focusCurrent: (Boolean) -> Modifier,
+internal fun ChapterChoices(chapters: List<Chapter>, positionMs: Long, canSeek: Boolean, focusCurrent: (Boolean) -> Modifier,
     onChoose: (Long) -> Unit) {
     val current = currentChapterIndex(chapters, positionMs)
     chapters.forEachIndexed { index, chapter ->
         PanelRow(chapterTitle(chapters, index), { onChoose(chapter.startMs) }, focusCurrent(index == current),
-            selected = index == current, supporting = formatPlaybackTime(chapter.startMs))
+            selected = index == current, enabled = canSeek, supporting = formatPlaybackTime(chapter.startMs))
     }
 }

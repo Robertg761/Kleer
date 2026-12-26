@@ -8,6 +8,7 @@ import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -127,6 +128,25 @@ class TvNavigationTest {
         tv.press(KEYCODE_BACK, 2_500)
         assertEquals("Open torrent, Play a magnet link or a .torrent file", tv.focused())
         press(KEYCODE_BACK, "Settings", 1_500)
+    }
+
+    @Test fun menuOnTheRailStillOpensQuickSettings() {
+        tv.start()
+        press(KEYCODE_DPAD_LEFT, "Home")
+        tv.press(KEYCODE_MENU, 800)
+        compose.onNodeWithText("Quick settings").assertIsDisplayed()
+    }
+
+    @Test fun menuOnALibraryPosterOpensThatTitlesActions() {
+        tv.start()
+        press(KEYCODE_DPAD_LEFT, "Home")
+        repeat(2) { tv.press(KEYCODE_DPAD_DOWN, 500) }
+        press(KEYCODE_DPAD_CENTER, "All", 2_000)
+        press(KEYCODE_DPAD_DOWN, "Resume War")
+        press(KEYCODE_DPAD_DOWN, "War")
+        tv.press(KEYCODE_MENU, 800)
+        compose.onNodeWithContentDescription("View details for War").assertIsDisplayed()
+        compose.onNodeWithText("Quick settings").assertDoesNotExist()
     }
 
     @Test fun loudnessEqualizationIsReachableWithoutOpeningAPlaybackSubmenu() {

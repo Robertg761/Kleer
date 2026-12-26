@@ -462,6 +462,37 @@ class PlayerTvOverlayTest {
     /** The intro runs from 17:00 to 18:30; playback is at 17:42. */
     private val intro = SkipSegments(listOf(SkipSegment(SkipKind.INTRO, 17 * 60_000L, 18 * 60_000L + 30_000L)))
 
+    @Test fun anUnseekableIntroLeavesOkFreeToPause() = withPlayer(skips = intro) { f ->
+        press(KeyEvent.KEYCODE_DPAD_DOWN)
+        compose.onNodeWithText("Skip intro").assertIsDisplayed()
+        compose.runOnIdle { f.engine.emit(EngineEvent.Capabilities(true, Seekability.UNSEEKABLE)) }
+        compose.onNodeWithText("Skip intro").assertDoesNotExist()
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        assertEquals(1, f.engine.pauses)
+        assertTrue(f.engine.seeks.isEmpty())
+        compose.runOnIdle { f.engine.emit(EngineEvent.Capabilities(true, Seekability.SEEKABLE)) }
+        compose.onNodeWithText("Skip intro").assertIsDisplayed()
+    }
+
+    @Test fun anIntroCanStillBeSkippedAutomaticallyWhenSeekingBecomesAvailable() =
+        withPlayer(skips = intro, introSkip = IntroSkipMode.AUTOMATIC, resumeMs = 17 * 60_000L - 500) { f ->
+            compose.runOnIdle { f.engine.emit(EngineEvent.Capabilities(true, Seekability.UNSEEKABLE)) }
+            // Playback continues for longer than the gap that would normally indicate a manual seek.
+            repeat(8) {
+                compose.runOnIdle {
+                    f.engine.positionMs += 500
+                    f.engine.emit(EngineEvent.PositionDiscontinuity)
+                }
+                compose.mainClock.advanceTimeBy(500)
+            }
+            assertTrue(f.engine.seeks.isEmpty())
+            compose.onNodeWithText("Skip intro").assertDoesNotExist()
+            compose.runOnIdle { f.engine.emit(EngineEvent.Capabilities(true, Seekability.SEEKABLE)) }
+            compose.mainClock.advanceTimeBy(600)
+            assertEquals(listOf(18 * 60_000L + 30_000L), f.engine.seeks)
+            compose.onNodeWithText("Skipped intro").assertIsDisplayed()
+        }
+
     @Test fun skipIntroShowsOverThePictureAndOkPressesIt() = withPlayer(skips = intro) { f ->
         press(KeyEvent.KEYCODE_DPAD_DOWN) // put the overlay away
         compose.onNodeWithText("Skip intro").assertIsDisplayed()

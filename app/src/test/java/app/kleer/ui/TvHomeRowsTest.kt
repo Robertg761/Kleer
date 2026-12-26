@@ -62,9 +62,11 @@ class TvHomeRowsTest {
         // OK hides the focused row; focus stays on it.
         tv.press(KEYCODE_DPAD_CENTER, 800)
         assertTrue(awaitStarts("Popular Movies").contains("Hidden"))
-        // Down to "New Movies" (third), Right to its Up arrow, and OK twice: it goes to the top, focus with it.
+        // Move past Customize to the Up arrow. Two presses take the row to the top, focus with it.
         tv.press(KEYCODE_DPAD_DOWN, 500); tv.press(KEYCODE_DPAD_DOWN, 500)
         awaitStarts("New Movies")
+        tv.press(KEYCODE_DPAD_RIGHT, 500)
+        assertEquals("Customize New Movies", tv.focused())
         tv.press(KEYCODE_DPAD_RIGHT, 500)
         tv.awaitFocus("Move New Movies up", 200)
         tv.press(KEYCODE_DPAD_CENTER, 800)
@@ -124,15 +126,26 @@ class TvHomeRowsTest {
         repeat(9) { tv.press(KEYCODE_DPAD_DOWN, 300) }
         val name = tv.focused().substringBefore(",").trim()
         assertTrue(name, focusedBounds().bottom > screen.bottom * 0.6f)
-        tv.press(KEYCODE_DPAD_RIGHT, 300); tv.press(KEYCODE_DPAD_RIGHT, 500)
+        tv.press(KEYCODE_DPAD_RIGHT, 300)
+        assertEquals("Customize $name", tv.focused())
+        tv.press(KEYCODE_DPAD_RIGHT, 300)
+        assertEquals("Move $name up", tv.focused())
+        tv.press(KEYCODE_DPAD_RIGHT, 500)
         val down = tv.focused()
-        assertTrue(down, down.startsWith("Move ") && down.contains(" down"))
-        repeat(3) {
+        assertEquals("Move $name down", down)
+        val height = focusedBounds().height
+        assertTrue(height > 0)
+        fun moveAndCheck(arrow: String) {
             tv.press(KEYCODE_DPAD_CENTER, 1_000)
-            tv.awaitFocus(down, 300)
+            tv.awaitFocus(arrow, 300)
             val bounds = focusedBounds()
-            assertTrue("$down off screen: $bounds in $screen", bounds.top >= screen.top && bounds.bottom <= screen.bottom)
+            assertTrue("$arrow off screen: $bounds in $screen", bounds.top >= screen.top && bounds.bottom <= screen.bottom)
+            assertEquals("The moved arrow is fully visible", height, bounds.height, 1f)
         }
+        repeat(3) { moveAndCheck(down) }
+        // Move past the top of the visible list as well.
+        tv.press(KEYCODE_DPAD_LEFT, 300)
+        repeat(6) { moveAndCheck("Move $name up") }
     }
 
     private fun shot(name: String) {

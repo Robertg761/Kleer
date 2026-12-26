@@ -1,6 +1,8 @@
 package app.kleer.ui
 
 import androidx.compose.ui.test.hasScrollToKeyAction
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performScrollToIndex
 import org.robolectric.shadows.ShadowLooper
 import android.graphics.Bitmap
@@ -62,6 +64,6 @@ class PhoneHistoryRowsTest {
             compose.onAllNodes(hasScrollToKeyAction())[0].performScrollToIndex(tries); settle(500)
         }
         assertTrue(showing("Because you watched Dune"))
-        assertTrue(showing("Pick 1"))
+        compose.onNodeWithContentDescription("Pick 1").assertIsDisplayed()
     }
 }

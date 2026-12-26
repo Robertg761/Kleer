@@ -1,6 +1,8 @@
 package app.kleer.features
 
+import java.net.Inet6Address
 import java.net.InetAddress
+import java.net.NetworkInterface
 import java.net.Socket
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.CoroutineScope
@@ -18,7 +20,12 @@ import org.junit.Test
 /** Both ends of "Play on TV" in one JVM over loopback: pairing, codes, sealed commands, replays and tampering. */
 class TvLinkProtocolTest {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val loopback: InetAddress = InetAddress.getLoopbackAddress()
+    // macOS assigns a second IPv6 address to the loopback interface, but doesn't bind 127.0.0.2.
+    // Keep both simulated phones on loopback without requiring a machine-wide network change.
+    private val secondPhone = NetworkInterface.getByInetAddress(InetAddress.getLoopbackAddress())
+        .inetAddresses.asSequence().firstOrNull { it is Inet6Address && it.isLinkLocalAddress }
+        ?: InetAddress.getByName("127.0.0.2")
+    private val loopback = InetAddress.getByName(if (secondPhone is Inet6Address) "::1" else "127.0.0.1")
     private val phones = CopyOnWriteArrayList<LinkPeer>()
     private val received = CopyOnWriteArrayList<TvCommand>()
     private var tvCode: String? = null
@@ -265,9 +272,8 @@ class TvLinkProtocolTest {
             val refused = silent.drop(TvLinkServer.MaxPerAddress).map { s -> runCatching { s.getInputStream().read() }.getOrDefault(-1) }
             assertEquals(listOf(-1, -1, -1), refused)
             // While that host still holds its three, a phone on another address is served at once.
-            val other = InetAddress.getByName("127.0.0.2")
             val reply = Socket().use { s ->
-                s.bind(java.net.InetSocketAddress(other, 0)); s.connect(java.net.InetSocketAddress(loopback, port), 2_000); s.soTimeout = 2_000
+                s.bind(java.net.InetSocketAddress(secondPhone, 0)); s.connect(java.net.InetSocketAddress(loopback, port), 2_000); s.soTimeout = 2_000
                 LinkLines(s).read()
             }
             assertTrue(reply.toString(), reply!!.startsWith("HELLO "))

@@ -24,11 +24,17 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import app.kleer.playback.PlaybackPhase
 import app.kleer.playback.PlaybackState
+import app.kleer.playback.Seekability
 import app.kleer.ui.CinemaColors
 import app.kleer.ui.CinemaShapes
 import app.kleer.ui.CinemaStyle
 import app.kleer.ui.CinemaText
 import app.kleer.ui.KleerIcons
+
+/** A skip owns the remote's OK button only while it can actually jump. */
+internal fun PlaybackState.canSkipSegment(): Boolean =
+    !live && seekability != Seekability.UNSEEKABLE &&
+        (phase == PlaybackPhase.PLAYING || phase == PlaybackPhase.PAUSED || phase == PlaybackPhase.BUFFERING)
 
 /**
  * Skipping intros and recaps by themselves ([IntroSkipMode.AUTOMATIC]), for one viewing of one episode.
@@ -134,17 +140,21 @@ internal class SkipNote(val kind: SkipKind)
         if (!enabled) return@LaunchedEffect
         if (switchedOn) skipper.switchedOn()
         // Also looks again when the databases answer, which can be a few seconds into playback.
-        snapshotFlow { playback.value.let { Look(it.positionMs, it.phase, it.live, segments(), it.rewoundFromMs) } }.collect { look ->
+        snapshotFlow {
+            val now = playback.value
+            // Follow playback even while seeking is unavailable. A gap in the ticks looks like a
+            // deliberate seek, but observing the actual intro here would consume its one automatic skip.
+            val available = if (now.canSkipSegment()) segments() else SkipSegments.NONE
+            Look(now.positionMs, now.phase, available, now.rewoundFromMs)
+        }.collect { look ->
             if (look.phase == PlaybackPhase.ENDED) skipper.reset()
-            // Only while it plays, and not while the viewer drags or steps through the timeline (that ends in a seek).
-            if (look.phase != PlaybackPhase.PLAYING || look.live || previewing()) return@collect
+            if (look.phase != PlaybackPhase.PLAYING || previewing()) return@collect
             skipper.observe(look.positionMs, look.segments, look.rewoundFromMs)?.let { latestJump(it) }
         }
     }
 }
 
-private data class Look(val positionMs: Long, val phase: PlaybackPhase, val live: Boolean, val segments: SkipSegments,
-    val rewoundFromMs: Long?)
+private data class Look(val positionMs: Long, val phase: PlaybackPhase, val segments: SkipSegments, val rewoundFromMs: Long?)
 
 internal val SkipKind.skippedLabel: String get() = if (this == SkipKind.INTRO) "Skipped intro" else "Skipped recap"
 

@@ -135,12 +135,15 @@ internal object HomeRowsPage : FeaturePane {
             if (next != current) env.settings.set(key, HomeRowLayout.encode(HomeRowLayout.stored(next, previous, natural)))
         }
         // A row moved with the arrows stays on screen with its focused arrow (the list does not follow a relocated item).
-        var moved by remember { mutableStateOf<String?>(null) }
+        var moved by remember(profile) { mutableStateOf<String?>(null) }
         LaunchedEffect(order, moved) {
             val id = moved ?: return@LaunchedEffect
-            moved = null
+            // The settings flow may still be delivering the new order. Wait for its layout, and keep
+            // the request alive through the scroll. Clearing an effect key early cancels the scroll.
+            if (order != latest().first) return@LaunchedEffect
             withFrameNanos { }
-            HomeRowsScroll.reveal(list, id, order.map { it.id })
+            if (order.any { it.id == id }) HomeRowsScroll.reveal(list, id, order.map { it.id })
+            moved = null
         }
 
         var editing by remember(profile) { mutableStateOf<String?>(null) }

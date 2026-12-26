@@ -81,9 +81,11 @@ internal fun FeatureEnv.recordDevice(video: app.kleer.playback.NowPlaying, at: L
         var last: app.kleer.playback.NowPlaying? = null
         var position = 0L
         fun save() {
-            if (profile != env.profileId) return
-            last?.let { env.recordDevice(it, position, if (env.television) "This TV" else "This phone") }
+            // Disposal can run after the account has closed. Don't reopen it just to save an idle player.
+            val video = last ?: return
             last = null
+            if (profile != env.profileId) return
+            env.recordDevice(video, position, if (env.television) "This TV" else "This phone")
         }
         try {
             player.state.collect { state ->

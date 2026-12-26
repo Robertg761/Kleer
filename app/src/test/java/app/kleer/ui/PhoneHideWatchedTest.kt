@@ -2,11 +2,13 @@ package app.kleer.ui
 
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToKeyAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performSemanticsAction
 import app.kleer.features.FeatureRegistry
@@ -74,11 +76,22 @@ class PhoneHideWatchedTest {
         start()
         tap("Library")
         tap("Filter & sort")
-        assertTrue(showing("Film 2"))
+        // The expanded filters push the last row below the fold in portrait.
+        val grid = compose.onAllNodes(hasScrollToKeyAction()).onFirst()
+        fun checkWatchedPoster() {
+            grid.performScrollToKey("movietop-movie-1")
+            settle(500)
+            compose.onNodeWithContentDescription("Film 2").assertIsDisplayed()
+        }
+        checkWatchedPoster()
+        grid.performScrollToKey("header")
+        settle(500)
         tap("Unwatched")
+        assertTrue(showing("5 of 6"))
         assertFalse(showing("Film 2"))
         assertTrue(showing("War"))
         tap("Unwatched")
-        assertTrue(showing("Film 2"))
+        assertTrue(showing("6 titles"))
+        checkWatchedPoster()
     }
 }

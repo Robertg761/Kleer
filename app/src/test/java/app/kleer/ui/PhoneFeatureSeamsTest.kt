@@ -7,8 +7,8 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
-import androidx.compose.ui.test.onRoot
-import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.hasScrollToKeyAction
 import androidx.compose.ui.test.performSemanticsAction
@@ -125,10 +125,11 @@ class PhoneFeatureSeamsTest {
         assertTrue(showing("The title's page"))
         for (label in listOf("Play on TV", "Download")) {
             tap("More actions for The title's page")
-            val node = compose.onAllNodes(hasContentDescription("$label The title's page")).fetchSemanticsNodes().singleOrNull()
-            assertTrue(label, node != null)
-            // Laid out at full size inside the screen, not squeezed to nothing.
-            assertTrue(label, node!!.boundsInRoot.width > 40f && node.boundsInRoot.right <= compose.onRoot().fetchSemanticsNode().boundsInRoot.right + 1f)
+            val node = compose.onNodeWithContentDescription("$label The title's page").assertIsDisplayed().fetchSemanticsNode()
+            // More actions has its own window. Measure each button against the sheet's root.
+            val root = generateSequence(node) { it.parent }.last().boundsInRoot
+            val bounds = node.boundsInRoot
+            assertTrue(label, bounds.width > 40f && bounds.left >= root.left - 1f && bounds.right <= root.right + 1f)
             tap("$label The title's page")
         }
         assertEquals(listOf("Play on TV", "Download"), module.pressed)

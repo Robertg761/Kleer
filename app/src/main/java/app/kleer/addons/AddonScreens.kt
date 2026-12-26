@@ -25,6 +25,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.lazy.LazyColumn
@@ -53,6 +54,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -601,7 +603,7 @@ private fun AddonTile(name: String, size: Dp, dimmed: Boolean = false, logo: Str
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 private fun InstalledAddonRow(addon: AddonInfo, name: String, television: Boolean, modifier: Modifier,
     canMoveUp: Boolean, canMoveDown: Boolean, configurationBusy: Boolean, onToggle: () -> Unit, onEdit: () -> Unit,
@@ -638,7 +640,17 @@ private fun InstalledAddonRow(addon: AddonInfo, name: String, television: Boolea
         }
         if (addon.manifestId != "com.linvo.cinemeta") add(RowActionSpec(Icons.Default.Delete, "Remove $name", "Remove", dangerous = true, onClick = onRemove))
     }
-    Column(modifier.clip(CinemaShapes.L).background(CinemaColors.Surface1).border(1.dp, CinemaColors.Outline, CinemaShapes.L)
+    // The switch is at the far right. Distance alone takes Down from Add addon straight to Remove.
+    val row = if (television) modifier.focusProperties {
+        enter = { direction ->
+            when (direction) {
+                FocusDirection.Down -> switchFocus
+                FocusDirection.Up -> firstAction
+                else -> FocusRequester.Default
+            }
+        }
+    }.focusGroup() else modifier
+    Column(row.clip(CinemaShapes.L).background(CinemaColors.Surface1).border(1.dp, CinemaColors.Outline, CinemaShapes.L)
         .padding(start = 16.dp, end = 12.dp, top = 14.dp, bottom = if (television) 8.dp else 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             AddonTile(addon.name, 52.dp, dimmed = !addon.enabled, logo = addon.logo)

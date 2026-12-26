@@ -12,6 +12,8 @@ import app.kleer.features.RealDebridKeys
 import app.kleer.features.RealDebridLibrary
 import app.kleer.features.RealDebridPlayer
 import app.kleer.features.RealDebridTransport
+import app.kleer.settings.AppSettings
+import app.kleer.settings.AppSettingsRuntime
 import kotlinx.coroutines.Dispatchers
 import org.junit.After
 import org.junit.Assert.*
@@ -53,20 +55,32 @@ class TvRealDebridTest {
 
     @Before fun install() {
         FeatureRegistry.installForTests(null); FeatureStarter.resetForTests()
+        AppSettingsRuntime.install(AppSettings.inMemory())
         RealDebridLibrary.shared = RealDebridLibrary({ RealDebridApi(it, standIn) }, Dispatchers.Unconfined)
         RealDebridPlayer.current = RealDebridPlayer { _, source -> played += source.uri }
     }
     @After fun tearDown() {
         tv.close(); FeatureStarter.resetForTests(); RealDebridKeys.forTests = null; RealDebridKeys.known = false
         RealDebridLibrary.shared = RealDebridLibrary(); RealDebridPlayer.current = RealDebridPlayer.Direct
+        AppSettingsRuntime.install(null)
     }
 
-    private fun toLibraryChips() {
-        tv.start(TvShellDriver.standInCore())
+    private fun toLibraryChips(emptyLibrary: Boolean = false) {
+        tv.start(TvShellDriver.standInCore(emptyLibrary = emptyLibrary))
         tv.press(KEYCODE_DPAD_LEFT, 800)
         repeat(2) { tv.press(KEYCODE_DPAD_DOWN, 500) }
         tv.press(KEYCODE_DPAD_CENTER, 2_000)
-        tv.awaitFocus("All", 200)
+        tv.awaitFocus(if (emptyLibrary) "Real-Debrid" else "All", 200)
+    }
+
+    @Test fun filesAreStillReachableWithoutSavedTitles() {
+        RealDebridKeys.forTests = { key }
+        toLibraryChips(emptyLibrary = true)
+        assertTrue(compose.onAllNodesWithText("No saved titles yet").fetchSemanticsNodes().isNotEmpty())
+        tv.press(KEYCODE_DPAD_CENTER, 2_000)
+        tv.awaitFocusWhere { it.contains("Show Season 1") }
+        tv.press(KEYCODE_BACK, 2_000)
+        tv.awaitFocus("Real-Debrid", 200)
     }
 
     @Test fun withoutAKeyThereIsNoSection() {
@@ -79,23 +93,26 @@ class TvRealDebridTest {
         assertTrue(compose.onAllNodesWithText("Downloads").fetchSemanticsNodes().isEmpty())
     }
 
-    @Test fun listOpenAPackPlayAFileAndBackReturnsToTheSameRow() {
-        RealDebridKeys.forTests = { key }
+    private fun openFileList() {
         toLibraryChips()
         var presses = 0
         while (tv.focused() != "Real-Debrid" && presses++ < 10) tv.press(KEYCODE_DPAD_RIGHT, 400)
         assertEquals("Real-Debrid", tv.focused())
         tv.press(KEYCODE_DPAD_CENTER, 2_000)
-        compose.waitUntil(5_000) { compose.onAllNodesWithText("Show Season 1", substring = true).fetchSemanticsNodes().isNotEmpty() }
-        presses = 0
-        while (!tv.focused().contains("Show Season 1") && presses++ < 5) tv.press(KEYCODE_DPAD_DOWN, 400)
-        assertTrue(tv.focused(), tv.focused().contains("Show Season 1"))
-        shot("real-debrid-list")
+    }
+
+    private fun openPack() {
+        openFileList()
+        tv.awaitFocusWhere { it.contains("Show Season 1") }
         tv.press(KEYCODE_DPAD_CENTER, 2_000)
-        compose.waitUntil(5_000) { compose.onAllNodesWithText("Show S01E02", substring = true).fetchSemanticsNodes().isNotEmpty() }
-        presses = 0
-        while (!tv.focused().contains("S01E02") && presses++ < 5) tv.press(KEYCODE_DPAD_DOWN, 400)
-        assertTrue(tv.focused(), tv.focused().contains("Show S01E02"))  // natural order: E02 before E10
+        tv.awaitFocusWhere { it.contains("Show S01E02") }  // natural order: E02 before E10
+        assertFalse(tv.focused().contains("Watched"))
+        assertFalse(tv.focused().contains("Resumes at"))
+    }
+
+    @Test fun listOpenAPackPlayAFileAndBackReturnsToTheSameRow() {
+        RealDebridKeys.forTests = { key }
+        openPack()
         shot("real-debrid-pack")
         // Nothing was unrestricted ahead of time.
         assertTrue(calls.none { it.contains("unrestrict") })
@@ -103,6 +120,7 @@ class TvRealDebridTest {
         assertEquals(listOf("https://dl.example.org/two.mkv"), played)
         tv.press(KEYCODE_BACK, 2_000)
         tv.awaitFocusWhere { it.contains("Show Season 1") }
+        shot("real-debrid-list")
         tv.press(KEYCODE_BACK, 2_000)
         tv.awaitFocus("Real-Debrid", 200)
     }
@@ -111,23 +129,15 @@ class TvRealDebridTest {
         RealDebridKeys.forTests = { key }
         var player: app.kleer.playback.PlaybackController? = null
         RealDebridPlayer.current = RealDebridPlayer { env, source -> player = env.playback; RealDebridPlayer.Direct.play(env, source) }
-        toLibraryChips()
-        var presses = 0
-        while (tv.focused() != "Real-Debrid" && presses++ < 10) tv.press(KEYCODE_DPAD_RIGHT, 400)
-        tv.press(KEYCODE_DPAD_CENTER, 2_000)
-        compose.waitUntil(5_000) { compose.onAllNodesWithText("Show Season 1", substring = true).fetchSemanticsNodes().isNotEmpty() }
-        presses = 0
-        while (!tv.focused().contains("Show Season 1") && presses++ < 5) tv.press(KEYCODE_DPAD_DOWN, 400)
-        tv.press(KEYCODE_DPAD_CENTER, 2_000)
-        compose.waitUntil(5_000) { compose.onAllNodesWithText("Show S01E02", substring = true).fetchSemanticsNodes().isNotEmpty() }
-        presses = 0
-        while (!tv.focused().contains("S01E02") && presses++ < 5) tv.press(KEYCODE_DPAD_DOWN, 400)
+        openPack()
+        tv.press(KEYCODE_DPAD_DOWN, 500)
+        tv.awaitFocusWhere { it.contains("Show S01E10") }
         tv.press(KEYCODE_DPAD_CENTER, 2_500)
-        // The player shows over the page: the file list is gone, and the player holds the direct source.
-        compose.waitUntil(5_000) { compose.onAllNodesWithText("Show S01E10", substring = true).fetchSemanticsNodes().isEmpty() }
-        assertEquals("Show S01E02", player?.directSource?.value?.title)
+        // The other row disappears. The selected title is also shown by the player.
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Show S01E02", substring = true).fetchSemanticsNodes().isEmpty() }
+        assertEquals("Show S01E10", player?.directSource?.value?.title)
         tv.press(KEYCODE_BACK, 2_500)
-        tv.awaitFocusWhere { it.contains("Show S01E02") }
+        tv.awaitFocusWhere { it.contains("Show S01E10") }
         assertEquals(null, player?.directSource?.value)
     }
 
@@ -136,17 +146,7 @@ class TvRealDebridTest {
         RealDebridKeys.forTests = { key }
         var player: app.kleer.playback.PlaybackController? = null
         RealDebridPlayer.current = RealDebridPlayer { env, source -> player = env.playback; RealDebridPlayer.Direct.play(env, source) }
-        toLibraryChips()
-        var presses = 0
-        while (tv.focused() != "Real-Debrid" && presses++ < 10) tv.press(KEYCODE_DPAD_RIGHT, 400)
-        tv.press(KEYCODE_DPAD_CENTER, 2_000)
-        compose.waitUntil(5_000) { compose.onAllNodesWithText("Show Season 1", substring = true).fetchSemanticsNodes().isNotEmpty() }
-        presses = 0
-        while (!tv.focused().contains("Show Season 1") && presses++ < 5) tv.press(KEYCODE_DPAD_DOWN, 400)
-        tv.press(KEYCODE_DPAD_CENTER, 2_000)
-        compose.waitUntil(5_000) { compose.onAllNodesWithText("Show S01E02", substring = true).fetchSemanticsNodes().isNotEmpty() }
-        presses = 0
-        while (!tv.focused().contains("S01E02") && presses++ < 5) tv.press(KEYCODE_DPAD_DOWN, 400)
+        openPack()
         tv.press(KEYCODE_DPAD_CENTER, 2_500)
         val first = requireNotNull(player?.directSource?.value)
         assertEquals(0L, first.resumeMs)
@@ -173,10 +173,8 @@ class TvRealDebridTest {
     @Test fun aRejectedKeySaysSo() {
         RealDebridKeys.forTests = { key }
         status = 401
-        toLibraryChips()
-        var presses = 0
-        while (tv.focused() != "Real-Debrid" && presses++ < 10) tv.press(KEYCODE_DPAD_RIGHT, 400)
-        tv.press(KEYCODE_DPAD_CENTER, 2_000)
+        openFileList()
+        tv.awaitFocus("Refresh", 200)
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Real-Debrid did not accept the key").fetchSemanticsNodes().isNotEmpty() }
         shot("real-debrid-bad-key")
     }

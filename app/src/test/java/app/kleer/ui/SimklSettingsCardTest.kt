@@ -10,11 +10,19 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.InputModeManager
+import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.unit.dp
 import app.kleer.features.SimklCard
 import app.kleer.features.SimklPrivacyLine
@@ -38,17 +46,22 @@ class SimklSettingsCardTest {
     private var pasting by mutableStateOf(false)
     private val pressed = ArrayList<String>()
 
-    private fun show(television: Boolean) {
+    @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+    private fun show(television: Boolean, previous: FocusRequester? = null) {
+        lateinit var input: InputModeManager
         compose.setContent {
+            input = LocalInputModeManager.current
             KleerTheme(television) {
                 CompositionLocalProvider(LocalTelevision provides television) {
                     Column(Modifier.fillMaxSize().padding(24.dp)) {
+                        if (previous != null) CinemaListRow("Previous setting", Modifier.focusRequester(previous), onClick = {})
                         SimklCard(status, pasting, onPaste = { pasting = !pasting; pressed += "paste" }, onSaveClientId = { pressed += "save:$it" },
                             onConnect = { pressed += "connect" }, onCancel = { pressed += "cancel" }, onDisconnect = { pressed += "disconnect" })
                     }
                 }
             }
         }
+        if (television) compose.runOnIdle { input.requestInputMode(InputMode.Keyboard) }
         compose.waitForIdle()
     }
     private fun showing(text: String) = compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
@@ -86,6 +99,29 @@ class SimklSettingsCardTest {
 
     @Config(sdk = [34], qualifiers = "w960dp-h540dp-land-television-xhdpi")
     @Test fun onTelevision() { show(true); walkThroughStates("tv") }
+
+    @Config(sdk = [34], qualifiers = "w960dp-h540dp-land-television-xhdpi")
+    @Test fun readingTheSimklStatusKeepsTheRemoteInPlace() {
+        val previous = FocusRequester()
+        status = SimklStatus.NotConnected
+        show(true, previous)
+        compose.runOnIdle { previous.requestFocus() }
+        status = SimklStatus.NoClientId
+        compose.onNodeWithText("Previous setting").assertIsFocused()
+        status = SimklStatus.NotConnected
+        compose.onNodeWithText("Connect Simkl").performSemanticsAction(SemanticsActions.RequestFocus)
+        compose.onNodeWithText("Connect Simkl").assertIsFocused()
+        status = SimklStatus.NoClientId
+        compose.onNodeWithText("Simkl: needs a client ID").assertIsFocused()
+        status = SimklStatus.NotConnected
+        compose.onNodeWithText("Connect Simkl").assertIsFocused()
+        status = SimklStatus.Starting
+        compose.onNodeWithText("Asking Simkl for a code…").assertIsFocused()
+        status = SimklStatus.ShowingCode("BDWP-HQPK", "https://simkl.com/pin", "https://simkl.com/pin", Long.MAX_VALUE)
+        compose.onNodeWithText("Cancel").assertIsFocused()
+        status = SimklStatus.NotConnected
+        compose.onNodeWithText("Connect Simkl").assertIsFocused()
+    }
 
     @Config(sdk = [34], qualifiers = "w411dp-h891dp-port-xxhdpi")
     @Test fun onPhone() { show(false); walkThroughStates("phone") }

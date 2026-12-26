@@ -173,6 +173,23 @@ class ChaptersTvTest {
         }
     }
 
+    @Test fun chapterJumpsWaitForASeekableSource() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val engine = ChapterEngine(filmChapters)
+        val controller = start(engine, scope)
+        try {
+            compose.runOnIdle { engine.emit(EngineEvent.Capabilities(true, Seekability.UNSEEKABLE)) }
+            letChaptersArrive()
+            compose.waitUntil(5_000) { controller.state.value.chapters.isNotEmpty() }
+            compose.onNodeWithText(CHAPTERS).assertIsNotEnabled()
+            compose.runOnIdle { engine.emit(EngineEvent.Capabilities(true, Seekability.SEEKABLE)) }
+            compose.onNodeWithText(CHAPTERS).assertIsEnabled()
+            assertTrue(engine.seeks.isEmpty())
+        } finally {
+            compose.runOnUiThread { controller.stop(); scope.cancel() }
+        }
+    }
+
     @Test fun aFileWithoutChaptersLooksExactlyAsBefore() {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         val engine = ChapterEngine(emptyList())
@@ -199,7 +216,7 @@ class ChaptersTvTest {
 class ChaptersPhoneTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
-    @Test fun tapChaptersThenAChapter() {
+    @Test fun moreShowsChaptersWhenTheyArriveAndChoosingOneReturnsToPlayback() {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         val engine = ChapterEngine(filmChapters)
         lateinit var controller: PlaybackController
@@ -213,15 +230,23 @@ class ChaptersPhoneTest {
                 KleerTheme(false) { PlayerScreen(controller, {}, television = false, title = "A Film", autoLandscape = false) }
             }
             compose.waitForIdle()
+            compose.onNodeWithText("More").assertIsDisplayed().performClick()
             compose.onNodeWithText(CHAPTERS).assertDoesNotExist()
             compose.runOnIdle { ShadowLooper.idleMainLooper(3_200L, TimeUnit.MILLISECONDS) }
             compose.waitUntil(5_000) { controller.state.value.chapters.isNotEmpty() }
             compose.mainClock.advanceTimeBy(700)
-            compose.onNodeWithText(CHAPTERS).performClick()
+            compose.onNodeWithText(CHAPTERS).assertIsDisplayed().performClick()
             compose.waitForIdle()
+            compose.onNodeWithText("The heist").assertIsSelected()
             compose.saveShot("phone-chapters-list")
+            compose.runOnIdle { engine.emit(EngineEvent.Capabilities(true, Seekability.UNSEEKABLE)) }
+            compose.onNodeWithText("Final act").assertIsNotEnabled()
+            compose.runOnIdle { engine.emit(EngineEvent.Capabilities(true, Seekability.SEEKABLE)) }
             compose.onNode(hasText("Final act") and hasClickAction()).performScrollTo().performClick()
             assertEquals(listOf(45 * 60_000L), engine.seeks)
+            compose.onNodeWithText("Final act").assertDoesNotExist()
+            compose.onNodeWithText("Playback settings").assertDoesNotExist()
+            assertTrue(controller.state.value.playWhenReady)
         } finally {
             compose.runOnUiThread { controller.stop(); scope.cancel() }
         }

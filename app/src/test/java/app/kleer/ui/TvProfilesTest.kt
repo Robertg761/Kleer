@@ -311,10 +311,12 @@ class TvProfilesTest {
         back(row)
         // Picking the profile in use returns to the row as well, not to Home.
         ok("Robert"); ok(row)
-        // And on the next visit to Settings from the rail, OK enters the page where the remote left it.
+        // Right returns to the last control. Selecting Settings again opens Quick settings.
         left("Settings"); up("Addons"); down("Settings")
+        right(row)
+        left("Settings")
         driver.press(KEYCODE_DPAD_CENTER); driver.settle(1_200)
-        assertTrue("still on the rail: ${driver.focused()}", driver.focused() !in setOf("Home", "Search", "Library", "Addons", "Settings"))
+        compose.onNodeWithText("Quick settings").assertIsDisplayed()
     }
 
     @Test fun aProfileDeletedElsewhereMustChooseAndBackLeavesTheApp() {

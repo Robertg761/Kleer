@@ -203,7 +203,8 @@ internal class TvShellDriver(private val compose: AndroidComposeTestRule<Activit
             /** More library items, keyed by their "_id" (see [watching], [finished]). */
             library: List<JsonObject> = emptyList(),
             /** Every title page carries these YouTube ids as its trailers (`trailerStreams`). */
-            trailers: List<String> = emptyList()): CoreFacade {
+            trailers: List<String> = emptyList(),
+            emptyLibrary: Boolean = false): CoreFacade {
             var model = buildJsonObject {
                 put("ctx", buildJsonObject { put("profile", buildJsonObject {
                     signedInAs?.let { email -> put("auth", buildJsonObject {
@@ -226,7 +227,7 @@ internal class TvShellDriver(private val compose: AndroidComposeTestRule<Activit
                     add(shelf("movie", "top", "Film", 14)); add(shelf("series", "top", "Show", 14))
                     add(shelf("movie", "new", "Premiere", 14)); add(shelf("series", "new", "Pilot", 14))
                 }) })
-                put("library", buildJsonObject { put("items", if (history) watchedHistory() else buildJsonObject {
+                put("library", buildJsonObject { put("items", if (emptyLibrary) JsonObject(emptyMap()) else if (history) watchedHistory() else buildJsonObject {
                     put("w1", watching("w1", "series", "War", "w1:1:4", 2, "2026-11-12T05:00:00Z"))
                     put("w2", watching("w2", "series", "Dexter", "w2:1:7", 1, "2026-11-12T04:00:00Z"))
                     put("w3", watching("w3", "movie", "Interstellar", null, 20, "2026-11-11T05:00:00Z"))

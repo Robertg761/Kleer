@@ -581,7 +581,7 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
     // the answer changes (into a segment, out of it).
     val skipNow by remember { derivedStateOf {
         val now = ticking.value
-        if (now.live || now.phase !in setOf(PlaybackPhase.PLAYING, PlaybackPhase.PAUSED, PlaybackPhase.BUFFERING)) null
+        if (!now.canSkipSegment()) null
         else skips.value.at(input.previewMs ?: now.positionMs)
             // Skipping by themselves: no button for a part that is about to be jumped past (AutoSkip.kt).
             ?.takeIf { !autoSkipping || autoSkipper.offersButton(it) }
@@ -611,7 +611,7 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
     BackHandler(television && creditsNext && !controlsVisible && !pictureInPicture && selector == null) { creditsDismissedFor = state.sourceGeneration }
     /** Jump past [segment]; playback carries on from where it ends. */
     fun skip(segment: SkipSegment): Boolean {
-        if (!controller.state.value.canSeekRelative()) return false
+        if (!controller.state.value.canSkipSegment()) return false
         skipDismissed = segment
         autoSkipper.skipped(segment)
         controller.seekTo(segment.endMs)
@@ -1227,7 +1227,7 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                                             named("Next episode · $nextEpisodeLabel"), size = 40.dp, iconSize = 20.dp)
                                     if (state.chapters.isNotEmpty()) PlayerIconButton(ChapterIcon, CHAPTERS,
                                         { open(PlayerSelector.CHAPTERS) }, Modifier.focusRequester(launcherFocus.getValue(PlayerSelector.CHAPTERS))
-                                            .then(named(CHAPTERS)), size = 40.dp, iconSize = 20.dp)
+                                            .then(named(CHAPTERS)), size = 40.dp, iconSize = 20.dp, enabled = state.canSeekRelative())
                                     PlayerIconButton(KleerIcons.Subtitles, "Audio & subtitles", { open(PlayerSelector.TRACKS) },
                                         Modifier.focusRequester(launcherFocus.getValue(PlayerSelector.TRACKS)).then(named("Audio & subtitles")),
                                         size = 40.dp, iconSize = 20.dp)
@@ -1341,7 +1341,7 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                                 if (started && state.phase == PlaybackPhase.BUFFERING)
                                     PlayerPill("Cancel", Icons.Default.Close, onChooseSource, quiet = true, size = pillSize)
                                 if (!compact && state.chapters.isNotEmpty()) PlayerPill(CHAPTERS, ChapterIcon, { open(PlayerSelector.CHAPTERS) },
-                                    Modifier.focusRequester(launcherFocus.getValue(PlayerSelector.CHAPTERS)), size = pillSize)
+                                    Modifier.focusRequester(launcherFocus.getValue(PlayerSelector.CHAPTERS)), size = pillSize, enabled = state.canSeekRelative())
                                 PlayerPill("Audio & subtitles", KleerIcons.Subtitles, { open(PlayerSelector.TRACKS) },
                                     Modifier.focusRequester(launcherFocus.getValue(PlayerSelector.TRACKS)), size = pillSize)
                                 PlayerPill(if (compact) "More" else "Playback settings", KleerIcons.Tune, { open(PlayerSelector.SETTINGS) },
@@ -1573,7 +1573,7 @@ private fun PlayerPanelBody(kind: PlayerSelector, controller: PlaybackController
             PlayerSelector.SETTINGS -> {
                 if (compactControls && state.chapters.isNotEmpty()) PanelRow(CHAPTERS,
                     { onOpen(PlayerSelector.CHAPTERS) }, Modifier.focusRequester(launcherFocus.getValue(PlayerSelector.CHAPTERS)),
-                    icon = ChapterIcon)
+                    icon = ChapterIcon, enabled = state.canSeekRelative())
                 // Moved out of the compact phone-landscape overlay.
                 if (compactControls && state.failure == null) state.swarmSummary()?.let {
                     CinemaText("Torrent · $it", Modifier.padding(horizontal = 8.dp, vertical = 4.dp), style = CinemaStyle.BodyM,
@@ -1628,7 +1628,7 @@ private fun PlayerPanelBody(kind: PlayerSelector, controller: PlaybackController
             }
             PlayerSelector.SYNC, PlayerSelector.SOUND_SYNC -> Unit // Rendered as a non-modal strip over the video.
             PlayerSelector.EPISODES -> Unit // The episode picker is its own page (EpisodePicker).
-            PlayerSelector.CHAPTERS -> ChapterChoices(state.chapters, controller.state.value.positionMs, ::focusCurrent) { startMs ->
+            PlayerSelector.CHAPTERS -> ChapterChoices(state.chapters, controller.state.value.positionMs, state.canSeekRelative(), ::focusCurrent) { startMs ->
                 onChapter(startMs); onCloseAll(true)
             }
             PlayerSelector.SLEEP -> {

@@ -1,6 +1,8 @@
 package app.kleer.features
 
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,6 +18,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -28,6 +33,7 @@ import app.kleer.ui.CinemaListRow
 import app.kleer.ui.CinemaStyle
 import app.kleer.ui.CinemaText
 import app.kleer.ui.CinemaTextField
+import app.kleer.ui.LocalTelevision
 import app.kleer.ui.QrCode
 import app.kleer.ui.SettingsCard
 import kotlinx.coroutines.Job
@@ -94,15 +100,32 @@ internal object SimklSettings : SettingsSlot {
     }
 }
 
+/** A status refresh can replace the focused row while the viewer is moving down Settings. */
+@Composable private fun SimklFocus(status: SimklStatus, pasting: Boolean, offerHistory: Boolean, content: @Composable () -> Unit) {
+    if (!LocalTelevision.current) {
+        content()
+        return
+    }
+    val card = remember { FocusRequester() }
+    val inside = remember { booleanArrayOf(false) }
+    // Capture focus before replacing the controls. Leave other Settings rows and surviving controls alone.
+    val restore = remember(status, pasting, offerHistory) { inside[0] }
+    LaunchedEffect(status, pasting, offerHistory) {
+        if (restore && !inside[0]) card.requestFocus()
+    }
+    Box(Modifier.focusRequester(card).onFocusChanged { inside[0] = it.hasFocus }.focusGroup()) { content() }
+}
+
 /** The card itself, from a [SimklStatus]: drawn the same on TV and phone. */
 @Composable internal fun SimklCard(status: SimklStatus, pasting: Boolean, onPaste: () -> Unit, onSaveClientId: (String?) -> Unit,
-    onConnect: () -> Unit, onCancel: () -> Unit, onDisconnect: () -> Unit, offerHistory: Boolean = false, onHistory: (Boolean) -> Unit = {}) {
+    onConnect: () -> Unit, onCancel: () -> Unit, onDisconnect: () -> Unit, offerHistory: Boolean = false, onHistory: (Boolean) -> Unit = {}
+) = SimklFocus(status, pasting, offerHistory) {
     if (status == SimklStatus.NoClientId) {
         SettingsCard {
             CinemaListRow("Simkl: needs a client ID", supporting = if (pasting) null else "Press to paste one", chevron = false, onClick = onPaste)
             if (pasting) ClientIdField(onSaveClientId)
         }
-        return
+        return@SimklFocus
     }
     SettingsCard("Simkl", footer = SimklPrivacyLine) {
         when (status) {

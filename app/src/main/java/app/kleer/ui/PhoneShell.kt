@@ -24,6 +24,7 @@ import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -849,10 +850,6 @@ internal val PhoneShortcut = mutableStateOf<String?>(null)
         featureHost.settings.collectAsState(app.kleer.features.Comfort.margin, 0).value.coerceIn(0,36) else 0
     Box(Modifier.fillMaxSize().background(CinemaBackground).padding(safeMargin.dp)
         .then(if (television) Modifier.onFocusChanged { screenHasFocus = it.hasFocus }.onPreviewKeyEvent { event ->
-            if (pane == "root" && event.nativeKeyEvent.keyCode in listOf(android.view.KeyEvent.KEYCODE_SETTINGS, android.view.KeyEvent.KEYCODE_MENU)) {
-                if (event.type == KeyEventType.KeyDown) quickSettings = true
-                return@onPreviewKeyEvent true
-            }
             // A held arrow repeats about twenty times a second, faster than a page can scroll to each new place, so
             // focus drifted to the screen's edges. Repeats are let through at a pace the scrolling keeps up with.
             val arrow = event.key == Key.DirectionUp || event.key == Key.DirectionDown || event.key == Key.DirectionLeft || event.key == Key.DirectionRight
@@ -864,6 +861,12 @@ internal val PhoneShortcut = mutableStateOf<String?>(null)
                 val now = event.nativeKeyEvent.eventTime
                 if (repeat && now - lastArrowAt[0] < HeldArrowStepMs) true else { lastArrowAt[0] = now; false }
             }
+        }.onKeyEvent { event ->
+            // Continue watching and Library handle Menu on the focused title first.
+            if (pane == "root" && (event.key == Key.Menu || event.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_SETTINGS)) {
+                if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) quickSettings = true
+                true
+            } else false
         } else Modifier).then(if (pictureInPicture) Modifier
         else Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)))) {
         Column(Modifier.fillMaxSize()) {

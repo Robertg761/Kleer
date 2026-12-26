@@ -63,9 +63,10 @@ class PhonePlatformRequestTest {
     @Test fun aChosenTitleOpensItsPageAndBackGoesHome() {
         start()
         PlatformInbox.post(PlatformRequest.OpenTitle("movie", "top-movie-4"))
-        await { opened("top-movie-4") && shown("The title's page") }
+        await { opened("top-movie-4") && shown("Play The title's page") }
         compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
-        await { !shown("The title's page") }
+        // Home can show this same title in Recently viewed. Its detail actions must be gone.
+        await { !shown("Play The title's page") && shown("Continue watching") && shown("Resume War") }
     }
 
     @Test fun playXOpensTheTitleXNames() {

@@ -2,7 +2,7 @@ package app.kleer.features
 
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.runtime.Composable
@@ -196,7 +196,12 @@ internal object RealDebridPane : FeaturePane {
         var token by remember(env) { mutableStateOf<String?>(null) }
         val torrentId = env.argument
         val state by (if (torrentId == null) library.torrents else library.pack(torrentId)).collectAsState()
-        var focus by rememberSaveable { mutableStateOf("first") }
+        var focus by rememberSaveable { mutableStateOf("") }
+        // Wait for the list before choosing an initial row. A saved selection (including Refresh)
+        // takes priority on Back, or if the viewer moved while the list was loading.
+        @Composable fun rowFocus(key: String, first: Boolean) = restorationFocus(key, {
+            if (env.television && first && focus.isEmpty()) key else focus
+        }) { focus = it }
         val resume = remember(env, profile) {
             RealDebridResume({ env.settings.get(realDebridResumeKey(profile)) }, { env.settings.set(realDebridResumeKey(profile), it) })
         }
@@ -219,7 +224,8 @@ internal object RealDebridPane : FeaturePane {
         FeaturePaneScaffold(if (torrentId == null) "Your Real-Debrid files" else name?.let { ReadableName.of(it.filename, it.bytes).headline } ?: "Files",
             env, subtitle = if (torrentId == null) "Ready to play, newest first" else null) {
             item(key = "refresh") {
-                CinemaButton("Refresh", ::refresh, restorationFocus("refresh", { focus }) { focus = it }, variant = ButtonVariant.Ghost,
+                val noRows = state is RdListState.Problem || (state as? RdListState.Ready<*>)?.items?.isEmpty() == true
+                CinemaButton("Refresh", ::refresh, rowFocus("refresh", noRows), variant = ButtonVariant.Ghost,
                     size = ButtonSize.Compact, icon = Icons.Default.Refresh)
             }
             when (val s = state) {
@@ -235,14 +241,14 @@ internal object RealDebridPane : FeaturePane {
                         if (torrentId == null) "Files you add on real-debrid.com or another device show up here." else "This download holds no video Kleer can play.")
                 } else if (torrentId == null) {
                     @Suppress("UNCHECKED_CAST")
-                    items((s.items as List<RdTorrent>), key = { it.id }) { torrent ->
+                    itemsIndexed(s.items as List<RdTorrent>, key = { _, it -> it.id }) { index, torrent ->
                         val readable = ReadableName.of(torrent.filename, torrent.bytes)
-                        CinemaListRow(readable.headline, restorationFocus(torrent.id, { focus }) { focus = it }.widthIn(max = 640.dp).fillMaxWidth(),
+                        CinemaListRow(readable.headline, rowFocus(torrent.id, index == 0).widthIn(max = 640.dp).fillMaxWidth(),
                             supporting = readable.detail, onClick = { env.openPane(RealDebridPane.id, torrent.id) })
                     }
                 } else {
                     @Suppress("UNCHECKED_CAST")
-                    items((s.items as List<RdFile>), key = { "f" + it.id }) { file ->
+                    itemsIndexed(s.items as List<RdFile>, key = { _, it -> "f" + it.id }) { index, file ->
                         val fileId = RealDebridResume.fileId(torrentId, file.id)
                         val readable = ReadableName.of(file.name, file.bytes)
                         val place = resume.place(fileId)
@@ -252,7 +258,7 @@ internal object RealDebridPane : FeaturePane {
                             else -> listOfNotNull(readable.detail, "Watched".takeIf { place?.finished == true },
                                 place?.takeIf { it.resumable }?.let { "Resumes at " + clock(it.positionMs) }).joinToString(" · ")
                         }
-                        CinemaListRow(readable.headline, restorationFocus(fileId, { focus }) { focus = it }.widthIn(max = 640.dp).fillMaxWidth(),
+                        CinemaListRow(readable.headline, rowFocus(fileId, index == 0).widthIn(max = 640.dp).fillMaxWidth(),
                             supporting = supporting, onClick = {
                                 val key = token?.takeIf { it.isNotEmpty() } ?: return@CinemaListRow
                                 if (file.link == null) { env.showMessage("This file can't be played from Real-Debrid"); return@CinemaListRow }
