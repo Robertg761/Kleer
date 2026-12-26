@@ -76,7 +76,7 @@ internal class KleerRenderersFactory(context: Context, private val pcmOnly: Bool
     private val dolbyVisionBaseLayerOnly: (codecs: String?) -> Boolean = { false },
     /** Read on the playback thread: the viewer's sound timing (see [SoundDelaySink]). */
     private val soundDelay: SoundDelay = SoundDelay(),
-    /** Read on the playback thread: the Clearer voices setting (see [ClearerVoicesProcessor]). */
+    /** The playback thread reads the Loudness equalization setting (see [ClearerVoicesProcessor]). */
     private val clearerVoices: ClearerVoicesSwitch = ClearerVoicesSwitch()) : DefaultRenderersFactory(context) {
     init {
         // Fall back to another (often software) decoder when the preferred hardware decoder cannot start.
@@ -112,7 +112,7 @@ internal class KleerRenderersFactory(context: Context, private val pcmOnly: Bool
     }
 
     /**
-     * Media3's own sink, as DefaultRenderersFactory builds it, with the Clearer voices processor in its chain
+     * Media3's own sink, as DefaultRenderersFactory builds it, with the loudness equalization processor in its chain
      * (inactive, so left out of the chain, while the setting is off).
      */
     private fun buildDefaultAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean,

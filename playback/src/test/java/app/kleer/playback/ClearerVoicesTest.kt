@@ -70,19 +70,73 @@ class ClearerVoicesTest {
             assertTrue(out.isNotEmpty())
             val floats = samplesFloat(run(full(channels), pcmFloat(48_000, channels, square), float = true))
             assertTrue("$channels channels: ${floats.maxOf { abs(it) }}", floats.all { abs(it) <= 1f })
-            // After the first instant of the attack, the limiter holds the ceiling.
-            assertTrue(floats.drop(channels * 10).all { abs(it) <= ClearerVoicesDsp.CEILING + 1e-4f })
+            // The very first sample must be limited, before the RMS window fills.
+            assertTrue(floats.all { abs(it) <= ClearerVoicesDsp.CEILING + 1e-4f })
         }
     }
 
     @Test fun quietSpeechComesOutLouderAndLoudSoundNotLouder() {
         val quiet = samplesFloat(run(full(2), pcmFloat(48_000, 2) { f, _ -> sine(f, -40.0) }, float = true))
         val quietDb = rmsDb(quiet.drop(9_600).map { it.toDouble() })
-        assertTrue("quiet: $quietDb dB", quietDb > -43.0 + 5) // a −40 dBFS sine is −43 dB RMS; +6 dB lift
+        assertTrue("quiet: $quietDb dB", quietDb > -43.0 + 5) // a −40 dBFS sine is −43 dB RMS
         val loud = samplesFloat(run(full(2), pcmFloat(48_000, 2) { f, _ -> sine(f, -1.0) }, float = true))
         val loudDb = rmsDb(loud.drop(9_600).map { it.toDouble() })
         assertTrue("loud: $loudDb dB", loudDb < -4.0 - 3) // −1 dBFS sine is −4 dB RMS; it comes out quieter
         assertTrue("the gap between them shrinks", loudDb - quietDb < 39.0 - 15)
+    }
+
+    @Test fun aLoudSceneBetweenTwoLinesOfDialogueIsControlledFromTheFirstPeakAndReleasesPromptly() {
+        // Three half-second sections. Centre dialogue for surround, then a loud low-frequency effect
+        // on the fronts. Use the same processor throughout so the transitions are measured as well.
+        for (channels in listOf(1, 2, 6, 8)) {
+            val section = rate / 2
+            val input = pcm16(3 * section, channels) { f, c ->
+                when {
+                    f in section until 2 * section -> if (c < 2) sine(f, -3.0, 100.0) else 0.0
+                    channels <= 2 || c == 2 -> sine(f, -27.0, 500.0)
+                    else -> 0.0
+                }
+            }
+            val stride = minOf(channels, 2)
+            val output = samples16(run(full(channels), input))
+            assertEquals(3 * section * stride, output.size)
+            fun level(startMs: Int, endMs: Int) = rmsDb((startMs * rate / 1000 until endMs * rate / 1000)
+                .map { output[it * stride] / 32768.0 })
+            val dialogue = level(300, 500)
+            val loud = level(700, 1_000)
+            val peak = output.maxOf { abs(it.toInt()) } / 32768.0
+            assertTrue("$channels channels, dialogue $dialogue", dialogue in -26.0..-22.0)
+            assertTrue("$channels channels, dialogue $dialogue, effect $loud", loud - dialogue in 0.0..5.0)
+            assertTrue("$channels channels, peak $peak", peak <= 0.32)
+            assertTrue("first burst is too loud", level(500, 520) < -14.0)
+            assertEquals("the next line stays audible", dialogue, level(1_150, 1_250), 1.5)
+        }
+    }
+
+    @Test fun aBriefPeakIsLimitedOnBothSidesWithoutHoldingDownTheRestOfTheLine() {
+        val input = pcmFloat(rate, 2) { f, c ->
+            val left = if (f == rate / 2) 1.0 else sine(f, -36.0)
+            if (c == 0) left else -0.25 * left
+        }
+        val output = samplesFloat(run(full(2), input, float = true))
+        for (i in output.indices step 2) assertEquals(-0.25f * output[i], output[i + 1], 1e-6f)
+        assertTrue(output[rate] in 0.2f..0.32f)
+        val before = rmsDb(output.slice(rate / 2 until rate).map { it.toDouble() })
+        val after = rmsDb(output.slice(rate + rate / 5 until rate + rate / 4).map { it.toDouble() })
+        assertEquals("100 ms after one spike", before, after, 1.0)
+    }
+
+    @Test fun aBadFloatSampleCannotPoisonTheMeterForTheRestOfTheVideo() {
+        val input = pcmFloat(rate / 2, 2) { f, c ->
+            when {
+                c == 0 && f == 20 -> Double.NaN
+                c == 1 && f == 21 -> Double.POSITIVE_INFINITY
+                else -> sine(f, -3.0)
+            }
+        }
+        val output = samplesFloat(run(full(2), input, float = true))
+        assertTrue(output.all { it.isFinite() && abs(it) <= ClearerVoicesDsp.CEILING + 1e-4f })
+        assertTrue(rmsDb(output.takeLast(rate / 4).map { it.toDouble() }) in -21.0..-19.0)
     }
 
     @Test fun theCentreIsRaisedByTheDesignedAmountInTheDownmix() {
@@ -144,12 +198,34 @@ class ClearerVoicesTest {
         assertArrayEquals(samples16(pcm16(48_000, 2) { f, _ -> sine(f, -40.0) }).copyOfRange(80_000, 96_000), tail.copyOfRange(80_000, 96_000))
     }
 
-    @Test fun theStaticCurve() {
+    @Test fun aFadeOutFinishesOnlyWhenFloatSamplesPassThroughExactly() {
+        val dsp = full(1)
+        val block = pcmFloat(ClearerVoicesDsp.CONTROL_FRAMES, 1) { _, _ -> 0.5 }
+        val output = ByteBuffer.allocateDirect(block.capacity()).order(ByteOrder.nativeOrder())
+        run(dsp, pcmFloat(rate / 4, 1) { _, _ -> 0.5 }, float = true)
+        dsp.target = 0f
+        var frames = 0
+        while (!dsp.faded && frames < rate) {
+            block.rewind()
+            output.clear()
+            dsp.process(block, output, float = true)
+            frames += ClearerVoicesDsp.CONTROL_FRAMES
+        }
+        assertTrue(dsp.faded)
+        block.rewind()
+        assertTrue(samplesFloat(run(dsp, block, float = true)).all { it == 0.5f })
+    }
+
+    @Test fun theRmsCurveLeavesNoiseAloneAndCompressesAboveTheKnee() {
         assertEquals(ClearerVoicesDsp.MAKEUP_DB, ClearerVoicesDsp.gainDb(0.01f), 0.01f) // −40 dBFS
         assertEquals(0f, ClearerVoicesDsp.gainDb(0f), 0f)
         assertEquals(0f, ClearerVoicesDsp.gainDb(1e-4f), 0.01f) // −80 dBFS: room noise is not lifted
-        assertTrue(ClearerVoicesDsp.gainDb(1f) < -9f) // full scale comes down
-        assertEquals(ClearerVoicesDsp.MAKEUP_DB, ClearerVoicesDsp.gainDb(Math.pow(10.0, -24 / 20.0).toFloat()), 0.01f)
+        assertEquals(0f, ClearerVoicesDsp.gainDb(0.001f), 0.01f) // −60 dBFS
+        fun output(db: Double) = db + ClearerVoicesDsp.gainDb(Math.pow(10.0, db / 20).toFloat())
+        assertEquals(1.0, output(-8.0) - output(-16.0), 0.01)
+        assertTrue("dense full-scale audio", output(0.0) < -18.0)
+        val curve = (-600..0).map { output(it / 10.0) }
+        assertTrue("no jumps or reversals", curve.zipWithNext().all { (a, b) -> b - a in 0.0..0.201 })
     }
 
     // The Media3 side: when the processor is in the sink's chain.
@@ -327,7 +403,7 @@ class ClearerVoicesTest {
         val startedOn = leftDb(startedProcessor(on = true, switchedOn = false), 4_800, -40.0, 2_400)
         val switched = leftDb(startedProcessor(on = false, switchedOn = true), 4_800, -40.0, 2_400)
         // A sine's RMS is 3 dB under its peak; the untouched downmix puts the centre 3 dB lower again.
-        // Full effect: +6 dB centre and +6 dB make-up, −6 dB headroom: 6 dB above untouched.
+        // At full effect the centre boost offsets the downmix headroom and quiet speech is lifted.
         val untouched = -40.0 - 3.0 - 3.0
         assertTrue("started on: $startedOn", startedOn > untouched + 4.0)
         assertTrue("switched: $switched", switched < untouched + 2.5)

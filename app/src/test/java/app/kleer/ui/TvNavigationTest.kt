@@ -2,13 +2,16 @@ package app.kleer.ui
 
 import android.view.KeyEvent.*
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
-import androidx.compose.ui.test.assertIsDisplayed
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -124,6 +127,21 @@ class TvNavigationTest {
         tv.press(KEYCODE_BACK, 2_500)
         assertEquals("Open torrent, Play a magnet link or a .torrent file", tv.focused())
         press(KEYCODE_BACK, "Settings", 1_500)
+    }
+
+    @Test fun loudnessEqualizationIsReachableWithoutOpeningAPlaybackSubmenu() {
+        tv.start()
+        press(KEYCODE_DPAD_LEFT, "Home")
+        repeat(4) { tv.press(KEYCODE_DPAD_DOWN, 500) }
+        press(KEYCODE_DPAD_CENTER, SIGN_IN_ROW, 2_000)
+        var presses = 0
+        while (!tv.focused().startsWith("Loudness equalization") && presses++ < 10) tv.press(KEYCODE_DPAD_DOWN, 500)
+        val row = compose.onNodeWithText("Loudness equalization")
+        row.assertIsDisplayed().assertIsFocused().assertIsOff()
+        tv.press(KEYCODE_DPAD_CENTER, 800)
+        row.assertIsFocused().assertIsOn()
+        tv.press(KEYCODE_DPAD_CENTER, 800)
+        row.assertIsFocused().assertIsOff()
     }
 
     /**

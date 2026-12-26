@@ -11,9 +11,11 @@ import androidx.compose.ui.input.InputModeManager
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.test.*
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.media3.ui.PlayerView
 import app.kleer.core.*
 import app.kleer.playback.*
@@ -239,6 +241,36 @@ class PlayerTvOverlayTest {
         shot("07-audio-subtitles")
         press(KeyEvent.KEYCODE_BACK)
         compose.waitUntil(5_000) { runCatching { compose.onNode(hasText("Audio & subtitles") and hasClickAction()).assertIsFocused() }.isSuccess }
+    }
+
+    @Test fun loudnessEqualizationWorksWithTheRemoteAndExplainsPassthrough() = withPlayer { f ->
+        compose.runOnIdle { f.engine.emit(EngineEvent.Tracks(
+            listOf(PlaybackTrack("a1", "English · 5.1", true, "en", channels = 6)), emptyList())) }
+        press(KeyEvent.KEYCODE_DPAD_UP)
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        val row = compose.onNodeWithText("Loudness equalization")
+        press(KeyEvent.KEYCODE_DPAD_DOWN) // Sound timing
+        press(KeyEvent.KEYCODE_DPAD_DOWN)
+        row.assertIsFocused().assertIsDisplayed().assertIsOff()
+        // The two-column TV menu must leave enough room to read the stereo trade-off before switching.
+        for (text in listOf("Loudness equalization", "Surround plays in stereo.")) {
+            val layouts = mutableListOf<TextLayoutResult>()
+            compose.onNodeWithText(text, substring = true, useUnmergedTree = true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            val layout = layouts.single()
+            assertFalse("Truncated: $text", (0 until layout.lineCount).any { layout.isLineEllipsized(it) })
+        }
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        row.assertIsFocused().assertIsOn()
+        assertTrue(f.controller.state.value.preferences.options.clearerVoices)
+        assertEquals(1, f.engine.requests.size)
+        shot("tv-loudness-equalization")
+
+        compose.runOnIdle { f.engine.emit(EngineEvent.Capabilities(false, Seekability.SEEKABLE, bitstreamAudio = true)) }
+        row.assertIsNotEnabled()
+        compose.onNodeWithText("Unavailable with audio passthrough.").assertIsDisplayed()
+        compose.runOnIdle { f.engine.emit(EngineEvent.Capabilities(true, Seekability.SEEKABLE)) }
+        row.assertIsEnabled().assertIsOn()
     }
 
     /**

@@ -13,7 +13,8 @@
 | TV navigation | Hold an arrow to move faster along a shelf. Loop poster rows wraps to the first card after the last item, including See all. Adjust Screen margins and the Hold OK action in Viewing and controls. |
 | Quick settings | Select Settings again while there to open the compact menu. On phones this also puts profiles, downloads and addons within reach. A TV Menu button opens playback settings during a video. |
 | Playback | Hold the picture on a phone for temporary 2× speed when supported. Release to return to the chosen rate. Swipe controls adjust window brightness on the left and media volume on the right. Vibrations and exit confirmation are optional. |
-| Audio and subtitles | Timing corrections are remembered per profile and catalog video. Reset timing clears the correction. Clearer voices, language choices and playback defaults use the existing device settings. |
+| Audio and subtitles | Timing corrections are remembered per profile and catalog video. Reset timing clears the correction. Language choices and playback defaults stay on the device. |
+| Loudness equalization | Turn it on in Settings → Playback or in the player’s Audio & subtitles menu. It softens loud scenes and lifts quiet dialogue. Surround sound plays in stereo. The player explains when audio passthrough prevents equalization. |
 | Picture in picture | Disable automatic entry to keep manual entry only. Availability depends on Android and system settings. |
 | Phone shortcuts | Hold the Android launcher icon for Continue watching or Downloads on launchers supporting dynamic shortcuts. |
 | Downloads | Pick Automatic or a resolution ceiling. Unknown resolutions are excluded when a ceiling is set. Mobile data stays off by default. Android queues Wi-Fi downloads until a suitable connection is available. |
@@ -31,3 +32,4 @@
 4. Pair two devices. Try both handoff directions, decline an offer, change profiles, disconnect Wi-Fi and retry. Confirm a paused TV does not accept a replacement video and a kids profile cannot transfer prohibited titles.
 5. Check quality ceilings against mixed and unknown resolutions. Confirm Wi-Fi waiting, no duplicate files and retention of unfinished downloads. Test optional deletion only with a disposable download.
 6. Repeat navigation with large text and reduced motion, and test automatic picture in picture both enabled and disabled.
+7. At a fixed TV volume, compare the same conversation, loud scene and return to dialogue with Loudness equalization off and on. Try stereo and 5.1 audio. Check for sudden peaks, audible volume swings between words and changes to lip sync. Confirm that both menus show the same choice after reopening Kleer.

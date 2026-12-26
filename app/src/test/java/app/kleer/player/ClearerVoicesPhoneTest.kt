@@ -8,9 +8,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import app.kleer.core.*
 import app.kleer.playback.*
-import app.kleer.ui.CLEARER_VOICES
-import app.kleer.ui.CLEARER_VOICES_ON
-import app.kleer.ui.CLEARER_VOICES_STEREO
+import app.kleer.ui.LOUDNESS_EQUALIZATION
 import app.kleer.ui.ClearerVoicesSettingRow
 import app.kleer.ui.KleerTheme
 import kotlinx.coroutines.*
@@ -36,7 +34,7 @@ private class VoicesEngine(private val inner: SoundTimingEngine = SoundTimingEng
     override fun applyOptions(options: PlaybackOptions) { applied += options }
 }
 
-/** Clearer voices in the player's Audio & subtitles panel and in Settings > Playback, worked by touch on a phone. */
+/** Loudness equalization in the player's Audio & subtitles panel and in Settings > Playback, worked by touch. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w852dp-h393dp-land-xxhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -60,12 +58,12 @@ class ClearerVoicesPhoneTest {
             compose.mainClock.advanceTimeBy(700)
             assertFalse(controller.state.value.preferences.options.clearerVoices)
             compose.onNodeWithText("Audio & subtitles").performClick()
-            compose.onNode(hasText(CLEARER_VOICES) and hasClickAction()).performScrollTo().performClick()
+            val row = compose.onNode(hasText(LOUDNESS_EQUALIZATION) and hasClickAction())
+            row.performScrollTo().assertIsOff().performClick()
             compose.waitForIdle()
             assertTrue(controller.state.value.preferences.options.clearerVoices)
             assertTrue(engine.applied.last().clearerVoices)
-            compose.onNodeWithText("$CLEARER_VOICES_ON. $CLEARER_VOICES_STEREO").assertExists()
-            compose.onNode(hasText(CLEARER_VOICES) and hasClickAction()).performScrollTo().performClick()
+            row.assertIsOn().performClick()
             compose.waitForIdle()
             assertFalse(controller.state.value.preferences.options.clearerVoices)
             assertFalse(engine.applied.last().clearerVoices)
@@ -78,11 +76,12 @@ class ClearerVoicesPhoneTest {
     @Test fun theSettingsRowIsOffByDefaultAndSwitches() {
         var on by mutableStateOf(false)
         compose.setContent { KleerTheme(false) { ClearerVoicesSettingRow(on) { on = !on } } }
-        compose.onNodeWithText(CLEARER_VOICES).assertIsDisplayed()
-        compose.onNodeWithText("Off · $CLEARER_VOICES_STEREO").assertIsDisplayed()
-        compose.onNode(hasText(CLEARER_VOICES) and hasClickAction()).performClick()
+        val row = compose.onNodeWithText("Loudness equalization")
+        row.assertIsDisplayed().assertIsOff()
+        compose.onNodeWithText("Softens loud scenes and lifts dialogue. Surround plays in stereo.").assertIsDisplayed()
+        row.performClick()
         compose.waitForIdle()
         assertTrue(on)
-        compose.onNodeWithText("$CLEARER_VOICES_ON. $CLEARER_VOICES_STEREO").assertIsDisplayed()
+        row.assertIsOn()
     }
 }

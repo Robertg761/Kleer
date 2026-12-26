@@ -148,7 +148,7 @@ class Media3Engine internal constructor(
     private val embeddedSubtitleDelay = SubtitleDelay()
     // Sound timing, read by the audio sink on the playback thread; the controller sets it for every start.
     private val soundDelay = SoundDelay()
-    // The Clearer voices setting, read by the audio sink's processor on the playback thread.
+    // The Loudness equalization setting, read by the audio sink's processor on the playback thread.
     private val clearerVoices = ClearerVoicesSwitch()
     private var manualTextChoice = false
     /** Subtitles shown for a moment after a skip back ([SkipBackSubtitles]); the saved choice is still Off. */

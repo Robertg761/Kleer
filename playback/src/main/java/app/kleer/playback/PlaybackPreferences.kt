@@ -43,7 +43,7 @@ data class PlaybackOptions(
     val subtitlesEnabled: Boolean = true,
     val subtitleSize: SubtitleSize = SubtitleSize.SYSTEM,
     val subtitleStyle: SubtitleStyle = SubtitleStyle.SYSTEM,
-    /** Lift dialogue and even out loud scenes (see ClearerVoicesDsp). A preference about the room, not the video. */
+    /** Loudness equalization (see [ClearerVoicesDsp]). Keep the original preference name for existing installs. */
     val clearerVoices: Boolean = false,
 ) {
     init {

@@ -122,9 +122,9 @@ _Avoid_: audio delay, A/V offset, lip sync
 A named part of a video that the file itself marks (Blu-ray remuxes and many film releases do). The player shows chapter starts as marks on the seek bar and lists them under Chapters; choosing one seeks there. A file without at least two chapters shows nothing.
 _Avoid_: scene, bookmark, marker
 
-**Clearer voices**
-A Playback setting, Off unless the viewer turns it on, that lifts dialogue and evens out loud scenes so voices stay audible at low volume on TV speakers. It applies to sound Kleer decodes itself, never to sound sent undecoded to a TV or receiver. Because it is made for TV speakers, surround sound plays as stereo while it is on (low effects kept, as in Android's own mix).
-_Avoid_: dialogue boost, night mode, DRC
+**Loudness equalization**
+An Android Playback setting that softens sudden peaks and sustained loud scenes while keeping quiet dialogue audible. It is off by default. When enabled, Kleer mixes surround sound into stereo for TV speakers. It works on audio Kleer decodes and is unavailable with audio passthrough to a TV or receiver.
+_Avoid_: Clearer voices (previous name), dialogue boost, night mode, DRC
 
 ## Sources
 

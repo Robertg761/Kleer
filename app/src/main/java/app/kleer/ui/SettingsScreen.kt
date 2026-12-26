@@ -211,7 +211,6 @@ import app.kleer.update.UpdatePhase
             ChoiceRow(PlaybackSettingNames.SUBTITLE_STYLE, prefs.options.subtitleStyle, SubtitleStyle.entries.map { it.label() to it }, KleerIcons.Tune) { value ->
                 update { it.copy(options = it.options.copy(subtitleStyle = value)) }
             }
-            ClearerVoicesSettingRow(prefs.options.clearerVoices) { update { it.copy(options = it.options.copy(clearerVoices = !it.options.clearerVoices)) } }
         }
         CinemaListRow("Skipping & resume",
             supporting = "Skip ${skipStepLabel(prefs.seekStepMs)} · Rewind ${rewindLabel(prefs.resumeRewindMs).lowercase()}",
@@ -241,6 +240,9 @@ import app.kleer.update.UpdatePhase
             ChoiceRow(PlaybackSettingNames.PICTURE, prefs.options.videoFit, VideoFit.entries.map { it.label() to it }, KleerIcons.AspectRatio) { value ->
                 update { it.copy(options = it.options.copy(videoFit = value)) }
             }
+        }
+        ClearerVoicesSettingRow(prefs.options.clearerVoices) {
+            update { it.copy(options = it.options.copy(clearerVoices = !it.options.clearerVoices)) }
         }
     }
 }

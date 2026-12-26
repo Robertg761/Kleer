@@ -27,15 +27,19 @@ class PlaybackPreferenceStoreTest {
         withDataStore(file) { assertEquals(expected, DataStorePlaybackPreferenceStore(it).load().getOrThrow()) }
     }
 
-    @Test fun clearerVoicesIsOffByDefaultAndSurvivesReopenedDataStore() = runBlocking<Unit> {
+    @Test fun loudnessEqualizationIsOffByDefaultAndKeepsTheOriginalSwitch() = runBlocking<Unit> {
         val file = File(temporary.root, "clearer-voices.preferences_pb")
         withDataStore(file) { assertEquals(false, DataStorePlaybackPreferenceStore(it).load().getOrThrow().options.clearerVoices) }
         val on = PlaybackPreferences(options = PlaybackOptions(clearerVoices = true))
-        withDataStore(file) { DataStorePlaybackPreferenceStore(it).save(on).getOrThrow() }
+        val originalKey = booleanPreferencesKey("playback_clearer_voices")
+        withDataStore(file) { store -> store.edit { it[originalKey] = true } }
         withDataStore(file) { assertEquals(on, DataStorePlaybackPreferenceStore(it).load().getOrThrow()) }
         val off = on.copy(options = on.options.copy(clearerVoices = false))
         withDataStore(file) { DataStorePlaybackPreferenceStore(it).save(off).getOrThrow() }
-        withDataStore(file) { assertEquals(off, DataStorePlaybackPreferenceStore(it).load().getOrThrow()) }
+        withDataStore(file) {
+            assertEquals(false, it.data.first()[originalKey])
+            assertEquals(off, DataStorePlaybackPreferenceStore(it).load().getOrThrow())
+        }
     }
 
     @Test fun automaticLanguageAndProviderChoicesRemoveOldStoredValues() = runBlocking<Unit> {

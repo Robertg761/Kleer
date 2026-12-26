@@ -7,12 +7,13 @@ import kotlin.math.log10
 import kotlin.math.max
 import kotlin.math.pow
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 /** For the player's row: whether a track with [channels] (as the engine reports it; 0 = not known) can be processed. */
 fun clearerVoicesCanProcess(channels: Int): Boolean = channels <= 0 || ClearerVoicesDsp.supports(channels)
 
 /**
- * Clearer voices: lifts dialogue and evens out loud scenes for TV speakers at low volume. Plain DSP here (no Media3),
+ * Loudness equalization for TV speakers. Plain DSP here (no Media3),
  * shared with the tests; [ClearerVoicesProcessor] puts it in the audio sink's processor chain.
  *
  * Per frame, allocation-free:
@@ -23,12 +24,11 @@ fun clearerVoicesCanProcess(channels: Int): Boolean = channels <= 0 || ClearerVo
  *    3 = FL FR FC, 4 = FL FR BL BR, 5 = FL FR FC BL BR, 6 = 5.1, 7 = 5.1 + back centre, 8 = 7.1.
  *    At no effect ([mix] 0) the matrix is the platform's (fronts 1, centre and surrounds 0.707, LFE 0.5, no headroom),
  *    so the hand-over when the effect fades out is level. Stereo and mono keep their channels.
- * 2. A compressor on the louder channel (linked, so the stereo image does not shift): above [THRESHOLD_DB] the level
- *    rises 1 dB for every [RATIO] dB, and [MAKEUP_DB] lifts what is quiet. Below [GATE_DB] the lift fades out, so hiss
- *    and room noise are not raised. Attack [ATTACK_MS], release [RELEASE_MS]: slow enough not to pump on speech.
- *    The gain is worked out every [CONTROL_FRAMES] frames and moved there sample by sample (no steps, no clicks).
- * 3. A peak limiter that never lets a sample past [CEILING] (instant attack, [LIMITER_RELEASE_MS] release), and a
- *    final clamp to full scale, so nothing clips whatever the input.
+ * 2. Measure short-term RMS after the downmix. Sustained loud scenes get more attenuation than brief peaks.
+ *    Smooth gain changes in dB, then interpolate between updates sample by sample. Both channels share the
+ *    same gain so the stereo image stays put. The meter remembers only the last [WINDOW_MS] milliseconds.
+ * 3. Limit sudden peaks immediately, including the first sample of a loud scene before the meter can react.
+ *    The limiter and compressor constrain the same gain so a peak cannot turn the sound down twice.
  * No look-ahead: the processing adds no latency, so lip sync and the sound timing are unchanged.
  * Turning it on or off fades the effect in or out over [RAMP_MS] ([mix] from 0 to 1): no jump in loudness.
  */
@@ -41,31 +41,37 @@ internal class ClearerVoicesDsp(val sampleRate: Int, val inputChannels: Int) {
     /** Where [mix] is heading: 1 while on, 0 while turning off. */
     var target = 1f
 
-    private val attack = coefficient(ATTACK_MS)
-    private val release = coefficient(RELEASE_MS)
-    private val limiterRelease = coefficient(LIMITER_RELEASE_MS)
+    private val attack = response(ATTACK_MS)
+    private val release = response(RELEASE_MS)
+    private val fastRelease = response(FAST_RELEASE_MS)
+    private val peakDecay = exp(-1000f / (LIMITER_RELEASE_MS * sampleRate))
     private val rampStep = CONTROL_FRAMES * 1000f / (RAMP_MS * sampleRate)
-    private var envelope = 0f
+    // One sum per block, independent of the size and boundaries of the decoder's buffers.
+    private val energy = DoubleArray((WINDOW_MS * sampleRate / (1000f * CONTROL_FRAMES)).roundToInt().coerceAtLeast(1))
+    private var oldest = 0
+    private var windowEnergy = 0.0
+    private var blockEnergy = 0.0
+    private var smoothedDb = 0f
     private var gain = 1f
+    private var endGain = 1f
     private var gainStep = 0f
-    private var limiter = 1f
+    private var peak = 0f
     private var frameInBlock = 0
     /** Reused for one frame's samples. */
     private val frame = FloatArray(8)
 
-    private fun coefficient(ms: Float) = exp(-1000f / (ms * sampleRate)).toFloat()
+    private fun response(ms: Float) = 1f - exp(-1000f * CONTROL_FRAMES / (ms * sampleRate))
 
     /**
-     * A flush (a seek, but also every speed change): the gain, limiter and fade carry on where they stand, so a speed
-     * change makes no step in level; only the block counter starts over. [mixAt] moves the fade (coming in: 0).
+     * Keep the meter, gain and partial block across flushes (including speed changes). [mixAt] sets the
+     * starting point of the fade when the processor joins the chain.
      */
     fun restart(mixAt: Float = mix) {
-        frameInBlock = 0
         mix = mixAt.coerceIn(0f, 1f)
     }
 
-    /** True once a fade out has finished: the processing can be left out with no audible change. */
-    val faded: Boolean get() = target == 0f && mix == 0f
+    /** The gain reaches unity one block after the mix reaches zero. Let that interpolation finish. */
+    val faded: Boolean get() = target == 0f && mix == 0f && gainStep == 0f
 
     /**
      * Processes whole frames from [input] (position to limit) into [output] in 16-bit or float PCM, in the buffers'
@@ -78,11 +84,13 @@ internal class ClearerVoicesDsp(val sampleRate: Int, val inputChannels: Int) {
         val end = at + (input.remaining() / inFrame) * inFrame
         while (at < end) {
             for (channel in 0 until inputChannels) {
-                frame[channel] = if (float) input.getFloat(at + channel * 4) else input.getShort(at + channel * 2) / 32768f
+                frame[channel] = if (float) {
+                    // Never let a malformed sample enter the running sum or the peak follower.
+                    val sample = input.getFloat(at + channel * 4)
+                    if (sample.isFinite()) sample else 0f
+                } else input.getShort(at + channel * 2) / 32768f
             }
             at += inFrame
-            if (frameInBlock == 0) control()
-            frameInBlock = (frameInBlock + 1) % CONTROL_FRAMES
             var left: Float
             var right: Float
             when (inputChannels) {
@@ -111,18 +119,15 @@ internal class ClearerVoicesDsp(val sampleRate: Int, val inputChannels: Int) {
                     right = scale * (frame[1] + middle + ITU_SURROUND * backRight)
                 }
             }
-            // Detector: linked peak follower.
             val level = max(abs(left), abs(right))
-            envelope = if (level > envelope) attack * envelope + (1 - attack) * level else release * envelope + (1 - release) * level
+            blockEnergy += level * level
+            peak = max(level, peak * peakDecay)
             gain += gainStep
-            left *= gain; right *= gain
-            // Limiter: instant down, slow back up.
-            // Faded out, the ceiling is full scale: stereo then passes exactly as it came.
             val ceiling = lerp(1f, CEILING, mix)
-            val peak = max(abs(left), abs(right)) * limiter
-            limiter = if (peak > ceiling) limiter * ceiling / peak else limiterRelease * limiter + (1 - limiterRelease)
-            left = (left * limiter).coerceIn(-1f, 1f)
-            right = (right * limiter).coerceIn(-1f, 1f)
+            val applied = if (peak * gain > ceiling) ceiling / peak else gain
+            left = (left * applied).coerceIn(-1f, 1f)
+            right = (right * applied).coerceIn(-1f, 1f)
+            if (++frameInBlock == CONTROL_FRAMES) control()
             if (float) {
                 output.putFloat(left)
                 if (outputChannels == 2) output.putFloat(right)
@@ -134,26 +139,46 @@ internal class ClearerVoicesDsp(val sampleRate: Int, val inputChannels: Int) {
         input.position(input.limit())
     }
 
-    /** Once per block: the fade, and the gain to reach by the block's end. */
+    /** At the end of each block, set the gain to reach by the end of the next one. */
     private fun control() {
+        frameInBlock = 0
+        windowEnergy += blockEnergy - energy[oldest]
+        energy[oldest] = blockEnergy
+        oldest = (oldest + 1) % energy.size
+        blockEnergy = 0.0
+        val rms = sqrt(windowEnergy.coerceAtLeast(0.0) / (energy.size * CONTROL_FRAMES)).toFloat()
+        val change = gainDb(rms) - smoothedDb
+        // Recover promptly when loud effects cut to dialogue. Ride out small dips between syllables.
+        smoothedDb += change * when {
+            change < 0f -> attack
+            change > 6f -> fastRelease
+            else -> release
+        }
         if (mix != target) mix = if (mix < target) minOf(target, mix + rampStep) else maxOf(target, mix - rampStep)
-        val wanted = 10f.pow(mix * gainDb(envelope) / 20f)
-        gainStep = (wanted - gain) / CONTROL_FRAMES
+        // Carry the exact endpoint forward, without rounding error from repeated additions.
+        gain = endGain
+        endGain = 10f.pow(mix * smoothedDb / 20f)
+        gainStep = (endGain - gain) / CONTROL_FRAMES
     }
 
     companion object {
         const val CENTRE_BOOST_DB = 6f
         const val DOWNMIX_HEADROOM_DB = -6f
-        const val THRESHOLD_DB = -24f
-        const val RATIO = 3f
-        const val MAKEUP_DB = 6f
+        const val WINDOW_MS = 20f
+        // Above the knee, an 8 dB rise in a sustained sound adds only 1 dB at the output.
+        const val THRESHOLD_DB = -31f
+        const val RATIO = 8f
+        const val MAKEUP_DB = 8f
+        const val HALF_KNEE_DB = 3f
         const val GATE_DB = -60f
-        const val ATTACK_MS = 5f
-        const val RELEASE_MS = 300f
-        const val LIMITER_RELEASE_MS = 80f
+        const val ATTACK_MS = 2f
+        const val RELEASE_MS = 80f
+        const val FAST_RELEASE_MS = 12f
+        const val LIMITER_RELEASE_MS = 15f
         const val RAMP_MS = 500f
         const val CONTROL_FRAMES = 16
-        const val CEILING = 0.97f
+        val CEILING = 10f.pow(-10f / 20f) // −10 dBFS at full effect
+        private val noiseFloor = 10f.pow(GATE_DB / 20f)
         const val ITU_CENTRE = 0.70710677f
         const val ITU_SURROUND = 0.70710677f
         /** The LFE's share in each side, as in Android's own downmix (AOSP audio_utils ChannelMix). */
@@ -164,15 +189,18 @@ internal class ClearerVoicesDsp(val sampleRate: Int, val inputChannels: Int) {
         /** Supported layouts: 1 to 8 channels (every layout Media3 maps up to 7.1). */
         fun supports(channels: Int) = channels in 1..8
 
-        /** The static curve: gain in dB for a detected peak level ([level], linear full scale = 1). */
-        fun gainDb(level: Float): Float {
-            if (level <= 1e-6f) return 0f
-            val db = 20f * log10(level)
-            return when {
-                db > THRESHOLD_DB -> (THRESHOLD_DB + (db - THRESHOLD_DB) / RATIO) - db + MAKEUP_DB
-                db < GATE_DB -> max(0f, MAKEUP_DB - (GATE_DB - db))
-                else -> MAKEUP_DB
+        /** Gain in dB for the window's RMS. Leave the noise floor alone and ease into compression over 6 dB. */
+        fun gainDb(rms: Float): Float {
+            if (rms <= noiseFloor) return 0f
+            val db = 20f * log10(rms)
+            val boost = minOf(MAKEUP_DB, db - GATE_DB)
+            val over = db - THRESHOLD_DB
+            val compressed = when {
+                over <= -HALF_KNEE_DB -> 0f
+                over >= HALF_KNEE_DB -> over
+                else -> (over + HALF_KNEE_DB) * (over + HALF_KNEE_DB) / (4f * HALF_KNEE_DB)
             }
+            return boost - compressed * (1f - 1f / RATIO)
         }
 
         private fun lerp(from: Float, to: Float, at: Float) = from + (to - from) * at

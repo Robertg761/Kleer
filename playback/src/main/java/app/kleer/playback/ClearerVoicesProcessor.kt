@@ -10,7 +10,7 @@ import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.ForwardingAudioSink
 import java.nio.ByteBuffer
 
-/** The viewer's "Clearer voices" setting, set on the main thread and read on the playback thread. */
+/** The viewer's "Loudness equalization" setting, set on the main thread and read on the playback thread. */
 internal class ClearerVoicesSwitch {
     @Volatile var on: Boolean = false
 }

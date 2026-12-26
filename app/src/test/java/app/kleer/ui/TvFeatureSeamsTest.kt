@@ -75,12 +75,12 @@ class TvFeatureSeamsTest {
     @Test fun aCardWithNothingToShowIsNotThere() {
         module.cardShown = false
         openSettings()
-        // Down from the last Playback row (Clearer voices) goes straight to Addons, as without the module.
+        // Loudness equalization is reachable without expanding any of the Playback groups.
         var presses = 0
         var last = ""
         while (!tv.focused().startsWith("Manage addons") && presses++ < 30) { last = tv.focused(); tv.press(KEYCODE_DPAD_DOWN, 400) }
         assertTrue(tv.focused().startsWith("Manage addons"))
-        assertTrue(last, last.startsWith(CLEARER_VOICES))
+        assertTrue(last, last.startsWith("Loudness equalization"))
         assertFalse(showing("TEST FEATURE"))
         assertFalse(showing(SeamTestModule.PAGE_ROW))
         compose.runOnUiThread { module.cardShown = true }
