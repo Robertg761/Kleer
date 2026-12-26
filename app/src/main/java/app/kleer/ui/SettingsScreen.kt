@@ -69,9 +69,10 @@ import app.kleer.update.UpdatePhase
 @Composable internal fun SettingsScreen(onAddons: () -> Unit, onImports: () -> Unit,
     restoreRow: String? = null, onFocusRestored: () -> Unit = {},
     playback: PlaybackController? = null, onAccount: () -> Unit = {}, accountEmail: String? = null,
-    onProfiles: () -> Unit = {}, profile: RailProfile? = null) {
+    onProfiles: () -> Unit = {}, profile: RailProfile? = null, onSetup: () -> Unit = onAddons) {
     val listState = rememberLazyListState()
     val addonsFocus = remember { FocusRequester() }
+    val setupFocus = remember { FocusRequester() }
     val importsFocus = remember { FocusRequester() }
     val accountFocus = remember { FocusRequester() }
     val profilesFocus = remember { FocusRequester() }
@@ -94,10 +95,12 @@ import app.kleer.update.UpdatePhase
             add("about")
         }
     }
-    // Back from a screen a row opened (Manage addons, Open torrent) lands on that row.
-    LaunchedEffect(restoreRow) {
+    // The row key is recorded on the way out. Only reclaim focus on the way back.
+    val exiting = LocalPaneExiting.current
+    LaunchedEffect(restoreRow, exiting) {
+        if (exiting) return@LaunchedEffect
         val row = restoreRow ?: return@LaunchedEffect
-        val requester = when (row) { "imports" -> importsFocus; "account" -> accountFocus; "profiles" -> profilesFocus; else -> featureFocus.requester(row) ?: addonsFocus }
+        val requester = when (row) { "imports" -> importsFocus; "account" -> accountFocus; "profiles" -> profilesFocus; "setup" -> setupFocus; else -> featureFocus.requester(row) ?: addonsFocus }
         listState.scrollToItem(sections.indexOf(when (row) { "imports" -> "files"; "account", "profiles" -> "account"; else -> featureFocus.section(row) ?: "addons" }).coerceAtLeast(0))
         withFrameNanos { }
         runCatching { requester.requestFocus() }
@@ -141,6 +144,8 @@ import app.kleer.update.UpdatePhase
                 "addons" -> SettingsCard("Addons") {
                     CinemaListRow("Manage addons", Modifier.focusRequester(addonsFocus).onFocusChanged { if (restoreRow == "addons") rowFocused = it.isFocused },
                         supporting = "Catalogs and sources, their order and setup", icon = KleerIcons.Extension, onClick = onAddons)
+                    CinemaListRow("Set up playback", Modifier.focusRequester(setupFocus).onFocusChanged { if (restoreRow == "setup") rowFocused = it.isFocused },
+                        supporting = "Connect Real-Debrid or add a source with a setup link", icon = KleerIcons.Link, onClick = onSetup)
                 }
                 // On a television the updates rows are the page's last controls: focus there scrolls the page to its
                 // end, so the privacy note and the version line under them come into view without being focus stops.

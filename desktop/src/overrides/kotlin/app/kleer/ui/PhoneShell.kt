@@ -111,13 +111,21 @@ import app.kleer.imports.*
     val accountSync = remember(core) { app.kleer.account.AccountRuntime.sync(core) }
     LaunchedEffect(accountSync) { app.kleer.account.AccountRuntime.syncSoon() }
     // An account with several profiles asks who's watching when the app starts.
-    var pane by rememberSaveable { mutableStateOf(if (accountSync.profiles.value.profiles.size > 1) "profiles" else "root") }
+    val welcome = remember(core) {
+        app.kleer.addons.AddonRuntime.takeFirstLaunch(core) && core.accountEmail.value == null &&
+            incomingLink == null && incomingImport == null && incomingResume == null && openPlayerRequest == 0
+    }
+    var pane by rememberSaveable { mutableStateOf(when {
+        accountSync.profiles.value.profiles.size > 1 -> "profiles"
+        welcome -> "addons"
+        else -> "root"
+    }) }
     var preparationBack by rememberSaveable { mutableStateOf("root") }
     // Where the current playback was started from, so Back returns there instead of walking through screens never opened.
     var playbackOrigin by rememberSaveable { mutableStateOf("streams") }
     // Titles left behind by opening a related title ("type\nid"), so Back returns to each in turn.
     var titleTrail by rememberSaveable { mutableStateOf(listOf<String>()) }
-    var addonReturnPane by rememberSaveable { mutableStateOf("root") }
+    var addonReturnPane by rememberSaveable { mutableStateOf(if (welcome && pane == "addons") "welcome" else "root") }
     // Fresh TV title visits get a new saved-state key, so they start at the primary action while a return
     // from sources keeps the visit (and its episode focus and scroll). Phones keep one key per title.
     var visit by rememberSaveable { mutableIntStateOf(0) }
@@ -492,6 +500,7 @@ import app.kleer.imports.*
             "Library" -> LibraryScreen(state, model, ::open, onResume = ::resume, onClearProgress = ::clearProgress,
                 onBrowseHome = { navigate("Home"); if (television) homeRailRequested = true })
             else -> SettingsScreen(onAddons = { openAddons(); settingsReturn = if (television) "addons" else null },
+                onSetup = { openAddons("setup"); if (pane == "addons" && television) settingsReturn = "setup" },
                 onImports = { imports.refresh(); settingsReturn = if (television) "imports" else null; pane = "imports" },
                 restoreRow = settingsReturn, onFocusRestored = { settingsReturn = null }, playback = player,
                 onAccount = { pane = "account" }, accountEmail = accountEmail,
@@ -572,7 +581,8 @@ import app.kleer.imports.*
                                 onLeave = if (profilesGate || profilesState.mustChoose) null else ::leaveProfiles)
                             "account" -> app.kleer.account.AccountScreen(account) { pane = "root" }
                             "addons" -> AddonScreen(core, addonController, television, incomingLink, onLinkConsumed, ::leaveAddons,
-                                setupRequested = addonReturnPane == "streams")
+                                entry = app.kleer.addons.AddonEntry.from(addonReturnPane), desktop = true,
+                                onSignIn = { addonReturnPane = "root"; pane = "account" })
                             "details" -> {
                                 val shown = frozenWhileExiting(state)
                                 // Read the model directly: the collected state can trail a navigation by one frame.

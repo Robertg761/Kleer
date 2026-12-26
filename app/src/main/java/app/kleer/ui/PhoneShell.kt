@@ -115,7 +115,16 @@ internal val PhoneShortcut = mutableStateOf<String?>(null)
     var section by rememberSaveable { mutableStateOf("Home") }
     val accountSync = remember(core) { app.kleer.account.AccountRuntime.sync(core) }
     // Like the big streaming apps: an account with several profiles asks who's watching when the app starts.
-    var pane by rememberSaveable { mutableStateOf(if (accountSync.profiles.value.profiles.size > 1) "profiles" else "root") }
+    val welcome = remember(core) {
+        app.kleer.addons.AddonRuntime.takeFirstLaunch(core) && core.accountEmail.value == null &&
+            incomingLink == null && incomingImport == null && incomingResume == null && openPlayerRequest == 0 &&
+            PhoneShortcut.value == null && app.kleer.account.AccountRuntime.pendingTvCode.value == null
+    }
+    var pane by rememberSaveable { mutableStateOf(when {
+        accountSync.profiles.value.profiles.size > 1 -> "profiles"
+        welcome -> "addons"
+        else -> "root"
+    }) }
     var preparationBack by rememberSaveable { mutableStateOf("root") }
     // Where Back leads from the sources page. A Play that found nothing to start shows that page in place of the
     // player: Back then returns to the card that was pressed, not to a title page that was never opened.
@@ -124,7 +133,7 @@ internal val PhoneShortcut = mutableStateOf<String?>(null)
     var playbackOrigin by rememberSaveable { mutableStateOf("streams") }
     // Titles left behind by opening a related title ("type\nid"), so Back returns to each in turn.
     var titleTrail by rememberSaveable { mutableStateOf(listOf<String>()) }
-    var addonReturnPane by rememberSaveable { mutableStateOf("root") }
+    var addonReturnPane by rememberSaveable { mutableStateOf(if (welcome && pane == "addons") "welcome" else "root") }
     // Fresh TV title visits get a new saved-state key, so they start at the primary action while a return
     // from sources keeps the visit (and its episode focus and scroll). Phones keep one key per title.
     var visit by rememberSaveable { mutableIntStateOf(0) }
@@ -824,6 +833,7 @@ internal val PhoneShortcut = mutableStateOf<String?>(null)
                 onBrowseHome = { navigate("Home"); if (television) catalogReturn++ })
             // A kids profile can see Settings but not use imports, addons or the account (sign-in, Real-Debrid).
             else -> SettingsScreen(onAddons = { openAddons(); if (pane == "addons") settingsReturn = if (television) "addons" else null },
+                onSetup = { openAddons("setup"); if (pane == "addons" && television) settingsReturn = "setup" },
                 onImports = { if (!app.kleer.features.kids.KidsGate.refusesTool()) { imports.refresh(); settingsReturn = if (television) "imports" else null; pane = "imports" } },
                 onAccount = { if (!app.kleer.features.kids.KidsGate.refusesTool()) { settingsReturn = if (television) "account" else null; pane = "account" } }, accountEmail = accountEmail,
                 onProfiles = { settingsReturn = if (television) "profiles" else null; openProfiles("settings") },
@@ -953,7 +963,8 @@ internal val PhoneShortcut = mutableStateOf<String?>(null)
                                 onLeave = if (profilesGate || profilesState.mustChoose) null else ::leaveProfiles)
                             "account" -> app.kleer.account.AccountScreen(account) { pane = "root" }
                             "addons" -> AddonScreen(core, addonController, television, incomingLink, onLinkConsumed, ::leaveAddons,
-                                setupRequested = addonReturnPane == "streams")
+                                entry = app.kleer.addons.AddonEntry.from(addonReturnPane),
+                                onSignIn = { if (!app.kleer.features.kids.KidsGate.refusesTool()) { addonReturnPane = "root"; pane = "account" } })
                             in app.kleer.features.FeaturePaneRoutes -> holder.SaveableStateProvider(destination) {
                                 app.kleer.features.FeaturePaneContent(destination, featureHost) { if (pane == destination) pane = "root" }
                             }

@@ -1,5 +1,7 @@
 # Kleer — Android / Google TV
 
+New to Kleer? [Set up playback](#set-up-playback) to add a source addon or connect Real-Debrid on your TV, phone or computer.
+
 **Current source status (2026-11-09):** This is still an unfinished UX remediation checkpoint, now with a [playback hardening pass](docs/validation/playback-hardening.md) (media-type detection, typed errors and automatic recovery, live streams, Kleer-rendered addon subtitles with timing, device-aware source choice, PiP/lifecycle). The app compiles again; playback and core JVM suites pass, and the app JVM tests pass except two browse test files that still depend on unimplemented ViewModel/screen APIs. None of the new playback behaviour has run on a device yet. See the [October handoff](docs/handoffs/2026-10-11-ux-checkpoint.md) for the remaining browse work. Previously validated APKs and test counts below refer to earlier snapshots.
 
 **Earlier status (2026-10-11, local line before the PR #1 merge):** The UX remediation continuation is implemented and validated. Browse restoration/recovery, addon confirmation and labels, imports, playback behavior and accessibility changes are covered by the [23-finding acceptance map and validation record](docs/validation/ux-remediation.md). A [physical Google TV Streamer run](docs/validation/google-tv-streamer.md) passed 58 selected test invocations and manual app playback/navigation checks. Physical handset input, 4K/HDR, TalkBack speech and live configured Comet acceptance remain open.
@@ -51,7 +53,17 @@ adb -s YOUR_DEVICE_SERIAL install dist/ux-remediation/kleer-foundation-debug.apk
 adb -s YOUR_DEVICE_SERIAL shell am start -n app.kleer/.MainActivity
 ```
 
-Open Addons, paste your complete configured manifest URL or `stremio://` installation link, preview it and select Install. A stream provider such as Comet does not provide a catalog: keep Cinemeta or install a compatible catalog separately, then browse a title and select a direct or torrent source. Settings → Your files → Open torrent accepts magnets and torrent documents. A working live Comet/debrid service, its authorization and hardware decoding have not been demonstrated by synthetic fixture tests. Keep configured links private; they may contain credentials. Routine app diagnostics redact transport URLs.
+## Set up playback
+
+Use the welcome screen on a new installation or find **Set up playback** under **Addons** in Settings. You can choose **Browse first** and come back later. Already use Kleer on another device? Sign in to sync your addons.
+
+- **On Android TV or Google TV**, choose **Set up with your phone**. Connect your phone to the same trusted home network and scan the QR code with its camera. Choose **Real-Debrid** or **Addon link** in the browser. Keep the code open until the transfer finishes. The one-time page uses unencrypted local HTTP. You can also choose **Set up on this TV**.
+- **With Real-Debrid**, choose **Connect Real-Debrid** on a phone or computer. Select **Get my token**, sign in to Real-Debrid, copy the API token and return to Kleer. Choose **Paste token**, then **Connect**. Kleer checks the token with Real-Debrid and shares it with Comet to find playback sources. Connecting replaces an earlier Comet setup.
+- **With an addon link**, finish setup on the addon's website and copy the full installation link. Choose **Use a setup link**, paste the `https://` or `stremio://` link and select **Preview addon**. Links sent from a phone open the preview automatically. Check that the addon provides **Streams**, then choose **Install** if you trust it. Keep configured links private because they can include credentials.
+
+Catalog addons such as Cinemeta provide titles to browse. Source addons provide ways to play them. If you started from a movie or episode with no playable sources, choose **Check sources again** to return to it.
+
+**Settings → Your files → Open torrent** accepts magnets and torrent documents. Routine app diagnostics redact transport URLs. Synthetic fixture tests do not verify live Comet or Real-Debrid service availability, account authorization or hardware decoding.
 
 ## Verify
 

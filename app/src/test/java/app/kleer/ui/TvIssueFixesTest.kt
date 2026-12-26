@@ -62,9 +62,37 @@ class TvIssueFixesTest {
         step(KEYCODE_DPAD_CENTER, 4_000)
         expect("Try finding sources for The title's page again", tv.awaitFocusWhere { it.startsWith("Try finding") })
         expect("Add a source addon", step(KEYCODE_DPAD_RIGHT))
-        step(KEYCODE_DPAD_CENTER, 2_500)
+        assertTrue(step(KEYCODE_DPAD_CENTER, 2_500).startsWith("Set up with your phone"))
+        assertTrue(step(KEYCODE_DPAD_DOWN).startsWith("Set up on this TV"))
+        assertTrue(step(KEYCODE_DPAD_CENTER).startsWith("Connect Real-Debrid"))
+        assertTrue(step(KEYCODE_DPAD_DOWN).startsWith("Use a setup link"))
+        assertTrue(step(KEYCODE_BACK).startsWith("Set up with your phone"))
         step(KEYCODE_BACK, 4_000)
         expect("Add a source addon", tv.focused())
+    }
+
+    @Test fun playbackSetupInSettingsSupportsARemoteAndRestoresItsRow() {
+        tv.start()
+        step(KEYCODE_DPAD_LEFT)
+        repeat(4) { step(KEYCODE_DPAD_DOWN, 400) }
+        expect("Settings", tv.focused())
+        step(KEYCODE_DPAD_CENTER, 2_000)
+        var tries = 0
+        while (!tv.focused().startsWith("Manage addons") && tries++ < 45) step(KEYCODE_DPAD_DOWN, 350)
+        val manager = tv.focused()
+        assertTrue("trail: $trail", manager.startsWith("Manage addons"))
+        expect("Add addon", step(KEYCODE_DPAD_CENTER, 2_000))
+        expect(manager, step(KEYCODE_BACK, 2_000))
+        val row = step(KEYCODE_DPAD_DOWN)
+        assertTrue("trail: $trail", row.startsWith("Set up playback"))
+        assertTrue(step(KEYCODE_DPAD_CENTER, 2_000).startsWith("Set up with your phone"))
+        step(KEYCODE_DPAD_DOWN)
+        step(KEYCODE_DPAD_CENTER)
+        assertTrue(step(KEYCODE_DPAD_DOWN).startsWith("Use a setup link"))
+        expect("Setup link", step(KEYCODE_DPAD_CENTER, 1_500))
+        step(KEYCODE_BACK)
+        step(KEYCODE_BACK, 2_000)
+        expect(row, tv.focused())
     }
 
     /** #42: Up from the first Continue watching card in Library goes to the selected chip. */

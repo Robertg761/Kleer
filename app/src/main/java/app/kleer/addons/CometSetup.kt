@@ -55,6 +55,7 @@ fun interface RealDebridVerifier {
         val Network = RealDebridVerifier { token ->
             try {
                 val connection = URL("https://api.real-debrid.com/rest/1.0/user").openConnection() as HttpURLConnection
+                connection.instanceFollowRedirects = false
                 connection.connectTimeout = 15_000; connection.readTimeout = 15_000
                 connection.setRequestProperty("Authorization", "Bearer $token")
                 try {
@@ -80,11 +81,21 @@ class CometSetupFlow(
     /** Previews and installs a manifest link through the core. True when the core accepted it. */
     private val install: suspend (String) -> Boolean,
     private val remove: suspend (String) -> Unit,
-    private val enable: suspend (String) -> Unit,
+    private val enable: suspend (String) -> Boolean,
     private val instance: String = CometSetup.DEFAULT_INSTANCE,
 ) {
-    suspend fun submit(submission: PhoneSubmission): HandoffReply =
-        if (submission.token.isNotEmpty()) connectToken(submission.token) else installLink(submission.link)
+    /** A phone can supply a link, but only the viewer in Kleer can accept its preview. */
+    suspend fun submit(submission: PhoneSubmission, review: (String) -> Unit): HandoffReply {
+        if (submission.token.isNotBlank()) {
+            if (submission.link.isNotBlank()) return HandoffReply(false, "Choose either Real-Debrid or a setup link.")
+            return connectToken(submission.token)
+        }
+        val request = try { InstallLinkParser().parse(submission.link) } catch (_: IllegalArgumentException) {
+            return HandoffReply(false, InstallLinkParser.NOT_A_SETUP_LINK)
+        }
+        review(request.transportUrl)
+        return HandoffReply(true, "Link sent. Review the addon in Kleer and choose Install.")
+    }
 
     suspend fun connectToken(input: String): HandoffReply {
         val token = CometSetup.normalizeToken(input)
@@ -93,23 +104,15 @@ class CometSetupFlow(
         val username = when (account) {
             is RealDebridAccount.Valid -> account.username
             RealDebridAccount.Rejected -> return HandoffReply(false, "Real-Debrid didn't accept that token. Copy it again from real-debrid.com/apitoken.")
-            RealDebridAccount.Unreachable -> return HandoffReply(false, "The TV couldn't reach Real-Debrid. Check its connection and try again.")
+            RealDebridAccount.Unreachable -> return HandoffReply(false, "Kleer couldn’t reach Real-Debrid. Check your connection and try again.")
         }
         val url = CometSetup.manifestUrl(token, instance)
         val identity = InstallLinkParser().parse(url).identity
         val existing = installed().firstOrNull { it.key == identity }
-        if (existing != null) { if (!existing.enabled) enable(existing.key) }
-        else if (!install(url)) return HandoffReply(false, "Real-Debrid is fine, but Comet couldn't be added right now. Try again in a minute.")
+        if (existing != null) {
+            if (!existing.enabled && !enable(existing.key)) return HandoffReply(false, "Comet is turned off. Enable it in Manage addons and try again.")
+        } else if (!install(url)) return HandoffReply(false, "Real-Debrid is fine, but Comet couldn't be added right now. Try again in a minute.")
         installed().filter { CometSetup.isComet(it) && it.key != identity }.forEach { remove(it.key) }
         return HandoffReply(true, "Comet is ready in Kleer with Real-Debrid ($username).")
-    }
-
-    private suspend fun installLink(input: String): HandoffReply {
-        val request = try { InstallLinkParser().parse(input) } catch (_: IllegalArgumentException) {
-            return HandoffReply(false, InstallLinkParser.NOT_A_SETUP_LINK)
-        }
-        if (installed().any { it.key == request.identity }) return HandoffReply(true, "That addon is already installed in Kleer.")
-        return if (install(request.transportUrl)) HandoffReply(true, "The addon was added to Kleer.")
-        else HandoffReply(false, "The TV couldn't add that addon. Check the link and try again.")
     }
 }

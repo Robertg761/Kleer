@@ -46,13 +46,13 @@ internal fun SendFromPhoneAction(television: Boolean, form: HandoffForm.Link, ti
                 withContext(Dispatchers.IO) {
                     val port = handoff.start()
                     val url = handoff.url(host, port)
-                    url to configurationQr(url)
+                    configurationQr(url)
                 }
             } catch (cancelled: CancellationException) { handoff.stop(); throw cancelled }
             catch (_: Exception) { handoff.stop(); null }
             if (opened == null) { phone = PhoneLink.NoNetwork; return@launch }
             server = handoff
-            phone = PhoneLink.Ready(opened.first, opened.second)
+            phone = PhoneLink.Ready(opened)
         }
     }
 

@@ -3,8 +3,11 @@ package app.kleer.addons
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.*
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.testTag
 import app.kleer.ui.CinemaButton
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -15,7 +18,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 
-@OptIn(ExperimentalTestApi::class)
+@OptIn(ExperimentalTestApi::class, ExperimentalComposeUiApi::class)
 class AddonTvInputTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
@@ -31,12 +34,15 @@ class AddonTvInputTest {
         val manifest = "https://example.test/comet/s/synthetic/config%2Fvalue%3D/manifest.json"
         field.performTextInput(manifest)
         compose.runOnIdle { assertEquals(manifest, value) }
+        compose.onNodeWithContentDescription("Hide Setup link").performClick()
         field.assert(SemanticsMatcher.expectValue(SemanticsProperties.Password, Unit))
     }
 
     @Test fun televisionFieldReleasesFocusOnDirectionKeysUntilActivated() {
         var value by mutableStateOf("")
         compose.setContent { KleerAddonTheme(true) { Column {
+            val inputMode = LocalInputModeManager.current
+            LaunchedEffect(Unit) { inputMode.requestInputMode(InputMode.Keyboard) }
             AddonManifestInput(value, { value = it }, true)
             CinemaButton("Next", {}, Modifier.testTag("next"))
         } } }

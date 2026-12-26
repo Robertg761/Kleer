@@ -40,7 +40,9 @@ class SourceSetupJourneyTest {
             assertFalse("An addon update must not navigate Home in the background of the source picker",
                 actions.any { it["args"]?.jsonObject?.get("model")?.jsonPrimitive?.content == "CatalogsWithExtra" })
             compose.onNodeWithText("Add a source addon").performScrollTo().performClick()
-            compose.onNodeWithText("Add an addon").assertExists()
+            compose.onNodeWithText("Set up playback").assertExists()
+            compose.onNodeWithText("Connect Real-Debrid").assertExists()
+            compose.onNodeWithText("Use a setup link").assertExists()
             actions.clear()
             compose.onNodeWithText("Back").performScrollTo().performClick()
             compose.onNodeWithText("Choose your source").assertExists()

@@ -67,6 +67,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -123,18 +124,67 @@ private val PaneWidth = 760.dp
 
 private val PaneModifier = Modifier.widthIn(max = PaneWidth).fillMaxWidth()
 
-/** URL state is deliberately transient: it must never enter saved state, a database, or a log. */
+enum class AddonEntry {
+    Manager, Welcome, Settings, Title;
+
+    companion object {
+        fun from(origin: String) = when (origin) {
+            "welcome" -> Welcome
+            "setup" -> Settings
+            "streams" -> Title
+            else -> Manager
+        }
+    }
+}
+
+private enum class AddonPage { Manage, Choose, Link, Incoming }
+
+/** Only the page is saved. A setup link can contain an account key and stays in the in-memory controller. */
 @Composable
-@OptIn(ExperimentalLayoutApi::class)
 fun AddonScreen(core: CoreFacade, controller: AddonController, television: Boolean,
-    incomingLink: String? = null, onLinkConsumed: () -> Unit = {}, onBack: () -> Unit = {}, setupRequested: Boolean = false) {
+    incomingLink: String? = null, onLinkConsumed: () -> Unit = {}, onBack: () -> Unit = {},
+    entry: AddonEntry = AddonEntry.Manager, desktop: Boolean = false, onSignIn: () -> Unit = {}) {
     val snapshot by core.state.collectAsState()
-    AddonContent(snapshot, controller, television, core::dispatchWithResult,
-        configurationUrl = { core.configurationUrl(it) }, incomingLink = incomingLink,
-        onLinkConsumed = onLinkConsumed, onBack = onBack, setupRequested = setupRequested,
-        cometCard = { onPrivateInput ->
-            CometSetupCard(core, television, cometInstalled = snapshot.addons.any(CometSetup::isComet), onPrivateInput = onPrivateInput)
-        })
+    val flow = remember(core) { cometSetupFlow(core) }
+    AddonWorkspace(snapshot, controller, television, core::dispatchWithResult, { core.configurationUrl(it) },
+        flow, entry, desktop, incomingLink, onLinkConsumed, onBack, onSignIn)
+}
+
+@Composable
+internal fun AddonWorkspace(snapshot: CoreSnapshot, controller: AddonController, television: Boolean,
+    dispatch: suspend (CoreCommand) -> CoreCommandResult, configurationUrl: suspend (String) -> String?,
+    flow: CometSetupFlow, entry: AddonEntry, desktop: Boolean, incomingLink: String?, onLinkConsumed: () -> Unit,
+    onBack: () -> Unit, onSignIn: () -> Unit) {
+    var page by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(when {
+        incomingLink != null -> AddonPage.Incoming
+        entry == AddonEntry.Manager && snapshot.addons.isNotEmpty() -> AddonPage.Manage
+        else -> AddonPage.Choose
+    }) }
+    val installer by controller.state.collectAsState()
+    fun finish() {
+        controller.dismiss()
+        if (entry == AddonEntry.Manager && snapshot.addons.isNotEmpty()) page = AddonPage.Manage else onBack()
+    }
+    // A link opened from a browser always goes straight to review, even during setup.
+    val shown = if (incomingLink != null) AddonPage.Incoming else page
+    when {
+        shown == AddonPage.Choose -> PlaybackSetup(flow, entry, television, desktop,
+            cometInstalled = snapshot.addons.any(CometSetup::isComet), onSignIn = onSignIn, onExit = ::finish,
+            onReview = { link ->
+                if (link != null) { controller.updateInput(link); controller.submitPreview() }
+                page = AddonPage.Link
+            })
+        shown == AddonPage.Link && installer.installed && entry != AddonEntry.Manager ->
+            SetupComplete(AddonController.INSTALLED, entry, television, ::finish)
+        else -> AddonContent(snapshot, controller, television, dispatch, configurationUrl, incomingLink,
+            onLinkConsumed = { page = AddonPage.Incoming; onLinkConsumed() },
+            onBack = {
+                if (shown == AddonPage.Link && !installer.installed) page = AddonPage.Choose else onBack()
+            },
+            setupRequested = shown == AddonPage.Link || shown == AddonPage.Incoming,
+            onAdd = { controller.dismiss(); page = AddonPage.Choose },
+            desktop = desktop)
+    }
 }
 
 @Composable
@@ -143,15 +193,14 @@ internal fun AddonContent(snapshot: CoreSnapshot, controller: AddonController, t
     dispatch: suspend (CoreCommand) -> CoreCommandResult, configurationUrl: suspend (String) -> String?,
     incomingLink: String? = null, onLinkConsumed: () -> Unit = {}, onBack: () -> Unit = {},
     setupRequested: Boolean = false,
-    /** The "Comet with Real-Debrid" setup card; it reports while a token is on screen so the window stays secure. */
-    cometCard: (@Composable (onPrivateInput: (Boolean) -> Unit) -> Unit)? = null) {
+    onAdd: (() -> Unit)? = null, desktop: Boolean = false) {
     val installer by controller.state.collectAsState()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val motion = LocalMotion.current
     val input = installer.input
     var adding by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(setupRequested || incomingLink != null) }
-    val showSetup = adding || snapshot.addons.isEmpty() || input.isNotBlank() || installer.loading || installer.preview != null
+    val showSetup = adding || (snapshot.addons.isEmpty() && onAdd == null) || input.isNotBlank() || installer.loading || installer.preview != null
     val backFocus = remember { FocusRequester() }
     var initialBackFocusPending by remember(television) { mutableStateOf(television) }
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
@@ -227,18 +276,13 @@ internal fun AddonContent(snapshot: CoreSnapshot, controller: AddonController, t
     var managementBusy by remember { mutableStateOf(false) }
     var managementMessage by remember { mutableStateOf<String?>(null) }
     var guideOpen by remember { mutableStateOf(false) }
-    var everLoaded by remember { mutableStateOf(false) }
+    var submitted by remember { mutableStateOf(false) }
     var showSuccessBanner by remember { mutableStateOf(false) }
     var successJob by remember { mutableStateOf<Job?>(null) }
-    var cometTokenVisible by remember { mutableStateOf(false) }
-    val privateMaterialVisible = input.isNotBlank() || qr != null || configurationLoading || cometTokenVisible
-    DisposableEffect(privateMaterialVisible) {
-        val window = context.activity()?.window
-        val alreadySecure = window?.attributes?.flags?.and(WindowManager.LayoutParams.FLAG_SECURE) != 0
-        if (privateMaterialVisible) window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        onDispose { if (privateMaterialVisible && !alreadySecure) window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE) }
+    SecureAddonInput(input.isNotBlank() || qr != null || configurationLoading)
+    LaunchedEffect(installer.loading, installer.preview) {
+        if (installer.loading || installer.preview != null) submitted = true
     }
-    LaunchedEffect(installer.loading) { if (installer.loading) everLoaded = true }
     LaunchedEffect(installer.message) {
         if (installer.installed) {
             adding = false
@@ -329,23 +373,29 @@ internal fun AddonContent(snapshot: CoreSnapshot, controller: AddonController, t
                         }
                     } else Modifier, variant = ButtonVariant.Glass, size = ButtonSize.Compact, icon = Icons.AutoMirrored.Filled.ArrowBack)
                 Column(Modifier.weight(1f)) {
-                    AddonText("Addons", television, heading = true, style = CinemaStyle.Headline)
+                    val title = when {
+                        !setupRequested || !showSetup -> "Addons"
+                        installer.preview != null -> "Review addon"
+                        else -> "Add an addon"
+                    }
+                    AddonText(title, television, heading = true, style = CinemaStyle.Headline)
                     AddonText("Changes to installed addons affect all profiles.", television, muted = true, style = CinemaStyle.BodyM)
                 }
             }
         }
-        if (snapshot.addons.isNotEmpty() && !installer.loading && installer.preview == null) item(key = "setup-toggle") {
+        if ((!setupRequested || !showSetup) && (snapshot.addons.isNotEmpty() || onAdd != null) && !installer.loading && installer.preview == null) item(key = "setup-toggle") {
             Box(pane) {
-                CinemaButton(if (showSetup) "Close setup" else "Add addon", {
-                    if (showSetup) { cancelConfiguration(); controller.dismiss(); adding = false }
-                    else adding = true
-                }, variant = ButtonVariant.Secondary)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CinemaButton(if (showSetup) "Close setup" else "Add addon", {
+                        if (showSetup) { cancelConfiguration(); controller.dismiss(); adding = false }
+                        else if (onAdd != null) onAdd() else adding = true
+                    }, variant = ButtonVariant.Secondary)
+                    if (!showSetup && onAdd != null)
+                        AddonText("Connect Real-Debrid or use an addon setup link.", television, muted = true, style = CinemaStyle.BodyS)
+                }
             }
         }
-        if (showSetup && cometCard != null) item(key = "comet") {
-            Box(pane) { cometCard { cometTokenVisible = it } }
-        }
-        if (showSetup) item(key = "add") {
+        if (showSetup && (!setupRequested || installer.preview == null)) item(key = "add") {
             AddonCard(pane.animateItem(fadeInSpec = itemFade, placementSpec = itemMove, fadeOutSpec = itemFade)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     Box(Modifier.size(44.dp).clip(CinemaShapes.Circle).background(CinemaColors.AccentContainer), contentAlignment = Alignment.Center) {
@@ -353,11 +403,11 @@ internal fun AddonContent(snapshot: CoreSnapshot, controller: AddonController, t
                     }
                     Column(Modifier.weight(1f)) {
                         AddonText("Use a setup link", television, heading = true)
-                        AddonText("Paste the setup link from the addon's website.", television, muted = true, style = CinemaStyle.BodyM)
+                        AddonText("Paste the link from the addon’s website. It usually ends in /manifest.json.", television, muted = true, style = CinemaStyle.BodyM)
                     }
                 }
-                AddonManifestInput(input, controller::updateInput, television, enabled = !installer.loading,
-                    sent = installer.loading || installer.preview != null || installer.installed,
+                AddonManifestInput(input, { submitted = false; controller.updateInput(it) }, television && !desktop, enabled = !installer.loading,
+                    sent = submitted || installer.loading || installer.preview != null || installer.installed,
                     onSubmit = { if (input.isNotBlank() && !installer.loading) preview(input) })
                 // A refused link, a preview that didn't open or an install that failed: said here, under the field it
                 // is about. As an item of its own after the card it was below the screen's edge, so nothing seemed to happen.
@@ -375,12 +425,12 @@ internal fun AddonContent(snapshot: CoreSnapshot, controller: AddonController, t
                         CinemaButton("Cancel", { controller.cancelPreview() }, cancelFocus, variant = ButtonVariant.Ghost, size = ButtonSize.Compact)
                     }
                 } else {
-                    val previewFocus = rememberFocusOnAppear(television && everLoaded && installer.preview == null)
+                    val previewFocus = rememberFocusOnAppear(television && submitted && installer.preview == null)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         AddonAction("Preview addon", television, input.isNotBlank(), primary = true, modifier = previewFocus,
                             icon = KleerIcons.Visibility) { preview(input) }
                         // Typing a long setup link with a remote is slow: a phone can paste it instead (issue #67).
-                        if (television) SendFromPhoneAction(television,
+                        if (television && !desktop) SendFromPhoneAction(television,
                             HandoffForm.Link("Add an addon to Kleer", "Paste the addon's setup link and send it to the TV.", "Setup link"),
                             title = "Send a setup link from your phone",
                             noNetwork = "This TV isn't on a home network Kleer can share. Type the link with the remote instead.") { preview(it) }
@@ -435,16 +485,22 @@ internal fun AddonContent(snapshot: CoreSnapshot, controller: AddonController, t
                     if (reviewed.resources.isEmpty()) AddonText("No resources declared", television, muted = true, style = CinemaStyle.BodyM)
                     else BadgeGroup("Provides", reviewed.resources.map(::resourceLabel).distinct(), BadgeTone.Accent)
                     if (reviewed.types.isNotEmpty()) BadgeGroup("For", reviewed.types.map(::typeLabel).distinct(), BadgeTone.Outline)
-                    if (reviewed.resources.none { it == "catalog" })
+                    if (setupRequested && "stream" !in reviewed.resources)
+                        InlineBanner("This addon doesn’t provide playback sources. You can still install it for its other features.", tone = FeedbackTone.Info)
+                    else if ("catalog" !in reviewed.resources && !setupRequested)
                         InlineBanner("This addon has no browse catalog. Install a browse addon to discover titles.", tone = FeedbackTone.Info)
                     if (reviewed.requiresConfiguration)
                         InlineBanner("This addon needs setting up first. Configure it, then paste the setup link it gives you.", tone = FeedbackTone.Warning)
-                    val installFocus = rememberFocusOnAppear(television)
+                    if (setupRequested) installer.message?.let {
+                        InlineBanner(safeAddonText(it), tone = FeedbackTone.Error)
+                    }
+                    val installFocus = rememberFocusOnAppear(television && !reviewed.requiresConfiguration)
+                    val configureFocus = rememberFocusOnAppear(television && reviewed.requiresConfiguration)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         AddonAction("Install", television, !reviewed.requiresConfiguration, primary = true, modifier = installFocus,
                             icon = Icons.Default.Check, spokenName = "Install $name") { controller.submitInstall(reviewed) }
                         if (reviewed.supportsConfiguration) {
-                            AddonAction("Configure in browser", television, !configurationLoading, icon = Icons.Default.Settings,
+                            AddonAction("Configure in browser", television, !configurationLoading, modifier = configureFocus, icon = Icons.Default.Settings,
                                 spokenName = "Configure $name in browser") { configure(reviewed.configure, false) }
                             AddonAction("Show QR", television, !configurationLoading, icon = KleerIcons.QrCode,
                                 spokenName = "Show configuration QR for $name") { configure(reviewed.configure, true) }
@@ -454,13 +510,16 @@ internal fun AddonContent(snapshot: CoreSnapshot, controller: AddonController, t
                 }
             }
         }
+        // During guided setup only the link and its review belong here. Management resumes after installation.
+        if (setupRequested && showSetup) return@LazyColumn
         // Always headed, so it is clear where installed addons will appear even before there are any.
         item(key = "installed") {
             val count = snapshot.addons.size
             SectionHeader("Installed", pane, supporting = if (count == 0) "None yet" else "$count ${if (count == 1) "addon" else "addons"}")
         }
         if (snapshot.addons.isEmpty()) item(key = "empty") {
-            AddonText("Nothing installed yet. Paste an addon's setup link above to add one.", television, muted = true,
+            AddonText(if (onAdd != null) "Nothing installed yet. Choose Add addon to set up playback."
+                else "Nothing installed yet. Paste an addon's setup link above to add one.", television, muted = true,
                 style = CinemaStyle.BodyM, modifier = pane.fillMaxWidth())
         }
         itemsIndexed(snapshot.addons, key = { _, addon -> addon.key }) { index, addon ->
@@ -785,12 +844,21 @@ internal fun configurationQr(url: String): Bitmap {
 
 internal fun safeAddonText(text: String): String = text.replace(Regex("(?i)(?:https?|stremio)://\\S+"), "[private link]").take(1200)
 
+@Composable internal fun SecureAddonInput(active: Boolean) {
+    val context = LocalContext.current
+    DisposableEffect(context, active) {
+        val window = context.activity()?.window
+        val alreadySecure = window?.attributes?.flags?.and(WindowManager.LayoutParams.FLAG_SECURE) != 0
+        if (active) window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        onDispose { if (active && !alreadySecure) window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE) }
+    }
+}
+
 private tailrec fun Context.activity(): Activity? = when (this) { is Activity -> this; is ContextWrapper -> baseContext.activity(); else -> null }
 
 /**
- * The raw value remains transient. It shows while it is typed or pasted, so it can be checked (on a TV it was typed
- * blind), and is masked once it has been sent (it may hold a debrid key); Show and Hide switch it by hand. On a remote
- * the field waits for OK before opening the keyboard.
+ * The raw value remains transient. A setup link is visible for review until submitted. A private API token is
+ * masked from the first character. Only pressing Paste reads the clipboard, and Connect or Preview is separate.
  */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
@@ -798,19 +866,38 @@ internal fun AddonManifestInput(value: String, onValueChange: (String) -> Unit, 
     label: String = "Setup link", tag: String = "addon-manifest-input", autoFocus: Boolean = true,
     placeholder: String = "Paste or type a link", focusRequester: FocusRequester? = null, onSubmit: () -> Unit = {},
     /** True once the value has been sent on (previewed, installed): it is masked from then on. */
-    sent: Boolean = false) {
-    var revealed by remember { mutableStateOf(true) }
+    sent: Boolean = false, privateToken: Boolean = false) {
+    var revealed by remember { mutableStateOf(!privateToken && !sent) }
+    var pasteFailed by remember { mutableStateOf(false) }
     LaunchedEffect(sent) { if (sent) revealed = false }
     val show = remember { FocusRequester() }
     CompositionLocalProvider(LocalTelevision provides television) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             // Down from the field is the control under it: by distance alone a remote skipped "Show" and the main button.
-            TvSafeTextField(value, { typed -> if (typed != value) revealed = true; onValueChange(typed) }, label, Modifier, Modifier.testTag(tag).focusProperties { if (television && value.isNotEmpty()) down = show },
-                placeholder = placeholder, leadingIcon = KleerIcons.Link, onClear = { onValueChange("") },
+            TvSafeTextField(value, { typed ->
+                pasteFailed = false
+                if (typed != value && !privateToken) revealed = true
+                if (typed.isEmpty() && privateToken) revealed = false
+                onValueChange(typed)
+            }, label, Modifier, Modifier.testTag(tag).focusProperties { if (television && value.isNotEmpty()) down = show },
+                placeholder = placeholder, leadingIcon = KleerIcons.Link, onClear = { revealed = !privateToken; onValueChange("") },
                 focusRequester = focusRequester,
                 enabled = enabled, imeAction = ImeAction.Go, onImeAction = { revealed = false; onSubmit() },
                 visualTransformation = if (revealed) VisualTransformation.None else PasswordVisualTransformation(),
-                input = FieldInput.Link)
+                input = if (privateToken) FieldInput.Token else FieldInput.Link)
+            if (!television && value.isEmpty()) {
+                val clipboard = LocalClipboardManager.current
+                CinemaButton(if (privateToken) "Paste token" else "Paste link", {
+                    val paste = runCatching { clipboard.getText()?.text?.trim() }.getOrNull()
+                    pasteFailed = paste.isNullOrEmpty()
+                    if (!paste.isNullOrEmpty()) {
+                        revealed = !privateToken
+                        onValueChange(paste)
+                    }
+                }, enabled = enabled, size = ButtonSize.Compact)
+                if (pasteFailed) InlineBanner(if (privateToken) "Copy your API token from Real-Debrid first."
+                    else "Copy your setup link from the addon’s website first.", tone = FeedbackTone.Info)
+            }
             if (value.isNotEmpty()) CinemaButton(if (revealed) "Hide" else "Show", { revealed = !revealed },
                 Modifier.focusRequester(show).semantics { contentDescription = "${if (revealed) "Hide" else "Show"} $label" },
                 variant = ButtonVariant.Ghost, size = ButtonSize.Compact,

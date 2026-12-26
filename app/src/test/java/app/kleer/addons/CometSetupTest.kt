@@ -7,6 +7,7 @@ import java.net.InetAddress
 import java.net.URL
 import java.net.URLEncoder
 import java.util.Base64
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.*
 import org.junit.Assert.*
 import org.junit.Test
@@ -52,7 +53,7 @@ class CometSetupTest {
             if (core.accept) core.addons += AddonInfo(InstallLinkParser().parse(url).identity, "comet.elfhosted.com", "Comet | ElfHosted | RD", listOf("movie"), emptyList())
             core.accept },
         remove = { key -> core.removed += key; core.addons.removeAll { it.key == key } },
-        enable = { key -> core.enabled += key })
+        enable = { key -> core.enabled += key; core.accept })
 
     @Test fun validTokenInstallsCometAndRetiresOlderCometLinks() = runBlocking {
         val core = FakeCore(mutableListOf(addon("cinemeta", "com.linvo.cinemeta", "Cinemeta"),
@@ -75,6 +76,16 @@ class CometSetupTest {
         assertTrue(core.removed.isEmpty())
     }
 
+    @Test fun aFailedReenableKeepsThePreviousWorkingSetup() = runBlocking {
+        val key = InstallLinkParser().parse(CometSetup.manifestUrl(token)).identity
+        val core = FakeCore(mutableListOf(addon(key, "comet", "Comet", enabled = false), addon("old", "comet", "Comet")))
+        core.accept = false
+        val result = flow(core, RealDebridAccount.Valid("test")).connectToken(token)
+        assertFalse(result.done)
+        assertFalse(result.message.contains(token))
+        assertTrue(core.removed.isEmpty())
+    }
+
     @Test fun rejectedOrUnreachableTokensInstallNothing() = runBlocking {
         val core = FakeCore(mutableListOf(addon("old", "comet.elfhosted.com", "Comet")))
         val rejected = flow(core, RealDebridAccount.Rejected).connectToken(token)
@@ -89,10 +100,13 @@ class CometSetupTest {
 
     @Test fun phoneCanSendAConfiguredManifestLinkInstead() = runBlocking {
         val core = FakeCore(mutableListOf())
-        val reply = flow(core, RealDebridAccount.Rejected).submit(PhoneSubmission("", "stremio://example.test/cfg/manifest.json"))
+        val received = mutableListOf<String>()
+        val flow = flow(core, RealDebridAccount.Rejected)
+        val reply = flow.submit(PhoneSubmission("", "stremio://example.test/cfg/manifest.json"), received::add)
         assertTrue(reply.done)
-        assertEquals(listOf("https://example.test/cfg/manifest.json"), core.installs)
-        assertFalse(flow(core, RealDebridAccount.Rejected).submit(PhoneSubmission("", "javascript:alert(1)")).done)
+        assertFalse(flow.submit(PhoneSubmission("", "javascript:alert(1)"), received::add).done)
+        assertEquals(listOf("https://example.test/cfg/manifest.json"), received)
+        assertTrue("Links must wait for review in Kleer", core.installs.isEmpty())
     }
 
     private fun request(url: String, form: Map<String, String>? = null): Pair<Int, String> {
@@ -108,6 +122,57 @@ class CometSetupTest {
         val code = connection.responseCode
         val body = (if (code < 400) connection.inputStream else connection.errorStream).bufferedReader().use { it.readText() }
         return code to body
+    }
+
+    @Test fun bothChoicesAreVisibleAndAPhoneCanCorrectAnAddonLinkWithoutRepostingAToken() = runBlocking {
+        val submitted = mutableListOf<PhoneSubmission>()
+        val server = PhoneHandoffServer(this + Dispatchers.IO, onSubmit = {
+            submitted += it
+            HandoffReply(it.link.endsWith("/manifest.json"), "Check the link")
+        }, bindAddress = InetAddress.getLoopbackAddress())
+        val url = server.url("127.0.0.1", server.start())
+        try {
+            withContext(Dispatchers.IO) {
+                val page = request(url).second
+                assertTrue(page.contains("Real-Debrid</label>"))
+                assertTrue(page.contains("Addon link</label>"))
+                assertFalse(page.contains("<details>"))
+                assertEquals(2, "<form ".toRegex().findAll(page).count())
+                assertTrue(request(url, mapOf("link" to "")).second.contains("Paste your setup link first."))
+                val retry = request(url, mapOf("link" to "private-draft")).second
+                assertTrue(retry.contains("id=addon checked"))
+                assertFalse(retry.contains("private-draft"))
+                val valid = request(url, mapOf("link" to "stremio://addon.test/private/manifest.json")).second
+                assertTrue(valid.contains("All set"))
+                assertFalse(valid.contains("addon.test"))
+            }
+            assertEquals(2, submitted.size)
+            assertTrue(submitted.all { it.token.isEmpty() })
+        } finally { server.stop() }
+    }
+
+    @Test fun aDoubleTapOnConnectOnlyChecksOneToken() = runBlocking {
+        val started = CompletableDeferred<Unit>()
+        val finish = CompletableDeferred<Unit>()
+        val checks = AtomicInteger()
+        val server = PhoneHandoffServer(this, onSubmit = {
+            checks.incrementAndGet()
+            started.complete(Unit)
+            finish.await()
+            HandoffReply(true, "Connected")
+        }, bindAddress = InetAddress.getLoopbackAddress())
+        val url = server.url("127.0.0.1", server.start())
+        val form = mapOf("token" to token)
+        try {
+            val first = async(Dispatchers.IO) { request(url, form) }
+            withTimeout(5_000) { started.await() }
+            val second = withContext(Dispatchers.IO) { request(url, form) }
+            assertTrue(second.second.contains("already checking"))
+            assertFalse(second.second.contains(token))
+            finish.complete(Unit)
+            assertTrue(first.await().second.contains("Connected"))
+            assertEquals(1, checks.get())
+        } finally { finish.complete(Unit); server.stop() }
     }
 
     @Test fun handoffPageOnlyAnswersItsSecretPathAndStopsAfterSuccess() = runBlocking {

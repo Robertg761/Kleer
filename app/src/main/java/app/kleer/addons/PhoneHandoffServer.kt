@@ -11,6 +11,7 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.net.URLDecoder
 import java.security.SecureRandom
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.*
 
@@ -22,7 +23,7 @@ data class PhoneSubmission(val token: String, val link: String) {
 /** The page the phone is shown. */
 sealed interface HandoffForm {
     val empty: String
-    /** Real-Debrid token, or a configured Comet link. */
+    /** Real-Debrid token, or a setup link to review in Kleer. */
     data object Comet : HandoffForm { override val empty = "Paste your Real-Debrid API token first." }
     /** One link (an addon's setup link, a magnet link) typed on the phone instead of with the remote. */
     data class Link(val title: String, val intro: String, val label: String) : HandoffForm {
@@ -50,6 +51,7 @@ class PhoneHandoffServer(
     private var job: Job? = null
     /** Connections being served now. Each holds a blocking IO thread, so a device that opens many is turned away. */
     private val clients = AtomicInteger()
+    private val submitting = AtomicBoolean()
 
     /** Starts listening and returns the port. */
     fun start(): Int {
@@ -110,16 +112,23 @@ class PhoneHandoffServer(
                 if (read < length) return
                 val fields = parseForm(String(body, 0, read, Charsets.UTF_8))
                 val submission = PhoneSubmission(fields["token"].orEmpty().trim(), fields["link"].orEmpty().trim())
+                val linkSelected = "link" in fields && submission.token.isEmpty()
                 if (submission.token.isEmpty() && submission.link.isEmpty())
-                    return respond(output, 200, form(form.empty))
+                    return respond(output, 200, form(if (linkSelected && form == HandoffForm.Comet) "Paste your setup link first." else form.empty, linkSelected))
+                // A second tap or a second phone must not start a concurrent install.
+                if (!submitting.compareAndSet(false, true))
+                    return respond(output, 200, form("Kleer is already checking your entry.", linkSelected))
                 val reply = try { onSubmit(submission) } catch (cancelled: CancellationException) { throw cancelled }
-                    catch (_: Exception) { HandoffReply(false, "Something went wrong on the TV. Try again.") }
+                    catch (_: Exception) { HandoffReply(false, "Kleer couldn’t finish setup. Try again.") }
                 if (reply.done) {
                     // Nothing more is let in before the phone reads this answer: the next request finds the page gone.
                     runCatching { socket?.close() }
-                    respond(output, 200, page("All set", "<p class=ok>${escape(reply.message)}</p><p>You can close this page and pick up the remote.</p>"))
+                    respond(output, 200, page("All set", "<p class=ok>${escape(reply.message)}</p><p>You can close this page and return to Kleer.</p>"))
                     stop()
-                } else respond(output, 200, form(reply.message))
+                } else {
+                    submitting.set(false)
+                    respond(output, 200, form(reply.message, linkSelected))
+                }
             }
             else -> respond(output, 405, "Method not allowed")
         }
@@ -145,8 +154,8 @@ class PhoneHandoffServer(
         output.write(head.toByteArray(Charsets.US_ASCII)); output.write(body); output.flush()
     }
 
-    private fun form(message: String?) = when (val shown = form) {
-        HandoffForm.Comet -> cometForm(message)
+    private fun form(message: String?, linkSelected: Boolean = false) = when (val shown = form) {
+        HandoffForm.Comet -> cometForm(message, linkSelected)
         is HandoffForm.Link -> page(shown.title, """
         <p>${escape(shown.intro)}</p>
         ${message?.let { "<p class=err>${escape(it)}</p>" } ?: ""}
@@ -156,26 +165,46 @@ class PhoneHandoffServer(
         </form>""")
     }
 
-    private fun cometForm(message: String?) = page("Connect Real-Debrid", """
-        <p>Kleer will add Comet with your Real-Debrid account.</p>
-        <ol><li><a href="${CometSetup.TOKEN_PAGE}" target="_blank" rel="noopener noreferrer">Open real-debrid.com/apitoken</a> and sign in.</li>
-        <li>Copy your API token and paste it below.</li></ol>
-        ${message?.let { "<p class=err>${escape(it)}</p>" } ?: ""}
-        <form method=post>
-          <label>Real-Debrid API token<input name=token type=password autocomplete=off autocapitalize=off spellcheck=false></label>
-          <details><summary>Or paste a configured addon link instead</summary>
-          <label>Manifest link<input name=link type=url autocomplete=off autocapitalize=off spellcheck=false></label></details>
-          <button type=submit>Send to TV</button>
-        </form>""")
+    /** Each choice posts exactly one private value. Native radio controls also work with scripts disabled. */
+    private fun cometForm(message: String?, linkSelected: Boolean) = page("Set up playback", """
+        <p>Choose what you already have.</p>
+        <div class=choices>
+          <input class=choice type=radio name=method id=rd ${if (!linkSelected) "checked" else ""}>
+          <label for=rd>Real-Debrid</label>
+          <input class=choice type=radio name=method id=addon ${if (linkSelected) "checked" else ""}>
+          <label for=addon>Addon link</label>
+          ${message?.let { "<p role=alert class=err>${escape(it)}</p>" } ?: ""}
+          <form class=rd method=post>
+            <p><a href="${CometSetup.TOKEN_PAGE}" target="_blank" rel="noopener noreferrer">Get my Real-Debrid token ↗</a></p>
+            <p>Sign in to Real-Debrid, copy your API token and paste it here.</p>
+            <label>Real-Debrid API token<input name=token type=password autocomplete=off autocapitalize=off autocorrect=off spellcheck=false required></label>
+            <p class=note>Kleer checks your token with Real-Debrid and shares it with Comet to find sources. This replaces any previous Comet setup.</p>
+            <button type=submit>Connect Real-Debrid</button>
+          </form>
+          <form class=addon method=post>
+            <p>Copy the setup link from your addon’s website. It usually ends in <strong>/manifest.json</strong>.</p>
+            <label>Setup link<input name=link type=text inputmode=url autocomplete=off autocapitalize=off autocorrect=off spellcheck=false required></label>
+            <p class=note>You’ll review the addon in Kleer before installing it.</p>
+            <button type=submit>Send to Kleer</button>
+          </form>
+        </div>
+        <p class=note>Use a trusted home network. This one-time page sends your entry to Kleer over local HTTP without encryption.</p>""")
 
-    private fun page(title: String, content: String) = """<!doctype html><html><head><meta charset=utf-8>
+    private fun page(title: String, content: String) = """<!doctype html><html lang=en><head><meta charset=utf-8>
         <meta name=viewport content="width=device-width,initial-scale=1"><title>Kleer · ${escape(title)}</title><style>
-        body{font:17px/1.5 system-ui,sans-serif;background:#090D12;color:#F1F6FA;margin:0;padding:24px;max-width:520px}
-        h1{font-size:24px}a{color:#77E2BB}label{display:block;margin:16px 0 4px}
-        input{display:block;width:100%;box-sizing:border-box;margin-top:6px;padding:14px;font-size:17px;border-radius:12px;border:1px solid #556;background:#17212C;color:#fff}
-        button{margin-top:20px;width:100%;padding:16px;font-size:18px;border:0;border-radius:12px;background:#77E2BB;color:#090D12;font-weight:600}
-        summary{margin-top:16px;color:#ADBCCB}.err{color:#FFB4A9}.ok{color:#77E2BB;font-size:20px}</style></head>
-        <body><h1>${escape(title)}</h1>$content</body></html>"""
+        *{box-sizing:border-box}body{font:16px/1.45 system-ui,sans-serif;background:#080C11;color:#F2F6FA;margin:0 auto;padding:26px 22px;max-width:490px}
+        .brand{color:#77E2BB;font-weight:750;font-size:19px}h1{font-size:28px;line-height:1.15;margin:18px 0 8px;letter-spacing:-.6px}
+        a{color:#77E2BB;font-weight:650;text-underline-offset:4px}p{margin:10px 0 16px;color:#CBD7E2}
+        label{display:block;margin:16px 0 4px;font-weight:600}.note{font-size:14px;color:#B4C1CE;margin:14px 0}
+        input{display:block;width:100%;margin-top:7px;padding:14px;font-size:17px;border-radius:12px;border:1px solid #62788E;background:#161F29;color:#fff}
+        button{margin-top:4px;width:100%;padding:15px;font-size:17px;border:0;border-radius:14px;background:#77E2BB;color:#03130D;font-weight:650;cursor:pointer}
+        .choices{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+        .choices>label{padding:13px 3px;text-align:center;cursor:pointer;border-radius:12px;margin:0;background:#161F29;color:#B4C1CE;border:1px solid transparent}
+        .choice{position:absolute;width:1px;height:1px;margin:0;padding:0;opacity:0}
+        .choice:checked+label{border-color:#77E2BB;background:#0F3429;color:#A6F3D8}.choice:focus-visible+label,:focus-visible{outline:2px solid white;outline-offset:2px}
+        .choices form{display:none;min-width:0;grid-column:1/-1;margin-top:7px}
+        #rd:checked~.rd,#addon:checked~.addon{display:block}.err{grid-column:1/-1;color:#FFB4A9}.ok{color:#77E2BB;font-size:20px}
+        </style></head><body><div class=brand>Kleer</div><h1>${escape(title)}</h1>$content</body></html>"""
 
     companion object {
         private const val MAX_BODY = 8192
@@ -194,7 +223,7 @@ class PhoneHandoffServer(
 
         /** Tests only: the address [localAddress] answers, so the page can be served on a machine with no home network. */
         @androidx.annotation.VisibleForTesting @Volatile internal var addressForTests: String? = null
-        /** Tests only, while [addressForTests] is set: the last page's address (the screen shows it redacted). */
+        /** Tests only, while [addressForTests] is set: the last page's address (the screen shows only the code). */
         @androidx.annotation.VisibleForTesting @Volatile internal var urlForTests: String? = null
 
         /** The TV's private IPv4 address on the home network (Wi-Fi or Ethernet), if it has one. */

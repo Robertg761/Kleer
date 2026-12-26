@@ -41,7 +41,9 @@ enum class FieldInput(
     OneTimeCode(KeyboardType.NumberPassword, KeyboardCapitalization.None, false, listOf(AutofillType.SmsOtpCode)),
     /** A person's name (a profile): capital first letters, no autocorrect, and no autofill of the owner's own name. */
     Name(KeyboardType.Text, KeyboardCapitalization.Words, false, emptyList()),
-    /** Links, magnets and pasted tokens: typed exactly, never corrected. */
+    /** A service token should not be learned by the keyboard or offered to the password manager. */
+    Token(KeyboardType.Password, KeyboardCapitalization.None, false, emptyList()),
+    /** Links and magnets are typed exactly, never corrected. */
     Link(KeyboardType.Uri, KeyboardCapitalization.None, false, emptyList());
 
     fun keyboardOptions(imeAction: ImeAction): KeyboardOptions = KeyboardOptions(capitalization = capitalization,

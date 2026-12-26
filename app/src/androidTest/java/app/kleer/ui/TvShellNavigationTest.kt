@@ -81,7 +81,7 @@ class TvShellNavigationTest {
         activate("Settings")
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Manage addons"))
         activate("Manage addons")
-        compose.onNodeWithText("Add an addon").assertExists()
+        action("Add addon").assertIsDisplayed().assertIsFocused()
         back()
         action("Manage addons").assertIsDisplayed().assertIsFocused()
     }
@@ -157,24 +157,22 @@ class TvShellNavigationTest {
     }
 
     private fun assertSafeAddonEntryThenEnterManifest() {
-        action("Back").assertIsDisplayed().assertIsFocused()
-        assertFalse("Opening addon management must not focus its manifest editor",
-            compose.onAllNodesWithTag("addon-manifest-input").fetchSemanticsNodes().any { node ->
-                node.config.contains(SemanticsProperties.Focused) && node.config[SemanticsProperties.Focused]
-            })
+        action("Add addon").assertIsDisplayed().assertIsFocused()
+        compose.onNodeWithTag("addon-manifest-input").assertDoesNotExist()
+        activate("Add addon")
+        action("Set up with your phone").assertIsFocused()
+        activate("Set up on this TV")
+        activate("Use a setup link")
+        val field = compose.onNodeWithTag("addon-manifest-input")
+        field.assertIsDisplayed().assertIsFocused()
         compose.runOnIdle {
             val insets = requireNotNull(ViewCompat.getRootWindowInsets(compose.activity.window.decorView))
-            assertFalse("Opening addon management must not show the keyboard", insets.isVisible(WindowInsetsCompat.Type.ime()))
+            assertFalse("Moving to the link must not open the keyboard before OK", insets.isVisible(WindowInsetsCompat.Type.ime()))
         }
-
-        // Composing a previously offscreen field must not steal focus either.
-        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("addon-manifest-input"))
-        val field = compose.onNodeWithTag("addon-manifest-input")
-        field.assertIsDisplayed().assertIsNotFocused()
-        field.performSemanticsAction(SemanticsActions.RequestFocus)
-        field.assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        field.performKeyInput { pressKey(Key.DirectionCenter) }
         val manifest = "https://example.test/comet/s/synthetic/config%2Fvalue%3D/manifest.json"
         field.performTextInput(manifest)
+        compose.onNodeWithContentDescription("Hide Setup link").performClick()
         field.assert(SemanticsMatcher.expectValue(SemanticsProperties.Password, Unit))
         compose.runOnIdle {
             assertEquals(manifest, ViewModelProvider(compose.activity)[AddonController::class.java].state.value.input)
