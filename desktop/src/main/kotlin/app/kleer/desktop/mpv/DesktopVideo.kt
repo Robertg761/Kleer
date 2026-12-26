@@ -11,10 +11,10 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * Where mpv draws: the X11 window id of the player screen's video canvas. An engine waits briefly for the screen
- * to show one; without it (KLEER_MPV_WINDOW=separate, or no screen) mpv opens its own window.
+ * The embedded video surface uses a native window on Linux and Windows and a software renderer on macOS.
+ * Without a native surface on Linux or Windows, mpv opens its own window.
  *
- * Also carries the commands mpv's own key bindings send back to Kleer (Back, next episode, full screen).
+ * Carries player commands back to Kleer, including fullscreen and loudness equalization.
  */
 object DesktopVideo {
     private val surface = MutableStateFlow<Long?>(null)
@@ -43,11 +43,11 @@ object DesktopVideo {
     }
 
     internal fun command(name: String) { mutableCommands.tryEmit(name) }
-    /** Sends a key to the engine that is drawing (the newest one). */
-    fun keypress(name: String) { synchronized(engines) { engines.lastOrNull() }?.keypress(name) }
-    internal fun mouse(x: Int, y: Int, click: Boolean = false) {
-        synchronized(engines) { engines.lastOrNull() }?.mouse(x, y, click)
-    }
+    /** Send window changes and input to the engine that is drawing (the newest one). */
+    private fun active() = synchronized(engines) { engines.lastOrNull() }
+    fun keypress(name: String) { active()?.keypress(name) }
+    internal fun mouse(x: Int, y: Int, pressed: Boolean? = null) { active()?.mouse(x, y, pressed) }
+    internal fun windowFullscreen(on: Boolean) { active()?.windowFullscreen(on) }
     internal fun engineCreated(engine: MpvEngine) = synchronized(engines) { engines.add(engine) }
     internal fun engineReleased(engine: MpvEngine) = synchronized(engines) { engines.remove(engine) }
 }

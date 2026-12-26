@@ -123,7 +123,7 @@ A named part of a video that the file itself marks (Blu-ray remuxes and many fil
 _Avoid_: scene, bookmark, marker
 
 **Loudness equalization**
-An Android Playback setting that softens sudden peaks and sustained loud scenes while keeping quiet dialogue audible. It is off by default. When enabled, Kleer mixes surround sound into stereo for TV speakers. It works on audio Kleer decodes and is unavailable with audio passthrough to a TV or receiver.
+A Playback setting on Android and desktop that softens sudden peaks and sustained loud scenes while keeping quiet dialogue audible. It is off by default and saved on each device. When enabled, Kleer mixes surround sound into stereo. It works on audio Kleer decodes and is unavailable with audio passthrough to a TV or receiver.
 _Avoid_: Clearer voices (previous name), dialogue boost, night mode, DRC
 
 ## Sources

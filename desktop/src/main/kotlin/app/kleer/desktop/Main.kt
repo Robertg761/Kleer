@@ -35,7 +35,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * Kleer for the Linux desktop. The television layout (remote-style focus, big-screen artwork) is the default and is
+ * Kleer for desktop. The television layout (remote-style focus, big-screen artwork) is the default and is
  * driven by the keyboard (arrows, Enter, Escape) or the mouse; KLEER_LAYOUT=phone selects the phone layout.
  *
  * Arguments: a stremio:// or https:// addon manifest link, a magnet: link, or a .torrent file path.
@@ -59,7 +59,14 @@ fun main(args: Array<String>) {
         val closing = rememberCoroutineScope()
         var closeRequested by remember { mutableStateOf(false) }
         val windowState = rememberWindowState(placement = WindowPlacement.Maximized, size = DpSize(1440.dp, 900.dp))
-        DesktopWindow.apply = { on -> windowState.placement = if (on) WindowPlacement.Fullscreen else WindowPlacement.Maximized }
+        DesktopWindow.apply = { on ->
+            // On macOS, maximizing a fullscreen window leaves it in its fullscreen Space.
+            windowState.placement = when {
+                on -> WindowPlacement.Fullscreen
+                Platform.mac -> WindowPlacement.Floating
+                else -> WindowPlacement.Maximized
+            }
+        }
         LaunchedEffect(windowState.placement) { DesktopWindow.reportFullscreen(windowState.placement == WindowPlacement.Fullscreen) }
         Window(onCloseRequest = {
                 if (!closeRequested) { closeRequested = true; closing.launch { saveAndStop(); exitApplication() } }
@@ -75,6 +82,7 @@ fun main(args: Array<String>) {
                 }
             }) {
             window.minimumSize = java.awt.Dimension(960, 600)
+            window.contentPane.background = java.awt.Color.BLACK
             ScaledForLayout(television) { KleerApp(television, incoming) }
         }
     }
@@ -94,6 +102,9 @@ private fun classifyArgument(value: String): Incoming? = when {
     else -> null
 }
 
+/** Swing interop converts pixels to window coordinates using the display scale, independent of UI zoom. */
+internal val LocalWindowDensity = compositionLocalOf<Density?> { null }
+
 /**
  * The layouts were drawn for a 960×540 dp television (or a phone). Here the window shows at least 1280×720 dp of that
  * design, scaled to fill it; KLEER_UI_SCALE multiplies the result (1.25 = larger, 0.8 = smaller).
@@ -106,7 +117,9 @@ private fun classifyArgument(value: String): Incoming? = when {
         val heightPx = constraints.maxHeight.toFloat()
         val fit = if (television) minOf(widthPx / 1280f, heightPx / 720f) else system.density
         val density = (maxOf(fit, system.density) * factor).coerceAtLeast(0.5f)
-        CompositionLocalProvider(LocalDensity provides Density(density, system.fontScale)) { content() }
+        CompositionLocalProvider(LocalWindowDensity provides system, LocalDensity provides Density(density, system.fontScale)) {
+            content()
+        }
     }
 }
 

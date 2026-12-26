@@ -39,10 +39,23 @@ native libraries with MSVC and bundles a pinned libmpv). Data lives in `%APPDATA
 
 ## Using it
 
-Keyboard: arrows and Enter move like a remote; Escape, Alt+Left or the mouse Back button is Back; F11 toggles full
-screen. The mouse works everywhere. During playback mpv's own controls and keys apply (space, arrows, `j`/`#` for
-subtitle/audio tracks, mouse over the video for the on-screen controller); Escape leaves the player, `f` or a
-double-click toggles full screen and `n` plays the next episode.
+Use the mouse or navigate with the arrow keys and Enter. Escape, Alt+Left and the mouse Back button go back.
+F11 toggles fullscreen.
+
+Move the pointer over a playing video to show Kleer's controls. Drag the timeline to seek or the volume bar
+to adjust the sound. Open **CC** to choose audio and subtitle tracks. In a menu, use the arrow keys to move
+and Enter to select. Escape closes a menu first, then exits fullscreen, then leaves the player.
+
+The button at the bottom right, a double-click on the video and **F** all toggle fullscreen. Use Space to
+pause or play, Left and Right to seek, **J** and **#** to cycle subtitles and audio, and **N** for the next episode.
+
+**Loudness equalization** is under **Settings → Playback** and **CC → Audio**. While watching, use the waveform
+button or press **Ctrl+L** to switch it on or off. **Command+L** also works on macOS. The setting starts off
+and is saved on this computer.
+
+The setting lifts quiet dialogue and softens sudden peaks and sustained loud scenes. Surround
+sound plays in stereo while it is on. If you use audio passthrough, Kleer leaves the bitstream
+alone and resumes equalization when you return to decoded audio.
 
 `kleer <link>` opens a `stremio://`/`https://` addon manifest link, a `magnet:` link or a `.torrent` file.
 
@@ -61,12 +74,18 @@ files it lists (Media3, Android services, the Activity, TV home channels, intent
   comment naming the original and the change. Keep these in step when the original changes (`PlayerScreens.kt` is a
   desktop player screen; the others are small edits: Coil 3, KClass ViewModel factories, storage key, native loading).
 - `src/main/kotlin`: the desktop app (`Main.kt`), the mpv engine (`mpv/`) and the runtime pieces.
+- `src/main/mpv`: the player controls, drawn directly on the video by mpv. The build packages the script
+  and Manrope fonts with the app. The stock controls remain available if the script cannot load.
 
 Native libraries (`scripts/build-native.sh`, run by Gradle): the Stremio core and the torrent piece-copy helper are
 built for the host; libtorrent4j's Linux library is taken from its jar.
 
 ## Playback notes
 
+- The headless player tests draw into memory and send audio to temporary files or a null device.
+  Run `./gradlew -p desktop test` with the system libmpv installed on Linux. Windows and macOS use
+  their bundled libraries. If a Linux build lacks the required FFmpeg filters, Kleer plays the
+  original audio and reports that equalization is unavailable.
 - mpv draws into an AWT canvas (XWayland) through Vulkan (`gpu-context=x11vk`); NVIDIA's EGL cannot make a context
   current on the embedded window. Kleer's own screens (loading, failure, up next) show while the canvas is hidden.
 - Torrents are read through Kleer's verified torrent session and served to mpv over a token-protected loopback HTTP

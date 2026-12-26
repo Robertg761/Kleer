@@ -6,6 +6,7 @@ import com.sun.jna.ptr.PointerByReference
 import java.awt.Graphics
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
+import java.awt.event.MouseWheelEvent
 import java.awt.image.BufferedImage
 import java.awt.image.DataBufferInt
 import java.util.concurrent.atomic.AtomicReference
@@ -90,11 +91,23 @@ internal class MacVideoPanel : JPanel() {
         val mouse = object : MouseAdapter() {
             override fun mouseMoved(e: MouseEvent) = DesktopVideo.mouse(e.x, e.y)
             override fun mouseDragged(e: MouseEvent) = mouseMoved(e)
-            override fun mouseReleased(e: MouseEvent) = DesktopVideo.mouse(e.x, e.y, true)
-            override fun mouseClicked(e: MouseEvent) { if (e.clickCount == 2) DesktopVideo.command("fullscreen") }
+            override fun mousePressed(e: MouseEvent) {
+                if (e.button == MouseEvent.BUTTON1) DesktopVideo.mouse(e.x, e.y, pressed = true)
+            }
+            override fun mouseReleased(e: MouseEvent) {
+                if (e.button == MouseEvent.BUTTON1) DesktopVideo.mouse(e.x, e.y, pressed = false)
+            }
+            // mpv derives double-clicks from the down/up events and knows if a control is under the pointer.
+            override fun mouseWheelMoved(e: MouseWheelEvent) {
+                mouseMoved(e)
+                if (e.preciseWheelRotation != 0.0) {
+                    DesktopVideo.keypress(if (e.preciseWheelRotation < 0) "WHEEL_UP" else "WHEEL_DOWN")
+                }
+            }
         }
         addMouseListener(mouse)
         addMouseMotionListener(mouse)
+        addMouseWheelListener(mouse)
     }
     override fun addNotify() { super.addNotify(); timer.start() }
     override fun removeNotify() { timer.stop(); image = null; super.removeNotify() }

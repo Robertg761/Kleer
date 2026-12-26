@@ -83,10 +83,10 @@ internal class Mpv private constructor(private val handle: Pointer) {
 
     fun option(name: String, value: String) = check(api.mpv_set_option_string(handle, name, value), "option $name")
     private var renderer: MacVideo? = null
-    fun initialize() {
+    fun initialize(renderVideo: Boolean = app.kleer.desktop.Platform.mac) {
         try {
             check(api.mpv_initialize(handle), "initialize")
-            if (app.kleer.desktop.Platform.mac) renderer = MacVideo(handle)
+            if (renderVideo) renderer = MacVideo(handle)
         } catch (error: Throwable) {
             destroy()
             throw error
@@ -169,6 +169,40 @@ internal class Mpv private constructor(private val handle: Pointer) {
             return Mpv(LibMpv.instance.mpv_create() ?: throw MpvException("mpv_create failed"))
         }
         fun available(): Boolean = try { LibMpv.instance; true } catch (_: Throwable) { false }
+
+        /**
+         * Before loadfile mpv accepts even missing lavfi filters, then fails to open audio. Exercise
+         * the graph once on a private in-memory PCM clip with no device or window, off the UI thread.
+         */
+        fun supportsAudioFilter(filter: String): Boolean {
+            val probe = try { create() } catch (_: MpvException) { return false }
+            try {
+                probe.option("config", "no")
+                probe.option("load-scripts", "no")
+                probe.option("vo", "null")
+                probe.option("ao", "null")
+                probe.option("pause", "yes")
+                // A very short clip can drain the null device before PlaybackRestart is handled.
+                // Keep the output open long enough to inspect it, even on older system mpv builds.
+                probe.option("keep-open", "yes")
+                probe.option("demuxer", "rawaudio")
+                probe.option("demuxer-rawaudio-rate", "16000")
+                probe.option("af", filter)
+                probe.initialize(renderVideo = false)
+                if (!probe.command("loadfile", "memory://" + "0".repeat(16_384))) return false
+                val deadline = System.nanoTime() + 2_000_000_000L
+                while (System.nanoTime() < deadline) {
+                    when (probe.next(0.1)) {
+                        Event.PlaybackRestart -> return probe.get("audio-out-params/format") != null
+                        is Event.EndFile, Event.Shutdown -> return false
+                        else -> Unit
+                    }
+                }
+                return false
+            } catch (_: MpvException) {
+                return false
+            } finally { probe.destroy() }
+        }
     }
 }
 

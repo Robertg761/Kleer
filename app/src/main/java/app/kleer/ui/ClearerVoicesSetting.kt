@@ -10,6 +10,7 @@ import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import app.kleer.player.PanelRow
 import app.kleer.player.PanelSwitchRow
+import app.kleer.player.usesKleerPlaybackControls
 import app.kleer.playback.clearerVoicesCanProcess
 import app.kleer.playback.PlaybackController
 
@@ -21,8 +22,15 @@ private const val LOUDNESS_HINT = "Softens loud scenes and lifts dialogue. Surro
 @Composable
 internal fun ClearerVoicesSettingRow(on: Boolean, onToggle: () -> Unit) {
     CinemaListRow(LOUDNESS_EQUALIZATION, Modifier.semantics { toggleableState = ToggleableState(on) },
-        supporting = LOUDNESS_HINT, icon = KleerIcons.Equalizer, role = Role.Switch,
+        supporting = if (usesKleerPlaybackControls) LOUDNESS_HINT else "$LOUDNESS_HINT Press Ctrl+L during playback.",
+        icon = KleerIcons.Equalizer, role = Role.Switch,
         trailing = { Switch(on, null) }, onClick = onToggle)
+}
+
+/** The desktop shortcut and both switches change the same saved preference. */
+internal fun PlaybackController.toggleLoudnessEqualization() {
+    val current = state.value.preferences
+    updatePreferences(current.copy(options = current.options.copy(clearerVoices = !current.options.clearerVoices)))
 }
 
 /** The player's Audio & subtitles panel: switched during playback, without restarting the video. */
@@ -35,8 +43,5 @@ internal fun ClearerVoicesPanelRow(controller: PlaybackController, on: Boolean, 
             supporting = if (passthrough) "Unavailable with audio passthrough." else "Unavailable for this audio format.")
         return
     }
-    PanelSwitchRow(LOUDNESS_EQUALIZATION, on, {
-        val current = controller.state.value.preferences
-        controller.updatePreferences(current.copy(options = current.options.copy(clearerVoices = !current.options.clearerVoices)))
-    }, supporting = LOUDNESS_HINT)
+    PanelSwitchRow(LOUDNESS_EQUALIZATION, on, controller::toggleLoudnessEqualization, supporting = LOUDNESS_HINT)
 }

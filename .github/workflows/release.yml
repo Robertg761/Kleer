@@ -223,8 +223,12 @@ jobs:
             vendor/stremio-core-kotlin/target
           key: desktop-linux-${{ hashFiles('vendor/stremio-core-kotlin/Cargo.lock') }}
           restore-keys: desktop-linux-
-      - name: Build
-        run: ./gradlew -p desktop --no-daemon --build-cache createDistributable packageDeb "-Pkleer.version=${{ needs.version.outputs.name }}"
+      - name: Install the system player library for audio tests
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libmpv2
+      - name: Test playback and build
+        run: ./gradlew -p desktop --no-daemon --build-cache test createDistributable packageDeb "-Pkleer.version=${{ needs.version.outputs.name }}"
       - name: Collect
         run: |
           v="${{ needs.version.outputs.name }}"
@@ -325,8 +329,8 @@ jobs:
             desktop/build/native/mpv-dev.7z
           key: desktop-windows-${{ hashFiles('vendor/stremio-core-kotlin/Cargo.lock', 'desktop/scripts/build-native.ps1') }}
           restore-keys: desktop-windows-
-      - name: Build
-        run: ./gradlew.bat -p desktop --no-daemon --build-cache createDistributable packageMsi "-Pkleer.version=${{ needs.version.outputs.name }}"
+      - name: Test playback and build
+        run: ./gradlew.bat -p desktop --no-daemon --build-cache test createDistributable packageMsi "-Pkleer.version=${{ needs.version.outputs.name }}"
       - name: Collect
         shell: pwsh
         run: |

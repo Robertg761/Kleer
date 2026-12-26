@@ -68,6 +68,17 @@ if (mac) require(System.getProperty("os.arch") == "aarch64") { "Use an Apple Sil
 val nativeOs = if (mac) "macos" else if (windows) "windows" else "linux"
 val arch = if (mac) "arm64" else "x64"
 val appResourcesNative = layout.buildDirectory.dir("appResources/$nativeOs-$arch")
+// mpv loads Lua scripts and OSD fonts from real files. Compose packages common/ on every OS.
+val playerResources = layout.buildDirectory.dir("appResources/common")
+val preparePlayerControls by tasks.registering(Sync::class) {
+    from("src/main/mpv")
+    from("src/main/resources/fonts") {
+        include("manrope-500.ttf", "manrope-700.ttf")
+        into("osd-fonts")
+    }
+    from("src/main/resources/fonts/MANROPE-OFL.txt")
+    into(playerResources)
+}
 
 // libtorrent's JNI library, taken out of its jar next to Kleer's own (Main points libtorrent4j.jni.path at it).
 val torrentNative by configurations.creating
@@ -92,7 +103,9 @@ val buildNative by tasks.registering(Exec::class) {
     dependsOn(extractTorrentNative)
     doLast { copy { from(extractTorrentNative); into(appResourcesNative) } }
 }
-tasks.matching { it.name in setOf("run", "prepareAppResources", "createDistributable", "runDistributable") }.configureEach { dependsOn(buildNative) }
+tasks.matching { it.name in setOf("run", "prepareAppResources", "createDistributable", "runDistributable") }.configureEach {
+    dependsOn(buildNative, preparePlayerControls)
+}
 
 dependencies {
     implementation(compose.desktop.currentOs)
@@ -146,7 +159,13 @@ compose.desktop {
     }
 }
 
-if (mac) tasks.test {
-    dependsOn(buildNative)
-    systemProperty("jna.library.path", appResourcesNative.get().asFile.absolutePath)
+// Test the packaged controls and real libmpv without opening a window or an audio device.
+tasks.test {
+    inputs.files(preparePlayerControls)
+    systemProperty("java.awt.headless", "true")
+    systemProperty("compose.application.resources.dir", playerResources.get().asFile.absolutePath)
+    if (mac || windows) {
+        dependsOn(buildNative)
+        systemProperty("jna.library.path", appResourcesNative.get().asFile.absolutePath)
+    }
 }

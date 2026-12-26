@@ -1,5 +1,7 @@
 package app.kleer.desktop.mpv
 
+import app.kleer.desktop.DesktopWindow
+import app.kleer.desktop.Platform
 import app.kleer.playback.*
 import app.kleer.playback.torrent.TorrentReadException
 import app.kleer.playback.torrent.TorrentReadFailure
@@ -28,6 +30,7 @@ import kotlinx.serialization.json.*
 class MpvEngine(private val cacheDir: File) : PlaybackEngine {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var mpv: Mpv? = null
+    private var loudness: MpvLoudness? = null
     private var events: ((EngineEvent) -> Unit)? = null
     private var generation = 0L
     private var options = PlaybackOptions()
@@ -74,6 +77,8 @@ class MpvEngine(private val cacheDir: File) : PlaybackEngine {
         val selection = request.selection
         val kind = if (selection.importedMedia != null) PlaybackSourceKind.TORRENT else classifyStream(selection.stream)
         preparation = scope.launch {
+            // Cancellation can discard the result of withContext while the player is opening.
+            var opening: Mpv? = null
             try {
                 val target = when (kind) {
                     PlaybackSourceKind.DIRECT -> Target(requireNotNull(selection.stream.payload.text("url")), directHeaders(selection.stream.payload))
@@ -87,10 +92,20 @@ class MpvEngine(private val cacheDir: File) : PlaybackEngine {
                 if (token != generation) return@launch
                 val window = DesktopVideo.awaitSurface()
                 if (token != generation) return@launch
-                val created = withContext(Dispatchers.IO) { createMpv(window) }
-                if (token != generation) { withContext(Dispatchers.IO) { created.destroy() }; return@launch }
+                val (created, equalizer) = withContext(Dispatchers.IO) {
+                    val player = createMpv(window)
+                    opening = player
+                    player to MpvLoudness(player)
+                }
+                if (token != generation) return@launch
                 mpv = created
+                opening = null
+                loudness = equalizer
                 drawingInto = window
+                if (Platform.mac) {
+                    windowFullscreen(DesktopWindow.fullscreen.value)
+                    created.observe("fullscreen", LibMpv.FORMAT_FLAG)
+                }
                 startEvents(created, token)
                 load(created, target, request)
             } catch (_: CancellationException) {
@@ -99,6 +114,8 @@ class MpvEngine(private val cacheDir: File) : PlaybackEngine {
                 fail(token, PlaybackFailure.SOURCE)
             } catch (error: Exception) {
                 fail(token, torrentFailure(error) ?: PlaybackFailure.SOURCE)
+            } finally {
+                opening?.let { withContext(NonCancellable + Dispatchers.IO) { it.destroy() } }
             }
         }
     }
@@ -163,14 +180,14 @@ class MpvEngine(private val cacheDir: File) : PlaybackEngine {
         if (log != null) { option("log-file", log); option("msg-level", "all=v") } else option("msg-level", "all=no")
         option("idle", "yes")
         option("keep-open", "yes")
-        option("force-window", if (app.kleer.desktop.Platform.mac) "no" else "yes")
-        option("osc", "yes")
+        option("force-window", if (Platform.mac) "no" else "yes")
+        MpvControls.configure(created)
         option("input-default-bindings", "yes")
         // Keys reach the embedded mpv from Kleer's window (MpvKeys); its own window takes them directly.
         option("input-vo-keyboard", if (window == null) "yes" else "no")
         option("ytdl", "no")
-        option("vo", if (app.kleer.desktop.Platform.mac) "libmpv" else "gpu-next")
-        option("hwdec", if (app.kleer.desktop.Platform.mac) "auto-copy" else "auto-safe")
+        option("vo", if (Platform.mac) "libmpv" else "gpu-next")
+        option("hwdec", if (Platform.mac) "auto-copy" else "auto-safe")
         option("user-agent", "Kleer/0.1")
         option("cache", "yes")
         option("demuxer-max-bytes", "512MiB")
@@ -186,16 +203,15 @@ class MpvEngine(private val cacheDir: File) : PlaybackEngine {
             // Linux: the surface is an X11 window (AWT runs on XWayland); a Wayland context would open its own
             // toplevel, and NVIDIA's EGL cannot make a context current on the embedded window, so Vulkan first.
             // Windows: mpv's default (Direct3D 11) embeds as is.
-            if (app.kleer.desktop.Platform.linux) option("gpu-context", "x11vk,x11egl")
+            if (Platform.linux) option("gpu-context", "x11vk,x11egl")
         }
         created.initialize()
         // Escape and Back leave the player through Kleer; q stops instead of quitting the embedded core.
-        created.command("keybind", "ESC", "script-message kleer back")
         created.command("keybind", "q", "script-message kleer back")
         created.command("keybind", "MBTN_BACK", "script-message kleer back")
         created.command("keybind", "n", "script-message kleer next")
         created.command("keybind", "f", "script-message kleer fullscreen")
-        created.command("keybind", "MBTN_LEFT_DBL", "script-message kleer fullscreen")
+        MpvControls.load(created)
         listOf("pause" to LibMpv.FORMAT_FLAG, "paused-for-cache" to LibMpv.FORMAT_FLAG, "eof-reached" to LibMpv.FORMAT_FLAG,
             "time-pos" to LibMpv.FORMAT_DOUBLE, "duration" to LibMpv.FORMAT_DOUBLE, "demuxer-cache-time" to LibMpv.FORMAT_DOUBLE,
             "speed" to LibMpv.FORMAT_DOUBLE, "video-params/aspect" to LibMpv.FORMAT_DOUBLE, "seekable" to LibMpv.FORMAT_FLAG,
@@ -204,7 +220,8 @@ class MpvEngine(private val cacheDir: File) : PlaybackEngine {
     }
 
     private fun load(target: Mpv, source: Target, request: PlaybackRequest) {
-        applyOptionsTo(target, request.options)
+        // Preferences can change while a torrent buffers or the video surface is being created.
+        applyOptionsTo(target, options)
         bindSeekKeys(target)
         target.set("http-header-fields", source.headers.entries.joinToString(",") { (key, value) ->
             "$key: $value".replace("\\", "\\\\").replace(",", "\\,") })
@@ -247,7 +264,14 @@ class MpvEngine(private val cacheDir: File) : PlaybackEngine {
                 LibMpv.END_EOF -> { ended = true; listener(EngineEvent.Ended) }
                 LibMpv.END_QUIT -> onShutdown(token)
             }
-            is Mpv.Event.ClientMessage -> if (event.args.firstOrNull() == "kleer") DesktopVideo.command(event.args.getOrNull(1).orEmpty())
+            is Mpv.Event.ClientMessage -> if (event.args.firstOrNull() == "kleer") {
+                val command = event.args.getOrNull(1).orEmpty()
+                when (command) {
+                    "controls-ready" -> updateControls(target)
+                    "loudness" -> if (loudness?.acceptShortcut() == true) DesktopVideo.command(command)
+                    else -> DesktopVideo.command(command)
+                }
+            }
             is Mpv.Event.Property -> when (event.name) {
                 "time-pos" -> (event.value as? Double)?.let { position = (it * 1000).toLong() }
                 "duration" -> (event.value as? Double)?.let { duration = (it * 1000).toLong() }
@@ -262,6 +286,12 @@ class MpvEngine(private val cacheDir: File) : PlaybackEngine {
                 "speed" -> (event.value as? Double)?.let { listener(EngineEvent.Parameters(it.toFloat())) }
                 "video-params/aspect" -> (event.value as? Double)?.toFloat()?.takeIf { it > 0f && it != lastAspect }?.let {
                     lastAspect = it; listener(EngineEvent.VideoAspect(it))
+                }
+                "audio-params/format" -> loudness?.audioFormatChanged(event.value as? String)
+                // The fallback controller changes mpv's property. Only Kleer owns the Mac window.
+                "fullscreen" -> if (event.value is Boolean && event.value != DesktopWindow.fullscreen.value) {
+                    // Discard stale notifications if another window action already overtook the click.
+                    if (target.get("fullscreen") == (if (event.value) "yes" else "no")) DesktopWindow.setFullscreen(event.value)
                 }
                 "track-list" -> if (loaded) publishTracks(target)
                 "sub-delay" -> (event.value as? Double)?.let { subtitleDelay = (it * 1000).toLong() }
@@ -284,6 +314,7 @@ class MpvEngine(private val cacheDir: File) : PlaybackEngine {
         if (token != generation) return
         val listener = events
         mpv = null
+        loudness = null
         listener?.invoke(EngineEvent.Stopped)
         DesktopVideo.command("back")
     }
@@ -292,6 +323,7 @@ class MpvEngine(private val cacheDir: File) : PlaybackEngine {
 
     private fun publishTracks(target: Mpv) {
         val list = runCatching { Json.parseToJsonElement(target.get("track-list") ?: "[]").jsonArray }.getOrNull() ?: return
+        MpvControls.updateLanguages(target, list.mapNotNull { it.jsonObject.text("lang") })
         val audio = mutableListOf<PlaybackTrack>()
         val subtitles = mutableListOf<PlaybackTrack>()
         val video = mutableListOf<PlaybackTrack>()
@@ -338,7 +370,7 @@ class MpvEngine(private val cacheDir: File) : PlaybackEngine {
     private fun languageName(language: String?): String? =
         language?.let { Locale.forLanguageTag(it).getDisplayLanguage(Locale.getDefault()).takeIf { name -> name.isNotBlank() && name != it } }
 
-    /** The desktop picker is mpv's own track menu. Register late results as well as the initial list. */
+    /** The desktop picker reads mpv's tracks. Register late results as well as the initial list. */
     private fun registerExternal(target: Mpv) {
         val preferred = normalizePlaybackLanguage(options.preferredSubtitleLanguage).takeIf { options.subtitlesEnabled }
         val match = preferred?.let { lang ->
@@ -379,9 +411,17 @@ class MpvEngine(private val cacheDir: File) : PlaybackEngine {
 
     // Controls ----------------------------------------------------------------------------------------------------
 
-    internal fun mouse(x: Int, y: Int, click: Boolean) {
-        if (click) mpv?.command("mouse", x.toString(), y.toString(), "0")
-        else mpv?.command("mouse", x.toString(), y.toString())
+    private fun updateControls(target: Mpv) {
+        val meta = request?.metadata
+        MpvControls.update(target, meta?.title, meta?.subtitle, seekStep, DesktopWindow.fullscreen.value)
+    }
+    internal fun windowFullscreen(on: Boolean) {
+        val target = mpv ?: return
+        if (Platform.mac) target.set("fullscreen", if (on) "yes" else "no")
+        updateControls(target)
+    }
+    internal fun mouse(x: Int, y: Int, pressed: Boolean?) {
+        mpv?.let { MpvControls.mouse(it, x, y, pressed) }
     }
     internal fun keypress(name: String) { mpv?.command("keypress", name) }
 
@@ -410,7 +450,7 @@ class MpvEngine(private val cacheDir: File) : PlaybackEngine {
     override fun setSubtitleDelay(delayMs: Long) { subtitleDelay = delayMs; mpv?.set("sub-delay", (delayMs / 1000.0).toString()) }
     override fun updateSeekStep(stepMs: Long) {
         seekStep = stepMs
-        mpv?.let(::bindSeekKeys)
+        mpv?.let { bindSeekKeys(it); updateControls(it) }
     }
 
     private fun bindSeekKeys(target: Mpv) {
@@ -418,22 +458,37 @@ class MpvEngine(private val cacheDir: File) : PlaybackEngine {
         target.command("keybind", "LEFT", "seek -$seconds relative+exact")
         target.command("keybind", "RIGHT", "seek $seconds relative+exact")
     }
-    override fun applyOptions(options: PlaybackOptions) { this.options = options; mpv?.let { applyOptionsTo(it, options) } }
 
-    private fun applyOptionsTo(target: Mpv, options: PlaybackOptions) {
-        target.set("speed", options.speed.toString())
-        when (options.videoFit) {
+    override fun applyOptions(options: PlaybackOptions) {
+        val previous = this.options
+        this.options = options
+        mpv?.let { applyOptionsTo(it, options, previous) }
+    }
+
+    /** Changing loudness must not reset tracks, speed or picture settings selected during playback. */
+    private fun applyOptionsTo(target: Mpv, options: PlaybackOptions, previous: PlaybackOptions? = null) {
+        if (previous?.clearerVoices != options.clearerVoices) {
+            loudness?.setEnabled(options.clearerVoices, announce = previous != null)
+        }
+        if (previous?.speed != options.speed) target.set("speed", options.speed.toString())
+        if (previous?.videoFit != options.videoFit) when (options.videoFit) {
             VideoFit.FIT -> { target.set("panscan", "0"); target.set("keepaspect", "yes") }
             VideoFit.CROP -> { target.set("panscan", "1"); target.set("keepaspect", "yes") }
             VideoFit.STRETCH -> { target.set("panscan", "0"); target.set("keepaspect", "no") }
         }
-        val audio = normalizePlaybackLanguage(options.preferredAudioLanguage)
-        target.set("alang", listOfNotNull(audio, Locale.getDefault().language).distinct().joinToString(","))
-        val subtitle = normalizePlaybackLanguage(options.preferredSubtitleLanguage)
-        target.set("slang", subtitle ?: "")
-        target.set("sid", if (options.subtitlesEnabled) "auto" else "no")
-        target.set("sub-scale", when (options.subtitleSize) { SubtitleSize.SMALL -> "0.8"; SubtitleSize.LARGE -> "1.3"; else -> "1.0" })
-        when (options.subtitleStyle) {
+        if (previous == null || previous.preferredAudioLanguage != options.preferredAudioLanguage) {
+            val audio = normalizePlaybackLanguage(options.preferredAudioLanguage)
+            target.set("alang", listOfNotNull(audio, Locale.getDefault().language).distinct().joinToString(","))
+        }
+        if (previous == null || previous.subtitlesEnabled != options.subtitlesEnabled ||
+            previous.preferredSubtitleLanguage != options.preferredSubtitleLanguage) {
+            target.set("slang", normalizePlaybackLanguage(options.preferredSubtitleLanguage).orEmpty())
+            target.set("sid", if (options.subtitlesEnabled) "auto" else "no")
+        }
+        if (previous?.subtitleSize != options.subtitleSize) {
+            target.set("sub-scale", when (options.subtitleSize) { SubtitleSize.SMALL -> "0.8"; SubtitleSize.LARGE -> "1.3"; else -> "1.0" })
+        }
+        if (previous?.subtitleStyle != options.subtitleStyle) when (options.subtitleStyle) {
             SubtitleStyle.HIGH_CONTRAST -> { target.set("sub-back-color", "#CC000000"); target.set("sub-border-style", "opaque-box") }
             SubtitleStyle.OUTLINED -> { target.set("sub-back-color", "#00000000"); target.set("sub-border-style", "outline-and-shadow"); target.set("sub-border-size", "3") }
             SubtitleStyle.SYSTEM -> { target.set("sub-back-color", "#00000000"); target.set("sub-border-style", "outline-and-shadow") }
@@ -456,6 +511,7 @@ class MpvEngine(private val cacheDir: File) : PlaybackEngine {
         drawingInto = null
         val current = mpv ?: return
         mpv = null
+        loudness = null
         current.destroy()
         val listener = events
         events = null
@@ -471,6 +527,7 @@ class MpvEngine(private val cacheDir: File) : PlaybackEngine {
         loadedExternal.clear()
         registered.clear()
         val oldMpv = mpv; mpv = null
+        loudness = null
         val drewInto = drawingInto
         drawingInto = null
         val oldStream = stream; stream = null

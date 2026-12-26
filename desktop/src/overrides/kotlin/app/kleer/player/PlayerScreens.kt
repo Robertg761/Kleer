@@ -1,5 +1,5 @@
-// Desktop override of app/src/main/java/app/kleer/player/PlayerScreens.kt: the video is mpv's, drawn into an embedded
-// canvas with mpv's own on-screen controller; Kleer draws the loading, failure and up-next screens around it.
+// Desktop override of app/src/main/java/app/kleer/player/PlayerScreens.kt. mpv draws video and Kleer's controls
+// on an embedded surface. Compose draws the loading, failure and up-next screens around it.
 package app.kleer.player
 
 import androidx.activity.compose.BackHandler
@@ -13,9 +13,11 @@ import androidx.compose.ui.awt.SwingPanel
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.kleer.desktop.DesktopWindow
+import app.kleer.desktop.LocalWindowDensity
 import app.kleer.desktop.mpv.DesktopVideo
 import app.kleer.desktop.mpv.MpvKeys
 import app.kleer.playback.*
@@ -125,11 +127,12 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
         if (resume && controller.state.value.phase == PlaybackPhase.PAUSED) controller.resume()
     }
     val videoVisible = pictureShown && state.failure == null && state.phase != PlaybackPhase.ENDED && !picking
-    LaunchedEffect(Unit) {
+    LaunchedEffect(controller) {
         DesktopVideo.commands.collect { command ->
             when (command) {
                 "back" -> if (DesktopWindow.fullscreen.value) DesktopWindow.setFullscreen(false) else currentLeave()
                 "next" -> currentNext?.invoke()
+                "loudness" -> controller.toggleLoudnessEqualization()
                 "fullscreen" -> DesktopWindow.setFullscreen(!DesktopWindow.fullscreen.value)
             }
         }
@@ -140,7 +143,9 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
         val dispatcher = KeyEventDispatcher { event ->
             if (!keysToMpv) return@KeyEventDispatcher false
             if (event.id == KeyEvent.KEY_PRESSED) when (event.keyCode) {
-                KeyEvent.VK_ESCAPE, KeyEvent.VK_BACK_SPACE ->
+                // mpv dismisses an open player menu first. Its normal Escape binding sends Kleer "back".
+                KeyEvent.VK_ESCAPE -> MpvKeys.forward(event)
+                KeyEvent.VK_BACK_SPACE ->
                     if (DesktopWindow.fullscreen.value) DesktopWindow.setFullscreen(false) else currentLeave()
                 KeyEvent.VK_F11 -> DesktopWindow.setFullscreen(!DesktopWindow.fullscreen.value)
                 KeyEvent.VK_E -> if (canPick) openPicker() else MpvKeys.forward(event)
@@ -158,8 +163,11 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
         val canvas = remember {
             if (app.kleer.desktop.Platform.mac) app.kleer.desktop.mpv.MacVideoPanel() else VideoCanvas()
         }
-        SwingPanel(factory = { canvas }, modifier = Modifier.fillMaxSize(), background = Color.Black,
-            update = { it.isVisible = videoVisible })
+        // The native surface must cover the whole window even when the surrounding menus are scaled.
+        CompositionLocalProvider(LocalDensity provides (LocalWindowDensity.current ?: LocalDensity.current)) {
+            SwingPanel(factory = { canvas }, modifier = Modifier.fillMaxSize(), background = Color.Black,
+                update = { it.isVisible = videoVisible })
+        }
         // SwingPanel clears its bounds even while hidden. Draw Compose overlays above it.
         when {
             picking -> Box(Modifier.fillMaxSize().background(CinemaColors.Canvas), contentAlignment = Alignment.Center) {
