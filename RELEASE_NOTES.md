@@ -1,18 +1,15 @@
-Kleer 0.1.14 fixes 20 issues across phones, TVs and desktop. If you use profile PINs or Kids mode, we recommend updating every device in your household.
+Kleer 0.1.15 makes loud scenes easier to listen to on Android and fixes several places where the TV remote could lose your spot.
 
-## Profiles and sign-in
-- Watch Next, TV search and shared links can no longer skip the profile chooser or PIN screen. Unlock your profile, then open the link again.
-- Kids profiles can no longer change household MDBList or TMDB keys. Turning off Kids mode now works after the main profile removes its PIN.
-- TV sign-in handles service errors without crashing. Signed-out phones no longer show Profiles in quick settings.
+## Loudness equalization
+- Find Loudness equalization under Playback in Settings or in Audio & subtitles while watching. If you used Clearer voices, Kleer keeps your setting.
+- Sudden sounds and sustained loud scenes are softer while quiet dialogue stays audible. Surround sound plays in stereo when the setting is on. The player shows when audio passthrough prevents equalization.
 
-## Browsing and playback
-- Back returns to Search after you open a genre or catalog there. Filtering watched episodes keeps your place on the title page.
-- On phones, Settings shows Your TV before the first pairing. Cancel works while a video loads, and Rotate can turn portrait videos sideways.
-- The remote CC button remembers your subtitle track and language, even while an addon subtitle is downloading. Holding the button toggles captions only once.
-- Try again can refresh expired video links and recover a source list when title details fail to load. Starting the next episode reuses a lookup already in progress.
+## TV remote
+- Press Menu on a Continue watching card or Library poster to open that title’s actions. Menu on the sidebar still opens Quick settings.
+- The arrows stay in view as you reorder Home rows. Settings keeps your place when Simkl finishes loading.
+- Pressing Down from Add addon lands on the provider switch. Press Down again for Edit label.
+- With a Real-Debrid key configured, move right along the Library filters to open your files. An empty Library still offers file access. Back from playback returns to the file you chose.
 
-## Desktop
-- Windows saves changes to existing settings and stored data across restarts.
-- Loading, error, end-of-playback and episode screens stay visible over the video panel. Linux shows a playback error if libmpv is missing.
-- Addon subtitles appear in the player’s track menu. The left and right arrow keys use your Skip step setting.
-- Settings hides unsupported playback controls and points to GitHub for desktop updates.
+## Playback
+- When a video can’t seek, OK still pauses during an intro. Automatic skipping waits until the player can jump.
+- Chapter jumps are disabled while seeking is unavailable. On phones in compact landscape, find Chapters under More.
