@@ -111,7 +111,7 @@ Starting a few seconds before the place the viewer left, when a title is resumed
 _Avoid_: replay, back-off
 
 **Subtitles after skipping back**
-With subtitles Off, a short skip back by the viewer (a minute or less) shows subtitles until playback passes the place they skipped back from, then hides them again. The viewer's saved subtitle choice stays Off. A setting of the same name turns it On (default) or Off.
+Off by default. When this setting is On and subtitles are Off, a short skip back (a minute or less) shows subtitles until playback passes the place the viewer skipped back from. The viewer's saved subtitle choice stays Off.
 _Avoid_: show on skip back, temporary captions
 
 **Sound timing**

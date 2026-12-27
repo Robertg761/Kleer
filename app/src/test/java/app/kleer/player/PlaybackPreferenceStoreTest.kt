@@ -147,13 +147,26 @@ class PlaybackPreferenceStoreTest {
         }
     }
 
-    @Test fun subtitlesAfterSkippingBackRoundTripsAndDefaultsToOn() = runBlocking<Unit> {
+    @Test fun subtitlesAfterSkippingBackRequireOptInEvenAfterAnUpgrade() = runBlocking<Unit> {
         val file = File(temporary.root, "skipback.preferences_pb")
-        withDataStore(file) { assertEquals(true, DataStorePlaybackPreferenceStore(it).load().getOrThrow().subtitlesOnSkipBack) }
-        withDataStore(file) { DataStorePlaybackPreferenceStore(it).save(PlaybackPreferences(subtitlesOnSkipBack = false)).getOrThrow() }
-        withDataStore(file) { assertEquals(false, DataStorePlaybackPreferenceStore(it).load().getOrThrow().subtitlesOnSkipBack) }
-        withDataStore(file) { DataStorePlaybackPreferenceStore(it).save(PlaybackPreferences(subtitlesOnSkipBack = true)).getOrThrow() }
-        withDataStore(file) { assertEquals(true, DataStorePlaybackPreferenceStore(it).load().getOrThrow().subtitlesOnSkipBack) }
+        withDataStore(file) { assertFalse(DataStorePlaybackPreferenceStore(it).load().getOrThrow().subtitlesOnSkipBack) }
+        val off = PlaybackPreferences(options = PlaybackOptions(subtitlesEnabled = false, preferredSubtitleLanguage = "fr"),
+            subtitlesOnSkipBack = false)
+        for (legacy in listOf(false, true)) {
+            withDataStore(file) { store ->
+                store.edit {
+                    it[booleanPreferencesKey("playback_subtitles_on_skip_back")] = legacy
+                    it[booleanPreferencesKey("playback_subtitles_enabled")] = false
+                    it[stringPreferencesKey("playback_subtitle_language")] = "fr"
+                }
+            }
+            withDataStore(file) { assertEquals(off, DataStorePlaybackPreferenceStore(it).load().getOrThrow()) }
+        }
+        val optedIn = off.copy(subtitlesOnSkipBack = true)
+        withDataStore(file) { DataStorePlaybackPreferenceStore(it).save(optedIn).getOrThrow() }
+        withDataStore(file) { assertEquals(optedIn, DataStorePlaybackPreferenceStore(it).load().getOrThrow()) }
+        withDataStore(file) { DataStorePlaybackPreferenceStore(it).save(off).getOrThrow() }
+        withDataStore(file) { assertEquals(off, DataStorePlaybackPreferenceStore(it).load().getOrThrow()) }
     }
 
     @Test fun anUnknownIntroChoiceFallsBackToTheOldSwitch() {

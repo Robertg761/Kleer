@@ -809,6 +809,7 @@ class Media3Engine internal constructor(
      * viewer picked is an override and is never touched; the correction lasts until the subtitle choice changes.
      */
     private fun avoidUnreadableSubtitle(current: ExoPlayer) {
+        if (!options.subtitlesEnabled) return
         val parameters = current.trackSelectionParameters
         if (C.TRACK_TYPE_TEXT in parameters.disabledTrackTypes || parameters.overrides.values.any { it.type == C.TRACK_TYPE_TEXT }) return
         class Entry(val group: Tracks.Group, val index: Int, val description: TrackDescription)
@@ -991,6 +992,14 @@ class Media3Engine internal constructor(
     override fun applyOptions(options: PlaybackOptions) = control {
         val previous = this.options
         this.options = options
+        // Settings can turn subtitles off without a track pick. Media3's forced-only selection cannot clear
+        // Kleer's separate overlay or a download that would put it back on the next seek.
+        if (previous.subtitlesEnabled && !options.subtitlesEnabled && (externalActive != null || externalLoading != null)) {
+            clearExternal()
+            // A later switch back to On can choose the remembered language again.
+            resumeSubtitleSelection()
+            emitTracks()
+        }
         clearerVoices.on = options.clearerVoices
         applyVideoFit()
         applySubtitleAppearance()
@@ -1099,7 +1108,7 @@ class Media3Engine internal constructor(
         }
         val subtitle = skipBackExternalChoice(external, preferred, device, audio) ?: return false
         momentary = true
-        loadExternal(subtitle, automatic = true, momentaryLoad = true)
+        loadExternal(subtitle, automatic = true, onMomentaryFailure = ended)
         val token = generation
         momentaryJob = scope.launch {
             delay(SkipBackSubtitles.LOAD_LIMIT_MS)
@@ -1242,14 +1251,14 @@ class Media3Engine internal constructor(
     override fun setSoundDelay(delayMs: Long) { soundDelay.delayUs = clampSoundDelayMs(delayMs) * 1_000 }
 
     /** Load a Kleer-rendered subtitle; the previous choice stays visible until the new one is ready. */
-    private fun loadExternal(subtitle: ExternalSubtitle, automatic: Boolean, momentaryLoad: Boolean = false) {
+    private fun loadExternal(subtitle: ExternalSubtitle, automatic: Boolean, onMomentaryFailure: (() -> Unit)? = null) {
         val token = generation
         externalJob?.cancel()
         externalLoading = subtitle.id
         loadingEntry = subtitle
         loadingAutomatic = automatic
         // Subtitles shown for a moment after a skip back are not a new choice: a standing warning stays.
-        if (subtitleFailed && !momentaryLoad) { subtitleFailed = false; updateWarnings() }
+        if (subtitleFailed && onMomentaryFailure == null) { subtitleFailed = false; updateWarnings() }
         emitTracks()
         events?.invoke(EngineEvent.SubtitleStatus(true, subtitleDelayMs))
         // A file inside the torrent is read from the swarm in the background, never fetched by URL. An automatic
@@ -1274,6 +1283,10 @@ class Media3Engine internal constructor(
                 overlay.show(loaded)
                 player?.let { current -> current.trackSelectionParameters = current.trackSelectionParameters.buildUpon()
                     .clearOverridesOfType(C.TRACK_TYPE_TEXT).setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build() }
+            } else if (onMomentaryFailure != null && momentary && !options.subtitlesEnabled) {
+                // Nothing was shown. The timeout only handles loads that are still pending.
+                endMomentaryTracking()
+                onMomentaryFailure()
             } else if (automatic) {
                 // Try another subtitle in the same language before giving up quietly.
                 if (subtitle.tier == SubtitleTier.TORRENT) autoTorrentFailed = true

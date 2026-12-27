@@ -63,8 +63,8 @@ data class PlaybackPreferences(
     val skipIntros: IntroSkipMode = IntroSkipMode.BUTTON,
     /** Coming back after a long pause starts this much earlier ([ResumeRewind]); 0 is off. */
     val resumeRewindMs: Long = ResumeRewind.DEFAULT_MS,
-    /** With subtitles Off, a short skip back shows them until playback passes that place ([SkipBackSubtitles]). */
-    val subtitlesOnSkipBack: Boolean = true,
+    /** Opt in to showing subtitles briefly after a short skip back while they are Off ([SkipBackSubtitles]). */
+    val subtitlesOnSkipBack: Boolean = false,
     val seekPreviews: Boolean = true,
 ) {
     init {

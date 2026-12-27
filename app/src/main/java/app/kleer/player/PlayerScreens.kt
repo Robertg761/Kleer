@@ -1686,7 +1686,7 @@ private fun PlayerPanelBody(kind: PlayerSelector, controller: PlaybackController
                 PanelSwitchRow(SKIP_BACK_SUBTITLES_SETTING, state.preferences.subtitlesOnSkipBack, {
                     val current = controller.state.value.preferences
                     controller.updatePreferences(current.copy(subtitlesOnSkipBack = !current.subtitlesOnSkipBack))
-                }, supporting = "When subtitles are off")
+                }, supporting = "Show briefly when subtitles are off")
             }
             PlayerSelector.TIME -> TimeDisplay.entries.forEach { display ->
                 val selected = state.preferences.timeDisplay == display
@@ -1736,7 +1736,8 @@ private fun ColumnScope.TracksPage(controller: PlaybackController, state: Playba
     }
     val subtitles: @Composable ColumnScope.() -> Unit = {
         PanelSection("Subtitles")
-        PanelRow("Off", { controller.selectSubtitle(null); onCloseAll(true) }, selected = !options.subtitlesEnabled)
+        PanelRow("Off", { controller.selectSubtitle(null); onCloseAll(true) }, selected = !options.subtitlesEnabled,
+            supporting = if (state.subtitlesForAMomentUntilMs != null && !state.subtitleLoading) "Showing briefly after a rewind" else null)
         PanelRow("Automatic subtitles", { controller.selectSubtitleAutomatically() },
             selected = options.subtitlesEnabled && state.subtitles.none { it.selected })
         // A current choice inside a language list is named here, so nobody has to open lists to find it.

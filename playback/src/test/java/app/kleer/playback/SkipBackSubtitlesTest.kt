@@ -6,13 +6,14 @@ import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
 
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class SkipBackSubtitlesTest {
     private val show = SkipBackSubtitles.Action.SHOW
     private val end = SkipBackSubtitles.Action.END
     private val none = SkipBackSubtitles.Action.NONE
 
     private fun SkipBackSubtitles.step(from: Long, to: Long, stepped: Boolean = true, enabled: Boolean = true, on: Boolean = false,
-        live: Boolean = false) = seeked(from, to, stepped, enabled, on, live)
+        live: Boolean = false) = seeked(from, to, if (stepped) from else null, enabled, on, live)
 
     @Test fun aShortStepBackShowsThemUntilPastWhereItCameFrom() {
         val rules = SkipBackSubtitles()
@@ -151,7 +152,7 @@ class SkipBackSubtitlesTest {
 
     private fun TestScope.started(engine: Engine = Engine()): Pair<PlaybackController, Engine> {
         val controller = PlaybackController(backgroundScope, { engine }, { CoreCommandResult.Success })
-        controller.updatePreferences(PlaybackPreferences(options = PlaybackOptions(subtitlesEnabled = false)))
+        controller.updatePreferences(PlaybackPreferences(options = PlaybackOptions(subtitlesEnabled = false), subtitlesOnSkipBack = true))
         controller.play(selection()); runCurrent()
         engine.playTo(600_000)
         return controller to engine
@@ -195,6 +196,17 @@ class SkipBackSubtitlesTest {
         controller.seekBy(-10_000)
         assertEquals(listOf("show"), engine.calls)
         assertNull(controller.state.value.subtitlesForAMomentUntilMs)
+    }
+
+    @Test fun optingOutDuringARewindHidesSubtitlesNowAndOnTheNextSkip() = runTest {
+        val (controller, engine) = started()
+        controller.seekBy(-10_000)
+        controller.updatePreferences(controller.state.value.preferences.copy(subtitlesOnSkipBack = false))
+        assertNull(controller.state.value.subtitlesForAMomentUntilMs)
+        assertEquals(listOf("show", "end"), engine.calls)
+        controller.seekBy(-10_000)
+        assertEquals(listOf("show", "end"), engine.calls)
+        assertFalse(controller.state.value.preferences.options.subtitlesEnabled)
     }
 
     @Test fun manualOnStaysOnAndManualOffEndsAtOnce() = runTest {
@@ -255,15 +267,29 @@ class SkipBackSubtitlesTest {
         assertSame("the subtitle list is not rebuilt on a tick", before.subtitles, controller.state.value.subtitles)
     }
 
-    @Test fun storedDefaultIsOn() {
-        assertTrue(PlaybackPreferences().subtitlesOnSkipBack)
+    @Test fun offStaysOffThroughForwardAndBackwardStepsByDefault() = runTest {
+        val engine = Engine()
+        val controller = PlaybackController(backgroundScope, { engine }, { CoreCommandResult.Success })
+        controller.play(selection()); runCurrent()
+        engine.playTo(600_000)
+        controller.selectSubtitle(null)
+        val off = controller.state.value.preferences
+        controller.seekBy(10_000)
+        controller.seekBy(-10_000)
+        controller.seekBy(-10_000)
+        controller.seekBy(10_000)
+        assertEquals(600_000L, engine.positionMs)
+        assertEquals(listOf("select:null"), engine.calls)
+        assertNull(controller.state.value.subtitlesForAMomentUntilMs)
+        assertFalse(off.options.subtitlesEnabled)
+        assertEquals(off, controller.state.value.preferences)
     }
 
     /** Rewind when resuming starts a few seconds back, and an automatic skip jumps: neither is the viewer's skip back. */
     @Test fun aRewindOnResumeOrAnAutomaticJumpDoesNotShowThem() = runTest {
         val engine = Engine()
         val controller = PlaybackController(backgroundScope, { engine }, { CoreCommandResult.Success })
-        controller.updatePreferences(PlaybackPreferences(options = PlaybackOptions(subtitlesEnabled = false)))
+        controller.updatePreferences(PlaybackPreferences(options = PlaybackOptions(subtitlesEnabled = false), subtitlesOnSkipBack = true))
         controller.play(selection().withResume(1_200_000), resuming = true); runCurrent()
         assertEquals(1_195_000L, engine.positionMs)
         engine.playTo(1_196_000)

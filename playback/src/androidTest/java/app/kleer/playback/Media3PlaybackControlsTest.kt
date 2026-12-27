@@ -1,6 +1,10 @@
 package app.kleer.playback
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.media.session.MediaController as PlatformController
+import android.view.View
+import android.view.ViewGroup
 import androidx.media3.common.BasePlayer
 import androidx.media3.common.C
 import androidx.media3.common.PlaybackParameters
@@ -11,6 +15,7 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.MediaSession
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import androidx.media3.ui.SubtitleView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.kleer.core.*
@@ -97,6 +102,8 @@ class Media3PlaybackControlsTest {
             val raw = fixture.raw
             val wrapper = fixture.wrapper
             val session = fixture.session
+            // The initial paused position can already have been reported to the core as a seek.
+            val initialSeeks = fixture.reports().count { it.seek }
             val backEvents = AtomicInteger()
             val forwardEvents = AtomicInteger()
             val aggregatedEvents = AtomicInteger()
@@ -131,7 +138,7 @@ class Media3PlaybackControlsTest {
                 assertSame(session, fixture.session)
                 assertFalse(raw.playWhenReady)
                 assertEquals(1, fixture.created.get())
-                assertEquals(7, fixture.reports().count { it.seek })
+                assertEquals(initialSeeks + 7, fixture.reports().count { it.seek })
                 assertFalse(fixture.reports().any { it.ended })
             }
         } finally { fixture.close() }
@@ -233,6 +240,66 @@ class Media3PlaybackControlsTest {
                 }
             }
         } finally { fixture.close() }
+    }
+
+    @Test fun offClearsRenderedSubtitlesAndRemoteSeeksRespectTheSkipBackChoice() = runBlocking {
+        val fixture = Fixture()
+        val blank = Bitmap.createBitmap(640, 360, Bitmap.Config.ARGB_8888)
+        val frame = Bitmap.createBitmap(640, 360, Bitmap.Config.ARGB_8888)
+        try {
+            fixture.start()
+            val owner = fixture.owner
+            val overlay = fixture.mainValue {
+                val view = PlayerView(instrumentation.targetContext)
+                owner.attachVideo(view)
+                val embedded = checkNotNull(view.subtitleView)
+                val parent = embedded.parent as ViewGroup
+                (0 until parent.childCount).map { parent.getChildAt(it) }.filterIsInstance<SubtitleView>().single { it !== embedded }
+            }
+            fun visible(): Boolean {
+                overlay.measure(View.MeasureSpec.makeMeasureSpec(frame.width, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(frame.height, View.MeasureSpec.EXACTLY))
+                overlay.layout(0, 0, frame.width, frame.height)
+                frame.eraseColor(0)
+                overlay.draw(Canvas(frame))
+                return !frame.sameAs(blank)
+            }
+            fixture.main {
+                fixture.engine.addSubtitles(listOf(ExternalSubtitle("late", "en", fixture.subtitleUrl)))
+                owner.selectSubtitle("external:late")
+            }
+            fixture.await { !owner.state.value.subtitleLoading && visible() }
+            fixture.main {
+                // The Subtitles switch in Settings changes the preference directly.
+                val prefs = owner.state.value.preferences
+                owner.updatePreferences(prefs.copy(options = prefs.options.copy(subtitlesEnabled = false)))
+            }
+            fixture.commandAt(20_000) { fixture.remote.seekBack() }
+            fixture.main {
+                assertFalse(visible())
+                assertFalse(owner.state.value.subtitles.any { it.selected })
+                assertNull(owner.state.value.subtitlesForAMomentUntilMs)
+            }
+            fixture.commandAt(30_000) { fixture.remote.seekForward() }
+            fixture.main {
+                assertFalse(visible())
+                owner.updatePreferences(owner.state.value.preferences.copy(subtitlesOnSkipBack = true))
+            }
+            fixture.commandAt(20_000) { fixture.remote.seekBack() }
+            fixture.await { visible() }
+            fixture.main {
+                assertFalse(owner.state.value.preferences.options.subtitlesEnabled)
+                assertEquals(32_000L, owner.state.value.subtitlesForAMomentUntilMs)
+            }
+            fixture.commandAt(40_000) { fixture.remote.seekTo(40_000) }
+            fixture.main {
+                assertFalse(visible())
+                assertNull(owner.state.value.subtitlesForAMomentUntilMs)
+                val prefs = owner.state.value.preferences
+                owner.updatePreferences(prefs.copy(options = prefs.options.copy(subtitlesEnabled = true)))
+            }
+            fixture.await { visible() }
+        } finally { fixture.close(); frame.recycle(); blank.recycle() }
     }
 
     @Test fun subtitleReloadAndSessionReattachmentKeepOptionsWrapperAndPausedPosition() = runBlocking {

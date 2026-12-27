@@ -118,12 +118,55 @@ class PlayerTvOverlayTest {
         compose.onNodeWithText("Audio & subtitles").assertIsFocused()
     }
 
-    @Test fun leftTwiceWithSubtitlesOffShowsThemUntilPlaybackPassesWhereItCameFrom() = withPlayer { f ->
-        compose.runOnUiThread {
-            val prefs = f.controller.state.value.preferences
-            f.controller.updatePreferences(prefs.copy(options = prefs.options.copy(subtitlesEnabled = false)))
-        }
+    @Test fun subtitlesStayOffThroughRemoteSkipsByDefault() = withPlayer { f ->
+        press(KeyEvent.KEYCODE_DPAD_UP)
+        press(KeyEvent.KEYCODE_DPAD_CENTER) // Audio & subtitles
+        press(KeyEvent.KEYCODE_DPAD_RIGHT)
+        compose.onNodeWithText("Off").assertIsFocused()
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
         press(KeyEvent.KEYCODE_DPAD_DOWN)
+        seek().assertIsFocused()
+        press(KeyEvent.KEYCODE_DPAD_LEFT)
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        press(KeyEvent.KEYCODE_DPAD_RIGHT)
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        assertEquals(listOf(START_MS - 10_000L, START_MS), f.engine.seeks)
+        assertEquals(0, f.engine.moments)
+        assertNull(f.controller.state.value.subtitlesForAMomentUntilMs)
+        assertFalse(f.controller.state.value.preferences.options.subtitlesEnabled)
+    }
+
+    @Test fun playbackOvertakingAForwardPreviewDoesNotTriggerSkipBackSubtitles() = withPlayer { f ->
+        compose.runOnIdle {
+            val prefs = f.controller.state.value.preferences
+            f.controller.updatePreferences(prefs.copy(options = prefs.options.copy(subtitlesEnabled = false), subtitlesOnSkipBack = true))
+        }
+        press(KeyEvent.KEYCODE_DPAD_RIGHT)
+        // Playback continues while the viewer considers the preview. OK still seeks to the previewed frame.
+        playOnFor(f, 12_000)
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        assertEquals(listOf(START_MS + 10_000L), f.engine.seeks)
+        // Picking the starting frame again is also not a request to rewind.
+        press(KeyEvent.KEYCODE_DPAD_RIGHT)
+        press(KeyEvent.KEYCODE_DPAD_LEFT)
+        playOnFor(f, 11_000)
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        assertEquals(listOf(START_MS + 10_000L, START_MS + 10_000L), f.engine.seeks)
+        assertEquals(0, f.engine.moments)
+        assertNull(f.controller.state.value.subtitlesForAMomentUntilMs)
+    }
+
+    @Test fun leftTwiceAfterOptingInShowsSubtitlesUntilPlaybackCatchesUp() = withPlayer { f ->
+        compose.runOnIdle { f.controller.selectSubtitle(null) }
+        press(KeyEvent.KEYCODE_MENU)
+        compose.onNodeWithText("Skip step · 10 seconds").performClick()
+        val setting = compose.onNodeWithText("Subtitles after skipping back")
+        setting.performScrollTo().assertIsOff().performClick()
+        setting.assertIsOn()
+        press(KeyEvent.KEYCODE_BACK)
+        press(KeyEvent.KEYCODE_BACK)
+        press(KeyEvent.KEYCODE_DPAD_DOWN) // From Playback settings to the timeline.
+        press(KeyEvent.KEYCODE_DPAD_DOWN) // Hide the strip.
         press(KeyEvent.KEYCODE_DPAD_LEFT)
         press(KeyEvent.KEYCODE_DPAD_LEFT)
         press(KeyEvent.KEYCODE_DPAD_CENTER)
@@ -131,8 +174,17 @@ class PlayerTvOverlayTest {
         assertEquals("shown once, kept to where the viewer skipped back from", 1, f.engine.moments)
         assertEquals(START_MS + 2_000L, f.controller.state.value.subtitlesForAMomentUntilMs)
         assertFalse("the saved choice stays Off", f.controller.state.value.preferences.options.subtitlesEnabled)
+        compose.runOnIdle { f.engine.emit(EngineEvent.SubtitleStatus(loading = true, delayMs = 0)) }
+        press(KeyEvent.KEYCODE_DPAD_UP) // Reveal the full strip, then open Audio & subtitles.
+        press(KeyEvent.KEYCODE_DPAD_UP)
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        compose.onNodeWithText("Showing briefly after a rewind").assertDoesNotExist()
+        compose.runOnIdle { f.engine.emit(EngineEvent.SubtitleStatus(loading = false, delayMs = 0)) }
+        compose.onNodeWithText("Showing briefly after a rewind").assertIsDisplayed()
+        shot("subtitles-after-skipping-back")
         compose.runOnUiThread { f.engine.positionMs = START_MS + 2_000L; f.engine.emit(EngineEvent.Playing) }
         compose.waitUntil(5_000) { f.controller.state.value.subtitlesForAMomentUntilMs == null }
+        compose.onNodeWithText("Showing briefly after a rewind").assertDoesNotExist()
         assertEquals(1, f.engine.momentEnds)
         assertFalse(f.controller.state.value.preferences.options.subtitlesEnabled)
     }

@@ -84,6 +84,8 @@ internal class SeekInputOwner(
     var barOrigin by mutableStateOf(Offset.Zero)
     var barWidth by mutableIntStateOf(0)
     private var pending by mutableStateOf<SeekGestureCommit?>(null)
+    // Playback keeps moving while a TV preview waits for OK. Keep the start across accumulated key presses.
+    private var keyStartMs = 0L
     val previewMs: Long? get() = gesture.previewMs ?: pending?.targetMs
     val awaitingConfirmation get() = pending != null
     private var source: SeekPreviewSource? = null
@@ -117,7 +119,7 @@ internal class SeekInputOwner(
         val target = previewMs
         cancel()
         if (now.enabled && token == now.sourceGeneration && target != null)
-            controller.seekTo(seekTarget(target, 0L, now.durationMs), stepped = true)
+            controller.seekTo(seekTarget(target, 0L, now.durationMs), stepFromMs = keyStartMs)
     }
 
     var focused by mutableStateOf(false)
@@ -200,6 +202,8 @@ internal class SeekInputOwner(
         val before = context(key)
         val result = gesture.reduce(before, event, SystemClock.uptimeMillis())
         gesture = result.state
+        if (event is SeekGestureEvent.KeyDown && !event.isRepeat && pending?.sourceGeneration != before.sourceGeneration)
+            keyStartMs = before.positionMs
         if (event is SeekGestureEvent.KeyDown && gesture.previewMs != null || event is SeekGestureEvent.DragStart)
             pending = null
         result.commit?.let { commit ->
@@ -215,7 +219,7 @@ internal class SeekInputOwner(
                     pending = commit
                     return
                 }
-                controller.seekTo(seekTarget(commit.targetMs, 0, current.durationMs), stepped = key)
+                controller.seekTo(seekTarget(commit.targetMs, 0, current.durationMs), stepFromMs = if (key) keyStartMs else null)
             }
         }
     }

@@ -262,9 +262,11 @@ class PlaybackInputTest {
             native(at + 4, at + 4, KeyEvent.ACTION_DOWN, key = KeyEvent.KEYCODE_DPAD_CENTER)
             native(at + 4, at + 5, KeyEvent.ACTION_UP, key = KeyEvent.KEYCODE_DPAD_CENTER)
         }
-        compose.waitUntil(5_000) { !f.controller.state.value.playWhenReady }
+        compose.waitUntil(5_000) { !f.controller.state.value.playWhenReady && f.seekReports().isNotEmpty() }
         assertEquals(1, f.engine.pauses)
-        assertNoSeek(f)
+        assertTrue(f.engine.seeks.isEmpty())
+        // Pausing sends the first progress report as a Seek at the unchanged resume position.
+        assertEquals(listOf(f.engine.request.resumeMs to true), f.seekReports().map { it.positionMs to it.paused })
     }
 
     @Test fun tvOverlayOpensOnTheTimelineAndUpReachesItsActions() = withPlayer(television = true, keyboard = true) { f ->

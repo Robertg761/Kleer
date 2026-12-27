@@ -141,11 +141,14 @@ abstract class PlayerPhoneControlsBase(private val shots: String) {
     }
 
     @Test fun theSeekDiscsBesideThePlayButtonStepBackAndAhead() = withPlayer { f ->
+        compose.runOnIdle { f.controller.selectSubtitle(null) }
         compose.onNodeWithText("Forward 10 seconds").performClick()
         compose.waitUntil(5_000) { f.engine.seeks.size == 1 }
         compose.onNodeWithText("Rewind 10 seconds").performClick()
         compose.waitUntil(5_000) { f.engine.seeks.size == 2 }
-        assertEquals(START_MS + 10_000L, f.engine.seeks.first())
+        assertEquals(listOf(START_MS + 10_000L, START_MS), f.engine.seeks)
+        assertEquals(0, f.engine.moments)
+        assertFalse(f.controller.state.value.preferences.options.subtitlesEnabled)
         assertEquals(0, f.engine.pauses)
     }
 
@@ -346,6 +349,8 @@ abstract class PlayerPhoneControlsBase(private val shots: String) {
         override fun seekTo(positionMs: Long) { seeks += positionMs; this.positionMs = positionMs }
         override fun selectAudio(trackId: String) {}
         override fun selectSubtitle(trackId: String?) {}
+        var moments = 0
+        override fun showSubtitlesForAMoment(ended: () -> Unit): Boolean { moments++; return true }
         override fun release() {}
     }
 

@@ -25,14 +25,14 @@ class SkipBackSubtitles {
     val watching: Boolean get() = untilMs != null || originMs != null
 
     /**
-     * A seek from [fromMs] to [toMs]. [stepped] is true only for the viewer's own skip (key step, double tap, skip
-     * control): scrubs, chapter or episode jumps, Start over, the rewind on resume and intro skips pass false.
+     * A seek from [fromMs] to [toMs]. [stepFromMs] is the start of the viewer's skip, null for scrubs or jumps.
+     * Only a backward step counts, even if playback passed a forward preview before the viewer confirmed it.
      * [subtitlesOn] is the viewer's saved choice. Returns SHOW to start showing (or keep showing) and END to stop.
      */
-    fun seeked(fromMs: Long, toMs: Long, stepped: Boolean, enabled: Boolean, subtitlesOn: Boolean, live: Boolean): Action {
+    fun seeked(fromMs: Long, toMs: Long, stepFromMs: Long?, enabled: Boolean, subtitlesOn: Boolean, live: Boolean): Action {
         val until = untilMs
         val back = fromMs - toMs
-        if (stepped && enabled && !subtitlesOn && !live && back > 0 && back <= MAX_BACK_MS) {
+        if (stepFromMs != null && toMs < stepFromMs && enabled && !subtitlesOn && !live && back in 1..MAX_BACK_MS) {
             val origin = maxOf(originMs ?: fromMs, fromMs)
             originMs = origin
             // Short steps that add up to more than a minute back are a long jump back: no subtitles for it.
@@ -44,11 +44,11 @@ class SkipBackSubtitles {
         }
         // A scrub or jump, a long step back, or a step forward past where the run started: the run is over.
         val origin = originMs
-        if (!stepped || back > MAX_BACK_MS || origin == null || toMs >= origin) originMs = null
+        if (stepFromMs == null || back > MAX_BACK_MS || origin == null || toMs >= origin) originMs = null
         if (until == null) return Action.NONE
         // A small step back inside the window (or a seek that stays inside it) keeps it; far away or past the end ends it.
         // A scrub or jump back (Start over, a chapter) ends it too.
-        if (toMs >= until || toMs < until - MAX_BACK_MS - TAIL_MS || (!stepped && toMs < fromMs)) return end()
+        if (toMs >= until || toMs < until - MAX_BACK_MS - TAIL_MS || (stepFromMs == null && toMs < fromMs)) return end()
         return Action.NONE
     }
 

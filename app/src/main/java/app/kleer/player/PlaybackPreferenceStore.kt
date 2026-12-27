@@ -105,7 +105,8 @@ class DataStorePlaybackPreferenceStore(private val dataStore: DataStore<Preferen
         val skipIntrosKey = booleanPreferencesKey("playback_skip_intros")
         val introSkipModeKey = stringPreferencesKey("playback_intro_skip_mode")
         val resumeRewindKey = longPreferencesKey("playback_resume_rewind_ms")
-        val subtitlesOnSkipBackKey = booleanPreferencesKey("playback_subtitles_on_skip_back")
+        // Older builds wrote the default On with every save, so that key cannot establish an opt-in.
+        val subtitlesOnSkipBackKey = booleanPreferencesKey("playback_subtitles_on_skip_back_opt_in")
         val audioLanguageKey = stringPreferencesKey("playback_audio_language")
         val subtitleLanguageKey = stringPreferencesKey("playback_subtitle_language")
         val subtitlesEnabledKey = booleanPreferencesKey("playback_subtitles_enabled")

@@ -48,7 +48,7 @@ class Media3LanguagePreferencesTest {
                 assertEquals(listOf("fr"), raw.trackSelectionParameters.preferredAudioLanguages)
                 assertEquals(listOf("en"), raw.trackSelectionParameters.preferredTextLanguages)
             }
-            fixture.await { fixture.subtitleSelected() }
+            fixture.await { fixture.selectedSubtitle()?.pendingSelection == false }
             main {
                 assertEquals(listOf("external:fixture"), fixture.lastTracks!!.subtitles.map { it.id })
                 assertEquals("en", fixture.lastTracks!!.subtitles.single { it.id == "external:fixture" }.language)
@@ -146,7 +146,7 @@ class Media3LanguagePreferencesTest {
                 fixture.engine.applyOptions(PlaybackOptions(preferredSubtitleLanguage = "fr", speed = 1.25f,
                     subtitleSize = SubtitleSize.LARGE, subtitleStyle = SubtitleStyle.OUTLINED))
             }
-            fixture.await { fixture.engine.progressReady && fixture.subtitleSelected() }
+            fixture.await { fixture.engine.progressReady && fixture.selectedSubtitle()?.pendingSelection == false }
             main {
                 assertEquals(listOf("external:fixture"), fixture.lastTracks!!.subtitles.map { it.id })
                 // Kleer renders the choice itself: no media reload, and Media3 text stays disabled.
@@ -176,6 +176,38 @@ class Media3LanguagePreferencesTest {
         } finally { fixture.close() }
     }
 
+    @Test fun turningSubtitlesOffInSettingsCancelsAPendingDownloadBeforeSeeking() = runBlocking {
+        val fixture = Fixture()
+        try {
+            fixture.start(PlaybackOptions())
+            fixture.await { fixture.engine.progressReady }
+            main {
+                fixture.engine.addSubtitles(listOf(fixture.subtitle))
+                fixture.engine.selectSubtitle("external:fixture")
+                assertTrue(fixture.lastTracks!!.subtitles.single().pendingSelection)
+                fixture.engine.applyOptions(PlaybackOptions(subtitlesEnabled = false))
+                fixture.engine.seekTo(40_000)
+                assertNull(fixture.selectedSubtitle())
+                assertFalse(fixture.lastTracks!!.subtitles.single().pendingSelection)
+            }
+        } finally { fixture.close() }
+    }
+
+    @Test fun unavailableSkipBackSubtitleEndsTheTemporaryStatus() = runBlocking {
+        val fixture = Fixture()
+        try {
+            fixture.start(PlaybackOptions(preferredSubtitleLanguage = "en", subtitlesEnabled = false))
+            fixture.await { fixture.engine.progressReady }
+            var ended = false
+            main {
+                fixture.engine.addSubtitles(listOf(ExternalSubtitle("fixture", "en", fixture.missingSubtitleUrl)))
+                assertTrue(fixture.engine.showSubtitlesForAMoment { ended = true })
+            }
+            fixture.await { fixture.selectedSubtitle() == null }
+            main { assertTrue(ended) }
+        } finally { fixture.close() }
+    }
+
     @Test fun automaticSubtitlesCancelPendingExplicitLateChoice() = runBlocking {
         val fixture = Fixture()
         try {
@@ -188,7 +220,7 @@ class Media3LanguagePreferencesTest {
             }
             fixture.await { fixture.engine.progressReady }
             main {
-                assertFalse(fixture.subtitleSelected())
+                assertNull(fixture.selectedSubtitle())
                 assertTrue(fixture.raw.trackSelectionParameters.overrides.isEmpty())
                 assertFalse(fixture.raw.playWhenReady)
             }
@@ -291,7 +323,7 @@ class Media3LanguagePreferencesTest {
             }
         }
 
-        fun subtitleSelected() = lastTracks?.subtitles?.any { it.id == "external:fixture" && it.selected } == true
+        fun selectedSubtitle() = lastTracks?.subtitles?.firstOrNull { it.id == "external:fixture" && it.selected }
         suspend fun await(condition: () -> Boolean) {
             try {
                 withTimeout(15_000) {

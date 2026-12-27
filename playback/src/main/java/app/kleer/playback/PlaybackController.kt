@@ -472,7 +472,7 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         if (deltaMs > 0 && duration != null && duration > END_GUARD_MS && target > duration - END_GUARD_MS) {
             target = maxOf(position, duration - END_GUARD_MS)
         }
-        seekTo(target, stepped = true)
+        seekTo(target, stepFromMs = position)
     }
     /** [choice]: how far Kleer may go by itself if this source does not work ([SourceChoice]). */
     /** [resuming]: the viewer chose to continue a title from its saved place (Resume, Continue watching). */
@@ -1248,8 +1248,8 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         updatePosition()
         activeSelection?.let { rewinder.active(it.videoId, it.metaId, paused = true) }
     }
-    /** [stepped]: the viewer's own short skip (key step, double tap, skip control), as opposed to a scrub or jump. */
-    fun seekTo(positionMs: Long, stepped: Boolean = false) {
+    /** [stepFromMs] is where a key step, double tap or skip control started. Scrubs and jumps leave it null. */
+    fun seekTo(positionMs: Long, stepFromMs: Long? = null) {
         if (mutableState.value.parked) {
             // No player: remember where to restart.
             val parked = mutableState.value
@@ -1272,7 +1272,7 @@ class PlaybackController(private val scope: CoroutineScope, private val factory:
         floorMs = null
         mutableState.value = mutableState.value.copy(positionMs = target, rewoundFromMs = null)
         val preferences = mutableState.value.preferences
-        momentAction(skipBack.seeked(from, target, stepped, preferences.subtitlesOnSkipBack, preferences.options.subtitlesEnabled,
+        momentAction(skipBack.seeked(from, target, stepFromMs, preferences.subtitlesOnSkipBack, preferences.options.subtitlesEnabled,
             mutableState.value.live))
         if (generation != token || engine !== current) return
         report(seek = true); updatePosition()
