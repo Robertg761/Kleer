@@ -189,6 +189,8 @@ class AppUpdater private constructor(private val context: Context) {
     }
 
     companion object {
+        const val INSTALL_HINT = "Updates come from Kleer's releases on GitHub. Android asks before installing one."
+        const val AUTOMATIC_HINT = "Once a day when Kleer opens"
         private const val AUTOMATIC = "automatic"
         private const val CHECKED = "checked"
         private const val PROMPTED = "prompted"

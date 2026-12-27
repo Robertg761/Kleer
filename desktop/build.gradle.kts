@@ -144,8 +144,8 @@ compose.desktop {
             modules("java.instrument", "jdk.httpserver", "jdk.unsupported", "java.naming", "jdk.crypto.ec")
             macOS {
                 bundleID = "app.kleer.desktop"
-                // jpackage requires a positive major version even for pre-1.0 releases.
-                packageVersion = project.version.toString().replaceFirst(Regex("^0[.]"), "1.")
+                // jpackage requires a positive major. Keep Sparkle's CFBundleVersion increasing across 0.x -> 1.x.
+                packageVersion = project.version.toString().let { "${it.substringBefore('.').toInt() + 1}.${it.substringAfter('.')}" }
                 iconFile.set(project.file("packaging/kleer.icns"))
             }
             linux { iconFile.set(project.file("packaging/kleer.png")); debMaintainer = "kleer@users.noreply.github.com" }

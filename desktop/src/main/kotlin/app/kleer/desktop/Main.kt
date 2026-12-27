@@ -22,7 +22,9 @@ import app.kleer.core.CoreFacade
 import app.kleer.desktop.input.KeyRepeat
 import app.kleer.imports.ImportInput
 import app.kleer.player.PlaybackSettingsRuntime
+import app.kleer.player.PlayerPresence
 import app.kleer.playback.PlaybackRuntime
+import app.kleer.update.AppUpdater
 import app.kleer.ui.KleerTheme
 import app.kleer.ui.PhoneShell
 import app.kleer.ui.TvShell
@@ -83,6 +85,15 @@ fun main(args: Array<String>) {
             }) {
             window.minimumSize = java.awt.Dimension(960, 600)
             window.contentPane.background = java.awt.Color.BLACK
+            if (Platform.mac) LaunchedEffect(Unit) {
+                // Sparkle and Command-Q request an application quit. Use the same save path as the close button.
+                val desktop = java.awt.Desktop.getDesktop()
+                if (desktop.isSupported(java.awt.Desktop.Action.APP_QUIT_STRATEGY)) {
+                    desktop.setQuitStrategy(java.awt.desktop.QuitStrategy.CLOSE_ALL_WINDOWS)
+                }
+                val updater = AppUpdater.get(Context.application)
+                PlayerPresence.shown.collect { updater.playerVisible(it) }
+            }
             ScaledForLayout(television) { KleerApp(television, incoming) }
         }
     }

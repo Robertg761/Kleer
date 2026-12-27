@@ -10,6 +10,7 @@ Kleer includes the Stremio Rust core and its maintained JNI bridge. Source reuse
 | AndroidX, Compose, Compose for TV | Exact versions in `gradle/libs.versions.toml` | Apache-2.0; https://android.googlesource.com/platform/frameworks/support/ |
 | AndroidX graphics-path | Published 1.0.1 API/resources; native source release `8a05a22af450d589ef911d772a001a49dcb05b71`, rebuilt for 16 KiB RELRO | Apache-2.0; complete license, notices and checksummed source provenance in `vendor/androidx-graphics-path/`; bundled in APK assets |
 | Kotlin | 2.0.21 | Apache-2.0; https://github.com/JetBrains/kotlin |
+| Sparkle (macOS updates) | [2.11.1](https://github.com/sparkle-project/Sparkle/releases/tag/2.11.1) | MIT and bundled dependency notices in `Kleer.app/Contents/Resources/Sparkle-LICENSE.txt` |
 | AndroidX Media3 (ExoPlayer, HLS, DASH, UI, session, OkHttp data source) | 1.5.1 | Apache-2.0; https://github.com/androidx/media |
 | Media3 FFmpeg audio extension (`decoder_ffmpeg` Java and JNI glue) | Media3 tag `1.5.1`, commit `76088cd6af7f263aba238b7a48d64bd4f060cb8b`, vendored unmodified (video renderer omitted) | Apache-2.0; checksummed source provenance in `vendor/media3-decoder-ffmpeg/source-manifest.json` |
 | FFmpeg (libavcodec, libavutil, libswresample; audio decoders only) | Tag `n6.0.1`, commit `c41ff724ede7da657762d61097e26fac296c53bf`, built by `scripts/build-ffmpeg.sh` | LGPL-2.1-or-later (configured without `--enable-gpl` or `--enable-nonfree`); full text bundled as `FFMPEG_LGPL-2.1.txt` |

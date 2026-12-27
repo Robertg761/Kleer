@@ -11,14 +11,19 @@ import zipfile
 
 from version import version
 
+SPARKLE_KEY = Path(__file__).with_name("kleer-macos.pub")
+
 
 def packages(v):
     linux = f"kleer-desktop-{v}-linux-x86_64"
     windows = f"kleer-desktop-{v}-windows-x64"
+    mac = {f"kleer-desktop-{v}-macos-arm64.dmg"}
+    if SPARKLE_KEY.is_file():
+        mac.add("appcast.xml")
     return {
         "kleer-android": {f"kleer-android-{v}.apk"},
         "kleer-desktop-linux": {linux + ".tar.gz", linux + ".deb"},
-        "kleer-desktop-macos": {f"kleer-desktop-{v}-macos-arm64.dmg"},
+        "kleer-desktop-macos": mac,
         "kleer-desktop-windows": {windows + ".msi", windows + ".zip"},
     }
 

@@ -3,6 +3,7 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -37,8 +38,13 @@ class PreparedReleaseTest(unittest.TestCase):
         self.assertEqual(self.lookup(), self.artifacts)
 
     def test_mac_image_required_for_candidate(self):
-        self.assertEqual(release.packages("0.2.3")["kleer-desktop-macos"],
-                         {"kleer-desktop-0.2.3-macos-arm64.dmg"})
+        key = self.root / "kleer-macos.pub"
+        with patch.object(release, "SPARKLE_KEY", key):
+            self.assertEqual(release.packages("0.2.3")["kleer-desktop-macos"],
+                             {"kleer-desktop-0.2.3-macos-arm64.dmg"})
+            key.touch()
+            self.assertEqual(release.packages("0.2.3")["kleer-desktop-macos"],
+                             {"kleer-desktop-0.2.3-macos-arm64.dmg", "appcast.xml"})
         self.artifacts = [a for a in self.artifacts if a["name"] != "kleer-desktop-macos"]
         self.assertFalse(self.lookup())
 
@@ -79,7 +85,11 @@ class PreparedReleaseTest(unittest.TestCase):
         self.assertEqual((self.root / next(iter(files))).read_bytes(), b"package")
 
     def test_publish_checks_uploaded_files_before_edit(self):
-        (self.root / "scripts").symlink_to(SCRIPTS)
+        scripts = self.root / "scripts"
+        scripts.mkdir()
+        for name in ["publish-release.sh", "prepared_release.py", "version.py"]:
+            shutil.copyfile(SCRIPTS / name, scripts / name)
+        (scripts / "kleer-macos.pub").touch()
         (self.root / "RELEASE_NOTES.md").write_text("Test")
         gh = self.root / "gh"
         gh.write_text("""#!/bin/bash
@@ -95,18 +105,26 @@ esac
         dist = self.root / "dist/prepared"
         dist.mkdir(parents=True)
         sums = []
-        for name in set().union(*self.expected.values()):
+        for name in {"appcast.xml"}.union(*self.expected.values()):
             (dist / name).write_bytes(b"package")
             sums.append(hashlib.sha256(b"package").hexdigest() + "  " + name + "\n")
         env = dict(os.environ, PATH=f"{self.root}:/usr/bin:/bin:/sbin", VERSION=release.version(),
                    GITHUB_REPOSITORY=self.repo, GITHUB_SHA="abc", PREPARED="true")
         without_mac = [line for line in sums if not line.endswith("-macos-arm64.dmg\n")]
-        for lines, ok in [(without_mac, False), (["0"*64 + sums[0][64:]] + sums[1:], False), (sums, True)]:
+        without_feed = [line for line in sums if not line.endswith("appcast.xml\n")]
+        for lines, ok in [(without_mac, False), (without_feed, False),
+                          (["0"*64 + sums[0][64:]] + sums[1:], False), (sums, True)]:
             (self.root / "sums").write_text("".join(lines))
             result = subprocess.run(["bash", "scripts/publish-release.sh"], cwd=self.root, env=env,
                                     capture_output=True, text=True)
             self.assertEqual(result.returncode == 0, ok, result.stderr)
             self.assertEqual((self.root / "published").exists(), ok)
+        self.assertIn("Check for updates", (self.root / "notes.md").read_text())
+        (scripts / "kleer-macos.pub").unlink()
+        (self.root / "sums").write_text("".join(without_feed))
+        subprocess.run(["bash", "scripts/publish-release.sh"], cwd=self.root, env=env,
+                       capture_output=True, text=True, check=True)
+        self.assertNotIn("Check for updates", (self.root / "notes.md").read_text())
 
 
 if __name__ == "__main__":

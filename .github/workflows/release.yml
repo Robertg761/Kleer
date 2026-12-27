@@ -8,6 +8,7 @@
 #   kleer-desktop-X.Y.Z-windows-x64.msi / -windows-x64.zip
 #   kleer-desktop-X.Y.Z-linux-x86_64.tar.gz (with install.sh) / .deb   (needs the system's libmpv: mpv / libmpv2)
 #   kleer-desktop-X.Y.Z-macos-arm64.dmg (Apple Silicon, ad-hoc signed)
+#   appcast.xml (Sparkle feed when scripts/kleer-macos.pub is present)
 # Its notes are RELEASE_NOTES.md (shown in the app's update card) followed by the download instructions.
 # Push to release-candidate to prepare all six packages before fast-forwarding main (docs/building.md).
 # Run it by hand (Actions → Release builds → Run workflow) to build the same files as workflow artifacts only.
@@ -277,16 +278,22 @@ jobs:
           key: core-macos-arm64-${{ hashFiles('vendor/stremio-core/**', 'vendor/stremio-core-kotlin/**', '!**/target/**', 'desktop/scripts/build-native.sh', 'desktop/native/**') }}
       - name: Test playback, build and verify the Apple Silicon disk image
         run: desktop/scripts/package-macos.sh "$VERSION"
+      # The private key is only needed after the complete DMG is sealed. Never sign arbitrary dispatch builds.
+      - name: Sign and verify the Mac update and feed
+        if: github.event_name == 'push' && hashFiles('scripts/kleer-macos.pub') != ''
+        env:
+          KLEER_SPARKLE_PRIVATE_KEY: ${{ secrets.KLEER_SPARKLE_PRIVATE_KEY }}
+        run: python3 scripts/macos_appcast.py "$VERSION"
       - name: Upload to the draft release
         if: needs.version.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "v$VERSION" "dist/release/kleer-desktop-$VERSION-macos-arm64.dmg" --clobber --repo "$GITHUB_REPOSITORY"
+        run: gh release upload "v$VERSION" dist/release/* --clobber --repo "$GITHUB_REPOSITORY"
       - uses: actions/upload-artifact@v4
         if: needs.version.outputs.publish != 'true'
         with:
           name: kleer-desktop-macos
-          path: dist/release/kleer-desktop-${{ needs.version.outputs.name }}-macos-arm64.dmg
+          path: dist/release/*
           if-no-files-found: error
           compression-level: 0
           overwrite: true

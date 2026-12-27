@@ -22,6 +22,24 @@ and uses a positive major number for the internal jpackage build version.
 search paths. Check the bundled libraries’ license and source requirements before distribution.
 The release workflow uses ad-hoc signing. Gatekeeper may block downloaded builds.
 
+### Updating Kleer on a Mac
+
+Install the first update-enabled version from the [Kleer releases page](https://github.com/Robertg761/Kleer/releases).
+Drag Kleer to Applications, eject the disk image, then open the installed copy. Older versions
+need this manual upgrade once. The app has no Apple notarization. If macOS blocks the
+initial download, review [Apple's guidance](https://support.apple.com/en-us/102445) and
+only approve a copy you trust.
+
+In builds with [Sparkle](https://sparkle-project.org/), open **Settings → App updates → Check for updates**.
+Choose **Install Update**, then **Install and Relaunch** when ready. Kleer also checks once
+a day while open. Turn off **Check automatically** for manual checks only. Scheduled prompts
+wait until you leave the player. Updates require your confirmation.
+
+The updater verifies both the release feed and the downloaded disk image with Kleer's update key.
+This protects subsequent in-app updates. It does not grant Apple approval to new downloads.
+If a check fails, keep the installed copy and try again later. The release page remains available
+for manual installation. See [release setup](../docs/building.md#macos-update-signing) for build details.
+
 ## Linux and Windows
 
 ```sh

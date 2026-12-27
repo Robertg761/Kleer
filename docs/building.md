@@ -98,7 +98,7 @@ neither a draft nor a tag.
 
 When ready, fast-forward `main` to that same commit with
 `git push origin HEAD:refs/heads/main`. The first job verifies the four archive
-digests, checks the six package names and compares uploaded checksums against
+digests, checks the six package names and the configured Mac update feed, and compares uploaded checksums against
 the local files before publishing. A verification failure stops publication.
 The sub-five-minute target covers the push to main through publication.
 Preparation takes a full build, and GitHub runner queues can still delay either run.
@@ -110,7 +110,44 @@ keep their test version and are never promoted.
 
 The macOS job uses an Apple Silicon runner, JDK 17 and Rust 1.85.1. It tests video
 rendering and checks the app signature, version and arm64 libraries inside the
-mounted disk image. The `kleer-desktop-macos` artifact contains one file,
-`kleer-desktop-X.Y.Z-macos-arm64.dmg`. A missing image prevents publication.
-The app is ad-hoc signed and has no Apple notarization. See the
-[Mac build instructions](../desktop/README.md#macos-apple-silicon) to reproduce it.
+mounted disk image. See the [Mac build instructions](../desktop/README.md#macos-apple-silicon).
+
+### macOS update signing
+
+Signing is configured for `Robertg761/Kleer`. Keep [the public key](../scripts/kleer-macos.pub)
+in every release. The matching private key lives in the release owner's login Keychain
+under `app.kleer.desktop` and in the `KLEER_SPARKLE_PRIVATE_KEY` GitHub Actions secret.
+Keep a secure backup of the Keychain key. Losing access to all copies requires a
+manual upgrade for existing installations.
+
+To check the key on the release Mac, run these commands from the repo root.
+They compare the public keys without exporting the private key or changing GitHub.
+
+```sh
+desktop/scripts/prepare-sparkle.sh
+desktop/build/sparkle/distribution/bin/generate_keys --account app.kleer.desktop -p | cmp - scripts/kleer-macos.pub
+```
+
+The one-time `desktop/scripts/setup-macos-updates.sh` script uses
+[Sparkle's key tools](https://sparkle-project.org/documentation/#3-segue-for-security-concerns)
+and GitHub CLI. It refuses to overwrite an existing public key or GitHub secret.
+Routine builds need no setup. Only the public key belongs in source control.
+
+The Mac package embeds the checksum-pinned Sparkle framework (macOS 12 or later)
+and the public key. A checkout without the key produces a manual-install DMG.
+The display version stays `X.Y.Z`.
+The internal build number uses `(X + 1).Y.Z` so it increases even at 1.0.0.
+An isolated local test build may supply `KLEER_SPARKLE_PUBLIC_KEY` instead.
+
+For both direct and prepared releases, a separate signing step runs after packaging.
+It signs the DMG and the feed containing the release notes, verifies both signatures,
+and checks the target version, architecture, bundle identifier, download URL and size.
+A missing or mismatched private key stops the release. The Mac artifact contains
+`kleer-desktop-X.Y.Z-macos-arm64.dmg` and `appcast.xml`. Both are required for
+publication and covered by `SHA256SUMS`. Manual workflow runs never use the signing secret.
+
+Kleer checks `https://github.com/Robertg761/Kleer/releases/latest/download/appcast.xml`.
+The feed links to the exact versioned DMG on that release. Keep both assets together
+and publish them unchanged. The app checks the feed signature before presenting an
+update and the archive signature before extraction. These signatures are separate
+from macOS code signing. The app remains ad-hoc signed and has no Apple notarization.
