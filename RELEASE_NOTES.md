@@ -1,10 +1,7 @@
-Kleer 0.1.18 keeps subtitles off when you skip ahead or back on Google TV, Android TV and Android phones.
+Kleer 0.1.19 adds signed in-app updates for Apple Silicon Macs.
 
-## Subtitles after skipping back
-This feature is now off by default, including after you update. Your usual subtitle choice and preferred language stay the same.
+## Install this Mac update once
+If you're using Kleer 0.1.18 or earlier, quit Kleer, open `kleer-desktop-0.1.19-macos-arm64.dmg`, and drag Kleer into Applications. Choose **Replace**, eject the disk image, and open Kleer from Applications. macOS may ask you to approve this copy.
 
-To see subtitles briefly after a short rewind, turn on **Subtitles after skipping back** in **Settings → Playback → Skipping & resume**. The player’s **Audio & subtitles** menu now tells you when subtitles are showing temporarily.
-
-## Playback fixes
-- On TV, confirming a forward skip no longer triggers subtitles if playback has already passed the preview.
-- Turning subtitles off clears downloaded subtitles and cancels any pending subtitle download, so they stay off when you skip.
+## Future Mac updates
+Kleer checks for updates once a day while open and waits until you leave the player to show a notification. You choose when to install and restart. To check now or turn off automatic checks, go to **Settings → App updates**.
