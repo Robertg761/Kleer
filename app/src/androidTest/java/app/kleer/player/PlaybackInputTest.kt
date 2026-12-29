@@ -25,6 +25,8 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.lifecycle.Lifecycle
 import androidx.test.platform.app.InstrumentationRegistry
+import app.kleer.browse.PlayerEpisode
+import app.kleer.browse.PlayerSeason
 import app.kleer.core.*
 import app.kleer.playback.*
 import app.kleer.ui.KleerTheme
@@ -88,7 +90,8 @@ class PlaybackInputTest {
 
     @Test fun focusWindowAndLifecycleLossCancelTheOwnedPress() = withPlayer(keyboard = true) { f ->
         var press = beginPress()
-        compose.onNodeWithText("Pause").assertIsDisplayed().performSemanticsAction(SemanticsActions.RequestFocus)
+        // The centre transport is hidden during a preview. Move focus to another visible control.
+        compose.onNodeWithText("Audio & subtitles").assertIsDisplayed().performSemanticsAction(SemanticsActions.RequestFocus)
         endPress(press)
         assertNoSeek(f)
 
@@ -123,25 +126,34 @@ class PlaybackInputTest {
         assertEquals(listOf(60_000L), f.engine.seeks.toList())
     }
 
-    @Test fun sourceSettingsCapabilityTerminalAndDisposalChangesDiscardPreview() = withPlayer(playing = false, keyboard = true) { f ->
-        // Both generations intentionally remain RESOLVING: phase is not source identity.
+    @Test fun sourceSettingsCapabilityTerminalAndDisposalChangesDiscardPreview() = withPlayer(keyboard = true) { f ->
+        fun assertPreviewDiscarded() {
+            compose.waitForIdle()
+            assertTrue(f.engines.all { it.seeks.isEmpty() })
+            // A source's first progress report uses Seek even if it is just the final flush on replacement.
+            // Neither that flush nor a periodic report may use the preview position.
+            val reports = f.commands.filterIsInstance<CoreCommand.ReportPlayback>()
+            assertTrue(reports.all { it.positionMs == f.engine.request.resumeMs })
+        }
+        // Both generations reach the same phase. No seek bar is available while resolving.
         var press = beginPress()
         val old = f.engine
         val generation = f.controller.state.value.sourceGeneration
         compose.runOnIdle { f.controller.play(selection("replacement")) }
         compose.waitUntil(5_000) { f.engines.size == 2 }
         compose.runOnIdle {
-            assertEquals(PlaybackPhase.RESOLVING, f.controller.state.value.phase)
+            assertEquals(PlaybackPhase.PLAYING, f.controller.state.value.phase)
             assertTrue(f.controller.state.value.sourceGeneration > generation)
         }
         endPress(press)
         assertTrue(old.seeks.isEmpty())
-        assertNoSeek(f)
+        assertEquals(old.request.resumeMs, f.seekReports().first().positionMs)
+        assertPreviewDiscarded()
 
         press = beginPress()
         compose.runOnIdle { f.controller.updatePreferences(f.controller.state.value.preferences.copy(seekStepMs = 20_000)) }
         endPress(press)
-        assertNoSeek(f)
+        assertPreviewDiscarded()
 
         press = beginPress()
         settings().performScrollTo().performClick()
@@ -149,12 +161,12 @@ class PlaybackInputTest {
         reveal(compose.onNodeWithText("Crop")).performClick()
         reveal(compose.onNodeWithText("Close")).performClick()
         endPress(press)
-        assertNoSeek(f)
+        assertPreviewDiscarded()
 
         press = beginPress()
         compose.runOnIdle { f.engine.listener(EngineEvent.Capabilities(true, Seekability.UNSEEKABLE)) }
         endPress(press)
-        assertNoSeek(f)
+        assertPreviewDiscarded()
         compose.runOnIdle { f.engine.listener(EngineEvent.Capabilities(true, Seekability.SEEKABLE)) }
 
         press = beginPress()
@@ -163,14 +175,14 @@ class PlaybackInputTest {
         compose.runOnIdle { f.visible = true }
         seek().assertExists()
         endPress(press)
-        assertNoSeek(f)
+        assertPreviewDiscarded()
 
         press = beginPress()
         val ended = f.engine
         compose.runOnIdle { ended.listener(EngineEvent.Ended) }
         endPress(press)
-        assertTrue(ended.seeks.isEmpty())
-        assertTrue(f.seekReports().isEmpty())
+        assertPreviewDiscarded()
+        assertEquals(2, f.seekReports().size)
     }
 
     @Test fun touchCancelDiscardsPreviewAndSuccessfulDragCommitsOnce() = withPlayer { f ->
@@ -192,7 +204,37 @@ class PlaybackInputTest {
         seek().performTouchInput { up() }
         compose.waitUntil(5_000) { f.seekReports().size == 1 }
         assertEquals(1, f.engine.seeks.size)
-        assertTrue("drag ends near 80%", f.engine.seeks.single() in 450_000L..510_000L)
+        assertTrue("drag ends near 80%, got ${f.engine.seeks.single()}", f.engine.seeks.single() in 450_000L..510_000L)
+        assertEquals(f.engine.seeks.single(), f.seekReports().single().positionMs)
+    }
+
+    @Test fun liftingTheFingerAboveTheTrackSlowsTheRemainingDrag() = withPlayer { f ->
+        val lift = 64 * compose.activity.resources.displayMetrics.density
+        seek().performScrollTo().assertIsDisplayed().performTouchInput {
+            down(Offset(width * .1f, centerY))
+            moveTo(Offset(width * .4f, centerY), delayMillis = 100)
+            moveTo(Offset(width * .4f, centerY - lift), delayMillis = 100)
+            moveTo(Offset(width * .9f, centerY - lift), delayMillis = 100)
+            up()
+        }
+        compose.waitUntil(5_000) { f.seekReports().size == 1 }
+        // 40% at full speed plus 50% at 0.18 speed reaches about 49% of this ten-minute video.
+        assertTrue("fine scrub ended at ${f.engine.seeks}", f.engine.seeks.single() in 280_000L..310_000L)
+        assertEquals(f.engine.seeks.single(), f.seekReports().single().positionMs)
+    }
+
+    @Test fun switchingFingersDuringADragDoesNotJumpToTheSecondFinger() = withPlayer { f ->
+        seek().performScrollTo().assertIsDisplayed().performTouchInput {
+            down(0, Offset(width * .2f, centerY))
+            moveTo(0, Offset(width * .4f, centerY), delayMillis = 100)
+            down(1, Offset(width * .8f, centerY))
+            up(0)
+            moveTo(1, Offset(width * .9f, centerY), delayMillis = 100)
+            up(1)
+        }
+        compose.waitUntil(5_000) { f.seekReports().size == 1 }
+        // The second finger moved another tenth of the track, taking the preview from 40% to 50%.
+        assertTrue("drag ended at ${f.engine.seeks}", f.engine.seeks.single() in 290_000L..310_000L)
         assertEquals(f.engine.seeks.single(), f.seekReports().single().positionMs)
     }
 
@@ -399,7 +441,7 @@ class PlaybackInputTest {
         reveal(launcher()).performClick()
         reveal(compose.onNodeWithText("Current · English · Addon (3)"))
         reveal(compose.onNodeWithText("English · 10 subtitles"))
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Includes the current subtitles"))
+            .assert(hasText("Includes the current subtitles"))
         reveal(compose.onNodeWithText("Close")).performClick()
         launcher().assertIsFocused()
     }
@@ -427,6 +469,67 @@ class PlaybackInputTest {
         // Results that only reorder rows leave focus where it is.
         emit(english = 9, greek = 2)
         compose.onNodeWithText("Greek · 2 subtitles").assertIsFocused()
+    }
+
+    @Test fun aTapInTheMiddlePausesAndResumesEvenWhenTheStripWasHidden() = withPlayer { f ->
+        compose.onNodeWithText("Hide controls").performTouchInput { click() }
+        compose.onNodeWithContentDescription("Show controls").performTouchInput { click(center) }
+        compose.onNodeWithText("Play").assertIsDisplayed()
+        assertEquals(PlaybackPhase.PAUSED, f.controller.state.value.phase)
+        // Pausing saves the current position immediately using the same progress flag as seeking.
+        compose.waitUntil(5_000) { f.seekReports().isNotEmpty() }
+        assertEquals(listOf(f.engine.request.resumeMs to true), f.seekReports().map { it.positionMs to it.paused })
+        compose.onNodeWithText("Play").performTouchInput { click() }
+        compose.waitUntil(5_000) { f.controller.state.value.phase == PlaybackPhase.PLAYING }
+        assertEquals(1, f.engine.pauses)
+        assertTrue(f.engine.seeks.isEmpty())
+    }
+
+    @Test fun tappingAnEpisodeInAnotherSeasonSelectsItOnce() = withPlayer(seasons = twoSeasons) { f ->
+        compose.onNodeWithText("Episodes").performTouchInput { click() }
+        compose.onNodeWithText("1. Pilot").assertIsDisplayed()
+        compose.onNodeWithText("Season 2").performTouchInput { click() }
+        compose.onNodeWithText("1. Return").assertIsDisplayed().performTouchInput { click() }
+        assertNoSeek(f)
+        assertEquals(0, f.engine.pauses)
+        assertEquals(listOf("second"), f.selectedEpisodes)
+    }
+
+    @Test fun theRemoteCanPickAnEpisodeInAnotherSeasonWithoutInterruptingPlayback() =
+        withPlayer(television = true, keyboard = true, seasons = twoSeasons) { f ->
+            activateRemote(compose.onNodeWithText("Episodes"))
+            compose.waitUntil(5_000) { runCatching { compose.onNodeWithText("1. Pilot").assertIsFocused() }.isSuccess }
+            remote(KeyEvent.KEYCODE_DPAD_UP)
+            compose.onNodeWithText("Season 1").assertIsFocused()
+            remote(KeyEvent.KEYCODE_DPAD_RIGHT)
+            compose.onNodeWithText("Season 2").assertIsFocused()
+            remote(KeyEvent.KEYCODE_DPAD_CENTER)
+            compose.onNodeWithText("Season 2").assertIsSelected()
+            remote(KeyEvent.KEYCODE_DPAD_DOWN)
+            compose.onNodeWithText("1. Return").assertIsFocused()
+            remote(KeyEvent.KEYCODE_DPAD_CENTER)
+            assertNoSeek(f)
+            assertEquals(0, f.engine.pauses)
+            assertEquals(listOf("second"), f.selectedEpisodes)
+        }
+
+    @Test fun okSkipsTheIntroOnceAndReturnsToPlayPause() = withPlayer(television = true, keyboard = true,
+        skip = SkipSegment(SkipKind.INTRO, 30_000, 80_000)) { f ->
+        seek().assertIsFocused()
+        remote(KeyEvent.KEYCODE_DPAD_DOWN)
+        compose.onNodeWithText("Skip intro").assertIsDisplayed()
+        remote(KeyEvent.KEYCODE_DPAD_CENTER)
+        compose.waitUntil(5_000) { f.seekReports().size == 1 }
+        assertEquals(listOf(80_000L), f.engine.seeks)
+        assertEquals(0, f.engine.pauses)
+        compose.onNodeWithText("Skip intro").assertDoesNotExist()
+        remote(KeyEvent.KEYCODE_DPAD_CENTER)
+        assertEquals(1, f.engine.pauses)
+    }
+
+    private fun remote(key: Int) {
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(key)
+        compose.waitForIdle()
     }
 
     @Test fun firstTvBackHidesVisibleControlsWithoutLeavingPlayback() = withPlayer(television = true, keyboard = true) { f ->
@@ -479,16 +582,20 @@ class PlaybackInputTest {
         compose.onNodeWithText("Audio & subtitles").assertIsDisplayed()
     }
 
-    @Test fun speedCanBeChosenBeforePlayerCreationButKnownUnavailableCapabilitiesAreDisabled() = withPlayer(gated = true, playing = false, keyboard = true) { f ->
+    @Test fun pendingSpeedAppliesOnCreationAndUnavailableCapabilitiesAreDisabled() = withPlayer(gated = true, keyboard = true) { f ->
         assertEquals(PlaybackPhase.RESOLVING, f.controller.state.value.phase)
         assertTrue(f.engines.isEmpty())
-        choose("Playback speed · 1×", "1.75×", "Playback speed · 1.75×")
-        compose.runOnIdle { f.start.complete(CoreCommandResult.Success) }
+        settings().assertDoesNotExist()
+        compose.runOnIdle {
+            val preferences = f.controller.state.value.preferences
+            f.controller.updatePreferences(preferences.copy(options = preferences.options.copy(speed = 1.75f)))
+            f.start.complete(CoreCommandResult.Success)
+        }
         compose.waitUntil(5_000) { f.engines.size == 1 }
         assertEquals(1.75f, f.engine.request.options.speed, 0f)
         compose.runOnIdle {
             f.engine.listener(EngineEvent.Capabilities(false, Seekability.UNKNOWN))
-            assertEquals(PlaybackPhase.RESOLVING, f.controller.state.value.phase)
+            assertEquals(PlaybackPhase.PLAYING, f.controller.state.value.phase)
         }
         settings().performScrollTo().performClick()
         compose.onNodeWithText("Playback speed · 1.75×").assertIsNotEnabled()
@@ -529,7 +636,9 @@ class PlaybackInputTest {
             f.engine.listener(EngineEvent.Playing)
         }
         compose.onNode(hasText("--:--", substring = true)).assertExists()
-        assertNoSeek(f)
+        assertTrue(f.engine.seeks.isEmpty())
+        // Pausing flushes the unchanged initial position as the first Seek to the core.
+        assertEquals(listOf(f.engine.request.resumeMs), f.seekReports().map { it.positionMs })
     }
 
     @Test fun duplicateInitialDownAfterPreferenceChangeBeforeEffectsCannotRestartThePress() = withPlayer(keyboard = true) { f ->
@@ -670,7 +779,8 @@ class PlaybackInputTest {
     }
 
     private fun withPlayer(television: Boolean = false, playing: Boolean = true,
-        gated: Boolean = false, keyboard: Boolean = false, test: (Fixture) -> Unit) {
+        gated: Boolean = false, keyboard: Boolean = false, seasons: List<PlayerSeason> = emptyList(),
+        skip: SkipSegment? = null, test: (Fixture) -> Unit) {
         val f = Fixture(playing, gated)
         compose.runOnUiThread { f.open() }
         try {
@@ -678,7 +788,10 @@ class PlaybackInputTest {
                 val mode = LocalInputModeManager.current
                 SideEffect { inputModeManager = mode }
                 KleerTheme(television) {
-                    if (f.visible) PlayerScreen(f.controller, {}, television = television, wallClockMs = { f.now }, autoLandscape = false)
+                    if (f.visible) PlayerScreen(f.controller, {}, television = television, wallClockMs = { f.now },
+                        autoLandscape = false, seasons = seasons, onPlayEpisode = { f.selectedEpisodes += it },
+                        skipLookup = skip?.let { SkipLookup("tt1234567", 1, 1) },
+                        findSkips = { _, _ -> SkipSegments(listOfNotNull(skip)) })
                 }
             }
             if (keyboard) keyboardMode()
@@ -694,6 +807,7 @@ class PlaybackInputTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         val engines = CopyOnWriteArrayList<Engine>()
         val commands = CopyOnWriteArrayList<CoreCommand>()
+        val selectedEpisodes = CopyOnWriteArrayList<String>()
         val start = CompletableDeferred<CoreCommandResult>()
         lateinit var controller: PlaybackController
         var visible by mutableStateOf(true)
@@ -734,6 +848,13 @@ class PlaybackInputTest {
     }
 
     companion object {
+        private val twoSeasons = listOf(
+            PlayerSeason(1, "Season 1", listOf(PlayerEpisode("first", "E1 · Pilot", current = true,
+                watched = false, upcoming = false, number = 1, title = "Pilot"))),
+            PlayerSeason(2, "Season 2", listOf(PlayerEpisode("second", "E1 · Return", current = false,
+                watched = false, upcoming = false, number = 1, title = "Return"))),
+        )
+
         private fun selection(id: String) = SelectedStream("movie", id,
             StreamDescriptor("fixture", buildJsonObject { put("url", "https://fixture.invalid/video") }), 50_000)
     }

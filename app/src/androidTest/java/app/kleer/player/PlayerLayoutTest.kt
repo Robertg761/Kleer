@@ -4,9 +4,12 @@ import android.view.View
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -30,9 +33,10 @@ import org.junit.Test
 /** Protect the actual video viewport, rather than just testing that controls exist. */
 class PlayerLayoutTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+    private var viewportDensity = 1f
 
     @Test fun landscapeControlsDoNotConsumeVideoViewport() = withPlayer { view ->
-        val density = compose.activity.resources.displayMetrics.density
+        val density = viewportDensity
         assertTrue("Video should retain the full 288dp available height", view.height >= 280 * density)
     }
 
@@ -78,7 +82,8 @@ class PlayerLayoutTest {
 
     @Test fun hiddenControlsCanBeRevealed() = withPlayer(interact = { _, _ ->
         compose.onNodeWithText("Hide controls").performClick()
-        compose.onNodeWithContentDescription("Show controls").performClick()
+        // The centre toggles playback even with a clear picture. A side tap just reveals the controls.
+        compose.onNodeWithContentDescription("Show controls").performTouchInput { click(Offset(width * .14f, height * .42f)) }
         // A single tap reveals the controls once the double-tap (seek) window has passed.
         compose.mainClock.advanceTimeBy(android.view.ViewConfiguration.getDoubleTapTimeout() + 50L)
         compose.onNodeWithText("Hide controls").assertIsDisplayed()
@@ -90,19 +95,19 @@ class PlayerLayoutTest {
         compose.onNodeWithText("Playback settings").assertDoesNotExist()
     }) { view ->
         assertTrue(view.keepScreenOn)
-        assertTrue(view.height >= 280 * compose.activity.resources.displayMetrics.density)
+        assertTrue(view.height >= 280 * viewportDensity)
     }
 
     @Test fun compactLandscapeKeepsEssentialsOnScreenAndMostOfThePictureClear() = withPlayer(interact = { _, engine ->
         // 640x288 is a phone in landscape: everything essential is visible without scrolling the panel.
-        for (label in listOf("Pause", "Rewind 10 seconds", "Forward 10 seconds", "Audio & subtitles", "Playback settings", "Hide controls")) {
+        for (label in listOf("Pause", "Rewind 10 seconds", "Forward 10 seconds", "Audio & subtitles", "More", "Hide controls")) {
             compose.onNodeWithText(label).assertIsDisplayed()
         }
         compose.onNodeWithContentDescription("Seek position").assertIsDisplayed()
         compose.onNode(hasText(" / ", substring = true)).assertIsDisplayed() // elapsed / total, beside the seek bar
         compose.onNodeWithText("Now playing").assertDoesNotExist()
         compose.waitUntil(5_000) { engine.insetPx > 0 }
-        val density = compose.activity.resources.displayMetrics.density
+        val density = viewportDensity
         assertTrue("Controls cover ${engine.insetPx / density}dp of 288dp", engine.insetPx <= 288 * .45f * density)
     }) { view -> assertTrue(view.keepScreenOn) }
 
@@ -121,8 +126,8 @@ class PlayerLayoutTest {
             compose.onNodeWithText("Next episode").assertIsDisplayed().performClick()
             compose.runOnIdle { assertEquals(1, next) }
             compose.onNodeWithText("min remaining", substring = true).assertDoesNotExist()
-            compose.onNode(hasText("Playback settings") and hasClickAction()).performClick()
-            compose.onNodeWithText("Sleep timer · 30 min").performScrollTo().assertIsDisplayed()
+            compose.onNode(hasText("More") and hasClickAction()).performClick()
+            compose.onNodeWithText("Sleep timer · 30m left").performScrollTo().assertIsDisplayed()
             compose.onNodeWithText("Next episode · S1:E2").assertDoesNotExist()
         }) { }
     }
@@ -135,9 +140,9 @@ class PlayerLayoutTest {
         assertTrue("The time leads the row", row.time.right <= row.bar.left)
     }) { }
 
-    @Test fun compactSeekRowMovesTheTimeToItsOwnLineBeforeTheBarGetsTooNarrow() = withPlayer(width = 560.dp, fontScale = 2f,
+    @Test fun compactSeekRowMovesTheTimeToItsOwnLineBeforeTheBarGetsTooNarrow() = withPlayer(width = 560.dp, fontScale = 4f,
         durationMs = 2 * 3_600_000L, interact = { _, _ ->
-        // '0:10 / 2:00:00' at twice the font size: beside the bar it would leave it under 160dp.
+        // The step buttons moved to the middle of the picture. Stress the fallback with a wider label.
         val row = compactSeekRow()
         assertTrue("This fixture must need the fallback: inline the bar would be ${(row.bar.width - row.time.width) / row.density - 8}dp",
             row.bar.width - row.time.width - 8 * row.density < 160 * row.density)
@@ -168,7 +173,7 @@ class PlayerLayoutTest {
         // No top bar and no transport row: the remote's Back, OK and arrows do those jobs.
         for (label in listOf("Back", "Hide controls", "Pause")) compose.onNodeWithText(label).assertDoesNotExist()
         compose.waitUntil(5_000) { engine.insetPx > 0 }
-        val density = compose.activity.resources.displayMetrics.density
+        val density = viewportDensity
         assertTrue("Controls cover ${engine.insetPx / density}dp of 540dp", engine.insetPx <= 540 * .25f * density)
         val top = compose.onNodeWithText("Audio & subtitles").fetchSemanticsNode().boundsInRoot.top
         assertTrue("The strip starts at ${top / density}dp of 540dp", top >= 540 * .72f * density)
@@ -176,7 +181,7 @@ class PlayerLayoutTest {
 
     private class CompactSeekRowBounds(val density: Float, val time: Rect, val bar: Rect)
 
-    private fun compactSeekRow() = CompactSeekRowBounds(compose.activity.resources.displayMetrics.density,
+    private fun compactSeekRow() = CompactSeekRowBounds(viewportDensity,
         compose.onNode(hasText(" / ", substring = true)).fetchSemanticsNode().boundsInRoot,
         compose.onNodeWithContentDescription("Seek position").fetchSemanticsNode().boundsInRoot)
 
@@ -198,12 +203,17 @@ class PlayerLayoutTest {
         }
         try {
             compose.setContent {
-                KleerTheme(television) {
-                    CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale),
+                // Fit the entire requested viewport on the device, including landscape on a portrait phone.
+                BoxWithConstraints {
+                    val density = minOf(LocalDensity.current.density, constraints.maxWidth / width.value, constraints.maxHeight / height.value)
+                    SideEffect { viewportDensity = density }
+                    CompositionLocalProvider(LocalDensity provides Density(density, fontScale),
                         LocalLayoutDirection provides layoutDirection) {
-                        Box(Modifier.requiredSize(width, height)) {
-                            PlayerScreen(controller, {}, television = television, pictureInPicture = pictureInPicture,
-                                nextEpisodeLabel = nextEpisodeLabel, onNextEpisode = onNextEpisode, autoLandscape = false)
+                        KleerTheme(television) {
+                            Box(Modifier.requiredSize(width, height)) {
+                                PlayerScreen(controller, {}, television = television, stripOnStart = true, pictureInPicture = pictureInPicture,
+                                    nextEpisodeLabel = nextEpisodeLabel, onNextEpisode = onNextEpisode, autoLandscape = false)
+                            }
                         }
                     }
                 }

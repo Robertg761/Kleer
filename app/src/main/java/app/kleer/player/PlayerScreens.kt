@@ -1270,7 +1270,7 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
                         .onFocusChanged { bottomFocus[0] = it.hasFocus }
                         .background(CinemaScrims.playerBottom).heightIn(max = maxHeight * .85f)
                         .verticalScroll(rememberScrollState())
-                        .padding(start = gutter, end = gutter, top = if (compact) 24.dp else 56.dp,
+                        .padding(start = gutter, end = gutter, top = if (compact) 20.dp else 56.dp,
                             bottom = if (television) 27.dp else if (compact) 8.dp else 16.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         // Unsupported audio/video, unavailable subtitles, slow seeking: announced, and never hidden.
