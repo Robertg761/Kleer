@@ -1,7 +1,18 @@
-Kleer 0.1.19 adds signed in-app updates for Apple Silicon Macs.
+Kleer 0.1.20 makes 4K playback smoother on Apple Silicon Macs and improves mouse and keyboard navigation across the desktop apps.
 
-## Install this Mac update once
-If you're using Kleer 0.1.18 or earlier, quit Kleer, open `kleer-desktop-0.1.19-macos-arm64.dmg`, and drag Kleer into Applications. Choose **Replace**, eject the disk image, and open Kleer from Applications. macOS may ask you to approve this copy.
+## Mac playback and installation
 
-## Future Mac updates
-Kleer checks for updates once a day while open and waits until you leave the player to show a notification. You choose when to install and restart. To check now or turn off automatic checks, go to **Settings → App updates**.
+- Hardware acceleration reduces CPU use and keeps player controls responsive during playback.
+- The player uses a dark loading screen and keeps the picture visible when you pause or resize the window.
+- Fixed a crash that could occur while streaming torrents.
+- The disk image now shows where to drag Kleer, with a shortcut to Applications.
+
+## Desktop navigation
+
+- Start typing as soon as you open Search. Posters and controls highlight when you move the pointer over them.
+- Scroll through shelves with a mouse or trackpad and keep your place when you return from a title.
+- Browsing large collections uses less memory by sharing poster downloads and decoding smaller images.
+
+## Updating on Mac
+
+On 0.1.19, go to **Settings → App updates → Check for updates**. On 0.1.18 or earlier, quit Kleer and drag the new copy from the disk image into Applications.
