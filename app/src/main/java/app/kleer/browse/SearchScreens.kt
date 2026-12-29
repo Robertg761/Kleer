@@ -32,7 +32,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.ui.focus.FocusRequester
@@ -45,10 +44,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -106,6 +108,7 @@ internal fun typedSearch(typed: String, current: String): String? {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable fun SearchScreen(state: BrowseUiState, model: BrowseViewModel, onOpen: (String, String) -> Unit,
     onAddons: () -> Unit, entryFocusRequest: Boolean = false, onEntryFocusHandled: () -> Unit = {}, freshVisit: Int = 0,
+    desktop: Boolean = false,
     /** TV: a search run from elsewhere (a cast name) whose first result takes focus when it arrives. */
     landOnResultsFor: String? = null, onLanded: () -> Unit = {}) {
     val tv = LocalTelevision.current
@@ -321,12 +324,25 @@ internal fun typedSearch(typed: String, current: String): String? {
         }.filter { it }.collect { if (!latest.catalogLoading) model.nextPage() }
     }
 
+    // Desktop uses the TV layout with an editable field. Leave caret movement and selection to the text editor.
+    val headerKeys = if (desktop && tv) Modifier.onPreviewKeyEvent { event ->
+        if (event.type != KeyEventType.KeyDown || event.isShiftPressed || event.isCtrlPressed ||
+            event.isAltPressed || event.isMetaPressed) return@onPreviewKeyEvent false
+        val target = when {
+            fieldHasFocus && event.key == Key.DirectionDown -> underField
+            fieldHasFocus && event.key == Key.DirectionLeft && query.isEmpty() -> sectionRail
+            !fieldHasFocus && event.key == Key.DirectionUp -> queryFocus
+            else -> null
+        } ?: return@onPreviewKeyEvent false
+        target.requestFocus()
+        true
+    } else Modifier
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val spec = posterGridSpec(maxWidth)
         val screenWidth = maxWidth
         Column(Modifier.fillMaxSize()) {
             // Search keeps only the field and its type chips pinned; everything else scrolls with the results.
-            if (!discovering) Column(Modifier.fillMaxWidth().padding(horizontal = metrics.gutter, vertical = 8.dp),
+            if (!discovering) Column(Modifier.fillMaxWidth().then(headerKeys).padding(horizontal = metrics.gutter, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 QueryField("Search movies and series", query, { query = it }, ::search, Modifier.onFocusChanged { fieldHasFocus = it.hasFocus }.focusRequester(queryFocus)
                     .then(if (tv) Modifier.focusProperties {
@@ -338,7 +354,7 @@ internal fun typedSearch(typed: String, current: String): String? {
                     onClear = if (query.isNotEmpty()) ({
                         query = ""; model.search(""); keyboard?.hide()
                         if (tv) runCatching { queryFocus.requestFocus() }
-                    }) else null, testTag = "search-field")
+                    }) else null, testTag = "search-field", desktop = desktop)
                 if (hasQuery) FlowRow(Modifier.onPreviewKeyEvent { event ->
                         // DOWN from the chips always lands on the first result, never on a neighbour by geometry.
                         if (tv && count > 0 && event.type == KeyEventType.KeyDown && event.key == Key.DirectionDown) {
@@ -405,7 +421,7 @@ internal fun typedSearch(typed: String, current: String): String? {
                                 if (extra.options.isEmpty()) QueryField(if (required) "$title (required)" else title,
                                     extraValues[extra.name].orEmpty(), { value ->
                                         extraValues = HashMap(extraValues).apply { put(extra.name, value) }
-                                    }, {}) else {
+                                    }, {}, desktop = desktop) else {
                                     val chosen = extraSelections[extra.name].orEmpty()
                                     val limit = extra.optionsLimit.coerceAtLeast(1)
                                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -750,15 +766,14 @@ private fun LazyGridScope.resultCells(items: List<MediaItem>, prefix: String, sp
 }
 
 /**
- * Text input with a leading icon and inline clear. Phones get [CinemaTextField]. On TV the field is a focus
- * target first and a text input second ([TvSafeTextField]): D-pad focus never opens the keyboard and never gets
- * trapped; OK starts editing, and the Search key or dismissing the keyboard returns to navigation.
+ * Phones and desktops accept typing on focus, including the desktop's TV layout. On a TV, [TvSafeTextField]
+ * waits for OK before opening the keyboard so a remote can move past the field.
  */
 @Composable fun QueryField(label: String, value: String, onChange: (String) -> Unit, onSearch: () -> Unit,
     modifier: Modifier = Modifier, leadingIcon: ImageVector? = null, placeholder: String? = null,
-    onClear: (() -> Unit)? = null, showLabel: Boolean = true, testTag: String? = null) {
+    onClear: (() -> Unit)? = null, showLabel: Boolean = true, testTag: String? = null, desktop: Boolean = false) {
     val tagged = modifier.then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
-    if (LocalTelevision.current) TvSafeTextField(value, onChange, label, Modifier.fillMaxWidth(), fieldModifier = tagged,
+    if (LocalTelevision.current && !desktop) TvSafeTextField(value, onChange, label, Modifier.fillMaxWidth(), fieldModifier = tagged,
         placeholder = placeholder, leadingIcon = leadingIcon, onClear = onClear, imeAction = ImeAction.Search,
         onImeAction = onSearch, showLabel = showLabel)
     else CinemaTextField(value, onChange, label, Modifier.fillMaxWidth(), fieldModifier = tagged,

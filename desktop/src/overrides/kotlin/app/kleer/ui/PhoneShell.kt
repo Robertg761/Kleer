@@ -487,6 +487,9 @@ import app.kleer.imports.*
     }
     fun navigate(name: String) {
         quick.cancel()
+        // Selecting Search goes straight to the input. A catalog page has to close for that field to exist.
+        searchEntryRequested = name == "Search"
+        if (searchEntryRequested && state.discovering) model.search("")
         if (name == "Addons") openAddons(fromRail = true)
         else { section = name; if (name == "Home") model.openHome() }
     }
@@ -495,7 +498,7 @@ import app.kleer.imports.*
         when (s) {
             "Home" -> HomeScreen(state, model, ::open, onResume = ::resume,
                 resetFocus = homeRailRequested || railReturn != null, onScrolled = { homeScrolled = it }) { openAddons() }
-            "Search" -> SearchScreen(state, model, ::open, onAddons = { openAddons() },
+            "Search" -> SearchScreen(state, model, ::open, onAddons = { openAddons() }, desktop = true,
                 entryFocusRequest = searchEntryRequested, onEntryFocusHandled = { searchEntryRequested = false })
             "Library" -> LibraryScreen(state, model, ::open, onResume = ::resume, onClearProgress = ::clearProgress,
                 onBrowseHome = { navigate("Home"); if (television) homeRailRequested = true })
@@ -656,7 +659,8 @@ import app.kleer.imports.*
                                             // Home draws its art to the screen edge and keeps clear of the rail itself; other sections are padded.
                                             Box(Modifier.fillMaxSize().then(if (s == "Home") Modifier
                                                 else Modifier.padding(start = TvRailCollapsed, end = 28.dp, top = 8.dp, bottom = 8.dp))) {
-                                                CompositionLocalProvider(LocalRailInset provides if (s == "Home") TvRailCollapsed else 0.dp) {
+                                                CompositionLocalProvider(LocalRailInset provides if (s == "Home") TvRailCollapsed else 0.dp,
+                                                    LocalSectionRail provides railFocus.getValue(s)) {
                                                     holder.SaveableStateProvider(s) { sectionContent(s, shown) }
                                                 }
                                             }
