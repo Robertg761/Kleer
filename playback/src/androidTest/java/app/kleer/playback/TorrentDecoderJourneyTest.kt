@@ -2,6 +2,7 @@ package app.kleer.playback
 
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.test.ext.junit.rules.ActivityScenarioRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.kleer.core.*
@@ -15,6 +16,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.libtorrent4j.*
@@ -23,6 +25,8 @@ import org.libtorrent4j.*
 @RunWith(AndroidJUnit4::class)
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class TorrentDecoderJourneyTest {
+    @get:Rule val foreground = ActivityScenarioRule(PlaybackTestActivity::class.java)
+
     @Test fun unavailablePieceRecoversAndDecodesEofMetadataWithoutSurface() = run(false)
     @Test fun cancelledUnavailablePieceCannotCreateLatePlayerOrKeepNativeStorage() = run(true)
 

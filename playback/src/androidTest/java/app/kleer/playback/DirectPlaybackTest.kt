@@ -1,10 +1,12 @@
 package app.kleer.playback
 
+import androidx.test.ext.junit.rules.ActivityScenarioRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.kleer.core.*
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.util.concurrent.CountDownLatch
@@ -13,6 +15,8 @@ import java.util.concurrent.TimeUnit
 /** Start fixtures with adb reverse tcp:8765 tcp:8765. Requires an actual Android decoder. */
 @RunWith(AndroidJUnit4::class)
 class DirectPlaybackTest {
+    @get:Rule val foreground = ActivityScenarioRule(PlaybackTestActivity::class.java)
+
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
     private fun selection(resume: Long = 0, path: String = "/playback/direct") = SelectedStream("movie", "tt1254207",
         StreamDescriptor("fixture", Json.parseToJsonElement("""{"url":"http://127.0.0.1:8765$path","behaviorHints":{"proxyHeaders":{"request":{"X-Fixture-Token":"fixture-request-secret"}}}}""").jsonObject), resume)

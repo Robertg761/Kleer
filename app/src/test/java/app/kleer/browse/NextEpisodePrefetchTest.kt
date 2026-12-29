@@ -378,6 +378,61 @@ class NextEpisodePrefetchTest {
         assertEquals(e2, h.loads.single().videoId)
     }
 
+    @Test fun countdownStartsTheNextListingEvenIfThePreviousEpisodeHasASilentProvider() = Harness().use { h ->
+        h.source.value = snapshot(e1, listOf(group("b", e1, emptyList(), loading = true)))
+        val states = MutableStateFlow(PlaybackState(PlaybackPhase.PLAYING, 2_690_000, 2_700_000))
+        val watching = h.scope.launch {
+            lookAheadWhileDue(states, null) { ended -> h.quick.nextEpisode.prepare("series", "show", e2, "comet|x", ended) }
+        }
+        assertTrue(h.loads.isEmpty())
+        states.value = PlaybackState(PlaybackPhase.ENDED, 2_700_000, 2_700_000)
+        assertEquals(e2, h.loads.single().videoId)
+        assertFalse(h.loads.single().forceReload)
+        // More end-of-playback updates must leave the same request in flight.
+        states.value = PlaybackState(PlaybackPhase.ENDED, 2_699_999, 2_700_000)
+        val next = file("a", "[RD⚡] Comet 1080p", "Show.S01E02.1080p.WEB-DL.mkv", release = "x")
+        h.source.value = snapshot(e2, listOf(group("a", e2, listOf(next))))
+        h.now += 10_000
+        var stopped = false
+        h.quick.prepare("series", "show", e2, startOver = true, bingeGroup = "comet|x") { stopped = true; true }
+        watching.cancel()
+        assertTrue(stopped)
+        assertTrue(h.quick.state.value.prepared)
+        assertSame(next.payload, h.quick.state.value.result!!.selection!!.stream.payload)
+        assertEquals(1, h.commands.size)
+    }
+
+    @Test fun backingOutOfTheCountdownReopensAnInterruptedSourceList() = Harness().use { h ->
+        val model = BrowseViewModel(h.source, { h.commands += it }, h.scope)
+        model.openDetails("series", "show")
+        h.source.value = CoreSnapshot(addons = addons, details = media, selectedMetaId = "show")
+        model.openStreams("series", e1)
+        val playing = file("a", "[RD⚡] Comet 1080p", "Show.S01E01.1080p.WEB-DL.mkv")
+        h.source.value = snapshot(e1, listOf(group("a", e1, listOf(playing)), group("b", e1, emptyList(), loading = true)))
+        h.commands.clear()
+        model.resumeSourcePicker(1_000, refresh = false)
+        assertTrue("the old list is still loading in the core", h.loads.isEmpty())
+        h.quick.nextEpisode.prepare("series", "show", e2, null, ended = true)
+        h.source.value = snapshot(e2, listOf(group("a", e2, emptyList())))
+        h.quick.cancel()
+        model.resumeSourcePicker(0, refresh = false)
+        assertEquals(listOf(e2, e1), h.loads.map { it.videoId })
+        assertTrue(h.loads.last().forceReload)
+        assertSame(playing, model.selectStream(playing)!!.stream)
+    }
+
+    @Test fun reachingTheEndWithoutACreditsLookupStillUsesTheCountdown() = Harness().use { h ->
+        h.source.value = snapshot(e1, listOf(group("b", e1, emptyList(), loading = true)))
+        h.quick.nextEpisode.prepare("series", "show", e2, null, ended = true)
+        assertEquals(e2, h.loads.single().videoId)
+        h.quick.prepare("series", "show", e2, startOver = true)
+        h.quick.nextEpisode.playerLeft()
+        h.source.value = snapshot(e2, listOf(group("a", e2, listOf(
+            file("a", "[RD⚡] Comet 1080p", "Show.S01E02.1080p.WEB-DL.mkv")))))
+        assertTrue(h.quick.state.value.prepared)
+        assertEquals(1, h.loads.size)
+    }
+
     @Test fun whenTheEpisodePlayingsListingDoesNotSettleThisLookIsSkippedAndALaterOneTriesAgain() = Harness().use { h ->
         val model = BrowseViewModel(h.source, { h.commands += it }, h.scope)
         model.openDetails("series", "show")

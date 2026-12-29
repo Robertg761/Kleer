@@ -30,6 +30,12 @@ app="$work/Kleer.app"
 ditto desktop/build/compose/binaries/main/app/Kleer.app "$app"
 plist="$app/Contents/Info.plist"
 plutil -replace CFBundleShortVersionString -string "$version" "$plist"
+plutil -replace LSMinimumSystemVersion -string 12.0 "$plist"
+# Declare the app's language independently of the localizations in the runtime and Sparkle.
+plutil -replace CFBundleDevelopmentRegion -string en "$plist"
+plutil -replace CFBundleLocalizations -json '["en"]' "$plist"
+network_usage="Kleer uses your local network to play videos from media servers and connect to local addons."
+plutil -replace NSLocalNetworkUsageDescription -string "$network_usage" "$plist"
 if [[ -n "$key" ]]; then
   sparkle="$PWD/desktop/build/sparkle/distribution"
   frameworks="$app/Contents/Frameworks"
@@ -47,7 +53,6 @@ if [[ -n "$key" ]]; then
   plutil -insert SURequireFeedBundleIdentifier -bool YES "$plist"
   plutil -insert SUSignedFeedFailureExpirationInterval -integer 0 "$plist"
   plutil -insert SUAllowsKeyRotationBeforeExtraction -bool NO "$plist"
-  plutil -replace LSMinimumSystemVersion -string 12.0 "$plist"
 fi
 
 # jpackage and Sparkle provide their own nested signatures. Seal the finished outer bundle last.
@@ -71,11 +76,23 @@ bundle="$work/Kleer/Kleer.app"
 codesign --verify --deep --strict "$bundle"
 lipo "$bundle/Contents/MacOS/Kleer" -verify_arch arm64
 [[ "$(plutil -extract CFBundleShortVersionString raw "$bundle/Contents/Info.plist")" == "$version" ]]
+[[ "$(plutil -extract CFBundleDevelopmentRegion raw "$bundle/Contents/Info.plist")" == en ]]
+[[ "$(plutil -extract CFBundleLocalizations.0 raw "$bundle/Contents/Info.plist")" == en ]]
+[[ "$(plutil -extract NSLocalNetworkUsageDescription raw "$bundle/Contents/Info.plist")" == "$network_usage" ]]
 for lib in libmpv.2 libstremio_core_kotlin libkleer_piececopy libkleer_video libtorrent4j; do
   lipo "$bundle/Contents/app/resources/$lib.dylib" -verify_arch arm64
 done
-# A valid signature and architecture do not guarantee that dyld can load the Rust bridge.
-"$python" -c 'import ctypes, sys; ctypes.CDLL(sys.argv[1])' "$bundle/Contents/app/resources/libstremio_core_kotlin.dylib"
+# A valid signature and CPU type alone cannot tell us whether dyld accepts the finished libraries.
+"$python" - "$bundle/Contents/app/resources" <<'PY'
+import ctypes
+from pathlib import Path
+import sys
+
+resources = Path(sys.argv[1])
+ctypes.CDLL(str(resources / "libstremio_core_kotlin.dylib"))
+copier = ctypes.CDLL(str(resources / "libkleer_piececopy.dylib"))
+getattr(copier, "Java_app_kleer_playback_torrent_NativePieceCopy_copyInto")
+PY
 if [[ -n "$key" ]]; then
   [[ "$(plutil -extract SUPublicEDKey raw "$bundle/Contents/Info.plist")" == "$key" ]]
   [[ "$(plutil -extract SUFeedURL raw "$bundle/Contents/Info.plist")" == "$feed" ]]

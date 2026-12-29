@@ -97,7 +97,8 @@ class LibraryUndoRestartTest {
         compose.runOnIdle { model = ViewModelProvider(compose.activity)[BrowseViewModel::class.java] }
         await { model.state.value.library.any { it.id == metaId && it.inLibrary } }
         assertEmptyBrowse(core, model)
-        compose.onNodeWithContentDescription("More actions for ${before.name}").performScrollTo().performClick()
+        // The title appears in both Continue watching and the grid. Use the first visible card.
+        compose.onAllNodesWithContentDescription("More actions for ${before.name}").onFirst().assertIsDisplayed().performClick()
         compose.onNodeWithText("Remove from library").performClick()
         await { core.state.value.library.any { it.id == metaId && !it.inLibrary } }
         compose.onNodeWithText("Removed ${before.name}").assertExists()
@@ -106,7 +107,9 @@ class LibraryUndoRestartTest {
         // An in-progress title appears in the Continue watching row and in the grid.
         compose.onAllNodesWithText(before.name).onFirst().assertExists()
         val restored = core.state.value.library.single { it.id == metaId }
-        assertEquals(before, restored)
+        // Undo is itself a synced library change. Only its modification time should move.
+        assertTrue(restored.modifiedAt > before.modifiedAt)
+        assertEquals(before.copy(modifiedAt = restored.modifiedAt), restored)
         assertEmptyBrowse(core, model)
         await { durableItem()?.let { item ->
             val state = item.getValue("state").jsonObject

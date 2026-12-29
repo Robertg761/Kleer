@@ -40,6 +40,56 @@ class Media3LanguagePreferencesTest {
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
     private fun main(action: () -> Unit) = instrumentation.runOnMainSync(action)
 
+    @Test fun offFollowsThePlayingAudioAcrossOverridesAndAutomaticSelection() = runBlocking {
+        val fixture = Fixture("audio-languages.mkv")
+        try {
+            val off = PlaybackOptions(preferredAudioLanguage = "de", subtitlesEnabled = false)
+            fixture.start(off)
+            fixture.await { fixture.playingAudio("de") && fixture.lastTracks?.subtitles?.size == 2 }
+            main {
+                fixture.assertOnlyForcedGermanSelected()
+                fixture.engine.selectAudio(fixture.audioId("en"))
+            }
+            fixture.await { fixture.playingAudio("en") }
+            main {
+                assertFalse("German forced or default subtitles under English audio",
+                    fixture.lastTracks!!.subtitles.any { it.selected })
+                assertEquals(listOf("de"), fixture.raw.trackSelectionParameters.preferredAudioLanguages)
+                fixture.engine.selectAudioAutomatically()
+            }
+            fixture.await { fixture.playingAudio("de") }
+            main {
+                fixture.assertOnlyForcedGermanSelected()
+                fixture.engine.applyOptions(off.copy(preferredAudioLanguage = "en"))
+            }
+            fixture.await { fixture.playingAudio("en") }
+            main { assertFalse(fixture.lastTracks!!.subtitles.any { it.selected }) }
+            // The UI's "Use system audio language" clears both the preference and the override.
+            val system = preferredAudioLanguages(null, androidx.media3.common.util.Util.getSystemLanguageCodes().toList())
+            val first = system.firstOrNull { code -> listOf("de", "en", "fr").any { samePlaybackLanguage(code, it) } }
+            val expected = if (samePlaybackLanguage(first, "en")) "en" else "de" // default or commentary fallback
+            main {
+                fixture.engine.applyOptions(off.copy(preferredAudioLanguage = null))
+                fixture.engine.selectAudioAutomatically()
+            }
+            fixture.await { fixture.playingAudio(expected) }
+            main {
+                assertEquals(system, fixture.raw.trackSelectionParameters.preferredAudioLanguages)
+                if (expected == "de") fixture.assertOnlyForcedGermanSelected()
+                else assertFalse(fixture.lastTracks!!.subtitles.any { it.selected })
+            }
+        } finally { fixture.close() }
+    }
+
+    @Test fun offFollowsTheMainAudioWhenThePreferredLanguageOnlyHasCommentary() = runBlocking {
+        val fixture = Fixture("audio-languages.mkv")
+        try {
+            fixture.start(PlaybackOptions(preferredAudioLanguage = "fr", subtitlesEnabled = false))
+            fixture.await { fixture.playingAudio("de") && fixture.lastTracks?.subtitles?.size == 2 }
+            main { fixture.assertOnlyForcedGermanSelected() }
+        } finally { fixture.close() }
+    }
+
     @Test fun preferredLanguagesApplyBeforeRegistrationAndSelectInitiallyAvailableSubtitle() = runBlocking {
         val fixture = Fixture()
         try {
@@ -276,7 +326,7 @@ class Media3LanguagePreferencesTest {
         }
     }
 
-    private inner class Fixture {
+    private inner class Fixture(asset: String = "torrent-fixtures/test-pattern.mp4") {
         private val server = MockWebServer()
         private val mediaUrl: String
         val subtitle: ExternalSubtitle
@@ -288,7 +338,8 @@ class Media3LanguagePreferencesTest {
         private var initialized = false
 
         init {
-            val bytes = instrumentation.context.assets.open("torrent-fixtures/test-pattern.mp4").use { it.readBytes() }
+            val bytes = instrumentation.context.assets.open(asset).use { it.readBytes() }
+            val mime = if (asset.endsWith(".mkv")) "video/x-matroska" else "video/mp4"
             server.dispatcher = object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse {
                     if (request.path == "/fixture.vtt") return MockResponse().setHeader("Content-Type", "text/vtt")
@@ -299,13 +350,13 @@ class Media3LanguagePreferencesTest {
                     val end = range?.groupValues?.get(2)?.toIntOrNull()?.coerceAtMost(bytes.lastIndex) ?: bytes.lastIndex
                     if (start !in bytes.indices || end < start) return MockResponse().setResponseCode(416)
                     return MockResponse().setResponseCode(if (range == null) 200 else 206)
-                        .setHeader("Content-Type", "video/mp4").setHeader("Accept-Ranges", "bytes")
+                        .setHeader("Content-Type", mime).setHeader("Accept-Ranges", "bytes")
                         .apply { if (range != null) setHeader("Content-Range", "bytes $start-$end/${bytes.size}") }
                         .setBody(Buffer().write(bytes, start, end - start + 1))
                 }
             }
             server.start()
-            mediaUrl = server.url("/media.mp4").toString()
+            mediaUrl = server.url("/${asset.substringAfterLast('/')}").toString()
             subtitle = ExternalSubtitle("fixture", "en", server.url("/fixture.vtt").toString())
             missingSubtitleUrl = server.url("/missing-subtitle").toString()
         }
@@ -324,6 +375,16 @@ class Media3LanguagePreferencesTest {
         }
 
         fun selectedSubtitle() = lastTracks?.subtitles?.firstOrNull { it.id == "external:fixture" && it.selected }
+        fun playingAudio(language: String) = lastTracks?.audio?.singleOrNull { it.selected }?.language == language
+        fun audioId(language: String) = lastTracks!!.audio.single { it.language == language }.id
+        fun assertOnlyForcedGermanSelected() {
+            val selected = raw.currentTracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }.flatMap { group ->
+                (0 until group.length).filter(group::isTrackSelected).map(group::getTrackFormat)
+            }
+            assertEquals(1, selected.size)
+            assertEquals("de", normalizePlaybackLanguage(selected.single().language))
+            assertTrue(selected.single().selectionFlags and C.SELECTION_FLAG_FORCED != 0)
+        }
         suspend fun await(condition: () -> Boolean) {
             try {
                 withTimeout(15_000) {

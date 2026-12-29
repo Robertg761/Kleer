@@ -290,7 +290,7 @@ class BrowseViewModel internal constructor(private val source: StateFlow<CoreSna
         // episode's (NextEpisodePrefetch.STALE_MS from when it was asked for); an older one is asked for again.
         val fresh = listed?.let { (video, at) -> video == "${meta.id}/$videoId" && clock() - at <= NextEpisodePrefetch.STALE_MS } == true
         val kept = state.value.takeIf { fresh && cached == null && source.value.selectedMetaId == meta.id && it.videoId == videoId && it.metaId == meta.id && !it.streamsLoading &&
-            it.streams.isNotEmpty() && it.streams.all { group -> group.type == type && group.videoId == videoId } }
+            it.streams.isNotEmpty() && it.streams.all { group -> !group.loading && group.type == type && group.videoId == videoId } }
         if (kept != null) {
             mutableState.value = kept.copy(loading = false, message = null)
             persistSelection()
@@ -324,6 +324,15 @@ class BrowseViewModel internal constructor(private val source: StateFlow<CoreSna
         }
     }
     fun reloadStreams() = retryStreams()
+    /** At the end of playback, look-ahead can move the core on before the last old provider answers. */
+    internal fun resumeSourcePicker(positionMs: Long, refresh: Boolean) {
+        resumeAt(positionMs)
+        val current = state.value
+        val listing = source.value
+        val interrupted = (current.streamsLoading || current.streams.any { it.loading }) &&
+            (listing.selectedMetaId != current.metaId || listing.selectedVideoId != current.videoId)
+        if (refresh || interrupted) retryStreams()
+    }
     fun resumeAt(positionMs: Long?) { resumeOverride = positionMs?.coerceAtLeast(0); persistSelection() }
     fun selectStream(stream: StreamDescriptor): SelectedStream? {
         val current = state.value

@@ -1,5 +1,6 @@
 package app.kleer.browse
 
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.SavedStateHandle
 import androidx.compose.foundation.layout.Box
@@ -9,7 +10,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.InputMode
-import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -18,6 +18,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.platform.LocalDensity
+import androidx.test.platform.app.InstrumentationRegistry
 import app.kleer.core.*
 import app.kleer.ui.KleerTheme
 import kotlinx.coroutines.CoroutineScope
@@ -70,7 +71,7 @@ class BrowseAccessibilityTest {
         compose.onNodeWithContentDescription("Remove The Film from library").assertExists()
     }
 
-    @Test fun emptySourcePickerOffersProviderSetupAndRefresh() {
+    @Test fun emptySourcePickerWithNoProviderOffersSetup() {
         val model = model()
         var setup = false
         val media = MediaItem("film", "movie", "The Film", payload = buildJsonObject {})
@@ -82,7 +83,7 @@ class BrowseAccessibilityTest {
         }
         compose.onNodeWithText("Add a source addon").performClick()
         assertTrue(setup)
-        compose.onNodeWithText("Refresh sources").assertExists()
+        compose.onNodeWithText("None of your addons offers sources", substring = true).assertIsDisplayed()
     }
     @Test fun restoredSourceMetadataFailureOffersEnabledRefresh() {
         val source = MutableStateFlow(CoreSnapshot())
@@ -95,7 +96,7 @@ class BrowseAccessibilityTest {
         }
         compose.runOnIdle { source.value = CoreSnapshot(selectedMetaId = "film", detailsLoading = false,
             errors = listOf(CoreError(CoreOperation.DETAILS, "film", CoreErrorCategory.NETWORK))) }
-        compose.onNodeWithText("Refresh sources").assertIsEnabled().performClick()
+        compose.onNodeWithText("Try again").assertIsEnabled().performClick()
         compose.runOnIdle { assertTrue(commands.filterIsInstance<CoreCommand.LoadDetails>().last().forceReload) }
     }
 
@@ -217,7 +218,7 @@ class BrowseAccessibilityTest {
         compose.onNodeWithText("Configuration notice").assertExists()
     }
 
-    @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class, ExperimentalTestApi::class)
+    @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
     @Test fun televisionReturnsFocusToEveryDetailLaunchAction() {
         val model = model()
         val media = MediaItem("film", "series", "The Film", videos = listOf(VideoInfo("episode", "Finale", null, null, null)), payload = buildJsonObject {})
@@ -236,25 +237,29 @@ class BrowseAccessibilityTest {
                 }
             }
         }
+        val host = compose.activity.window.decorView
+        val remote = InstrumentationRegistry.getInstrumentation()
+        fun activate(node: SemanticsNodeInteraction) {
+            node.performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
+            remote.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
+        }
         for (label in listOf("Resume The Film", "Start The Film over", "Choose source for The Film", "Play The Film, Finale")) {
             // Start over and Choose source are rows of the TV's More sheet (issue #34).
             val inMore = label.startsWith("Start ") || label.startsWith("Choose source")
-            if (inMore) {
-                compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasContentDescription("More actions for The Film"))
-                compose.onNodeWithContentDescription("More actions for The Film").performClick()
-                compose.onNodeWithContentDescription(label).performClick()
-            } else {
-                compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasContentDescription(label))
-                compose.onNodeWithContentDescription(label).performSemanticsAction(SemanticsActions.RequestFocus)
-                compose.onNodeWithContentDescription(label).performKeyInput { pressKey(Key.DirectionCenter) }
-            }
-            compose.runOnIdle { assertEquals("sources", pane) }
-            compose.onNodeWithText("Back to details").performSemanticsAction(SemanticsActions.RequestFocus)
-            compose.onNodeWithText("Back to details").assertIsFocused()
-            compose.onNodeWithText("Back to details").performKeyInput { pressKey(Key.DirectionCenter) }
-            compose.runOnIdle { assertEquals("details", pane) }
-            // A row of the More sheet hands its return to the More button.
             val returnsTo = if (inMore) "More actions for The Film" else label
+            compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasContentDescription(returnsTo))
+            activate(compose.onNodeWithContentDescription(returnsTo))
+            if (inMore) {
+                // Keep using the remote in the dialog. A tap would return the phone to touch mode.
+                // Android assigns the dialog its own window independently of Compose focus.
+                compose.waitUntil(5_000) { !host.hasWindowFocus() }
+                activate(compose.onNodeWithContentDescription(label))
+                compose.waitUntil(5_000) { host.hasWindowFocus() }
+            }
+            compose.runOnIdle { assertEquals(label, "sources", pane) }
+            activate(compose.onNodeWithText("Back to details"))
+            compose.runOnIdle { assertEquals(label, "details", pane) }
+            // A row of the More sheet hands its return to the More button.
             try {
                 compose.onNodeWithContentDescription(returnsTo).assertIsDisplayed().assertIsFocused()
             } catch (failure: AssertionError) {

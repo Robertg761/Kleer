@@ -29,6 +29,7 @@ import app.kleer.core.CoreSnapshot
 import app.kleer.core.MediaItem
 import app.kleer.ui.CinemaBackground
 import app.kleer.ui.KleerTheme
+import app.kleer.ui.TvMetrics
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -117,7 +118,9 @@ class TvCatalogNavigationTest {
         val pixels = compose.onRoot().captureToImage().toPixelMap()
         val y = bounds.center.y.roundToInt().coerceIn(0, pixels.height - 1)
         val left = bounds.left.roundToInt()
-        val visibleMintOutline = ((left - 10).coerceAtLeast(0)..(left + 10).coerceAtMost(pixels.width - 1)).any { x ->
+        // The focus target includes the space reserved for the ring. Its size is in dp, even on a 2x TV.
+        val bleed = with(compose.density) { TvMetrics.focusBleed.roundToPx() }
+        val visibleMintOutline = (left.coerceAtLeast(0)..(left + bleed).coerceAtMost(pixels.width - 1)).any { x ->
             val color = pixels[x, y]
             color.green > 0.75f && color.red in 0.3f..0.6f && color.blue in 0.6f..0.85f
         }

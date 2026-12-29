@@ -33,6 +33,7 @@ class TvShellNavigationTest {
     @Test fun backFromLibraryReturnsHomeBeforeActivityExit() = shell { exits ->
         activate("Library")
         compose.onNodeWithText("Your library").assertExists()
+        returnToLibraryRail()
         back()
         assertEquals("Back in a TV root section must return Home first", 0, exits())
         action("Home").assertIsFocused()
@@ -53,20 +54,20 @@ class TvShellNavigationTest {
     @Test fun returningHomeWithBackKeepsRailAheadOfSavedContentFocus() = shell { exits ->
         focus("More info")
         activate("Library")
+        returnToLibraryRail()
         back()
         assertEquals(0, exits())
         action("Home").assertIsFocused()
     }
 
-    @Test fun emptyLibraryBrowseHomeReturnsHomeWithRailFocus() = shell {
+    @Test fun emptyLibraryBrowseHomeReturnsToHomeContent() = shell {
         focus("More info")
         activate("Library")
         compose.onNode(hasScrollToNodeAction() and SemanticsMatcher.keyIsDefined(
             androidx.compose.ui.semantics.SemanticsProperties.VerticalScrollAxisRange))
             .performScrollToNode(hasText("Browse Home"))
         activate("Browse Home")
-        compose.onNodeWithText("More info").assertExists()
-        action("Home").assertIsFocused()
+        awaitFocus("More info")
     }
 
     @Test fun leftFromSettingsContentReturnsToSelectedRailItem() = shell {
@@ -110,6 +111,7 @@ class TvShellNavigationTest {
         shell(driver) {
             focus("More info")
             activate("Library")
+            returnToLibraryRail()
             driver.rowsVisible = false
             compose.waitUntil(5_000) { core.state.value.catalogRows.isEmpty() }
             back()
@@ -180,6 +182,15 @@ class TvShellNavigationTest {
     }
 
     private fun action(label: String) = compose.onNode(hasText(label) and hasClickAction() and isEnabled())
+    private fun awaitFocus(label: String) {
+        compose.waitUntil(5_000) { compose.onAllNodes(hasText(label) and isFocused()).fetchSemanticsNodes().isNotEmpty() }
+    }
+    private fun returnToLibraryRail() {
+        // OK on a rail destination enters its content. The first Back returns to that section's rail.
+        awaitFocus("Browse Home")
+        back()
+        awaitFocus("Library")
+    }
     private fun focus(label: String) {
         action(label).performSemanticsAction(SemanticsActions.RequestFocus)
         action(label).assertIsFocused()

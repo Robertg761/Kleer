@@ -394,8 +394,7 @@ internal val PhoneShortcut = mutableStateOf<String?>(null)
         else if (state.details != null && state.videoId != null) {
             // A dead link usually means every cached link from that addon is stale: fetch fresh ones.
             val stale = player.state.value.failure in setOf(PlaybackFailure.EXPIRED, PlaybackFailure.NOT_MEDIA)
-            stopPlaybackForSourcePicker(player, model)
-            if (stale) model.retryStreams()
+            stopPlaybackForSourcePicker(player, model, refresh = stale)
             // Started from a feature page (FeaturePaneEnv.play): Back from the sources goes to that page.
             if (playbackOrigin in app.kleer.features.FeaturePaneRoutes) streamsBack = playbackOrigin
             pane = "streams"
@@ -578,12 +577,19 @@ internal val PhoneShortcut = mutableStateOf<String?>(null)
             catalogReturn++
         }
         else if (!television) { section = "Home"; model.openHome() }
-        else if (homeRailElsewhere) runCatching { railFocus.getValue("Home").requestFocus() }
-        // Back in a section's content goes to that section on the rail; Back on the rail goes Home.
-        else if (section != "Home" && !railHasFocus) runCatching { railFocus.getValue(section).requestFocus() }
         else {
-            if (section != "Home") { section = "Home"; model.openHome() }
-            homeRailRequested = true
+            // A system Back can arrive without a preview key. Stop both the cold-start and section
+            // entry attempts here, or a pending retry takes focus straight back off the rail.
+            userKeyed = true
+            catalogReturn = 0
+            when {
+                homeRailElsewhere -> runCatching { railFocus.getValue("Home").requestFocus() }
+                section != "Home" && !railHasFocus -> runCatching { railFocus.getValue(section).requestFocus() }
+                else -> {
+                    if (section != "Home") { section = "Home"; model.openHome() }
+                    homeRailRequested = true
+                }
+            }
         }
     }
     LaunchedEffect(catalogReturn) {
@@ -906,7 +912,7 @@ internal val PhoneShortcut = mutableStateOf<String?>(null)
                 if (pane == "player") Box(Modifier.fillMaxSize().then(if (television) Modifier else topInset)) {
                     PlayerScreen(player, onChooseSource = ::leavePlayerThroughBlack, onBack = ::back,
                         onRefreshSources = if (noCatalog || state.details == null || state.videoId == null) null else {
-                            { stopPlaybackForSourcePicker(player, model); model.retryStreams(); revealPlayerChange { pane = "streams" } }
+                            { stopPlaybackForSourcePicker(player, model, refresh = true); revealPlayerChange { pane = "streams" } }
                         },
                         onStopPlayback = {
                             if (player.directSource.value != null) { player.stop(); pane = directBackTarget(playbackOrigin) }
@@ -1181,10 +1187,9 @@ internal fun playerBackTarget(origin: String, importPlayback: Boolean, failed: B
 }
 
 /** Terminate playback while returning to the still-open episode source picker. */
-internal fun stopPlaybackForSourcePicker(player: PlaybackController, model: BrowseViewModel) {
+internal fun stopPlaybackForSourcePicker(player: PlaybackController, model: BrowseViewModel, refresh: Boolean = false) {
     val failed = player.state.value.phase == PlaybackPhase.FAILED
-    model.resumeAt(player.stopForSourcePicker())
-    if (failed) model.retryStreams()
+    model.resumeSourcePicker(player.stopForSourcePicker(), refresh || failed)
 }
 
 /** What the loading screen shows of the title being started. */

@@ -1,14 +1,24 @@
-# Only the parts of the Supabase config Kleer relies on. Both functions do their own auth.
+# Local development only. For hosted sign-in email settings, see supabase/README.md.
 project_id = "kleer"
 
 [functions.kleer]
+# The function checks Kleer sessions itself.
 verify_jwt = false
 
 [auth]
 enable_signup = true
 
 [auth.email]
-enable_signup = true
-enable_confirmations = false
+enabled = true
+# Exercise the confirmation template on first sign-in, then the magic link template.
+enable_confirmations = true
 otp_length = 6
 otp_expiry = 600
+
+[auth.email.template.confirmation]
+subject = "Your Kleer sign-in code"
+content_path = "./supabase/templates/sign-in-code.html"
+
+[auth.email.template.magic_link]
+subject = "Your Kleer sign-in code"
+content_path = "./supabase/templates/sign-in-code.html"

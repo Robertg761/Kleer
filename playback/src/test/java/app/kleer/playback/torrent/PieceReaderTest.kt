@@ -1,5 +1,9 @@
 package app.kleer.playback.torrent
 
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.*
 import kotlinx.coroutines.test.*
 import org.junit.Assert.*
@@ -25,6 +29,134 @@ class PieceReaderTest {
     private fun layout(piece: Int = 4, total: Long = 10, offset: Long = 2, size: Long = 7) =
         TorrentLayout(piece, total, listOf(TorrentFile(0, "film.mkv", offset, size)))
     private fun reader(layout: TorrentLayout, source: VerifiedPieceSource) = PieceReader(layout, layout.files.single(), source)
+
+    @Test fun cachedBlockingReadsKeepPieceAndFileBoundsWithoutRunningTheEventLoop() = runBlocking {
+        val source = BytesSource(mapOf(0 to byteArrayOf(10,11,12,13), 1 to byteArrayOf(14,15,16,17), 2 to byteArrayOf(18,19)))
+        val reader = reader(layout(), source)
+        val output = ByteArray(9) { 99 }
+        reader.seek(0)
+        repeat(3) { reader.readBlocking(output, 0, output.size) }
+        val oldId = source.calls.first().first
+        reader.seek(1)
+        output.fill(99)
+
+        // A nested runBlocking would drain this task before returning the cached bytes.
+        val queued = launch { }
+        assertThrows(IllegalArgumentException::class.java) { reader.readBlocking(output, 2, 8) }
+        assertEquals(0, reader.readBlocking(output, 1, 0))
+        assertEquals(1, reader.readBlocking(output, 1, 8))
+        assertEquals(4, reader.readBlocking(output, 2, 7))
+        assertEquals(1, reader.readBlocking(output, 6, 3))
+        assertEquals(-1, reader.readBlocking(output, 7, 2))
+        assertFalse(queued.isCompleted)
+        assertArrayEquals(byteArrayOf(99,13,14,15,16,17,18,99,99), output)
+        assertEquals(listOf(0,1,2), source.reads.map { it.second })
+        val id = source.calls.last().first
+        assertNotEquals(oldId, id)
+        assertEquals(listOf(Triple(id,0,2), Triple(id,1,2), Triple(id,2,2)), source.calls.takeLast(3))
+        reader.close()
+        queued.join()
+    }
+
+    @Test fun cachedBlockingReadHonorsThreadInterruptionWithoutConsumingBytes() {
+        val reader = reader(layout(), BytesSource(mapOf(0 to byteArrayOf(10,11,12,13))))
+        reader.seek(0)
+        val output = ByteArray(1)
+        assertEquals(1, reader.readBlocking(output, 0, 1))
+        try {
+            Thread.currentThread().interrupt()
+            assertThrows(InterruptedException::class.java) { reader.readBlocking(output, 0, 1) }
+        } finally { Thread.interrupted() }
+        assertEquals(12, output[0].toInt())
+        assertEquals(1, reader.readBlocking(output, 0, 1))
+        assertEquals(13, output[0].toInt())
+        reader.close()
+    }
+
+    @Test fun seekAndCloseInterruptReadsWaitingOnTheCacheBeforeEitherHitOrMiss() {
+        val pool = Executors.newFixedThreadPool(2)
+        try {
+            for (cached in listOf(true, false)) for (close in listOf(true, false)) {
+                val layout = layout()
+                val cache = VerifiedPieceCache()
+                val crossing = CountDownLatch(1)
+                val pieces = BytesSource(mapOf(0 to byteArrayOf(10,11,12,13), 1 to byteArrayOf(14,15,16,17)))
+                val source = object : VerifiedPieceSource by pieces {
+                    var armed = false
+                    override fun prioritize(readerId: Long, firstPiece: Int, lastPiece: Int) {
+                        pieces.prioritize(readerId, firstPiece, lastPiece)
+                        if (armed && firstPiece == 1) crossing.countDown()
+                    }
+                }
+                val reader = PieceReader(layout, layout.files.single(), source, cache)
+                val output = ByteArray(2)
+                if (cached) {
+                    reader.seek(2)
+                    reader.readBlocking(output, 0, 2)
+                }
+                reader.seek(0)
+                reader.readBlocking(output, 0, 2)
+                source.armed = true
+
+                // Hold the cache while the read crosses into piece 1. It must release the
+                // reader monitor so close/seek can finish before the cache is available.
+                lateinit var waiting: Future<Result<Int>>
+                cache.ifCached(0) {
+                    waiting = pool.submit<Result<Int>> { runCatching { reader.readBlocking(output, 0, 2) } }
+                    assertTrue(crossing.await(3, TimeUnit.SECONDS))
+                    pool.submit { if (close) reader.close() else reader.seek(1) }.get(3, TimeUnit.SECONDS)
+                }
+                assertTrue(waiting.get(3, TimeUnit.SECONDS).exceptionOrNull() is CancellationException)
+                assertArrayEquals(byteArrayOf(12,13), output)
+                assertEquals(if (cached) 2 else 1, pieces.reads.size)
+                if (!close) {
+                    assertEquals(1, reader.readBlocking(output, 0, 1))
+                    assertEquals(13, output[0].toInt())
+                }
+                reader.close()
+            }
+        } finally { pool.shutdownNow() }
+    }
+
+    @Test fun cachedReadWaitsForItsOwnPreviousReadButNotAnotherReadersMiss() = runTest {
+        val release = CompletableDeferred<Unit>()
+        val pieces = BytesSource(mapOf(0 to byteArrayOf(10,11,12,13), 1 to byteArrayOf(14,15,16,17)))
+        val source = object : VerifiedPieceSource by pieces {
+            override suspend fun readVerifiedPiece(readerId: Long, index: Int): ByteArray {
+                if (index == 0) withContext(NonCancellable) { release.await() }
+                return pieces.readVerifiedPiece(readerId, index)
+            }
+        }
+        val layout = layout()
+        val cache = VerifiedPieceCache()
+        val a = PieceReader(layout, layout.files.single(), source, cache)
+        val b = PieceReader(layout, layout.files.single(), source, cache)
+        val stale = byteArrayOf(99)
+        val output = ByteArray(2)
+        a.seek(2)
+        a.read(ByteArray(1), 0, 1)
+        a.seek(0)
+        val old = async { runCatching { a.read(stale, 0, 1) } }
+        runCurrent()
+        a.seek(2)
+        b.seek(3)
+        runCurrent()
+        val same = async { a.read(output, 0, 1) }
+        val other = async(start = CoroutineStart.UNDISPATCHED) { b.read(output, 1, 1) }
+        try {
+            assertTrue(other.isCompleted)
+            runCurrent()
+            assertTrue(old.isCompleted)
+            assertTrue(old.await().exceptionOrNull() is CancellationException)
+            assertFalse(same.isCompleted)
+        } finally { release.complete(Unit) }
+        assertEquals(1, same.await())
+        assertEquals(1, other.await())
+        assertArrayEquals(byteArrayOf(14,15), output)
+        assertArrayEquals(byteArrayOf(99), stale)
+        a.close()
+        b.close()
+    }
 
     // Removing file-offset translation exposes neighboring files; treating the last piece as full leaks or rejects valid bytes.
     @Test fun sharedBoundariesAndShortLastPieceYieldOnlySelectedBytes() = runTest {
@@ -117,6 +249,78 @@ class PieceReaderTest {
         assertEquals(listOf(8..9),source.priorities.values.toList())
         reader.close(); assertTrue(source.priorities.isEmpty())
     }
+    @Test fun onlyTheFullyEvictedPieceIsReusedAndTheShortTailGetsItsOwnArray() = runTest {
+        val size = 8
+        val total = 3L * size + 2
+        val entries = mutableListOf<ByteArray>()
+        val source = object : ReusablePieceSource {
+            override suspend fun readVerifiedPiece(readerId: Long, index: Int, destination: ByteArray?): ByteArray {
+                if (index == 2) assertSame(entries[1], destination) else assertNull(destination)
+                val result = destination ?: ByteArray(if (index == 3) 2 else size)
+                result.fill((index + 1).toByte())
+                entries += result
+                return result
+            }
+            override fun prioritize(readerId: Long, firstPiece: Int, lastPiece: Int) {}
+            override fun cancelReader(readerId: Long) {}
+        }
+        val layout = layout(size, total, 0, total)
+        val reader = PieceReader(layout, layout.files.single(), source, VerifiedPieceCache(2 * size))
+        val output = ByteArray(4)
+        suspend fun readPiece(index: Int) {
+            reader.seek(index.toLong() * size)
+            val count = reader.read(output, 0, output.size)
+            assertEquals(if (index == 3) 2 else 4, count)
+            assertTrue(output.take(count).all { it.toInt() == index + 1 })
+        }
+        readPiece(0)
+        readPiece(1)
+        readPiece(0) // Keep 0 hot so the next miss must evict 1.
+        readPiece(2)
+        readPiece(0)
+        readPiece(3)
+        assertEquals(4, entries.size)
+        assertEquals(2, entries.last().size)
+        reader.close()
+    }
+
+    @Test fun aCancelledRefillCannotExposeOldBytesOrRecycleItsDestinationTwice() = runTest {
+        val size = 16
+        val original = ByteArray(size) { 1 }
+        val handedOff = CompletableDeferred<Unit>()
+        val source = object : ReusablePieceSource {
+            override suspend fun readVerifiedPiece(readerId: Long, index: Int, destination: ByteArray?): ByteArray {
+                if (index == 1) {
+                    assertSame(original, destination)
+                    handedOff.complete(Unit)
+                    awaitCancellation()
+                }
+                assertNull(destination)
+                return if (index == 0) original else ByteArray(size) { 3 }
+            }
+            override fun prioritize(readerId: Long, firstPiece: Int, lastPiece: Int) {}
+            override fun cancelReader(readerId: Long) {}
+        }
+        val layout = layout(size, 3L * size, 0, 3L * size)
+        val reader = PieceReader(layout, layout.files.single(), source, VerifiedPieceCache(size))
+        val output = ByteArray(2)
+        reader.seek(0)
+        reader.read(output, 0, 2)
+        reader.seek(size.toLong())
+        output.fill(99)
+        val cancelled = async { reader.read(output, 0, 2) }
+        handedOff.await()
+        reader.seek(2L * size)
+        cancelled.join()
+        assertTrue(cancelled.isCancelled)
+        assertArrayEquals(byteArrayOf(99, 99), output)
+        reader.read(output, 0, 2)
+        original.fill(42) // A late write still owns only the abandoned buffer.
+        reader.read(output, 0, 2)
+        assertArrayEquals(byteArrayOf(3, 3), output)
+        reader.close()
+    }
+
     @Test fun cacheEvictsAtSixteenMiBAndAllowsOnlyOneOversizedPiece() = runTest {
         suspend fun exercise(pieceSize:Int) {
             val source=BytesSource((0..3).associateWith { index -> ByteArray(pieceSize){index.toByte()} })
@@ -215,6 +419,18 @@ class PieceReaderTest {
         try { reader.read(output,0,1); fail("Refused grant must fail the read") } catch (e: TorrentSessionException) { assertEquals(TorrentSessionFailure.LIMIT,e.failure) }
         assertEquals(1,reader.read(output,0,1)); assertEquals(14,output[0].toInt())
         assertEquals(listOf(0..2,1..2),pieces.calls.map { it.second..it.third })
+
+        // Repeat with both pieces cached and a range ending one byte into the second.
+        reader.seek(0, 3)
+        assertEquals(2, reader.readBlocking(output, 0, 2))
+        refusals = 1
+        assertThrows(TorrentSessionException::class.java) { reader.readBlocking(output, 0, 2) }
+        assertArrayEquals(byteArrayOf(12,13), output)
+        assertEquals(1, reader.readBlocking(output, 0, 2))
+        assertArrayEquals(byteArrayOf(14,13), output)
+        assertEquals(-1, reader.readBlocking(output, 0, 2))
+        assertEquals(listOf(0,1), pieces.reads.map { it.second })
+        assertEquals(listOf(0..1,1..1), pieces.calls.takeLast(2).map { it.second..it.third })
         reader.close()
     }
 

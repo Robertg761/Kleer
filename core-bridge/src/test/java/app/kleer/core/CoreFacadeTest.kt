@@ -116,7 +116,8 @@ class CoreFacadeTest {
 
     private fun cinemetaFixture(remote: String) = """{"ctx":{"profile":{"addons":[{"transportUrl":"https://cinemeta.test/manifest.json",
         "manifest":{"id":"com.linvo.cinemeta","version":"1.0.0","name":"Cinemeta","resources":[],"types":[],"catalogs":[]},"flags":{}}]}},
-        "addonDetails":{"remoteAddon":{"transportUrl":"https://cinemeta.test/manifest.json","content":$remote}}}"""
+        "addonDetails":{"selected":{"transportUrl":"https://cinemeta.test/manifest.json"},
+            "remoteAddon":{"transport_url":"https://cinemeta.test/manifest.json","content":$remote}}}"""
 
     @Test fun startupCinemetaRefreshDoesNotHoldBackOtherCommandsWhileTheManifestLoads() = kotlinx.coroutines.runBlocking<Unit> {
         val actions = java.util.Collections.synchronizedList(mutableListOf<String>())

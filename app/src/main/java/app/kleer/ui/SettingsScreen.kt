@@ -180,7 +180,8 @@ import app.kleer.update.UpdatePhase
     LaunchedEffect(toCheck) { if (toCheck) { onUpdateRow[0] = false; withFrameNanos { }; runCatching { check.requestFocus() } } }
     SettingsCard("App updates", footer = if (state.supported) AppUpdater.INSTALL_HINT
     else "Download updates from Kleer's releases on GitHub.") {
-        if (available != null) CinemaListRow("Update to ${available.version}", Modifier.onFocusChanged { onUpdateRow[0] = it.isFocused }, supporting = when (state.phase) {
+        if (available != null) CinemaListRow(if (state.signingProblem != null) "Kleer ${available.version}" else "Update to ${available.version}",
+            Modifier.onFocusChanged { onUpdateRow[0] = it.isFocused }, supporting = if (state.signingProblem != null) "Different signing key · See details" else when (state.phase) {
             UpdatePhase.DOWNLOADING -> "Downloading… ${(state.progress * 100).toInt()}%"
             UpdatePhase.VERIFYING -> "Checking the download…"
             UpdatePhase.READY -> "Downloaded and ready to install"

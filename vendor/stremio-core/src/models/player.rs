@@ -24,7 +24,7 @@ use crate::types::api::{
     fetch_api, APIRequest, APIResult, SeekLog, SeekLogRequest, SkipGapsRequest, SkipGapsResponse,
     SuccessResponse,
 };
-use crate::types::library::{LibraryBucket, LibraryItem};
+use crate::types::library::{LibraryBucket, LibraryItem, LibraryItemState};
 use crate::types::player::{IntroData, IntroOutro};
 use crate::types::profile::Profile;
 use crate::types::resource::{
@@ -151,6 +151,9 @@ pub struct Player {
     pub push_library_item_time: DateTime<Utc>,
     #[serde(skip_serializing)]
     pub loaded: bool,
+    /// Last Library state seen during playback. None until the first report.
+    #[serde(skip_serializing)]
+    pub playback_base: Option<LibraryItemState>,
     #[serde(skip_serializing)]
     pub ended: bool,
     #[serde(skip_serializing)]
@@ -260,18 +263,8 @@ impl<E: Env + 'static> UpdateWithCtx<E> for Player {
                 };
                 let series_info_effects =
                     series_info_update(&mut self.series_info, &self.selected, &self.meta_item);
-                let library_item_effects = library_item_update::<E>(
-                    &mut self.library_item,
-                    &self.selected,
-                    &self.meta_item,
-                    &ctx.library,
-                );
-
-                let library_item_state_effects = library_item_state_update(
-                    &mut self.library_item,
-                    self.next_video.as_ref(),
-                    &self.selected,
-                );
+                self.playback_base = None;
+                let library_item_effects = self.refresh_library_item::<E>(&ctx.library);
 
                 let watched_effects =
                     watched_update(&mut self.watched, &self.meta_item, &self.library_item);
@@ -336,7 +329,6 @@ impl<E: Env + 'static> UpdateWithCtx<E> for Player {
                     .join(update_streams_effects)
                     .join(series_info_effects)
                     .join(library_item_effects)
-                    .join(library_item_state_effects)
                     .join(watched_effects)
                     .join(skip_gaps_effects)
                     .join(intro_outro_update_effects)
@@ -364,13 +356,7 @@ impl<E: Env + 'static> UpdateWithCtx<E> for Player {
 
                 let item_state_update_effects =
                     item_state_update(&mut self.library_item, self.next_video.as_ref());
-                let push_to_library_effects = match &self.library_item {
-                    Some(library_item) => Effects::msg(Msg::Internal(Internal::UpdateLibraryItem(
-                        library_item.to_owned(),
-                    )))
-                    .unchanged(),
-                    _ => Effects::none().unchanged(),
-                };
+                let push_to_library_effects = self.flush_playback();
                 let selected_effects = eq_update(&mut self.selected, None);
                 let video_params_effects = eq_update(&mut self.video_params, None);
                 let meta_item_effects = eq_update(&mut self.meta_item, None);
@@ -387,6 +373,7 @@ impl<E: Env + 'static> UpdateWithCtx<E> for Player {
                 self.analytics_context = None;
                 self.load_time = None;
                 self.loaded = false;
+                self.playback_base = None;
                 self.ended = false;
                 self.paused = None;
 
@@ -455,10 +442,10 @@ impl<E: Env + 'static> UpdateWithCtx<E> for Player {
                     Some(_selected),
                     Some(library_item),
                 ) => {
-                    // We might want to consider whether we want to update the LibraryItem for next video
-                    // like we do for TimeChanged
-
-                    // update the last_watched
+                    // Seek can also restore the previous episode before Unload.
+                    // Only TimeChanged adopts the selected video.
+                    self.playback_base
+                        .get_or_insert_with(|| library_item.state.clone());
                     library_item.state.last_watched = Some(E::now());
 
                     if self.collect_seek_logs {
@@ -528,9 +515,20 @@ impl<E: Env + 'static> UpdateWithCtx<E> for Player {
                     }),
                     Some(library_item),
                 ) => {
-                    // if we've selected a new video (like the next episode)
+                    self.playback_base
+                        .get_or_insert_with(|| library_item.state.clone());
                     library_item.state.last_watched = Some(E::now());
-                    if library_item.state.video_id != Some(video_id.to_owned()) {
+                    if library_item.state.video_id.as_ref() != Some(video_id) {
+                        // Keep the previous episode intact until the first report. The
+                        // new episode can start earlier and have a different duration.
+                        if *time == 0 && *duration == 0 && in_credits(library_item) {
+                            // Kleer's empty report advances past the credits to an
+                            // unplayed episode. Keep the usual Continue watching marker.
+                            library_item.state.time_offset = 1;
+                        } else {
+                            library_item.state.time_offset = *time;
+                            library_item.state.duration = *duration;
+                        }
                         library_item.state.video_id = Some(video_id.to_owned());
                         library_item.state.overall_time_watched = library_item
                             .state
@@ -546,17 +544,11 @@ impl<E: Env + 'static> UpdateWithCtx<E> for Player {
                             .state
                             .overall_time_watched
                             .saturating_add(time_watched);
-                    };
-
-                    // if we seek forward, time will be < time_offset
-                    // this is the only thing we can guard against!
-                    //
-                    // for both backward and forward seeking we expect the apps to
-                    // send the right actions and update the times accordingly
-                    // when the state changes (from seeking to playing and vice versa)
-                    if time > &library_item.state.time_offset {
-                        time.clone_into(&mut library_item.state.time_offset);
-                        duration.clone_into(&mut library_item.state.duration);
+                        // Only an explicit Seek can move backwards within one video.
+                        if time > &library_item.state.time_offset {
+                            time.clone_into(&mut library_item.state.time_offset);
+                            duration.clone_into(&mut library_item.state.duration);
+                        }
                     }
 
                     if library_item.state.flagged_watched == 0
@@ -624,14 +616,7 @@ impl<E: Env + 'static> UpdateWithCtx<E> for Player {
                     }))
                     .unchanged()
                 };
-                let update_library_item_effects = match &self.library_item {
-                    Some(library_item) => Effects::msg(Msg::Internal(Internal::UpdateLibraryItem(
-                        library_item.to_owned(),
-                    )))
-                    .unchanged(),
-                    _ => Effects::none().unchanged(),
-                };
-                trakt_event_effects.join(update_library_item_effects)
+                trakt_event_effects.join(self.flush_playback())
             }
             Msg::Action(Action::Player(ActionPlayer::NextVideo)) => {
                 let seek_history_effects = seek_update::<E>(
@@ -726,26 +711,17 @@ impl<E: Env + 'static> UpdateWithCtx<E> for Player {
                     _ => Effects::none().unchanged(),
                 }
             }
-            Msg::Internal(Internal::LibraryChanged(_)) => {
-                let library_item_effects = library_item_update::<E>(
-                    &mut self.library_item,
-                    &self.selected,
-                    &self.meta_item,
-                    &ctx.library,
-                );
-
-                let library_item_state_effects = library_item_state_update(
-                    &mut self.library_item,
-                    self.next_video.as_ref(),
-                    &self.selected,
-                );
+            Msg::Internal(Internal::LibraryChanged(persisted)) => {
+                // Signing in or out replaces the entire Library.
+                if !persisted {
+                    self.playback_base = None;
+                }
+                let library_item_effects = self.refresh_library_item::<E>(&ctx.library);
 
                 let watched_effects =
                     watched_update(&mut self.watched, &self.meta_item, &self.library_item);
 
-                library_item_effects
-                    .join(library_item_state_effects)
-                    .join(watched_effects)
+                library_item_effects.join(watched_effects)
             }
             Msg::Internal(Internal::StreamsChanged(_)) => {
                 stream_state_update(&mut self.stream_state, &self.selected, &ctx.streams)
@@ -767,9 +743,7 @@ impl<E: Env + 'static> UpdateWithCtx<E> for Player {
                 };
 
                 let update_streams_effects = match (&self.selected, &self.meta_item) {
-                    (Some(selected), Some(meta_item))
-                        if request.path.resource == META_RESOURCE_NAME =>
-                    {
+                    (Some(selected), Some(meta_item)) if meta_item_effects.has_changed => {
                         Effects::msg(Msg::Internal(Internal::StreamLoaded {
                             stream: selected.stream.to_owned(),
                             stream_request: selected.stream_request.to_owned(),
@@ -817,18 +791,14 @@ impl<E: Env + 'static> UpdateWithCtx<E> for Player {
 
                 let series_info_effects =
                     series_info_update(&mut self.series_info, &self.selected, &self.meta_item);
-                let library_item_effects = library_item_update::<E>(
-                    &mut self.library_item,
-                    &self.selected,
-                    &self.meta_item,
-                    &ctx.library,
-                );
-
-                let library_item_state_effects = library_item_state_update(
-                    &mut self.library_item,
-                    self.next_video.as_ref(),
-                    &self.selected,
-                );
+                // The Library can lag the player by a flush interval. Only an
+                // accepted metadata response can enrich the current item here.
+                if meta_item_effects.has_changed {
+                    self.library_item = library_item_with_metadata::<E>(
+                        self.library_item.as_ref(),
+                        &self.meta_item,
+                    );
+                }
 
                 let watched_effects =
                     watched_update(&mut self.watched, &self.meta_item, &self.library_item);
@@ -871,8 +841,6 @@ impl<E: Env + 'static> UpdateWithCtx<E> for Player {
                     .join(next_streams_effects)
                     .join(next_stream_effects)
                     .join(series_info_effects)
-                    .join(library_item_effects)
-                    .join(library_item_state_effects)
                     .join(watched_effects)
                     .join(skip_gaps_effects)
             }
@@ -910,6 +878,39 @@ impl<E: Env + 'static> UpdateWithCtx<E> for Player {
     }
 }
 
+impl Player {
+    fn refresh_library_item<E: Env + 'static>(&mut self, library: &LibraryBucket) -> Effects {
+        let saved = self
+            .selected
+            .as_ref()
+            .and_then(|selected| selected.meta_request.as_ref())
+            .and_then(|request| library.items.get(&request.path.id));
+        let mut next = library_item_with_metadata::<E>(saved, &self.meta_item);
+        if let (Some(base), Some(current)) = (&mut self.playback_base, &self.library_item) {
+            // LibraryChanged also fires for other titles and membership edits.
+            // Retain pending reports unless this title's saved state actually changed.
+            let Some(saved) = saved else {
+                return Effects::none().unchanged();
+            };
+            if saved.state != *base {
+                base.clone_from(&saved.state);
+            } else if let Some(next) = &mut next {
+                next.state.clone_from(&current.state);
+            }
+        }
+        eq_update(&mut self.library_item, next)
+    }
+
+    fn flush_playback(&self) -> Effects {
+        match &self.library_item {
+            Some(item) if self.playback_base.is_some() => {
+                Effects::msg(Msg::Internal(Internal::UpdateLibraryItem(item.clone()))).unchanged()
+            }
+            _ => Effects::none().unchanged(),
+        }
+    }
+}
+
 /// We will push an [`Internal::UpdateLibraryItem`] message only if
 /// at least [`PUSH_TO_LIBRARY_EVERY`] time has passed since the last update.
 fn push_to_library<E: Env + 'static>(
@@ -928,15 +929,17 @@ fn push_to_library<E: Env + 'static>(
     }
 }
 
+fn in_credits(item: &LibraryItem) -> bool {
+    item.state.duration > 0
+        && item.state.time_offset as f64 > item.state.duration as f64 * CREDITS_THRESHOLD_COEF
+}
+
 fn item_state_update(
     library_item: &mut Option<LibraryItem>,
     next_video: Option<&Video>,
 ) -> Effects {
     match library_item {
-        Some(library_item)
-            if library_item.state.time_offset as f64
-                > library_item.state.duration as f64 * CREDITS_THRESHOLD_COEF =>
-        {
+        Some(library_item) if in_credits(library_item) => {
             library_item.state.time_offset = 0;
             if let Some(next_video) = next_video {
                 library_item.state.video_id = Some(next_video.id.to_owned());
@@ -1138,41 +1141,19 @@ fn series_info_update(
     eq_update(series_info, next_series_info)
 }
 
-fn library_item_update<E: Env + 'static>(
-    library_item: &mut Option<LibraryItem>,
-    selected: &Option<Selected>,
+fn library_item_with_metadata<E: Env + 'static>(
+    item: Option<&LibraryItem>,
     meta_item: &Option<ResourceLoadable<MetaItem>>,
-    library: &LibraryBucket,
-) -> Effects {
-    let next_library_item = match selected {
-        Some(Selected {
-            meta_request: Some(meta_request),
-            ..
-        }) => {
-            let library_item = library.items.get(&meta_request.path.id);
-            let meta_item = meta_item.as_ref().and_then(|meta_item| match meta_item {
-                ResourceLoadable {
-                    generation: _,
-                    content: Some(Loadable::Ready(meta_item)),
-                    ..
-                } => Some(meta_item),
-                _ => None,
-            });
-
-            match (library_item, meta_item) {
-                (Some(library_item), Some(meta_item)) => {
-                    Some(LibraryItem::from((&meta_item.preview, library_item)))
-                }
-                (None, Some(meta_item)) => {
-                    Some(LibraryItem::from((&meta_item.preview, PhantomData::<E>)))
-                }
-                (Some(library_item), None) => Some(library_item.to_owned()),
-                _ => None,
-            }
-        }
-        _ => None,
-    };
-    eq_update(library_item, next_library_item)
+) -> Option<LibraryItem> {
+    let meta = meta_item
+        .as_ref()
+        .and_then(|resource| resource.content.as_ref())
+        .and_then(Loadable::ready);
+    match (item, meta) {
+        (Some(item), Some(meta)) => Some(LibraryItem::from((&meta.preview, item))),
+        (None, Some(meta)) => Some(LibraryItem::from((&meta.preview, PhantomData::<E>))),
+        (item, None) => item.cloned(),
+    }
 }
 
 fn watched_update(
@@ -1193,29 +1174,6 @@ fn watched_update(
         })
         .map(|(meta_item, library_item)| library_item.state.watched_bitfield(&meta_item.videos));
     eq_update(watched, next_watched)
-}
-
-fn library_item_state_update(
-    library_item: &mut Option<LibraryItem>,
-    next_video: Option<&Video>,
-    selected: &Option<Selected>,
-) -> Effects {
-    match (library_item, selected) {
-        (Some(library_item), Some(selected)) => {
-            match (&selected.stream_request, &library_item.state.video_id) {
-                (Some(stream_request), Some(state_video_id))
-                    if stream_request.path.id != *state_video_id =>
-                {
-                    library_item.state.time_offset = if next_video.is_some() { 1 } else { 0 };
-                    Effects::msg(Msg::Internal(Internal::UpdateLibraryItem(
-                        library_item.to_owned(),
-                    )))
-                }
-                _ => Effects::none().unchanged(),
-            }
-        }
-        _ => Effects::none().unchanged(),
-    }
 }
 
 fn stream_update(

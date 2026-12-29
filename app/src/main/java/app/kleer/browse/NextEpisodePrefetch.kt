@@ -32,8 +32,9 @@ import kotlinx.coroutines.flow.first
  *
  * Asking for the next episode's listing moves the core's page away from the episode playing, whose own list the title's
  * page then keeps as it was ([BrowseViewModel]). So that list is complete first: the look waits up to [settleMs] for
- * every provider of the episode playing to have answered, and when they have not, it is not made this time and the
- * next trigger tries again. When the core already holds the next episode's listing (an earlier look), that listing is
+ * every provider of the episode playing to have answered. Once playback ends the countdown gets the whole window
+ * to find the next episode, even if a provider of the old one never answers. While still playing, a timeout leaves
+ * the page alone and the next trigger tries again. When the core already holds the next episode's listing, it is
  * ranked again rather than asked for, while it is younger than [staleMs] counted from when it was loaded (or first
  * seen by a look); an older one is loaded again by the look, never by Next episode at the last second.
  *
@@ -68,7 +69,7 @@ class NextEpisodePrefetch internal constructor(private val scope: CoroutineScope
         var job: Job? = null
         var claimed = false
         /** Past the wait for the episode playing's providers: the next episode's listing is being asked for. */
-        @Volatile var asking = false
+        var asking = false
         var done = false
         var selection: SelectedStream? = null
         var doneAt = 0L
@@ -81,9 +82,6 @@ class NextEpisodePrefetch internal constructor(private val scope: CoroutineScope
     @Volatile private var listed: Listed? = null
     private fun listedAt(metaId: String, videoId: String): Long =
         listed?.takeIf { it.metaId == metaId && it.videoId == videoId }?.at ?: clock().also { listed = Listed(metaId, videoId, it) }
-    /** The listing of the episode playing did not settle in time: this look was not made. */
-    private class NotYet : Exception()
-
     /** True while a choice is being made or one is ready for that video (tests, diagnostics). */
     internal fun holds(metaId: String, videoId: String) = entry?.target?.let { it.metaId == metaId && it.videoId == videoId } == true
 
@@ -92,31 +90,38 @@ class NextEpisodePrefetch internal constructor(private val scope: CoroutineScope
      * that came to nothing is not tried again until it is stale either: one listing per episode. Cheap when there is
      * nothing to do: it is called on every player update in the episode's last minutes.
      */
-    fun prepare(type: String, metaId: String, videoId: String, bingeGroup: String?) {
+    fun prepare(type: String, metaId: String, videoId: String, bingeGroup: String?, ended: Boolean = false) {
         entry?.let { current ->
-            if (current.target.same(type, metaId, videoId, bingeGroup) && !stale(current)) return
+            if (current.target.same(type, metaId, videoId, bingeGroup) && !stale(current)) {
+                // End only interrupts the wait for the previous listing. Keep a request already in flight.
+                if (!ended || current.asking || current.done || current.claimed) return
+            }
             current.job?.cancel()
         }
         val fresh = Entry(Target(type, metaId, videoId, bingeGroup), clock(), fingerprint())
         entry = fresh
         fresh.job = scope.launch {
             val chosen = try {
+                val before = source.value
+                if (!ended && !(before.selectedMetaId == metaId && before.selectedVideoId == videoId) && !settled(before)) {
+                    val ready = withContext(work) { withTimeoutOrNull(settleMs) { source.first(::settled) } }
+                    if (entry !== fresh) return@launch
+                    if (ready == null) { entry = null; return@launch }
+                }
+                // Set on the same dispatcher as prepare/claim, before dispatching any provider request.
+                fresh.asking = true
                 withContext(work) {
                     val holds = source.value.let { it.selectedMetaId == metaId && it.selectedVideoId == videoId }
                     // A listing the core already holds is ranked again only while it is fresh, counted from when it
                     // was loaded (or first seen here); an older one is loaded again (its links may have expired).
                     val seen = if (holds) listedAt(metaId, videoId) else null
                     val reuse = seen != null && clock() - seen <= staleMs
-                    // The page keeps the episode playing's list as it is when the core moves on: let it finish first.
-                    if (!holds && withTimeoutOrNull(settleMs) { source.first(::settled) } == null) throw NotYet()
-                    fresh.asking = true
                     val askedAt = clock()
                     if (!reuse) listed = Listed(metaId, videoId, askedAt)
                     fresh.listedAt = if (reuse) seen!! else askedAt
                     choose(type, metaId, videoId, bingeGroup, reuse, holds && !reuse)
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
-                catch (_: NotYet) { if (entry === fresh) entry = null; return@launch }
                 catch (_: Exception) { null }
             if (entry !== fresh) return@launch
             fresh.selection = chosen?.takeIf { it.metaId == metaId && it.videoId == videoId && it.type == type }
@@ -251,10 +256,12 @@ internal class CreditsStart(private val lookup: SkipLookup,
     DisposableEffect(prefetch) { onDispose { prefetch.playerLeft() } }
     LaunchedEffect(prefetch, player, enabled, direct, details?.type, details?.id, videoId, next?.id, credits) {
         if (!enabled || direct != null || details == null || next == null) return@LaunchedEffect
-        lookAheadWhileDue(player.state, credits) { prefetch.prepare(details.type, details.id, next.id, player.currentBingeGroup) }
+        lookAheadWhileDue(player.state, credits) { ended ->
+            prefetch.prepare(details.type, details.id, next.id, player.currentBingeGroup, ended)
+        }
     }
 }
 
 /** Calls [prepare] on every player update while [nextEpisodeDue]; [NextEpisodePrefetch.prepare] makes that cheap. */
-internal suspend fun lookAheadWhileDue(states: Flow<PlaybackState>, credits: CreditsStart?, prepare: () -> Unit) =
-    states.collect { state -> if (nextEpisodeDue(state, credits?.at(state))) prepare() }
+internal suspend fun lookAheadWhileDue(states: Flow<PlaybackState>, credits: CreditsStart?, prepare: (ended: Boolean) -> Unit) =
+    states.collect { state -> if (nextEpisodeDue(state, credits?.at(state))) prepare(state.phase == PlaybackPhase.ENDED) }

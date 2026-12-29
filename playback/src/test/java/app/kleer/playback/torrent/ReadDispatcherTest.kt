@@ -8,15 +8,50 @@ class ReadDispatcherTest {
     private val all: (Int) -> Boolean = { true }
     private fun dispatcher() = ReadDispatcher({ now }, reissueAfterMs = 15_000, maxReissues = 2)
 
+    @Test fun onlyTheLiveTicketCanHandOffItsEvictedBuffer() {
+        val reads = dispatcher()
+        val cancelled = ByteArray(8)
+        val next = ByteArray(8)
+        reads.enqueue(1, 5, destination = cancelled)
+        assertEquals(5, reads.next(all))
+        reads.cancel(1)
+        reads.enqueue(2, 5, destination = next)
+        assertNull(reads.complete(5)) // Late callback for the cancelled read.
+        assertEquals(5, reads.next(all))
+        assertNull(reads.complete(7))
+        now += 16_000
+        assertEquals(5, reads.overdue(all))
+        val request = requireNotNull(reads.complete(5))
+        assertEquals(2L, request.ticket)
+        assertSame(next, request.destination)
+        assertNull(reads.complete(5))
+    }
+
+    @Test fun backgroundAndReplacementReadsNeverInheritAQueuedBuffer() {
+        val reads = dispatcher()
+        reads.enqueue(1, 9, background = true)
+        reads.enqueue(2, 9, destination = ByteArray(4))
+        reads.cancel(2)
+        assertEquals(9, reads.next(all))
+        assertNull(requireNotNull(reads.complete(9)).destination)
+        reads.enqueue(3, 9, destination = ByteArray(4))
+        reads.next(all)
+        reads.clear()
+        assertNull(reads.complete(9))
+        reads.enqueue(4, 9)
+        reads.next(all)
+        assertNull(requireNotNull(reads.complete(9)).destination)
+    }
+
     // Two flights would hold two native piece buffers; a completion must free the slot at once.
     @Test fun oneFlightAtATimeAndNextReadIssuedImmediatelyOnCompletion() {
         val reads = dispatcher()
         reads.enqueue(1, 5); reads.enqueue(2, 6)
         assertEquals(5, reads.next(all))
         assertNull(reads.next(all))
-        assertEquals(1L, reads.complete(5))
+        assertEquals(1L, reads.complete(5)?.ticket)
         assertEquals(6, reads.next(all))
-        assertEquals(2L, reads.complete(6))
+        assertEquals(2L, reads.complete(6)?.ticket)
         assertNull(reads.next(all)); assertFalse(reads.waiting)
     }
 
@@ -34,17 +69,17 @@ class ReadDispatcherTest {
     @Test fun fifoOrderAcrossIndicesSkipsUnavailablePieces() {
         val reads = dispatcher()
         reads.enqueue(1, 9); reads.enqueue(2, 3); reads.enqueue(3, 7)
-        assertEquals(3, reads.next { it != 9 }); assertEquals(2L, reads.complete(3))
-        assertEquals(9, reads.next(all)); assertEquals(1L, reads.complete(9))
-        assertEquals(7, reads.next(all)); assertEquals(3L, reads.complete(7))
+        assertEquals(3, reads.next { it != 9 }); assertEquals(2L, reads.complete(3)?.ticket)
+        assertEquals(9, reads.next(all)); assertEquals(1L, reads.complete(9)?.ticket)
+        assertEquals(7, reads.next(all)); assertEquals(3L, reads.complete(7)?.ticket)
     }
 
     @Test fun ticketsForTheSameIndexAreServedInOrder() {
         val reads = dispatcher()
         reads.enqueue(1, 4); reads.enqueue(2, 4)
-        assertEquals(4, reads.next(all)); assertEquals(1L, reads.complete(4))
+        assertEquals(4, reads.next(all)); assertEquals(1L, reads.complete(4)?.ticket)
         assertTrue(reads.isQueued(4))
-        assertEquals(4, reads.next(all)); assertEquals(2L, reads.complete(4))
+        assertEquals(4, reads.next(all)); assertEquals(2L, reads.complete(4)?.ticket)
         assertFalse(reads.isQueued(4))
     }
 
@@ -58,14 +93,14 @@ class ReadDispatcherTest {
         assertNull(reads.next(all))
         assertNull(reads.complete(5))
         assertEquals(5, reads.next(all))
-        assertEquals(2L, reads.complete(5))
+        assertEquals(2L, reads.complete(5)?.ticket)
     }
 
     @Test fun strayAlertForAnotherIndexLeavesTheFlightAlone() {
         val reads = dispatcher()
         reads.enqueue(1, 5); assertEquals(5, reads.next(all))
         assertNull(reads.complete(6))
-        assertEquals(1L, reads.complete(5))
+        assertEquals(1L, reads.complete(5)?.ticket)
         assertNull(reads.complete(5))
     }
 
@@ -77,7 +112,7 @@ class ReadDispatcherTest {
         reads.cancel(2)
         assertFalse(reads.isQueued(5))
         reads.cancel(99)
-        assertEquals(6, reads.next(all)); assertEquals(3L, reads.complete(6))
+        assertEquals(6, reads.next(all)); assertEquals(3L, reads.complete(6)?.ticket)
         assertFalse(reads.waiting)
     }
 
@@ -100,7 +135,7 @@ class ReadDispatcherTest {
         assertNull(reads.overdue(all)) // The reissue restarts the clock.
         now = 30_000; assertEquals(5, reads.overdue(all))
         now = 90_000; assertNull(reads.overdue(all))
-        assertEquals(1L, reads.complete(5))
+        assertEquals(1L, reads.complete(5)?.ticket)
         assertNull(reads.overdue(all))
         // A new flight gets its own reissue budget.
         reads.enqueue(2, 7); assertEquals(7, reads.next(all))
@@ -124,16 +159,16 @@ class ReadDispatcherTest {
         reads.enqueue(2, 8)
         assertEquals(5, reads.overdue(all))
         assertNull(reads.complete(5)) // Still never delivered.
-        assertEquals(8, reads.next(all)); assertEquals(2L, reads.complete(8))
+        assertEquals(8, reads.next(all)); assertEquals(2L, reads.complete(8)?.ticket)
     }
 
     // A subtitle or hash read must never delay a playback read that could be issued now.
     @Test fun playbackReadsAreIssuedBeforeBackgroundReads() {
         val reads = dispatcher()
         reads.enqueue(1, 5, background = true); reads.enqueue(2, 9); reads.enqueue(3, 6, background = true)
-        assertEquals(9, reads.next(all)); assertEquals(2L, reads.complete(9))
-        assertEquals(5, reads.next(all)); assertEquals(1L, reads.complete(5))
-        assertEquals(6, reads.next(all)); assertEquals(3L, reads.complete(6))
+        assertEquals(9, reads.next(all)); assertEquals(2L, reads.complete(9)?.ticket)
+        assertEquals(5, reads.next(all)); assertEquals(1L, reads.complete(5)?.ticket)
+        assertEquals(6, reads.next(all)); assertEquals(3L, reads.complete(6)?.ticket)
     }
 
     @Test fun backgroundReadRunsWhenNoPlaybackPieceIsAvailable() {
@@ -141,15 +176,15 @@ class ReadDispatcherTest {
         reads.enqueue(1, 9); reads.enqueue(2, 5, background = true)
         assertEquals(5, reads.next { it != 9 })
         assertNull(reads.next(all)) // Still one flight at a time.
-        assertEquals(2L, reads.complete(5))
+        assertEquals(2L, reads.complete(5)?.ticket)
         assertEquals(9, reads.next(all))
     }
 
     @Test fun playbackTicketForASharedIndexIsServedFirst() {
         val reads = dispatcher()
         reads.enqueue(1, 4, background = true); reads.enqueue(2, 4)
-        assertEquals(4, reads.next(all)); assertEquals(2L, reads.complete(4))
-        assertEquals(4, reads.next(all)); assertEquals(1L, reads.complete(4))
+        assertEquals(4, reads.next(all)); assertEquals(2L, reads.complete(4)?.ticket)
+        assertEquals(4, reads.next(all)); assertEquals(1L, reads.complete(4)?.ticket)
     }
 
     // Stall detection: a slow background read is not playback waiting on the swarm.
@@ -160,7 +195,7 @@ class ReadDispatcherTest {
         assertEquals(5, reads.next(all)); assertFalse(reads.waiting)
         reads.enqueue(2, 6); assertTrue(reads.waiting)
         reads.cancel(2); assertFalse(reads.waiting)
-        assertEquals(1L, reads.complete(5))
+        assertEquals(1L, reads.complete(5)?.ticket)
         reads.enqueue(3, 7); assertEquals(7, reads.next(all)); assertTrue(reads.waiting)
         reads.cancel(3); assertTrue("a playback tombstone still holds the slot", reads.waiting)
     }
@@ -172,7 +207,7 @@ class ReadDispatcherTest {
         reads.enqueue(2, 5)
         assertNull(reads.next(all))
         assertNull(reads.complete(5))
-        assertEquals(5, reads.next(all)); assertEquals(2L, reads.complete(5))
+        assertEquals(5, reads.next(all)); assertEquals(2L, reads.complete(5)?.ticket)
     }
 
     // Read-ahead yields only while playback waits for a piece the swarm has not delivered.

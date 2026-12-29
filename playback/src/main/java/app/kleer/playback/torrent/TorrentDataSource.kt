@@ -10,7 +10,6 @@ import androidx.media3.datasource.DataSourceException
 import androidx.media3.datasource.DataSpec
 import java.io.InterruptedIOException
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.runBlocking
 
 /** Blocking Media3 adapter; all downloaded bytes pass through verified PieceReader slices. */
 @UnstableApi
@@ -48,7 +47,7 @@ class TorrentDataSource private constructor(
             reader ?: throw TorrentReadException(TorrentReadFailure.CLOSED, "Torrent data source is not open")
         }
         val count = try {
-            runBlocking { current.read(buffer, offset, length) }
+            current.readBlocking(buffer, offset, length)
         } catch (error: CancellationException) {
             throw InterruptedIOException("Torrent read was cancelled").apply { initCause(error) }
         } catch (error: InterruptedException) {

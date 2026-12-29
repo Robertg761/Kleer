@@ -32,12 +32,14 @@ class AddonManagementTest {
     @Test fun removalRequiresNamedConfirmationAndCancelKeepsProvider() {
         val commands = mutableListOf<CoreCommand>()
         render(listOf(provider)) { commands += it; CoreCommandResult.Success }
-        scrollToAction("Remove Living room").performClick()
+        openActions("Living room")
+        compose.onNode(named("Remove Living room")).assertIsDisplayed().performClick()
         compose.runOnIdle { assertTrue(commands.isEmpty()) }
         compose.onNodeWithText("Remove Living room?").assertIsDisplayed()
         compose.onNode(named("Keep Living room")).performScrollTo().performClick()
         compose.runOnIdle { assertTrue(commands.isEmpty()) }
-        scrollToAction("Remove Living room").performClick()
+        openActions("Living room")
+        compose.onNode(named("Remove Living room")).assertIsDisplayed().performClick()
         compose.onNode(named("Confirm removal of Living room")).performScrollTo().performClick()
         compose.runOnIdle { assertEquals("opaque-key", (commands.single() as CoreCommand.RemoveAddon).addonKey) }
     }
@@ -50,7 +52,8 @@ class AddonManagementTest {
             if (fail) CoreCommandResult.Failure(CoreError(CoreOperation.ADDONS, "label", CoreErrorCategory.STORAGE))
             else CoreCommandResult.Success
         }
-        scrollToAction("Edit label for Living room").performClick()
+        openActions("Living room")
+        compose.onNode(named("Edit label for Living room")).assertIsDisplayed().performClick()
         compose.onNodeWithTag("addon-label-input").performTextReplacement("Bedroom")
         compose.onNode(named("Save label for Living room")).performScrollTo().performClick()
         compose.onNodeWithTag("addon-label-input").assertTextContains("Bedroom")
@@ -58,7 +61,8 @@ class AddonManagementTest {
         compose.onNode(named("Save label for Living room")).performScrollTo().performClick()
         compose.onNodeWithTag("addon-label-input").assertDoesNotExist()
         compose.runOnIdle { assertEquals(listOf("Bedroom", "Bedroom"), commands.map { it.label }) }
-        scrollToAction("Edit label for Living room").performClick()
+        openActions("Living room")
+        compose.onNode(named("Edit label for Living room")).assertIsDisplayed().performClick()
         compose.onNodeWithTag("addon-label-input").performTextClearance()
         compose.onNode(named("Save label for Living room")).performScrollTo().performClick()
         compose.runOnIdle { assertEquals("", commands.last().label) }
@@ -86,8 +90,9 @@ class AddonManagementTest {
         render(listOf(provider, provider.copy(key = "other-key", localLabel = "Bedroom"))) { CoreCommandResult.Success }
         scrollToAction("Disable Living room").assertExists()
         scrollToAction("Disable Bedroom").assertExists()
-        scrollToAction("Configure Bedroom in browser").assertExists()
-        scrollToAction("Show configuration QR for Bedroom").assertExists()
+        openActions("Bedroom")
+        compose.onNode(named("Configure Bedroom in browser")).assertIsDisplayed()
+        compose.onNode(named("Show configuration QR for Bedroom")).assertIsDisplayed()
     }
 
     @Test fun backCancelsPendingConfigurationWithoutLeavingSetup() {
@@ -98,7 +103,8 @@ class AddonManagementTest {
             AddonContent(CoreSnapshot(addons = listOf(provider)), controller, false,
                 { CoreCommandResult.Success }, { url.await() }, onBack = { leaves++ })
         } }
-        scrollToAction("Show configuration QR for Living room").performClick()
+        openActions("Living room")
+        compose.onNode(named("Show configuration QR for Living room")).assertIsDisplayed().performClick()
         scrollToAction("Back").performClick()
         compose.runOnIdle { assertEquals(0, leaves); url.complete("https://provider.test/private/configure") }
         compose.onNodeWithText("Close QR").assertDoesNotExist()
@@ -127,7 +133,8 @@ class AddonManagementTest {
         val commands = mutableListOf<CoreCommand>()
         var leaves = 0
         render(listOf(provider), onBack = { leaves++ }) { commands += it; CoreCommandResult.Success }
-        scrollToAction("Edit label for Living room").performClick()
+        openActions("Living room")
+        compose.onNode(named("Edit label for Living room")).assertIsDisplayed().performClick()
         compose.onNodeWithTag("addon-label-input").performClick()
         compose.onNodeWithTag("addon-label-input").performTextReplacement("Unsaved bedroom")
         // Android dismisses the input method before delivering Back to the dialog.
@@ -137,7 +144,8 @@ class AddonManagementTest {
         remoteBack()
         compose.onNodeWithTag("addon-label-input").assertDoesNotExist()
         compose.runOnIdle { assertTrue(commands.isEmpty()); assertEquals(0, leaves) }
-        scrollToAction("Edit label for Living room").performClick()
+        openActions("Living room")
+        compose.onNode(named("Edit label for Living room")).assertIsDisplayed().performClick()
         compose.onNodeWithTag("addon-label-input").assertTextContains("Living room")
     }
 
@@ -222,6 +230,11 @@ class AddonManagementTest {
 
     /** Row actions are icon buttons named by contentDescription; setup actions are text buttons. */
     private fun named(label: String) = hasText(label) or hasContentDescription(label)
+
+    /** Touch keeps the switch in the row and the rest in the addon’s own sheet. */
+    private fun openActions(name: String) {
+        scrollToAction("More actions for $name").performClick()
+    }
 
     private fun scrollToAction(label: String): SemanticsNodeInteraction {
         // Lazy rows outside the viewport have no semantics node until the list composes them.

@@ -5,7 +5,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 counts = {}
 lock = threading.Lock()
-gates = {name: threading.Event() for name in ('catalog-old', 'catalog-new', 'manifest-old', 'manifest-new')}
+gates = {name: threading.Event() for name in ('catalog-old', 'catalog-new', 'manifest-old', 'manifest-new', 'preview')}
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
@@ -21,6 +21,8 @@ class Handler(BaseHTTPRequestHandler):
             counts[path] = count = counts.get(path, 0) + 1
         if path == '/retry/manifest.json' and count == 1:
             return self.reply({}, 503)
+        if path == '/pending/manifest.json':
+            gates['preview'].wait(15)
         if path == '/race/manifest.json':
             gates['manifest-old' if count == 1 else 'manifest-new'].wait(15)
             if count == 1:

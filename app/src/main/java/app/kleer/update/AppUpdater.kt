@@ -28,7 +28,19 @@ enum class UpdatePhase { IDLE, DOWNLOADING, VERIFYING, READY, ERROR }
 
 data class UpdateState(val checking: Boolean = false, val available: ReleaseInfo? = null,
     val phase: UpdatePhase = UpdatePhase.IDLE, val progress: Float = 0f, val message: String = "",
-    val automatic: Boolean = true, val installedVersion: String = "", val supported: Boolean = true)
+    val automatic: Boolean = true, val installedVersion: String = "", val supported: Boolean = true,
+    val signingProblem: String? = null)
+
+private class SigningMismatch(message: String) : IllegalStateException(message)
+
+/** Another check can update the release notes without changing the APK we already inspected. */
+internal fun UpdateState.checkedRelease(info: ReleaseInfo?, installed: Set<String>?, manual: Boolean): UpdateState {
+    val sameApk = info != null && info.sha256 == available?.sha256
+    val problem = signingProblem?.takeIf { sameApk } ?: info?.let { AppUpdater.releaseSigningProblem(installed) }
+    val keepDownload = sameApk && problem == null
+    return copy(available = info, signingProblem = problem, phase = if (keepDownload) phase else UpdatePhase.IDLE,
+        progress = if (keepDownload) progress else 0f, message = if (manual && info == null) "Kleer is up to date." else "")
+}
 
 /**
  * In-app updates from Kleer's GitHub releases, like Sonder's: a daily check of the latest release when the app comes to
@@ -79,13 +91,14 @@ class AppUpdater private constructor(private val context: Context) {
             mutable.value = mutable.value.copy(message = "This is a development build. Updates come to builds installed from GitHub releases.")
             return
         }
+        mutable.value = mutable.value.copy(checking = true, message = "")
         checkJob = scope.launch {
-            mutable.value = mutable.value.copy(checking = true, message = "")
             try {
                 val info = fetchLatest()
+                // A sideloaded build may use a different key. Check before offering a large download.
+                val signers = info?.let { installedSigners(context) }
                 prefs.edit().putLong(CHECKED, System.currentTimeMillis()).apply()
-                mutable.value = mutable.value.copy(available = info,
-                    message = if (manual && info == null) "Kleer is up to date." else "")
+                mutable.value = mutable.value.checkedRelease(info, signers, manual)
                 if (manual && info != null) sheet.value = true
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
@@ -121,7 +134,8 @@ class AppUpdater private constructor(private val context: Context) {
     }
 
     @Synchronized fun download() {
-        if (debuggable || downloadJob?.isActive == true || mutable.value.phase in BUSY + UpdatePhase.READY) return
+        if (debuggable || mutable.value.checking || mutable.value.signingProblem != null || downloadJob?.isActive == true ||
+            mutable.value.phase in BUSY + UpdatePhase.READY) return
         val info = mutable.value.available ?: return
         mutable.value = mutable.value.copy(phase = UpdatePhase.DOWNLOADING, progress = 0f, message = "")
         downloadJob = scope.launch {
@@ -153,6 +167,10 @@ class AppUpdater private constructor(private val context: Context) {
                 ensureActive()
                 mutable.value = mutable.value.copy(phase = UpdatePhase.READY, progress = 1f)
             } catch (e: CancellationException) { target.delete(); throw e }
+            catch (e: SigningMismatch) {
+                target.delete()
+                mutable.value = mutable.value.copy(phase = UpdatePhase.IDLE, progress = 0f, signingProblem = e.message)
+            }
             catch (e: Exception) {
                 target.delete()
                 mutable.value = mutable.value.copy(phase = UpdatePhase.ERROR,
@@ -173,7 +191,12 @@ class AppUpdater private constructor(private val context: Context) {
     suspend fun install(launch: (Intent) -> Unit) = withContext(Dispatchers.IO) {
         val info = mutable.value.available ?: error("Check for updates first.")
         check(mutable.value.phase == UpdatePhase.READY) { "Download the update first." }
-        verify(context, file(), info)
+        try { verify(context, file(), info) }
+        catch (e: SigningMismatch) {
+            file().delete()
+            mutable.value = mutable.value.copy(phase = UpdatePhase.IDLE, progress = 0f, signingProblem = e.message)
+            return@withContext
+        }
         val installer = Intent(Intent.ACTION_VIEW)
             .setDataAndType(FileProvider.getUriForFile(context, "${context.packageName}.updates", file()), APK_TYPE)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -197,6 +220,8 @@ class AppUpdater private constructor(private val context: Context) {
         private const val DAY_MS = 24 * 60 * 60 * 1000L
         private const val HOUR_MS = 60 * 60 * 1000L
         private const val APK_TYPE = "application/vnd.android.package-archive"
+        // The release workflow pins this exact certificate. Preflight only, never a substitute for verifying the APK.
+        private const val RELEASE_SIGNER = "f9219fe6ac028d8214a1b77b49733bbb673574733c0dd0cf96188ebc70e87527"
         private val BUSY = setOf(UpdatePhase.DOWNLOADING, UpdatePhase.VERIFYING)
 
         @Volatile private var instance: AppUpdater? = null
@@ -222,19 +247,27 @@ class AppUpdater private constructor(private val context: Context) {
             val installed = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
             check(archive.packageName == context.packageName && archive.longVersionCode > installed.longVersionCode &&
                 archive.versionName == info.version) { "This download is not a newer Kleer release." }
-            val expected = signers(installed) ?: error("Kleer couldn't read its own signing key.")
+            val expected = installedSigners(context, installed) ?: error("Kleer couldn't read its own signing key.")
             // Some Android builds leave an archive's signingInfo empty; GET_SIGNATURES reads the same certificate.
             @Suppress("DEPRECATION")
             val actual = signers(archive) ?: pm.getPackageArchiveInfo(file.path, PackageManager.GET_SIGNATURES)?.let(::signers)
             // Unreadable here is not proof of a mismatch: Android's installer checks the key itself and refuses a
             // different one, so the person still gets a clear answer from it.
-            if (actual != null) signerMismatch(expected, actual)?.let { error(it) }
+            if (actual != null) signerMismatch(expected, actual)?.let { throw SigningMismatch(it) }
         }
+
+        @Suppress("DEPRECATION")
+        private fun installedSigners(context: Context, info: android.content.pm.PackageInfo =
+            context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)): Set<String>? =
+            signers(info) ?: signers(context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES))
+
+        internal fun releaseSigningProblem(installed: Set<String>?): String? =
+            installed?.takeIf { it.isNotEmpty() }?.let { signerMismatch(it, setOf(RELEASE_SIGNER)) }
 
         /** SHA-256 fingerprints (hex) of the certificates [info] was signed with, or null when Android didn't say. */
         @Suppress("DEPRECATION")
         private fun signers(info: android.content.pm.PackageInfo): Set<String>? =
-            (info.signingInfo?.apkContentsSigners ?: info.signatures)?.takeIf { it.isNotEmpty() }
+            (info.signingInfo?.apkContentsSigners?.takeIf { it.isNotEmpty() } ?: info.signatures)?.takeIf { it.isNotEmpty() }
                 ?.map { fingerprint(it.toByteArray()) }?.toSet()
 
         fun fingerprint(certificate: ByteArray): String =
@@ -246,8 +279,8 @@ class AppUpdater private constructor(private val context: Context) {
          */
         fun signerMismatch(installed: Set<String>, update: Set<String>): String? =
             if (installed == update) null
-            else "This update is signed with a different key than the installed Kleer (update " +
+            else "Android cannot install this update over your copy of Kleer. The signing keys differ (update " +
                 update.joinToString("/") { it.take(8) } + ", installed " + installed.joinToString("/") { it.take(8) } +
-                "). Install the release APK by hand once to switch to the release key."
+                "). Use an update from the same source as your installed copy. Uninstalling Kleer deletes data stored only on this device."
     }
 }

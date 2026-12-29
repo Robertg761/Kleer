@@ -56,7 +56,6 @@ class TorrentJourneyTest {
         val rendered = AtomicInteger()
         val engineInstances = AtomicInteger()
         var pane by mutableStateOf("catalog")
-        var video: PlayerView? = null
         var native: androidx.media3.exoplayer.ExoPlayer? = null
         var selected: SelectedStream? = null
         var sourceReturnPosition = 0L
@@ -76,7 +75,7 @@ class TorrentJourneyTest {
                 player = PlaybackController(scope, {
                     engineInstances.incrementAndGet()
                     Media3Engine(context) { current ->
-                        native = current; video?.player = current
+                        native = current
                         if (current != null) {
                             rendered.set(0)
                             current.addListener(object : Player.Listener {
@@ -93,15 +92,14 @@ class TorrentJourneyTest {
                 val state by model.state.collectAsState()
                 KleerTheme(television) {
                     when (pane) {
-                        "catalog" -> HomeScreen(state, model, { type, id -> model.openDetails(type, id); pane = "details" }, onAddons = {})
+                        "catalog" -> SearchScreen(state, model) { type, id -> model.openDetails(type, id); pane = "details" }
                         "details" -> DetailScreen(state, model, { pane = "catalog" }) { type, id -> model.openStreams(type, id); pane = "sources" }
                         "sources" -> StreamPickerScreen(state, model, { pane = "details" }) { choice ->
                             selected = choice; player.play(choice); pane = "player"
                         }
                         else -> Column(Modifier.fillMaxSize()) {
-                            AndroidView(modifier = Modifier.weight(1f).fillMaxWidth(), factory = { PlayerView(it).also { view ->
-                                video = view; view.useController = false; view.player = native
-                            } })
+                            AndroidView(modifier = Modifier.weight(1f).fillMaxWidth(), factory = { PlayerView(it) },
+                                update = player::attachVideo, onRelease = player::detachVideo)
                             CinemaAction("Choose source") {
                                 sourceReturnPosition = player.stopForSourcePicker()
                                 model.resumeAt(sourceReturnPosition); pane = "sources"
@@ -112,6 +110,7 @@ class TorrentJourneyTest {
             }
             withContext(Dispatchers.Main) { model.openCatalog(addon.key, "movie", "controlled", emptyMap()) }
             compose.waitUntil(15_000) { model.state.value.catalogRows.any { row -> row.items.any { it.id == fixture.id } } }
+            compose.onAllNodes(hasScrollToIndexAction()).onFirst().performScrollToNode(hasContentDescription("Controlled EOF video"))
             activate(compose.onNodeWithContentDescription("Controlled EOF video").performScrollTo(), television)
             compose.waitUntil(15_000) { model.state.value.details?.id == fixture.id }
             activate(compose.onNode(hasText("Play controlled movie") and hasClickAction()).performScrollTo(), television)
@@ -157,7 +156,7 @@ class TorrentJourneyTest {
             assertEquals(PlaybackPhase.IDLE, player.state.value.phase)
             assertNull(player.state.value.progressFailure)
         } finally {
-            withContext(NonCancellable + Dispatchers.Main) { if (playerCreated) player.stop(); video?.player = null; store.clear() }
+            withContext(NonCancellable + Dispatchers.Main) { if (playerCreated) player.stop(); store.clear() }
             // Cleanup after assertions only. This must never be used to make the shutdown assertion pass.
             withContext(NonCancellable) { TorrentSessionCoordinator.shared.closeCurrent() }
             scope.cancel()
@@ -174,8 +173,9 @@ class TorrentJourneyTest {
         if (television) { node.performSemanticsAction(SemanticsActions.RequestFocus); node.assertIsFocused(); node.performKeyInput { pressKey(Key.DirectionCenter) } }
         else node.performClick()
     }
-    private suspend fun awaitRendered(player: PlaybackController, rendered: AtomicInteger) {
-        LocalTorrentFixture.await(45_000) {
+    private fun awaitRendered(player: PlaybackController, rendered: AtomicInteger) {
+        // Let Compose commit the pane and attach the video surface while Media3 prepares it.
+        compose.waitUntil(45_000) {
             assertNotEquals("Real Media3 failed", PlaybackPhase.FAILED, player.state.value.phase)
             player.state.value.phase == PlaybackPhase.PLAYING && rendered.get() > 0
         }

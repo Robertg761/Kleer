@@ -22,8 +22,9 @@ import org.junit.Test
 class ImportsScreenTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
-    @Test fun initialBackReceivesRemoteFocusAfterLazyAttachment() = withImports(remote = true) { _, _ ->
-        compose.onNodeWithText("Back").assertIsDisplayed().assertIsFocused()
+    @Test fun remoteStartsOnTheMagnetFieldAfterLazyAttachment() = withImports(remote = true) { _, _ ->
+        compose.onNodeWithContentDescription("Magnet link").assertIsDisplayed().assertIsFocused()
+        compose.onNodeWithText("Back").assertIsNotFocused()
     }
 
     @Test fun waitingStatusAnnouncesRecoveryWithoutAnnouncingElapsedClockAndAllowsRetryChangeCancel() = withImports { controller, services ->

@@ -57,7 +57,15 @@ class NativeTorrentTest {
                         check(alert.size() == info.pieceSize(alert.piece()))
                         check(alert.bufferPtr() != 0L)
                         android.util.Log.i("NativeTorrentTest", "Verified read callback piece=${alert.piece()} size=${alert.size()} taggedPointer=${alert.bufferPtr() < 0}; copying synchronously")
-                        alert.piece() to NativePieceCopy.copy(alert.bufferPtr(), alert.size())
+                        val originalCopy = NativePieceCopy.copy(alert.bufferPtr(), alert.size())
+                        val destination = ByteArray(alert.size()) { 99 }
+                        assertSame(destination, NativePieceCopy.copy(alert.bufferPtr(), alert.size(), destination))
+                        assertArrayEquals(originalCopy, destination)
+                        assertThrows(IllegalArgumentException::class.java) {
+                            NativePieceCopy.copy(alert.bufferPtr(), alert.size(), ByteArray(alert.size() - 1))
+                        }
+                        destination.fill(0)
+                        alert.piece() to originalCopy
                     })
                 }
             }
@@ -112,6 +120,9 @@ class NativeTorrentTest {
         }
         // A non-null address with zero length is never dereferenced.
         assertArrayEquals(byteArrayOf(), NativePieceCopy.copy(1L, 0))
+        val leftover = byteArrayOf(99)
+        assertThrows(IllegalArgumentException::class.java) { NativePieceCopy.copy(1L, 0, leftover) }
+        assertEquals(99, leftover.single().toInt())
     }
 
     private fun localSettings() = SettingsPack().apply {

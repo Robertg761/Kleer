@@ -14,7 +14,8 @@ enum class UpdatePhase { IDLE, DOWNLOADING, VERIFYING, READY, ERROR }
 
 data class UpdateState(val checking: Boolean = false, val available: ReleaseInfo? = null,
     val phase: UpdatePhase = UpdatePhase.IDLE, val progress: Float = 0f, val message: String = "",
-    val automatic: Boolean = false, val installedVersion: String = "", val supported: Boolean = false)
+    val automatic: Boolean = false, val installedVersion: String = "", val supported: Boolean = false,
+    val signingProblem: String? = null)
 
 /** Only a packaged Mac build with a pinned update key includes this library. */
 internal interface MacUpdates : Library {

@@ -406,6 +406,7 @@ internal fun SeekControl(owner: SeekInputOwner, state: PlaybackState, modifier: 
         .pointerInput(owner) {
             var dragId: Long? = null
             var x = 0f
+            var firstMove = true
             var originY = 0f
             fun fraction(): Double {
                 // Match the pixel rounding used by the Canvas padding below.
@@ -417,10 +418,17 @@ internal fun SeekControl(owner: SeekInputOwner, state: PlaybackState, modifier: 
                 detectHorizontalDragGestures(
                     onDragStart = { offset ->
                         x = offset.x
+                        firstMove = true
                         originY = offset.y
                         dragId = owner.beginDrag(fraction())
                     },
                     onHorizontalDrag = { change, delta ->
+                        // onDragStart already includes the motion past touch slop. After that use
+                        // relative moves, including when another finger takes over the gesture.
+                        if (firstMove) {
+                            firstMove = false
+                            return@detectHorizontalDragGestures
+                        }
                         val precision = originY - change.position.y > 48.dp.toPx()
                         x = (x + delta * if (precision) .18f else 1f).coerceIn(0f, size.width.toFloat())
                         dragId?.let { owner.dragTo(it, fraction()); change.consume() }
