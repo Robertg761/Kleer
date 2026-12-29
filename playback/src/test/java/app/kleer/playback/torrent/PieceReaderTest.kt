@@ -249,6 +249,78 @@ class PieceReaderTest {
         assertEquals(listOf(8..9),source.priorities.values.toList())
         reader.close(); assertTrue(source.priorities.isEmpty())
     }
+    @Test fun onlyTheFullyEvictedPieceIsReusedAndTheShortTailGetsItsOwnArray() = runTest {
+        val size = 8
+        val total = 3L * size + 2
+        val entries = mutableListOf<ByteArray>()
+        val source = object : ReusablePieceSource {
+            override suspend fun readVerifiedPiece(readerId: Long, index: Int, destination: ByteArray?): ByteArray {
+                if (index == 2) assertSame(entries[1], destination) else assertNull(destination)
+                val result = destination ?: ByteArray(if (index == 3) 2 else size)
+                result.fill((index + 1).toByte())
+                entries += result
+                return result
+            }
+            override fun prioritize(readerId: Long, firstPiece: Int, lastPiece: Int) {}
+            override fun cancelReader(readerId: Long) {}
+        }
+        val layout = layout(size, total, 0, total)
+        val reader = PieceReader(layout, layout.files.single(), source, VerifiedPieceCache(2 * size))
+        val output = ByteArray(4)
+        suspend fun readPiece(index: Int) {
+            reader.seek(index.toLong() * size)
+            val count = reader.read(output, 0, output.size)
+            assertEquals(if (index == 3) 2 else 4, count)
+            assertTrue(output.take(count).all { it.toInt() == index + 1 })
+        }
+        readPiece(0)
+        readPiece(1)
+        readPiece(0) // Keep 0 hot so the next miss must evict 1.
+        readPiece(2)
+        readPiece(0)
+        readPiece(3)
+        assertEquals(4, entries.size)
+        assertEquals(2, entries.last().size)
+        reader.close()
+    }
+
+    @Test fun aCancelledRefillCannotExposeOldBytesOrRecycleItsDestinationTwice() = runTest {
+        val size = 16
+        val original = ByteArray(size) { 1 }
+        val handedOff = CompletableDeferred<Unit>()
+        val source = object : ReusablePieceSource {
+            override suspend fun readVerifiedPiece(readerId: Long, index: Int, destination: ByteArray?): ByteArray {
+                if (index == 1) {
+                    assertSame(original, destination)
+                    handedOff.complete(Unit)
+                    awaitCancellation()
+                }
+                assertNull(destination)
+                return if (index == 0) original else ByteArray(size) { 3 }
+            }
+            override fun prioritize(readerId: Long, firstPiece: Int, lastPiece: Int) {}
+            override fun cancelReader(readerId: Long) {}
+        }
+        val layout = layout(size, 3L * size, 0, 3L * size)
+        val reader = PieceReader(layout, layout.files.single(), source, VerifiedPieceCache(size))
+        val output = ByteArray(2)
+        reader.seek(0)
+        reader.read(output, 0, 2)
+        reader.seek(size.toLong())
+        output.fill(99)
+        val cancelled = async { reader.read(output, 0, 2) }
+        handedOff.await()
+        reader.seek(2L * size)
+        cancelled.join()
+        assertTrue(cancelled.isCancelled)
+        assertArrayEquals(byteArrayOf(99, 99), output)
+        reader.read(output, 0, 2)
+        original.fill(42) // A late write still owns only the abandoned buffer.
+        reader.read(output, 0, 2)
+        assertArrayEquals(byteArrayOf(3, 3), output)
+        reader.close()
+    }
+
     @Test fun cacheEvictsAtSixteenMiBAndAllowsOnlyOneOversizedPiece() = runTest {
         suspend fun exercise(pieceSize:Int) {
             val source=BytesSource((0..3).associateWith { index -> ByteArray(pieceSize){index.toByte()} })

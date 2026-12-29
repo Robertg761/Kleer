@@ -15,35 +15,39 @@ internal class ReadDispatcher(
     private val reissueAfterMs: Long = 15_000,
     private val maxReissues: Int = 2,
 ) {
-    private class Flight(val index: Int, val ticket: Long, var issuedAt: Long, val background: Boolean) {
-        var cancelled = false
+    class Request(val ticket: Long, val background: Boolean, val destination: ByteArray?)
+    private class Flight(val index: Int, issued: Request, var issuedAt: Long) {
+        val background = issued.background
+        // A tombstone keeps its slot and deadline, never its destination buffer.
+        var request: Request? = issued
         var reissues = 0
     }
     // Insertion order is request order; an index leaves the map as soon as its last ticket does.
-    private val queued = LinkedHashMap<Int, ArrayDeque<Long>>()
-    private val background = HashSet<Long>()
+    private val queued = LinkedHashMap<Int, ArrayDeque<Request>>()
     private var flight: Flight? = null
 
     /** Playback is waiting on native work, for stall detection. */
-    val waiting: Boolean get() = flight?.background == false || queued.values.any { tickets -> tickets.any { it !in background } }
+    val waiting: Boolean get() = flight?.background == false || queued.values.any { tickets -> tickets.any { !it.background } }
 
-    fun enqueue(ticket: Long, index: Int, background: Boolean = false) {
-        if (background) this.background += ticket
-        queued.getOrPut(index) { ArrayDeque() }.addLast(ticket)
+    fun enqueue(ticket: Long, index: Int, background: Boolean = false, destination: ByteArray? = null) {
+        queued.getOrPut(index) { ArrayDeque() }.addLast(Request(ticket, background, destination))
     }
 
     fun cancel(ticket: Long) {
         val iterator = queued.values.iterator()
-        while (iterator.hasNext()) { val tickets = iterator.next(); tickets.remove(ticket); if (tickets.isEmpty()) iterator.remove() }
-        flight?.takeIf { it.ticket == ticket }?.cancelled = true
-        background -= ticket
+        while (iterator.hasNext()) {
+            val tickets = iterator.next()
+            tickets.removeIf { it.ticket == ticket }
+            if (tickets.isEmpty()) iterator.remove()
+        }
+        flight?.takeIf { it.request?.ticket == ticket }?.request = null
     }
 
     fun isQueued(index: Int): Boolean = index in queued
 
     /** A playback read waits for a piece [have] does not confirm yet: the swarm is behind the reader. */
     fun starved(have: (Int) -> Boolean): Boolean =
-        queued.entries.any { (index, tickets) -> tickets.any { it !in background } && !have(index) }
+        queued.entries.any { (index, tickets) -> tickets.any { !it.background } && !have(index) }
 
     /**
      * The piece to read now, or null. Only when no flight exists: the oldest queued index whose piece
@@ -56,23 +60,22 @@ internal class ReadDispatcher(
             val iterator = queued.entries.iterator()
             while (iterator.hasNext()) {
                 val (index, tickets) = iterator.next()
-                val ticket = if (playback) tickets.firstOrNull { it !in background } ?: continue else tickets.first()
+                val ticket = if (playback) tickets.firstOrNull { !it.background } ?: continue else tickets.first()
                 if (!have(index)) continue
                 tickets.remove(ticket)
                 if (tickets.isEmpty()) iterator.remove()
-                flight = Flight(index, ticket, nowMs(), ticket in background)
+                flight = Flight(index, ticket, nowMs())
                 return index
             }
         }
         return null
     }
 
-    /** Settles the flight for [index]: its ticket, or null when none is in flight or it was cancelled. */
-    fun complete(index: Int): Long? {
+    /** Only a matching, live request can supply the destination for this native alert. */
+    fun complete(index: Int): Request? {
         val current = flight?.takeIf { it.index == index } ?: return null
         flight = null
-        background -= current.ticket
-        return if (current.cancelled) null else current.ticket
+        return current.request
     }
 
     /**
@@ -85,12 +88,12 @@ internal class ReadDispatcher(
         val current = flight ?: return null
         val now = nowMs()
         if (current.reissues >= maxReissues || now - current.issuedAt < reissueAfterMs) return null
-        if (current.cancelled && queued.isEmpty()) return null
+        if (current.request == null && queued.isEmpty()) return null
         if (!have(current.index)) return null
         current.issuedAt = now
         current.reissues++
         return current.index
     }
 
-    fun clear() { queued.clear(); background.clear(); flight = null }
+    fun clear() { queued.clear(); flight = null }
 }

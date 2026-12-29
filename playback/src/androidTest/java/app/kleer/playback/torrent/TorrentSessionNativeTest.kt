@@ -175,13 +175,38 @@ class TorrentSessionNativeTest {
             assertEquals(info.pieceSize(lastPiece), end.size)
             assertArrayEquals(combined.copyOfRange(lastPiece * 16_384, combined.size), end)
             session.cancelReader(102)
-            val reader = PieceReader(selection.layout, selection.file, session)
+            // Exercise the native refill path repeatedly, including both partial file boundaries.
+            val live = session
+            var refills = 0
+            val source = object : ReusablePieceSource by live {
+                override suspend fun readVerifiedPiece(readerId: Long, index: Int, destination: ByteArray?): ByteArray {
+                    val bytes = live.readVerifiedPiece(readerId, index, destination)
+                    if (destination != null) {
+                        assertSame(destination, bytes)
+                        refills++
+                    }
+                    return bytes
+                }
+            }
+            val reader = PieceReader(selection.layout, selection.file, source, VerifiedPieceCache(2 * 16_384))
             try {
                 reader.seek(small.size.toLong() - 29)
                 val output = ByteArray(29)
                 assertEquals(29, withTimeout(30_000) { reader.read(output, 0, output.size) })
                 assertArrayEquals(small.takeLast(29).toByteArray(), output)
                 assertEquals(-1, reader.read(output, 0, 1))
+                reader.seek(0)
+                val received = ByteArray(small.size)
+                withTimeout(30_000) {
+                    var offset = 0
+                    while (offset < received.size) {
+                        val count = reader.read(received, offset, received.size - offset)
+                        check(count > 0)
+                        offset += count
+                    }
+                }
+                assertTrue("Expected the native reader to refill evicted buffers", refills > 0)
+                assertArrayEquals(small, received)
             } finally { reader.close() }
             session.cancel()
             assertEquals(TorrentSessionState.Closed, session.state.value)

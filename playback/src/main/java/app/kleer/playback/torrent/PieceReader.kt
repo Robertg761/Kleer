@@ -19,6 +19,18 @@ interface VerifiedPieceSource {
     fun cancelReader(readerId: Long)
 }
 
+/** Opt in explicitly. A wrapper that delegates [VerifiedPieceSource] can still intercept every read. */
+internal interface ReusablePieceSource : VerifiedPieceSource {
+    /**
+     * [destination] is an exclusively owned, evicted piece of the exact size requested. A source
+     * can overwrite it in full with verified bytes or ignore it and return a fresh owned array.
+     * The cache gives up the array even if this request is cancelled or fails.
+     */
+    suspend fun readVerifiedPiece(readerId: Long, index: Int, destination: ByteArray?): ByteArray
+    override suspend fun readVerifiedPiece(readerId: Long, index: Int): ByteArray =
+        readVerifiedPiece(readerId, index, null)
+}
+
 /**
  * One cache per source/layout (a Factory owns one); never share across torrents.
  * Only one miss may allocate an owned piece at a time. Reserve space before asking the source.
@@ -27,7 +39,9 @@ interface VerifiedPieceSource {
  * A pathological non-cooperative cancelled source retains the miss permit until it returns;
  * newer misses cannot accumulate unbounded buffers behind it. Cache hits remain available.
  */
-internal class VerifiedPieceCache {
+internal class VerifiedPieceCache(private val targetBytes: Int = CACHE_TARGET_BYTES) {
+    init { require(targetBytes in 1..CACHE_TARGET_BYTES) }
+
     private val monitor = Any()
     private val miss = Mutex()
     private val pieces = LinkedHashMap<Int, ByteArray>(16, 0.75f, true)
@@ -42,20 +56,29 @@ internal class VerifiedPieceCache {
         }
     }
 
-    suspend fun <T> usePiece(index: Int, expectedBytes: Int, source: VerifiedPieceSource, readerId: Long, consume: (ByteArray) -> T): T {
+    suspend fun usePiece(index: Int, expectedBytes: Int, source: VerifiedPieceSource, readerId: Long, consume: (ByteArray) -> Int): Int {
         ifCached(index) { return consume(it) }
         return miss.withLock {
             currentCoroutineContext().ensureActive()
+            var destination: ByteArray? = null
             synchronized(monitor) {
                 pieces[index]?.let { return@withLock consume(it) }
-                val limit = maxOf(CACHE_TARGET_BYTES, expectedBytes).toLong()
+                val limit = maxOf(targetBytes, expectedBytes).toLong()
                 val iterator = pieces.entries.iterator()
                 while ((bytes + expectedBytes > limit || pieces.size >= 1024) && iterator.hasNext()) {
-                    bytes -= iterator.next().value.size
+                    val evicted = iterator.next().value
+                    bytes -= evicted.size
                     iterator.remove()
+                    // All hits finish copying under this same monitor. Only a removed entry
+                    // can change hands, and a short final piece must never inherit a long tail.
+                    if (evicted.size == expectedBytes) destination = evicted
                 }
             }
-            val owned = source.readVerifiedPiece(readerId, index)
+            val owned = if (source is ReusablePieceSource) {
+                source.readVerifiedPiece(readerId, index, destination)
+            } else {
+                source.readVerifiedPiece(readerId, index)
+            }
             currentCoroutineContext().ensureActive()
             if (owned.size != expectedBytes) throw TorrentReadException(TorrentReadFailure.INVALID_PIECE, "Verified piece has an unexpected byte length")
             synchronized(monitor) {

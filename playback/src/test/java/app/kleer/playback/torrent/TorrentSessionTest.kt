@@ -14,6 +14,7 @@ class TorrentSessionTest {
  internal class FakeBackend: TorrentBackend {
   lateinit var events: TorrentBackend.Events
   val requests = mutableListOf<Pair<Long,Int>>()
+  var lastDestination: ByteArray? = null
   var ranges = emptyMap<Long,IntRange>()
   var paused = false
   var stopFails = false
@@ -32,7 +33,10 @@ class TorrentSessionTest {
   override fun start(source: TorrentSource,directory: File,events: TorrentBackend.Events) { this.events=events }
   override fun select(selection: TorrentSelection) { selected=selection }
   override fun prioritize(ranges: Map<Long,IntRange>) { this.ranges=ranges }
-  override fun request(ticket: Long,index: Int) { requests += ticket to index }
+  override fun request(ticket: Long,index: Int,destination: ByteArray?) {
+   lastDestination = destination
+   requests += ticket to index
+  }
   override fun prioritizeBackground(pieces: Set<Int>) { background=pieces; backgroundHistory += pieces }
   override fun requestBackground(ticket: Long,index: Int) { backgroundRequests += ticket to index }
   override fun cancelRequest(ticket: Long) { cancelled += ticket }
@@ -58,6 +62,24 @@ class TorrentSessionTest {
   val f=Fixture(9)
   try { f.backend.events.metadata(layout, "0123456789abcdef0123456789abcdef01234567"); assertEquals(TorrentSessionState.Failed(TorrentSessionFailure.INVALID_FILE),f.session.state.value); assertNull(f.backend.selected); assertTrue(f.backend.paused) }
   finally {f.cleanup()}
+ }
+ @Test fun sessionPassesTheCacheBufferOnlyToTheRequestThatOwnsIt() = runTest {
+  val f = Fixture()
+  try {
+   f.backend.events.metadata(layout, "0123456789abcdef0123456789abcdef01234567")
+   f.session.prioritize(10, 0, 1)
+   val evicted = ByteArray(4)
+   val first = async { f.session.readVerifiedPiece(10, 0, evicted) }
+   runCurrent()
+   assertSame(evicted, f.backend.lastDestination)
+   f.backend.events.piece(f.backend.requests.single().first, 0, evicted)
+   assertSame(evicted, first.await())
+   val next = async { f.session.readVerifiedPiece(10, 1) }
+   runCurrent()
+   assertNull(f.backend.lastDestination)
+   f.backend.events.piece(f.backend.requests.last().first, 1, ByteArray(4))
+   assertNotSame(evicted, next.await())
+  } finally { f.cleanup() }
  }
  @Test fun cancelOneReaderDiscardsItsDelayedCallbackWhileNewReaderSucceeds() = runTest {
   val f=Fixture()

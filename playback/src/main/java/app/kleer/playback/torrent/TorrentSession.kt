@@ -42,7 +42,7 @@ internal interface TorrentBackend {
   * the backend's tick never pairs a range with the windows left after its reader stopped.
   */
  fun readAhead(range: IntRange?) {}
- fun request(ticket: Long,index: Int)
+ fun request(ticket: Long,index: Int,destination: ByteArray? = null)
  /** A read nobody is watching: served after playback reads and never reported as a stall. */
  fun requestBackground(ticket: Long,index: Int) = request(ticket, index)
  fun cancelRequest(ticket: Long)
@@ -57,7 +57,7 @@ class TorrentSession internal constructor(
     private val source: TorrentSource,
     private val storage: TorrentStorage,
     private val backend: TorrentBackend,
-) : VerifiedPieceSource {
+) : ReusablePieceSource {
     private val monitor = Any()
     private val closeMutex = Mutex()
     private val mutableState = MutableStateFlow<TorrentSessionState>(TorrentSessionState.FindingPeers)
@@ -147,7 +147,7 @@ class TorrentSession internal constructor(
 
     suspend fun awaitReady(): TorrentSelection = ready.await()
 
-    override suspend fun readVerifiedPiece(readerId: Long, index: Int): ByteArray {
+    override suspend fun readVerifiedPiece(readerId: Long, index: Int, destination: ByteArray?): ByteArray {
         val ticket = tickets.incrementAndGet()
         val result = CompletableDeferred<ByteArray>()
         synchronized(monitor) {
@@ -156,7 +156,7 @@ class TorrentSession internal constructor(
             if (waiters.values.count { !it.background } >= MAX_READERS) throw TorrentSessionException(TorrentSessionFailure.LIMIT)
             storage.checkSpaceOrFail()
             waiters[ticket] = Waiter(readerId, index, result)
-            try { backend.request(ticket, index) }
+            try { backend.request(ticket, index, destination) }
             catch (_: Exception) { fail(TorrentSessionFailure.NATIVE) }
             if (!paused && !terminal) mutableState.value = TorrentSessionState.Buffering
         }

@@ -552,7 +552,7 @@ class Media3PlaybackControlsTest {
             listOf(TorrentFile(0, "fixture.mp4", 0, bytes.size.toLong()))), hash)
         override fun select(selection: TorrentSelection) {}
         override fun prioritize(ranges: Map<Long, IntRange>) {}
-        override fun request(ticket: Long, index: Int) {
+        override fun request(ticket: Long, index: Int, destination: ByteArray?) {
             val start = index * pieceLength
             events.piece(ticket, index, bytes.copyOfRange(start, minOf(start + pieceLength, bytes.size)))
         }

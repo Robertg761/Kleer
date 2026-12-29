@@ -334,15 +334,15 @@ internal class LibtorrentBackend(
             if (stopped) return
             val index = alert.piece()
             // Null for a stray duplicate or a tombstone: either way nothing is delivered.
-            val ticket = reads.complete(index)
+            val request = reads.complete(index)
             val layout = selection?.layout
-            if (ticket != null && layout != null) {
+            if (request != null && layout != null) {
                 val expected = minOf(layout.pieceLength.toLong(), layout.totalSize - index.toLong() * layout.pieceLength)
                 if (alert.error().isError || expected <= 0 || expected > MAX_PIECE_BYTES || alert.size().toLong() != expected || alert.bufferPtr() == 0L) {
                     failure = true
                 } else {
                     // Never dispatch an alert, buffer pointer or borrowed handle to a coroutine/executor.
-                    delivery = Triple(ticket, index, NativePieceCopy.copy(alert.bufferPtr(), alert.size()))
+                    delivery = Triple(request.ticket, index, NativePieceCopy.copy(alert.bufferPtr(), alert.size(), request.destination))
                 }
             }
         }
@@ -421,9 +421,9 @@ internal class LibtorrentBackend(
         poller.wake() // Reads held behind the fence can be issued now.
     }
 
-    override fun request(ticket: Long, index: Int) = synchronized(monitor) {
+    override fun request(ticket: Long, index: Int, destination: ByteArray?) = synchronized(monitor) {
         if (stopped) return@synchronized
-        reads.enqueue(ticket, index)
+        reads.enqueue(ticket, index, destination = destination)
         lastProgress = System.nanoTime()
         poller.wake() // A piece already on disk is read now, not at the next tick.
     }
