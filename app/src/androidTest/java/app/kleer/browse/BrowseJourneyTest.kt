@@ -64,7 +64,8 @@ class BrowseJourneyTest {
                 val state by model.state.collectAsState()
                 KleerTheme(television) {
                     when (pane) {
-                        "catalog" -> HomeScreen(state, model, { type, id -> model.openDetails(type, id); pane = "details" }, onAddons = {})
+                        // Opening a specific catalog switches the shell to Search. Home retains its original shelves.
+                        "catalog" -> SearchScreen(state, model) { type, id -> model.openDetails(type, id); pane = "details" }
                         "details" -> DetailScreen(state, model, { pane = "catalog" }) { type, id -> model.openStreams(type, id); pane = "sources" }
                         else -> StreamPickerScreen(state, model, { pane = "details" }) { chosen = it }
                     }
@@ -72,7 +73,7 @@ class BrowseJourneyTest {
             }
             withContext(Dispatchers.Main) { model.openCatalog(catalog.key, "series", "featured", emptyMap()) }
             compose.waitUntil(15_000) { model.state.value.catalogRows.any { row -> row.items.any { it.id == "kitsu:123" } } }
-            // The hero may fill a short viewport; scroll the real catalog into composition first.
+            // Scroll to the result in the opened catalog before activating it.
             compose.onAllNodes(hasScrollToIndexAction()).onFirst().performScrollToNode(hasContentDescription("Synthetic kitsu:123"))
             activate(compose.onNodeWithContentDescription("Synthetic kitsu:123").performScrollTo(), television)
             compose.waitUntil(15_000) { model.state.value.details?.id == "kitsu:123" }

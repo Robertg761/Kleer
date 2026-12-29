@@ -2,6 +2,8 @@ plugins { alias(libs.plugins.android.library); alias(libs.plugins.kotlin.android
 android {
     namespace = "app.kleer.core"
     compileSdk = 35
+    // Standalone instrumentation APKs otherwise target minSdk (28) and can be rejected by Play Protect.
+    testOptions.targetSdk = 35
     buildToolsVersion = "35.0.0"
     ndkVersion = "27.2.12479018"
     defaultConfig {

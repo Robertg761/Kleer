@@ -5,6 +5,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaController
 import androidx.media3.session.MediaSession
+import androidx.test.ext.junit.rules.ActivityScenarioRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.kleer.core.CoreCommand
@@ -22,6 +23,7 @@ import kotlinx.serialization.json.put
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.MockResponse
 import org.junit.Assert.*
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.libtorrent4j.*
@@ -31,6 +33,8 @@ import org.libtorrent4j.swig.settings_pack
 @RunWith(AndroidJUnit4::class)
 @androidx.annotation.OptIn(UnstableApi::class)
 class MediaSessionTorrentControlTest {
+    @get:Rule val foreground = ActivityScenarioRule(PlaybackTestActivity::class.java)
+
     @Test fun systemStopDispatchesCoreStopAndReleasesNativeWhilePieceUnavailable() = runBlocking {
         val fixture = Fixture()
         try {
