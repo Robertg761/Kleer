@@ -102,6 +102,7 @@ import kotlinx.coroutines.delay
         if (showLabel) CinemaText(label, style = CinemaStyle.LabelM, color = CinemaColors.TextSecondary)
         Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(CinemaShapes.M)
             .background(if (focused) CinemaColors.Surface3 else CinemaColors.Surface2)
+            .fieldHover(enabled)
             .border(if (focused) 2.dp else 1.dp, if (focused) CinemaColors.Accent else CinemaColors.Outline, CinemaShapes.M)
             .padding(start = 16.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)) {

@@ -105,7 +105,8 @@ private fun ButtonSize.icon(tv: Boolean): Dp = when (this) {
  */
 @Composable fun Modifier.cinemaControl(state: ControlState, shape: Shape, container: Color, border: Color?,
     enabled: Boolean, role: Role, selected: Boolean?, onClick: () -> Unit, focusScale: Float = 1.05f,
-    glow: Boolean = true, onLongClick: (() -> Unit)? = null, onLongClickLabel: String? = null): Modifier {
+    glow: Boolean = true, onLongClick: (() -> Unit)? = null, onLongClickLabel: String? = null,
+    busy: Boolean = false): Modifier {
     val tv = LocalTelevision.current
     val motion = LocalMotion.current
     // Phones draw the accent ring only for keyboard/D-pad navigation, never after a programmatic touch-mode focus.
@@ -123,6 +124,7 @@ private fun ButtonSize.icon(tv: Boolean): Dp = when (this) {
     // left the screen.
     val keepsFocus = tv && !enabled && state.focused
     val live = enabled || keepsFocus
+    val indication = if (tv || (busy && LocalDesktopHover.current)) null else LocalIndication.current
     val click = if (enabled) onClick else NoPress
     val longClick = if (enabled) onLongClick else onLongClick?.let { NoPress }
     return this
@@ -133,13 +135,14 @@ private fun ButtonSize.icon(tv: Boolean): Dp = when (this) {
         .then(if (state.focused && !tv && keyboard) Modifier.border(2.dp, CinemaColors.Accent, shape) else Modifier)
         .clip(shape)
         .drawBehind { drawRect(fill) }
+        .controlHover(state.interaction, container, enabled && !busy, pressed)
         .then(border?.let { Modifier.border(1.dp, it, shape) } ?: Modifier)
         .semantics { if (selected != null) this.selected = selected; if (keepsFocus) disabled() }
         .okPressBeganHere()
         .then(if (longClick == null) Modifier.clickable(interactionSource = state.interaction,
-            indication = if (tv) null else LocalIndication.current, enabled = live, role = role, onClick = click)
+            indication = indication, enabled = live, role = role, onClick = click)
         else Modifier.holdToAct(enabled, click, longClick).combinedClickable(interactionSource = state.interaction,
-            indication = if (tv) null else LocalIndication.current, enabled = live, role = role,
+            indication = indication, enabled = live, role = role,
             onLongClickLabel = onLongClickLabel, onLongClick = longClick, onClick = click))
 }
 

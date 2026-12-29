@@ -16,6 +16,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -38,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.activity.compose.BackHandler
@@ -57,6 +59,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -77,16 +80,18 @@ import app.kleer.core.SafeDiagnostics
 /**
  * Artwork focus: spring lift, accent ring and an accent glow. Rows must pad by [CinemaMetrics.focusBleed] so the
  * lift and ring are never clipped. The ring stays brand mint: device tests sample it by color.
+ * The mouse gets a smaller lift and a white edge, leaving the mint ring for keyboard focus.
  */
-@Composable fun Modifier.artworkFocus(focused: Boolean, shape: androidx.compose.ui.graphics.Shape = CinemaShapes.Card,
+@Composable fun Modifier.artworkFocus(focused: Boolean, interaction: InteractionSource, shape: androidx.compose.ui.graphics.Shape = CinemaShapes.Card,
     scale: Float = cinemaMetrics().focusScale): Modifier {
     val motion = LocalMotion.current
+    val hover = if (LocalDesktopHover.current) interaction.hoverAmount() else null
     val lift by animateFloatAsState(if (focused) 1f else 0f,
         if (motion.reduced) androidx.compose.animation.core.snap() else motion.tween(150, easing = Motion.Decelerate), label = "lift")
     val tv = LocalTelevision.current
     return this
         .graphicsLayer {
-            val s = if (motion.reduced) 1f else 1f + (scale - 1f) * lift
+            val s = if (motion.reduced) 1f else 1f + (scale - 1f) * maxOf(lift, (hover?.value ?: 0f) * .6f)
             scaleX = s; scaleY = s
         }
         .then(if (focused && tv) Modifier.shadow(CinemaElevation.FocusGlow, shape, clip = false,
@@ -97,9 +102,18 @@ import app.kleer.core.SafeDiagnostics
                 val stroke = 3.dp.toPx()
                 val gap = 3.dp.toPx()
                 drawOutline(focusRingOutline(shape, size, gap, layoutDirection, this),
-                    CinemaColors.FocusRing.copy(alpha = if (focused) 1f else lift.coerceIn(0f, 1f)), style = androidx.compose.ui.graphics.drawscope.Stroke(stroke))
+                    CinemaColors.FocusRing.copy(alpha = if (focused) 1f else lift.coerceIn(0f, 1f)), style = Stroke(stroke))
             }
         }
+        .then(if (hover == null) Modifier else Modifier.drawWithContent {
+            drawContent()
+            val amount = hover.value
+            if (amount > 0f) {
+                val edge = shape.createOutline(size, layoutDirection, this)
+                if (tv) drawOutline(edge, Color.White, alpha = .07f * amount)
+                if (!focused) drawOutline(edge, Color.White, alpha = .8f * amount, style = Stroke(2.dp.toPx()))
+            }
+        })
 }
 
 /**
@@ -173,11 +187,12 @@ internal fun focusRingOutline(shape: androidx.compose.ui.graphics.Shape, size: a
         .semantics(mergeDescendants = true) { contentDescription = SafeDiagnostics.displayText(name) }
         // The click target includes the bleed so bring-into-view keeps the scaled ring visible.
         .then(if (tv && actions != null) Modifier.holdToAct(true, onClick, actions) else Modifier)
+        .actionCursor()
         .combinedClickable(interactionSource = interaction, indication = null, role = Role.Button,
             onLongClickLabel = actions?.let { "Title actions" }, onLongClick = actions, onClick = onClick)
         .padding(horizontal = bleed, vertical = bleed),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).artworkFocus(focused)
+        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).artworkFocus(focused, interaction)
             .then(if (tv) Modifier else Modifier.clip(CinemaShapes.Card).indication(interaction, LocalIndication.current))) {
             CinemaArtwork(art, name, Modifier.matchParentSize(), showName = !showTitle && !externalTitle)
             if (art.isNullOrBlank() && (showTitle || externalTitle)) Icon(KleerIcons.VideoLibrary, null,
@@ -188,7 +203,7 @@ internal fun focusRingOutline(shape: androidx.compose.ui.graphics.Shape, size: a
                 Icon(Icons.Default.Check, null, Modifier.size(16.dp), tint = CinemaColors.Accent)
             }
             if (progress != null) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                .background(CinemaScrims.cardBottom).padding(start = 8.dp, end = 8.dp, top = 18.dp, bottom = 8.dp)) {
+                .background(CinemaScrims.cardBottom, CinemaShapes.Card).padding(start = 8.dp, end = 8.dp, top = 18.dp, bottom = 8.dp)) {
                 ArtworkProgress(progress)
             }
         }
@@ -215,9 +230,10 @@ internal fun focusRingOutline(shape: androidx.compose.ui.graphics.Shape, size: a
         .focusTrail()
         .onFocusChanged { focused = it.isFocused; onFocus(it.isFocused) }
         .semantics(mergeDescendants = true) { contentDescription = SafeDiagnostics.displayText(description) }
+        .actionCursor()
         .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
         .padding(bleed)) {
-        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).artworkFocus(focused, scale = if (tv) 1.06f else 1f)
+        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).artworkFocus(focused, interaction, scale = if (tv) 1.06f else 1f)
             .clip(CinemaShapes.Card).then(if (tv) Modifier else Modifier.indication(interaction, LocalIndication.current))) {
             CinemaArtwork(art, title, Modifier.matchParentSize(), showName = false, alignment = artAlignment)
             Box(Modifier.matchParentSize().cachedLayer().background(CinemaScrims.cardBottom))
@@ -521,7 +537,7 @@ private fun FeedbackTone.colors(): Triple<Color, Color, ImageVector> = when (thi
     val secondary = when { !enabled -> CinemaColors.TextDisabled; focusedTv -> CinemaColors.OnLight.copy(alpha = .72f); else -> CinemaColors.TextSecondary }
     val interactive = if (onClick != null) Modifier.cinemaControl(state, CinemaShapes.M,
         if (focusedTv) CinemaColors.FocusFill else if (selected == true) CinemaColors.AccentContainer.copy(alpha = .55f) else Color.Transparent,
-        null, enabled, role, selected, { if (!busy) onClick() }, focusScale = 1.02f, glow = false)
+        null, enabled, role, selected, { if (!busy) onClick() }, focusScale = 1.02f, glow = false, busy = busy)
         .then(if (busy) Modifier.semantics { stateDescription = "Working" } else Modifier) else Modifier
     Row(modifier.fillMaxWidth().heightIn(min = if (dense) 42.dp else if (tv) 60.dp else 56.dp).then(interactive)
         .padding(horizontal = if (dense) 12.dp else 16.dp, vertical = if (dense) 6.dp else 10.dp),
@@ -587,6 +603,7 @@ val LocalRowFocused = staticCompositionLocalOf { false }
                 detectTapGestures { runCatching { field.requestFocus() }; keyboard?.show() }
             } else Modifier)
             .background(if (focused) CinemaColors.Surface3 else CinemaColors.Surface2)
+            .fieldHover(enabled)
             .border(if (focused) 2.dp else 1.dp, if (focused) CinemaColors.Accent else CinemaColors.InputOutline, CinemaShapes.M)
             .padding(start = 16.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             leadingIcon?.let { Icon(it, null, Modifier.size(22.dp), tint = if (focused) CinemaColors.Accent else CinemaColors.TextTertiary) }

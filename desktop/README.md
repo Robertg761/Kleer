@@ -62,8 +62,9 @@ native libraries with MSVC and bundles a pinned libmpv). Data lives in `%APPDATA
 
 ## Using it
 
-Use the mouse or navigate with the arrow keys and Enter. Escape, Alt+Left and the mouse Back button go back.
-F11 toggles fullscreen.
+Use the mouse or navigate with the arrow keys and Enter. Hover over a card or control to highlight it, or
+move the pointer over the sidebar to see its labels. Hovering leaves keyboard focus where it was.
+Escape, Alt+Left and the mouse Back button go back. F11 toggles fullscreen.
 
 Move the pointer over a playing video to show Kleer's controls. Drag the timeline to seek or the volume bar
 to adjust the sound. Open **CC** to choose audio and subtitle tracks. In a menu, use the arrow keys to move
