@@ -31,10 +31,19 @@ internal class VerifiedPieceCache {
     private val monitor = Any()
     private val miss = Mutex()
     private val pieces = LinkedHashMap<Int, ByteArray>(16, 0.75f, true)
+    private var lastKey: Int? = null
     private var bytes = 0L
 
+    inline fun ifCached(index: Int, consume: (ByteArray) -> Unit) {
+        synchronized(monitor) {
+            // Reuse the boxed map key across small reads, even for piece indices above 127.
+            if (lastKey != index) lastKey = index
+            pieces[lastKey]?.let(consume)
+        }
+    }
+
     suspend fun <T> usePiece(index: Int, expectedBytes: Int, source: VerifiedPieceSource, readerId: Long, consume: (ByteArray) -> T): T {
-        synchronized(monitor) { pieces[index]?.let { return consume(it) } }
+        ifCached(index) { return consume(it) }
         return miss.withLock {
             currentCoroutineContext().ensureActive()
             synchronized(monitor) {
@@ -103,7 +112,20 @@ class PieceReader internal constructor(
         remaining
     }
 
+    /** Media3's blocking entry point. Only a miss or contention needs a coroutine. */
+    internal fun readBlocking(buffer: ByteArray, offset: Int, length: Int): Int {
+        if (Thread.currentThread().isInterrupted) throw InterruptedException()
+        return readOrWait(buffer, offset, length) { current ->
+            runBlocking { readSlow(current, buffer, offset, length) }
+        }
+    }
+
     suspend fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        currentCoroutineContext().ensureActive()
+        return readOrWait(buffer, offset, length) { current -> readSlow(current, buffer, offset, length) }
+    }
+
+    private inline fun readOrWait(buffer: ByteArray, offset: Int, length: Int, fallback: (Generation) -> Int): Int {
         require(offset >= 0 && length >= 0 && offset <= buffer.size && length <= buffer.size - offset) { "Invalid destination byte range" }
         val current = synchronized(monitor) {
             if (closed) closedError()
@@ -112,29 +134,34 @@ class PieceReader internal constructor(
             if (remaining == 0L) return -1
             gen
         }
+        if (reads.tryLock()) {
+            try {
+                val absolute = readPosition(current)
+                if (absolute < 0) return -1
+                cache.ifCached((absolute / layout.pieceLength).toInt()) { piece ->
+                    return copySlice(current, absolute, piece, buffer, offset, length)
+                }
+            } finally {
+                reads.unlock()
+            }
+        }
+        // Another read may advance the position before we reacquire reads. A seek must
+        // cancel this read, so keep its original generation even across the fallback.
+        return fallback(current)
+    }
+
+    private suspend fun readSlow(current: Generation, buffer: ByteArray, offset: Int, length: Int): Int {
         // The operation belongs to this reader, not the caller's structured job: cancellation
         // must release Media3 immediately even if a broken source ignores cancellation.
         val operation = CoroutineScope(currentCoroutineContext().minusKey(Job) + current.job).async {
             reads.withLock {
-                val absolute = synchronized(monitor) {
-                    checkCurrent(current)
-                    if (remaining == 0L) return@withLock -1
-                    prioritize(current)
-                    file.offset + position // validated offset + size bounds this addition
-                }
+                val absolute = readPosition(current)
+                if (absolute < 0) return@withLock -1
                 val pieceIndex = (absolute / layout.pieceLength).toInt()
-                val within = (absolute % layout.pieceLength).toInt()
                 val pieceStart = pieceIndex.toLong() * layout.pieceLength
                 val expected = minOf(layout.pieceLength.toLong(), layout.totalSize - pieceStart).toInt()
                 cache.usePiece(pieceIndex, expected, source, current.id) { piece ->
-                    synchronized(monitor) {
-                        checkCurrent(current)
-                        val count = minOf(length.toLong(), remaining, (piece.size - within).toLong()).toInt()
-                        piece.copyInto(buffer, offset, within, within + count)
-                        position += count
-                        remaining -= count
-                        count
-                    }
+                    copySlice(current, absolute, piece, buffer, offset, length)
                 }
             }
         }
@@ -147,6 +174,26 @@ class PieceReader internal constructor(
             operation.cancel()
         }
     }
+
+    // Called with reads held. Release the reader monitor before entering the cache.
+    private fun readPosition(current: Generation): Long = synchronized(monitor) {
+        checkCurrent(current)
+        if (remaining == 0L) return -1L
+        prioritize(current)
+        file.offset + position // validated offset + size bounds this addition
+    }
+
+    // Both paths take the cache monitor first, then recheck the generation before writing.
+    private fun copySlice(current: Generation, absolute: Long, piece: ByteArray, buffer: ByteArray, offset: Int, length: Int): Int =
+        synchronized(monitor) {
+            checkCurrent(current)
+            val within = (absolute % layout.pieceLength).toInt()
+            val count = minOf(length.toLong(), remaining, (piece.size - within).toLong()).toInt()
+            piece.copyInto(buffer, offset, within, within + count)
+            position += count
+            remaining -= count
+            count
+        }
 
     fun close() = synchronized(monitor) {
         if (!closed) {
