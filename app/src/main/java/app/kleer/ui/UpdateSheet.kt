@@ -53,6 +53,14 @@ import kotlinx.coroutines.launch
 @Composable internal fun UpdateSheetContent(info: ReleaseInfo, state: UpdateState, launching: Boolean, error: String,
     onDownload: () -> Unit, onCancel: () -> Unit, onInstall: () -> Unit, onDismiss: () -> Unit) {
     val focus = remember { FocusRequester() }
+    val signingProblem = state.signingProblem
+    if (signingProblem != null) {
+        CinemaSheet("Kleer ${info.version} uses a different signing key", onDismiss, focus) { dismiss ->
+            CinemaText(signingProblem, Modifier.padding(16.dp), style = CinemaStyle.BodyM)
+            SheetRow("Close", dismiss, Modifier.focusRequester(focus))
+        }
+        return
+    }
     // Only the release notes scroll: long notes never push Download or Install off the sheet.
     CinemaSheet("Kleer ${info.version} is available", onDismiss, focus, scrolls = false) { dismiss ->
         // The first action changes with the phase; keep TV focus on it as it does.
@@ -73,7 +81,8 @@ import kotlinx.coroutines.launch
             UpdatePhase.READY -> SheetRow(if (launching) "Opening the installer…" else "Install update", onInstall,
                 Modifier.focusRequester(focus), icon = KleerIcons.Download,
                 supporting = "Android asks you to confirm. If it asks to allow installs from Kleer, allow it, come back and press Install again.")
-            else -> SheetRow(if (state.phase == UpdatePhase.ERROR) "Try again" else "Download update", onDownload,
+            else -> if (state.checking) SheetRow("Checking for updates…", {}, Modifier.focusRequester(focus))
+            else SheetRow(if (state.phase == UpdatePhase.ERROR) "Try again" else "Download update", onDownload,
                 Modifier.focusRequester(focus), icon = KleerIcons.Download,
                 supporting = "Your addons, library and progress stay as they are.")
         }
@@ -140,6 +149,8 @@ import kotlinx.coroutines.launch
     val open by updater.sheetOpen.collectAsState()
     val playing by app.kleer.player.PlayerPresence.shown.collectAsState()
     val info = state.available
-    LaunchedEffect(info?.version) { if (info != null) updater.promptOnce(info) }
+    LaunchedEffect(info?.version, state.signingProblem) {
+        if (info != null && state.signingProblem == null) updater.promptOnce(info)
+    }
     if (open && info != null && !playing) UpdateSheet(updater, onDismiss = updater::closeSheet)
 }
