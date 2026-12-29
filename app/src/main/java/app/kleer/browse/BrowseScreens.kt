@@ -819,9 +819,10 @@ internal enum class ShelfPhase { Loading, Content, Error, Empty }
     val interaction = remember { MutableInteractionSource() }
     Column(modifier.width(width + bleed * 2).focusTrail().onFocusChanged { focused = it.isFocused }
         .semantics(mergeDescendants = true) { contentDescription = SafeDiagnostics.displayText(description) }
+        .actionCursor()
         .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
         .padding(bleed)) {
-        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).artworkFocus(focused).clip(CinemaShapes.Card).background(CinemaColors.Surface2),
+        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).artworkFocus(focused, interaction).clip(CinemaShapes.Card).background(CinemaColors.Surface2),
             contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Box(Modifier.size(44.dp).clip(CinemaShapes.Circle).background(if (focused) CinemaColors.FocusFill else CinemaColors.Surface4),

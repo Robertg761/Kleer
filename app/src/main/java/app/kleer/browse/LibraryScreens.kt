@@ -238,6 +238,7 @@ internal fun LibraryEntry.caption(): String = when {
                                 // a visible button does the same for those who don't know to hold.
                                 if (!tv) {
                                     Box(Modifier.matchParentSize().clearAndSetSemantics { }
+                                        .actionCursor()
                                         .combinedClickable(onClick = { primary(entry) }, onLongClick = { actionsFor = menuKey }))
                                     CinemaIconButton(Icons.Default.MoreVert, "More actions for $name", { actionsFor = menuKey },
                                         Modifier.align(Alignment.TopEnd).padding(6.dp), variant = ButtonVariant.Glass, size = ButtonSize.Compact)
@@ -273,6 +274,7 @@ internal fun LibraryEntry.caption(): String = when {
                         // Touch: a transparent layer over the art adds long-press to open the actions without
                         // double-firing the card's own tap. The card underneath stays the accessible control.
                         if (!tv) Box(Modifier.matchParentSize().clip(CinemaShapes.Card).clearAndSetSemantics { }
+                            .actionCursor()
                             .combinedClickable(onClick = { primary(entry) }, onLongClick = { actionsFor = menuKey }))
                     }
                     Column(Modifier.fillMaxWidth().padding(start = spec.bleed + 2.dp, end = spec.bleed + 2.dp, top = 4.dp)) {

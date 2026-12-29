@@ -753,7 +753,8 @@ private fun LazyGridScope.resultCells(items: List<MediaItem>, prefix: String, sp
     Box(modifier.height(if (tv) 96.dp else 84.dp).describedAs("Browse $genre")
         .focusTrail()
         .onFocusChanged { focused = it.isFocused }
-        .artworkFocus(focused, CinemaShapes.L, scale = if (tv) 1.04f else 1f)
+        .actionCursor()
+        .artworkFocus(focused, interaction, CinemaShapes.L, scale = if (tv) 1.04f else 1f)
         .clip(CinemaShapes.L).background(Brush.linearGradient(listOf(top, bottom)))
         .clickable(interactionSource = interaction, indication = if (tv) null else LocalIndication.current, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.BottomStart) {

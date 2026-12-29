@@ -26,6 +26,7 @@ import app.kleer.player.PlayerPresence
 import app.kleer.playback.PlaybackRuntime
 import app.kleer.update.AppUpdater
 import app.kleer.ui.KleerTheme
+import app.kleer.ui.LocalDesktopHover
 import app.kleer.ui.PhoneShell
 import app.kleer.ui.TvShell
 import java.awt.AWTEvent
@@ -128,7 +129,8 @@ internal val LocalWindowDensity = compositionLocalOf<Density?> { null }
         val heightPx = constraints.maxHeight.toFloat()
         val fit = if (television) minOf(widthPx / 1280f, heightPx / 720f) else system.density
         val density = (maxOf(fit, system.density) * factor).coerceAtLeast(0.5f)
-        CompositionLocalProvider(LocalWindowDensity provides system, LocalDensity provides Density(density, system.fontScale)) {
+        CompositionLocalProvider(LocalWindowDensity provides system, LocalDensity provides Density(density, system.fontScale),
+            LocalDesktopHover provides true) {
             content()
         }
     }

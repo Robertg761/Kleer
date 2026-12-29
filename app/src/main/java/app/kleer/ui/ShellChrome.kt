@@ -25,6 +25,9 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -167,7 +170,7 @@ internal val RailItems = listOf(
     RailItem("Settings", Icons.Default.Settings))
 
 /**
- * Slim icon rail that grows to show labels while focus is inside it. It overlays the content rather than
+ * Slim icon rail that grows to show labels while focus or the pointer is inside it. It overlays the content rather than
  * shoving it. The current section is marked by an accent bar and tinted pill; focus is the white fill, so the
  * two can never be confused. Labels stay composed (clipped and transparent when collapsed).
  */
@@ -177,8 +180,12 @@ internal val RailItems = listOf(
     profileFocus: FocusRequester? = null, modifier: Modifier = Modifier) {
     val motion = LocalMotion.current
     var within by remember { mutableStateOf(false) }
-    val progress = animateFloatAsState(if (within) 1f else 0f, motion.tween(Motion.Medium), label = "rail expansion")
+    // Track the whole rail so moving through the spaces between items keeps the labels open.
+    val hover = if (LocalDesktopHover.current) remember { MutableInteractionSource() } else null
+    val over = hover?.collectIsHoveredAsState()?.value == true
+    val progress = animateFloatAsState(if (within || over) 1f else 0f, motion.tween(Motion.Medium), label = "rail expansion")
     Box(modifier.fillMaxHeight()
+        .then(if (hover != null) Modifier.hoverable(hover) else Modifier)
         .layout { measurable, constraints ->
             val width = lerp(TvRailCollapsed, TvRailExpanded, progress.value).roundToPx()
             val placeable = measurable.measure(constraints.copy(minWidth = width, maxWidth = width))
@@ -312,6 +319,7 @@ internal val PhoneTopBarContent = 52.dp
                 size = ButtonSize.Compact, icon = KleerIcons.Extension)
             // A 32dp avatar in a 48dp touch target: nudged so the avatar, not its target, keeps the bar's 20dp margin.
             if (profile != null) Box(Modifier.offset(x = 8.dp).size(48.dp).clip(CinemaShapes.Circle)
+                .actionCursor()
                 .clickable(role = Role.Button, onClickLabel = "Switch profile", onClick = onProfile)
                 .semantics { contentDescription = "Profile: ${profile.name}" }, contentAlignment = Alignment.Center) {
                 app.kleer.account.ProfileAvatar(profile.name, profile.color, 32.dp)

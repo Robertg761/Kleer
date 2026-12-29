@@ -313,7 +313,8 @@ private fun Modifier.liftAndRing(lift: () -> Float, scale: Float, ring: Float = 
             if (working) stateDescription = "Switching" else if (state != null) stateDescription = state
             onClick(label = clickLabel, action = null)
         }
-        .cinemaControl(control, CinemaShapes.L, Color.Transparent, null, true, Role.Button, null, onPress, focusScale = 1f, glow = false)
+        .cinemaControl(control, CinemaShapes.L, Color.Transparent, null, true, Role.Button, null, onPress,
+            focusScale = 1f, glow = false, busy = working || dimmed)
         .padding(vertical = TilePad), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.size(avatar).liftAndRing({ lift.value }, scale = 1.08f).then(if (working) Modifier.workingRing() else Modifier),
             contentAlignment = Alignment.Center, content = picture)

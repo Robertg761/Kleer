@@ -46,6 +46,7 @@ internal val Destinations = listOf(
     onAddons: (() -> Unit)? = null, profile: RailProfile? = null, onProfile: () -> Unit = {}) {
     val avatar: @Composable () -> Unit = {
         if (profile != null) Box(Modifier.size(48.dp).clip(CinemaShapes.Circle)
+            .actionCursor()
             .clickable(role = Role.Button, onClickLabel = "Switch profile", onClick = onProfile)
             .semantics { contentDescription = "Profile: ${profile.name}" }, contentAlignment = Alignment.Center) {
             app.kleer.account.ProfileAvatar(profile.name, profile.color, 32.dp)
@@ -72,14 +73,14 @@ internal val Destinations = listOf(
         header = if (profile != null) ({ avatar() }) else null) {
         Destinations.forEach { destination ->
             val selected = current == destination.name
-            NavigationRailItem(modifier = Modifier.height(64.dp), selected = selected, onClick = { onSelect(destination.name) },
+            NavigationRailItem(modifier = Modifier.height(64.dp).actionCursor(), selected = selected, onClick = { onSelect(destination.name) },
                 icon = { Icon(if (selected) destination.selectedIcon else destination.icon, contentDescription = null) },
                 label = { Text(destination.name) },
                 colors = NavigationRailItemDefaults.colors(selectedIconColor = CinemaColors.Accent, indicatorColor = CinemaColors.AccentContainer,
                     unselectedIconColor = CinemaColors.TextSecondary, selectedTextColor = CinemaColors.TextPrimary,
                     unselectedTextColor = CinemaColors.TextSecondary))
         }
-        if (onAddons != null) NavigationRailItem(modifier = Modifier.height(64.dp), selected = false, onClick = onAddons,
+        if (onAddons != null) NavigationRailItem(modifier = Modifier.height(64.dp).actionCursor(), selected = false, onClick = onAddons,
             icon = { Icon(KleerIcons.Extension, contentDescription = null) }, label = { Text("Addons") },
             colors = NavigationRailItemDefaults.colors(unselectedIconColor = CinemaColors.TextSecondary, unselectedTextColor = CinemaColors.TextSecondary))
     } else Column {
@@ -88,7 +89,7 @@ internal val Destinations = listOf(
             modifier = Modifier.height(64.dp)) {
             Destinations.forEach { destination ->
                 val selected = current == destination.name
-                NavigationBarItem(selected = selected, onClick = { onSelect(destination.name) },
+                NavigationBarItem(modifier = Modifier.actionCursor(), selected = selected, onClick = { onSelect(destination.name) },
                     icon = { Icon(if (selected) destination.selectedIcon else destination.icon, contentDescription = null) },
                     label = { Text(destination.name, maxLines = 1) }, colors = navigationColors())
             }
