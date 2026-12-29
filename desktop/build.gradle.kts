@@ -125,6 +125,7 @@ dependencies {
     torrentNative("org.libtorrent4j:libtorrent4j-$nativeOs:2.1.0-39")
     implementation("net.java.dev.jna:jna:5.15.0")
     testImplementation(kotlin("test"))
+    testImplementation(compose.desktop.uiTestJUnit4)
 }
 
 compose.desktop {
