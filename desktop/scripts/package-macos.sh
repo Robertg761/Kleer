@@ -26,7 +26,7 @@ cleanup() {
   rm -rf "$work"
 }
 trap cleanup EXIT
-app="$work/image/Kleer.app"
+app="$work/Kleer.app"
 ditto desktop/build/compose/binaries/main/app/Kleer.app "$app"
 plist="$app/Contents/Info.plist"
 plutil -replace CFBundleShortVersionString -string "$version" "$plist"
@@ -53,12 +53,20 @@ fi
 # jpackage and Sparkle provide their own nested signatures. Seal the finished outer bundle last.
 codesign --force --sign - "$app"
 codesign --verify --deep --strict "$app"
+
+# Keep the disk image tools out of the system Python environment.
+python3 -m venv "$work/dmg-tools"
+python="$work/dmg-tools/bin/python"
+"$python" -m pip install --disable-pip-version-check --only-binary=:all: \
+  --require-hashes -r desktop/packaging/dmg-requirements.txt
+swift desktop/packaging/dmg-background.swift "$work"
 mkdir -p dist/release
 dest="dist/release/kleer-desktop-$version-macos-arm64.dmg"
-hdiutil create -ov -format UDZO -volname Kleer -srcfolder "$work/image" "$dest"
+"$python" desktop/packaging/dmg.py build "$app" "$work/install.png" "$dest"
 hdiutil verify "$dest"
 hdiutil attach -readonly -nobrowse -mountpoint "$work/Kleer" "$dest"
 mounted=true
+"$python" desktop/packaging/dmg.py verify "$work/Kleer"
 bundle="$work/Kleer/Kleer.app"
 codesign --verify --deep --strict "$bundle"
 lipo "$bundle/Contents/MacOS/Kleer" -verify_arch arm64

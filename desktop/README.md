@@ -6,10 +6,15 @@ through libmpv instead of Media3.
 
 ## macOS (Apple Silicon)
 
-Use an arm64 JDK 17 with JAVA_HOME set, Xcode Command Line Tools and Rust 1.85.1 via rustup.
-From the repo root run `desktop/scripts/package-macos.sh`. The first build needs network
-access. The script runs a local video test, signs the bundle ad hoc, and verifies the disk image at
-`dist/release/kleer-desktop-X.Y.Z-macos-arm64.dmg`. Drag Kleer.app from the mounted image to Applications.
+Use an arm64 JDK 17 with JAVA_HOME set, Xcode Command Line Tools, Python 3.9 or later
+and Rust 1.85.1 via rustup. From the repo root run `desktop/scripts/package-macos.sh`.
+The script runs a local video test, signs the bundle ad hoc and installs the pinned
+`dmgbuild` tools in a temporary Python environment. Packaging needs network access.
+It builds and verifies `dist/release/kleer-desktop-X.Y.Z-macos-arm64.dmg`.
+
+Open the disk image and drag Kleer onto the Applications shortcut in the same window.
+If an older image shows only Kleer, press **Shift–Command–A** in a second Finder
+window to open Applications. After copying, eject the disk image and open Kleer from Applications.
 The bundled Java runtime, libtorrent4j and libmpv require no separate installation.
 
 The player uses libmpv software rendering in a Swing panel. Use Space to pause, arrows to seek,
