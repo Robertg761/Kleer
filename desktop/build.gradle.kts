@@ -163,10 +163,51 @@ compose.desktop {
 // Test the packaged controls and real libmpv without opening a window or an audio device.
 tasks.test {
     inputs.files(preparePlayerControls)
-    systemProperty("java.awt.headless", "true")
-    systemProperty("compose.application.resources.dir", playerResources.get().asFile.absolutePath)
-    if (mac || windows) {
-        dependsOn(buildNative)
-        systemProperty("jna.library.path", appResourcesNative.get().asFile.absolutePath)
+    if (mac) {
+        inputs.property("macRenderer", System.getenv("KLEER_MAC_RENDERER").orEmpty())
+        inputs.property("requireGpu", System.getenv("KLEER_REQUIRE_GPU").orEmpty())
+        inputs.files(repo.resolve("fixtures/media/test-pattern.mp4"), repo.resolve("fixtures/torrents/test-pattern.torrent"))
     }
+    systemProperty("java.awt.headless", "true")
+    // The real desktop shell and image loader may initialize settings and disk caches in tests.
+    val profile = temporaryDir.resolve("profile")
+    systemProperty("user.home", profile.absolutePath)
+    for (key in listOf("XDG_DATA_HOME", "XDG_CACHE_HOME", "APPDATA", "LOCALAPPDATA")) {
+        environment(key, profile.resolve(key).absolutePath)
+    }
+    if (mac || windows) {
+        val resources = tasks.named("prepareAppResources")
+        inputs.files(resources)
+        val path = resources.get().outputs.files.singleFile.absolutePath
+        systemProperty("compose.application.resources.dir", path)
+        systemProperty("jna.library.path", path)
+    } else systemProperty("compose.application.resources.dir", playerResources.get().asFile.absolutePath)
+}
+
+// Opt-in because timing depends on the GPU, system load and power mode. Keep the smoke
+// tests above deterministic and let this run the packaged controls and real decoder.
+if (mac) tasks.register<JavaExec>("benchmarkMacPlayback") {
+    group = "verification"
+    description = "Measure offscreen macOS playback and Swing responsiveness with local synthetic video."
+    dependsOn(tasks.testClasses, buildNative, preparePlayerControls)
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass.set("app.kleer.desktop.mpv.MacPlaybackBenchmark")
+    maxHeapSize = "768m"
+    systemProperty("java.awt.headless", "true")
+    systemProperty("user.home", temporaryDir.absolutePath)
+    systemProperty("jna.library.path", appResourcesNative.get().asFile.absolutePath)
+    systemProperty("compose.application.resources.dir", playerResources.get().asFile.absolutePath)
+}
+
+// This separate check needs a logged-in macOS session, but never puts its window on a display.
+if (mac) tasks.register<JavaExec>("checkMacPlaybackWindow") {
+    group = "verification"
+    description = "Verify the actual offscreen Mac window through loading, playback, resizing and stop."
+    val resources = tasks.named("prepareAppResources")
+    dependsOn(tasks.testClasses, resources)
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass.set("app.kleer.desktop.mpv.MacPlaybackWindowCheck")
+    systemProperty("apple.awt.UIElement", "true")
+    systemProperty("user.home", temporaryDir.absolutePath)
+    systemProperty("compose.application.resources.dir", resources.get().outputs.files.singleFile.absolutePath)
 }

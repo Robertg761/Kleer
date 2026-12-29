@@ -1,43 +1,48 @@
 package app.kleer.desktop.input
 
-import java.awt.KeyboardFocusManager
-import java.awt.event.KeyEvent
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
 import java.util.WeakHashMap
 
 /**
- * AWT reports auto-repeat only as more KEY_PRESSED events. Android's KeyEvent carries a repeat count and a one-time
- * long-press flag, which the shared TV/keyboard code reads; this tracker derives both for every press it sees.
+ * Desktop delivers repeated downs, without an Android repeat count or long-press bit. Record the
+ * actual Compose event in the focus root's preview pass. Its nativeKeyEvent is a Compose wrapper, not
+ * the java.awt.event.KeyEvent seen by KeyboardFocusManager. All access is on the event thread.
  */
-object KeyRepeat {
-    private class Hold(val startedAt: Long) { var count = 0; var longPressSent = false }
-    private class Facts(val repeatCount: Int, val longPress: Boolean)
-    private const val LONG_PRESS_MS = 500L
-    private val holds = HashMap<Int, Hold>()
-    private val facts = WeakHashMap<KeyEvent, Facts>()
-    @Volatile private var installed = false
+internal object KeyRepeat {
+    private class Hold(val start: Long, var count: Int = 0, var longSent: Boolean = false, var lastStep: Long? = null)
+    private class Facts(val count: Int, val longPress: Boolean)
+    private val held = HashMap<Key, Hold>()
+    private val facts = WeakHashMap<Any, Facts>()
 
-    @Synchronized fun install() {
-        if (installed) return
-        installed = true
-        KeyboardFocusManager.getCurrentKeyboardFocusManager().addKeyEventDispatcher { event -> record(event); false }
-    }
-
-    @Synchronized private fun record(event: KeyEvent) {
-        when (event.id) {
-            KeyEvent.KEY_PRESSED -> {
-                val hold = holds[event.keyCode]
-                if (hold == null) { holds[event.keyCode] = Hold(event.`when`); facts[event] = Facts(0, false) }
-                else {
-                    hold.count++
-                    val long = !hold.longPressSent && event.`when` - hold.startedAt >= LONG_PRESS_MS
-                    if (long) hold.longPressSent = true
-                    facts[event] = Facts(hold.count, long)
-                }
+    fun record(event: KeyEvent, nowMs: Long = System.nanoTime() / 1_000_000) {
+        when (event.type) {
+            KeyEventType.KeyDown -> {
+                val hold = held.getOrPut(event.key) { Hold(nowMs) }
+                val long = !hold.longSent && nowMs - hold.start >= 500
+                if (long) hold.longSent = true
+                facts[event.nativeKeyEvent] = Facts(hold.count++, long)
             }
-            KeyEvent.KEY_RELEASED -> holds.remove(event.keyCode)
+            KeyEventType.KeyUp -> held.remove(event.key)
         }
     }
 
-    @Synchronized fun repeatCount(native: Any?): Int = (native as? KeyEvent)?.let { facts[it]?.repeatCount } ?: 0
-    @Synchronized fun isLongPress(native: Any?): Boolean = (native as? KeyEvent)?.let { facts[it]?.longPress } ?: false
+    /** Pace only held directional navigation so focus doesn't outrun lazy rows. Distinct presses
+     * and keys already consumed by a text field or player are never throttled. */
+    fun allowFocusStep(event: KeyEvent, nowMs: Long = System.nanoTime() / 1_000_000): Boolean {
+        val hold = held[event.key] ?: return true
+        // A shelf must finish moving into view before a vertical focus search uses its geometry.
+        val interval = if (event.key == Key.DirectionDown || event.key == Key.DirectionUp) 190 else 110
+        if (hold.lastStep?.let { nowMs - it < interval } == true) return false
+        hold.lastStep = nowMs
+        return true
+    }
+
+    // A key released in a different window won't send its up event to this one.
+    fun reset() { held.clear(); facts.clear() }
+    fun repeatCount(native: Any?): Int = facts[native]?.count ?: 0
+    fun isLongPress(native: Any?): Boolean = facts[native]?.longPress == true
 }

@@ -16,7 +16,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -25,6 +24,9 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -39,6 +41,7 @@ import androidx.lifecycle.viewmodel.CreationExtras
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.kleer.addons.*
 import app.kleer.browse.*
+import app.kleer.core.AddonInfo
 import app.kleer.core.CoreFacade
 import app.kleer.core.CoreCommand
 import kotlinx.coroutines.delay
@@ -134,18 +137,24 @@ import app.kleer.imports.*
     // Home opens on its content (the rail stays collapsed); every other section opens on the rail.
     var railHasFocus by remember { mutableStateOf(!television || section != "Home") }
     var contentHasFocus by remember { mutableStateOf(false) }
-    var userKeyed by remember { mutableStateOf(false) }
+    var userNavigated by remember { mutableStateOf(false) }
     var shellHasFocus by remember { mutableStateOf(false) }
     // Focus anywhere on screen, including the toasts drawn over the panes.
     var screenHasFocus by remember { mutableStateOf(false) }
     // True while Home's own entry loop is still placing the first focus.
     var rootEntering by remember { mutableStateOf(false) }
-    val contentFocus = remember { FocusRequester() }
-    val contentMemory = remember { ContentFocusMemory() }
+    val sectionFocus = remember { RailItems.associate { it.name to FocusRequester() } }
+    val contentFocus = sectionFocus.getValue(section)
     val focusManager = LocalFocusManager.current
     var phoneNavPx by remember { mutableIntStateOf(0) }
     var homeRailRequested by remember { mutableStateOf(false) }
     var searchEntryRequested by remember { mutableStateOf(false) }
+    var enterSection by remember { mutableStateOf<String?>(null) }
+    fun userInput() {
+        userNavigated = true
+        enterSection = null
+        searchEntryRequested = false
+    }
     // The Settings row that opened a full screen (Manage addons, Open torrent), focused again when Back returns there.
     var settingsReturn by rememberSaveable { mutableStateOf<String?>(null) }
     // The rail item that opened a full screen (Addons), focused again when Back returns there.
@@ -264,8 +273,15 @@ import app.kleer.imports.*
         if (openPlayerRequest > 0 && player.state.value.phase !in setOf(PlaybackPhase.IDLE, PlaybackPhase.FAILED)) pane = "player"
     }
     LaunchedEffect(state.discovering) { if (state.discovering) section = "Search" }
+    // The board stays live in the core while a title or the player is open. Returning to it
+    // needs no new catalog request. An explicit Home selection still refreshes the board.
+    var boardAddons by remember { mutableStateOf<List<AddonInfo>?>(null) }
+    fun loadHome() {
+        boardAddons = state.addons
+        model.openHome()
+    }
     LaunchedEffect(state.addons, section, pane, state.discovering) {
-        if (pane == "root" && section == "Home" && !state.discovering) model.openHome()
+        if (pane == "root" && section == "Home" && !state.discovering && boardAddons != state.addons) loadHome()
     }
     LaunchedEffect(quickState.result) {
         quickState.result?.let { result ->
@@ -353,7 +369,7 @@ import app.kleer.imports.*
         if (!switched && !profilesGate) { leaveProfiles(); return }
         // Someone else's Home (or the first screen of this run): nothing of the last place in the app carries over.
         profilesGate = false; profilesOpener = null; settingsReturn = null; railReturn = null
-        section = "Home"; model.openHome(); pane = "root"
+        section = "Home"; loadHome(); pane = "root"
     }
     fun back() {
         quick.cancel()
@@ -391,13 +407,24 @@ import app.kleer.imports.*
     }
     // A phone tab root goes to Home before Back may leave the app.
     BackHandler(pane != "root" || (television && (section != "Home" || !railHasFocus)) || (!television && section != "Home")) {
+        // Escape and mouse Back are dispatched by the window before the content sees the key.
+        userInput()
         if (pane != "root") back()
-        else if (!television) { section = "Home"; model.openHome() }
+        else if (!television) { section = "Home"; loadHome() }
         // Television: Back in a section's content goes to that section on the rail; Back on the rail goes Home.
         else if (section != "Home" && !railHasFocus) runCatching { railFocus.getValue(section).requestFocus() }
         else {
-            if (section != "Home") { section = "Home"; model.openHome() }
+            if (section != "Home") { section = "Home"; loadHome() }
             homeRailRequested = true
+        }
+    }
+    LaunchedEffect(enterSection, section, pane) {
+        val target = enterSection ?: return@LaunchedEffect
+        // Both sections exist during the fade. Target only the incoming content.
+        withFrameNanos { }
+        if (section == target && pane == "root" && enterSection == target) {
+            runCatching { contentFocus.requestFocus() }
+            enterSection = null
         }
     }
     LaunchedEffect(homeRailRequested, section, pane) {
@@ -486,12 +513,14 @@ import app.kleer.imports.*
         }
     }
     fun navigate(name: String) {
+        userInput()
         quick.cancel()
         // Selecting Search goes straight to the input. A catalog page has to close for that field to exist.
         searchEntryRequested = name == "Search"
+        if (television && name != "Addons" && !searchEntryRequested) enterSection = name
         if (searchEntryRequested && state.discovering) model.search("")
         if (name == "Addons") openAddons(fromRail = true)
-        else { section = name; if (name == "Home") model.openHome() }
+        else { section = name; if (name == "Home") loadHome() }
     }
     val topInset = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
     val sectionContent: @Composable (String, BrowseUiState) -> Unit = { s, state ->
@@ -501,7 +530,7 @@ import app.kleer.imports.*
             "Search" -> SearchScreen(state, model, ::open, onAddons = { openAddons() }, desktop = true,
                 entryFocusRequest = searchEntryRequested, onEntryFocusHandled = { searchEntryRequested = false })
             "Library" -> LibraryScreen(state, model, ::open, onResume = ::resume, onClearProgress = ::clearProgress,
-                onBrowseHome = { navigate("Home"); if (television) homeRailRequested = true })
+                onBrowseHome = { navigate("Home") })
             else -> SettingsScreen(onAddons = { openAddons(); settingsReturn = if (television) "addons" else null },
                 onSetup = { openAddons("setup"); if (pane == "addons" && television) settingsReturn = "setup" },
                 onImports = { imports.refresh(); settingsReturn = if (television) "imports" else null; pane = "imports" },
@@ -513,7 +542,8 @@ import app.kleer.imports.*
     }
     // Side and bottom insets belong to the shell. The top inset is per destination, so Home can bleed art under the status bar.
     Box(Modifier.fillMaxSize().background(CinemaBackground)
-        .then(if (television) Modifier.onFocusChanged { screenHasFocus = it.hasFocus } else Modifier).then(if (pictureInPicture) Modifier
+        .then(if (television) Modifier.onFocusChanged { screenHasFocus = it.hasFocus }
+            .desktopNavigation() else Modifier).then(if (pictureInPicture) Modifier
         else Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)))) {
         Column(Modifier.fillMaxSize()) {
             if (!pictureInPicture) PersistenceWarnings(state.errors, playbackWarnings,
@@ -560,7 +590,7 @@ import app.kleer.imports.*
                     handoff?.let { look ->
                         // The player's own words and its focused Cancel, so the fade shows no second chip or button.
                         PlayerPreparingLayer(look.backdrop, look.logo, look.title, look.episode, LOADING_STATUS, {},
-                            remember { FocusRequester() }, interactive = false, pictureInPicture = pictureInPicture,
+                            interactive = false, pictureInPicture = pictureInPicture,
                             modifier = Modifier.graphicsLayer { alpha = handoffAlpha.value }.inert(true),
                             cancelLooksFocused = television)
                     }
@@ -570,12 +600,10 @@ import app.kleer.imports.*
                         when (destination) {
                             "preparing" -> {
                                 val look = frozenWhileExiting(loadingLook())
-                                val cancelFocus = remember { FocusRequester() }
-                                LaunchedEffect(Unit) { if (television) runCatching { cancelFocus.requestFocus() } }
                                 // Cancel is the screen's only control, so on a TV it is drawn focused from the first frame:
                                 // from the player (Next episode) focus lands a frame or two after the screen appears.
                                 PlayerPreparingLayer(look.backdrop, look.logo, look.title, look.episode, FINDING_SOURCE_STATUS, ::back,
-                                    cancelFocus, interactive = !isExiting(), pictureInPicture = pictureInPicture,
+                                    interactive = !isExiting(), pictureInPicture = pictureInPicture,
                                     cancelLooksFocused = television)
                             }
                             "imports" -> ImportsScreen(imports, ::back)
@@ -603,7 +631,10 @@ import app.kleer.imports.*
                                     playbackOrigin = "streams"
                                     imports.clearPlayback(); player.play(selection, playbackMetadata(shown.details, selection), pickedChoice(selection.stream), resuming = true); revealPlayerChange { pane = "player" } }, onSetupProvider = { openAddons("streams") }) }
                             }
-                            else -> if (television) Box(Modifier.fillMaxSize().onPreviewKeyEvent { userKeyed = true; false }) {
+                            else -> if (television) Box(Modifier.fillMaxSize()
+                                .onPointerEvent(PointerEventType.Press, PointerEventPass.Initial) { userInput() }
+                                .onPointerEvent(PointerEventType.Scroll, PointerEventPass.Initial) { userInput() }
+                                .onPreviewKeyEvent { if (it.type == KeyEventType.KeyDown) userInput(); false }) {
                                 // Composed before the content so its initial-focus request runs first and content focus
                                 // restoration (Home's featured action, a restored card) can still win; zIndex keeps it on top.
                                 TvRail(section, railFocus, ::navigate, onPreviewKey = { name, event ->
@@ -612,36 +643,46 @@ import app.kleer.imports.*
                                         true
                                     } else false
                                 }, onFocusWithin = { railHasFocus = it }, contentFocus = contentFocus, modifier = Modifier.zIndex(1f),
-                                    onItemFocused = { name -> if (name != "Home") userKeyed = true })
+                                    onItemFocused = { name -> if (name != "Home") userNavigated = true })
                                 LaunchedEffect(Unit) {
                                     // Focus state left over from the previous visit to this pane says nothing about this one.
                                     contentHasFocus = false
                                     railHasFocus = false
+                                    userNavigated = false
                                     val returnTo = railReturn
                                     if (returnTo != null) {
                                         // Back from a screen the rail opened: the rail item that opened it. Home's saved card
                                         // would otherwise take focus as it comes back.
                                         try {
-                                            repeat(10) { if (!railHasFocus) runCatching { railFocus.getValue(returnTo).requestFocus() }; delay(100) }
+                                            repeat(10) {
+                                                if (railHasFocus || userNavigated) return@LaunchedEffect
+                                                runCatching { railFocus.getValue(returnTo).requestFocus() }
+                                                delay(100)
+                                            }
                                         } finally { railReturn = null }
                                     } else if (section == "Home") {
                                         // Cold start (or a return to Home): land on the billboard, not on an expanded rail. Home's
                                         // content may still be loading, so keep offering focus until it takes it, or the user does.
-                                        var attempts = 0
                                         rootEntering = true
-                                        // The window grants the first focusable (the rail) default focus; only a real key
-                                        // press means the user chose the rail.
-                                        userKeyed = false
-                                        // Keep watching after the first success: focus taken while Home is still loading sits
-                                        // on a placeholder, and when the loaded hero replaces it the window hands focus to
-                                        // the first focusable, the rail.
                                         try {
-                                            while (attempts++ < 150 && !userKeyed) {
-                                                if (!contentHasFocus) runCatching { contentFocus.requestFocus() }
-                                                delay(100)
+                                            // A placeholder may give focus back to the rail when the catalog
+                                            // arrives. Sleep while focus is stable, and stop on any user input.
+                                            kotlinx.coroutines.withTimeoutOrNull(15_000) {
+                                                while (!userNavigated && section == "Home") {
+                                                    if (contentHasFocus) {
+                                                        snapshotFlow { !contentHasFocus || userNavigated || section != "Home" }.first { it }
+                                                    } else {
+                                                        runCatching { contentFocus.requestFocus() }
+                                                        withFrameNanos { }
+                                                        if (!contentHasFocus && !userNavigated && !railHasFocus) {
+                                                            runCatching { railFocus.getValue("Home").requestFocus() }
+                                                        }
+                                                        if (!contentHasFocus && !userNavigated) delay(100)
+                                                    }
+                                                }
                                             }
                                         } finally { rootEntering = false }
-                                        if (!contentHasFocus && !railHasFocus && !userKeyed) runCatching { railFocus.getValue(section).requestFocus() }
+                                        if (!contentHasFocus && !railHasFocus && !userNavigated) runCatching { railFocus.getValue(section).requestFocus() }
                                     } else if (section != "Settings" || settingsReturn == null) railFocus.getValue(section).requestFocus()
                                 }
                                 Box(Modifier.fillMaxSize().focusProperties {
@@ -651,20 +692,21 @@ import app.kleer.imports.*
                                 }.focusGroup()) {
                                     // The inner group remembers where focus was, so Right from the rail re-enters there (or at the
                                     // first item) even though the rail overlays the content and geometry alone cannot find the way.
-                                    Box(Modifier.fillMaxSize().focusRequester(contentFocus)
-                                        .focusProperties { enter = { contentMemory.entry() ?: FocusRequester.Default } }
-                                        .onFocusChanged { contentHasFocus = it.hasFocus }.focusGroup()) {
-                                        CompositionLocalProvider(LocalContentFocusMemory provides contentMemory) { SectionHost(section) { s ->
+                                    Box(Modifier.fillMaxSize().onFocusChanged { contentHasFocus = it.hasFocus }.focusGroup()) {
+                                        SectionHost(section) { s ->
                                             val shown = frozenWhileExiting(state)
+                                            val memory = remember { ContentFocusMemory() }
                                             // Home draws its art to the screen edge and keeps clear of the rail itself; other sections are padded.
-                                            Box(Modifier.fillMaxSize().then(if (s == "Home") Modifier
+                                            Box(Modifier.fillMaxSize().focusRequester(sectionFocus.getValue(s))
+                                                .focusProperties { enter = { memory.entry() ?: FocusRequester.Default } }.focusGroup()
+                                                .then(if (s == "Home") Modifier
                                                 else Modifier.padding(start = TvRailCollapsed, end = 28.dp, top = 8.dp, bottom = 8.dp))) {
                                                 CompositionLocalProvider(LocalRailInset provides if (s == "Home") TvRailCollapsed else 0.dp,
-                                                    LocalSectionRail provides railFocus.getValue(s)) {
+                                                    LocalSectionRail provides railFocus.getValue(s), LocalContentFocusMemory provides memory) {
                                                     holder.SaveableStateProvider(s) { sectionContent(s, shown) }
                                                 }
                                             }
-                                        } }
+                                        }
                                     }
                                 }
                             } else BoxWithConstraints(Modifier.fillMaxSize()) {

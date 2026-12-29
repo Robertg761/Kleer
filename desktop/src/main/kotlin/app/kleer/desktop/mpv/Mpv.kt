@@ -4,11 +4,18 @@ import com.sun.jna.Library
 import com.sun.jna.Native
 import com.sun.jna.Pointer
 import com.sun.jna.ptr.DoubleByReference
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.ReentrantReadWriteLock
+import kotlin.concurrent.read
+import kotlin.concurrent.write
 
 /** The libmpv client API calls Kleer uses (mpv/client.h, API 2.x). */
 @Suppress("FunctionName")
 internal interface LibMpv : Library {
     fun mpv_render_context_create(out: com.sun.jna.ptr.PointerByReference, handle: Pointer, params: Pointer): Int
+    fun interface RenderUpdate : com.sun.jna.Callback { fun update(data: Pointer?) }
+    fun mpv_render_context_set_update_callback(context: Pointer, callback: RenderUpdate?, data: Pointer?)
     fun mpv_render_context_update(context: Pointer): Long
     fun mpv_render_context_render(context: Pointer, params: Pointer): Int
     fun mpv_render_context_free(context: Pointer)
@@ -68,7 +75,12 @@ internal class Mpv private constructor(private val handle: Pointer) {
     /** No more calls into mpv: set when destruction starts. */
     @Volatile private var destroyed = false
     private var listening = false
-    private val finished = java.util.concurrent.CountDownLatch(1)
+    private val finished = CountDownLatch(1)
+    // Let ordinary mpv calls run concurrently. A subtitle download can block, so quit must be able
+    // to interrupt it. Only final destruction needs exclusive access to the native handle.
+    private val lifetime = ReentrantReadWriteLock()
+    private inline fun <T> withPlayer(ifClosed: T, call: () -> T): T =
+        if (destroyed) ifClosed else lifetime.read { if (destroyed) ifClosed else call() }
 
     sealed interface Event {
         data object Shutdown : Event
@@ -83,40 +95,44 @@ internal class Mpv private constructor(private val handle: Pointer) {
 
     fun option(name: String, value: String) = check(api.mpv_set_option_string(handle, name, value), "option $name")
     private var renderer: MacVideo? = null
-    fun initialize(renderVideo: Boolean = app.kleer.desktop.Platform.mac) {
+    fun initialize(renderVideo: Boolean = app.kleer.desktop.Platform.mac, preferGpu: Boolean = app.kleer.desktop.Platform.mac) {
         try {
             check(api.mpv_initialize(handle), "initialize")
-            if (renderVideo) renderer = MacVideo(handle)
+            if (renderVideo) renderer = MacVideo(handle, preferGpu)
         } catch (error: Throwable) {
             destroy()
             throw error
         }
     }
-    fun set(name: String, value: String): Boolean = !destroyed && api.mpv_set_property_string(handle, name, value) >= 0
-    fun get(name: String): String? {
-        if (destroyed) return null
-        val pointer = api.mpv_get_property_string(handle, name) ?: return null
-        return try { pointer.getString(0, "UTF-8") } finally { api.mpv_free(pointer) }
-    }
-    fun double(name: String): Double? {
-        if (destroyed) return null
-        val value = DoubleByReference()
-        return if (api.mpv_get_property(handle, name, LibMpv.FORMAT_DOUBLE, value.pointer) >= 0) value.value else null
-    }
-    fun command(vararg args: String): Boolean = !destroyed && api.mpv_command(handle, arrayOf(*args, null)) >= 0
-    fun observe(name: String, format: Int) { api.mpv_observe_property(handle, 0, name, format) }
+    fun activateVideo() { renderer?.activate() }
+    val accelerated get() = renderer?.accelerated == true
 
-    /** Delivers every event to [onEvent] on a dedicated thread, Shutdown last, then frees the instance. */
+    fun set(name: String, value: String): Boolean = withPlayer(false) {
+        api.mpv_set_property_string(handle, name, value) >= 0
+    }
+    fun get(name: String): String? = withPlayer(null) {
+        val pointer = api.mpv_get_property_string(handle, name) ?: return@withPlayer null
+        try { pointer.getString(0, "UTF-8") } finally { api.mpv_free(pointer) }
+    }
+    fun double(name: String): Double? = withPlayer(null) {
+        val value = DoubleByReference()
+        if (api.mpv_get_property(handle, name, LibMpv.FORMAT_DOUBLE, value.pointer) >= 0) value.value else null
+    }
+    fun command(vararg args: String): Boolean = withPlayer(false) { api.mpv_command(handle, arrayOf(*args, null)) >= 0 }
+    fun observe(name: String, format: Int) = withPlayer(Unit) { api.mpv_observe_property(handle, 0, name, format); Unit }
+
+    /** Delivers every event to [onEvent] on a dedicated thread and releases the handle before Shutdown. */
     fun listen(onEvent: (Event) -> Unit) {
-        synchronized(this) { check(!listening); listening = true }
+        synchronized(this) { check(!listening && !destroyed); listening = true }
         Thread({
             try {
                 while (true) {
                     val event = next() ?: continue
-                    if (event == Event.Shutdown) { destroyed = true; renderer?.close(); api.mpv_terminate_destroy(handle); X11Errors.restoreAwtHandler(); finished.countDown(); onEvent(event); break }
+                    if (event == Event.Shutdown) break
                     onEvent(event)
                 }
-            } finally { finished.countDown() }
+            } finally { terminate() }
+            onEvent(Event.Shutdown)
         }, "kleer-mpv-events").apply { isDaemon = true }.start()
     }
 
@@ -151,13 +167,27 @@ internal class Mpv private constructor(private val handle: Pointer) {
 
     /** Stops playback and frees the instance; blocks until mpv has let go of the video window (at most 5 s). */
     fun destroy() {
-        val loop = synchronized(this) {
-            if (destroyed) null else { destroyed = true; listening }
-        } ?: run { finished.await(5, java.util.concurrent.TimeUnit.SECONDS); return }
-        if (loop) {
-            api.mpv_command(handle, arrayOf("quit", null))
-            finished.await(5, java.util.concurrent.TimeUnit.SECONDS)
-        } else { renderer?.close(); api.mpv_terminate_destroy(handle); X11Errors.restoreAwtHandler(); finished.countDown() }
+        val terminateHere = lifetime.read {
+            val loop = synchronized(this) {
+                if (destroyed) return@read false
+                destroyed = true
+                listening
+            }
+            if (loop) api.mpv_command(handle, arrayOf("quit", null))
+            !loop
+        }
+        if (terminateHere) terminate() else finished.await(5, TimeUnit.SECONDS)
+    }
+
+    private fun terminate() {
+        destroyed = true
+        try {
+            lifetime.write {
+                renderer?.close()
+                api.mpv_terminate_destroy(handle)
+            }
+            X11Errors.restoreAwtHandler()
+        } finally { finished.countDown() }
     }
 
     private fun check(result: Int, what: String) { if (result < 0) throw MpvException("$what: ${api.mpv_error_string(result)}") }

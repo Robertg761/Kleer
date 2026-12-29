@@ -1,6 +1,5 @@
 package app.kleer.desktop.mpv
 
-import java.awt.image.BufferedImage
 import java.io.ByteArrayInputStream
 import java.util.concurrent.LinkedBlockingQueue
 import javax.sound.sampled.AudioFileFormat
@@ -22,7 +21,6 @@ class MpvControlsTest {
     private lateinit var renderer: MacVideo
     private var width = 960
     private var height = 600
-    private var image: BufferedImage? = null
 
     @BeforeTest fun prepare() {
         val clip = dir.resolve("video.y4m")
@@ -43,7 +41,9 @@ class MpvControlsTest {
         player.option("sub-pos", "95")
         MpvControls.configure(player)
         player.initialize(renderVideo = true)
+        player.activateVideo()
         renderer = checkNotNull(MacVideo.current.get())
+        renderer.resize(width, height, direct = false) {}
         player.listen { event ->
             if (event is Mpv.Event.ClientMessage && event.args.firstOrNull() == "kleer") messages.add(event.args[1])
         }
@@ -88,12 +88,15 @@ class MpvControlsTest {
 
         width = 1512
         height = 949
+        renderer.resize(width, height, direct = false) {}
         MpvControls.update(player, "Test", "", 10_000, true)
         MpvControls.mouse(player, 1457, 890)
         waitFor("resized play button") { green(54, 890) > 180 }
         click(1457, 890)
         expect("fullscreen")
         waitFor("hidden controls and original subtitle position") { player.double("sub-pos") == 95.0 && green(54, 890) < 150 }
+        MpvControls.mouse(player, 1456, 890)
+        waitFor("same controls shown again") { green(54, 890) > 180 }
         key("ESC")
         expect("back")
     }
@@ -150,7 +153,6 @@ class MpvControlsTest {
     private fun waitFor(what: String, condition: () -> Boolean) {
         val deadline = System.nanoTime() + 10_000_000_000L
         do {
-            renderer.render(width, height)?.let { image = it }
             if (condition()) return
             Thread.sleep(12)
         } while (System.nanoTime() < deadline)
@@ -170,5 +172,9 @@ class MpvControlsTest {
         MpvControls.mouse(player, x, y, false)
     }
 
-    private fun green(x: Int, y: Int) = image?.let { it.getRGB(x, y) shr 8 and 255 } ?: 0
+    private fun green(x: Int, y: Int): Int {
+        var green = 0
+        renderer.paint { if (it.width == width && it.height == height) green = it.getRGB(x, y) shr 8 and 255 }
+        return green
+    }
 }

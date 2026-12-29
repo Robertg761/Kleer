@@ -37,7 +37,7 @@ private val PreparingScrim = Brush.verticalGradient(
  * only the quiet backdrop.
  */
 @Composable internal fun PlayerPreparingLayer(backdrop: String?, logo: String?, title: String, episode: String?,
-    status: String?, onCancel: () -> Unit, cancelFocus: FocusRequester, interactive: Boolean,
+    status: String?, onCancel: () -> Unit, interactive: Boolean,
     pictureInPicture: Boolean, modifier: Modifier = Modifier,
     /** The player's controls are on screen below (a paused video whose player was let go): keep to the top half. */
     aboveControls: Boolean = false,
@@ -72,9 +72,13 @@ private val PreparingScrim = Brush.verticalGradient(
                 if (status != null) {
                     Spacer(Modifier.height(if (compact) 0.dp else 6.dp))
                     PlayerBusyChip(status)
+                    val cancelFocus = remember { FocusRequester() }
                     PlayerPill("Cancel", null, onCancel, Modifier.focusRequester(cancelFocus)
                         .focusProperties { canFocus = interactive },
                         size = if (compact) ButtonSize.Compact else ButtonSize.Regular, looksFocused = cancelLooksFocused)
+                    // BoxWithConstraints creates the button during measurement. Request focus
+                    // from this composition, once the actual button has been attached.
+                    if (interactive && tv) LaunchedEffect(cancelFocus) { cancelFocus.requestFocus() }
                 }
             }
         }

@@ -71,9 +71,11 @@ bundle="$work/Kleer/Kleer.app"
 codesign --verify --deep --strict "$bundle"
 lipo "$bundle/Contents/MacOS/Kleer" -verify_arch arm64
 [[ "$(plutil -extract CFBundleShortVersionString raw "$bundle/Contents/Info.plist")" == "$version" ]]
-for lib in libmpv.2 libstremio_core_kotlin libkleer_piececopy libtorrent4j; do
+for lib in libmpv.2 libstremio_core_kotlin libkleer_piececopy libkleer_video libtorrent4j; do
   lipo "$bundle/Contents/app/resources/$lib.dylib" -verify_arch arm64
 done
+# A valid signature and architecture do not guarantee that dyld can load the Rust bridge.
+"$python" -c 'import ctypes, sys; ctypes.CDLL(sys.argv[1])' "$bundle/Contents/app/resources/libstremio_core_kotlin.dylib"
 if [[ -n "$key" ]]; then
   [[ "$(plutil -extract SUPublicEDKey raw "$bundle/Contents/Info.plist")" == "$key" ]]
   [[ "$(plutil -extract SUFeedURL raw "$bundle/Contents/Info.plist")" == "$feed" ]]

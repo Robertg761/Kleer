@@ -138,6 +138,9 @@ internal class LibtorrentBackend(
     /** Settings always come from [settings]; a saved file contributes the DHT node id and nodes only. */
     private fun sessionParams(): SessionParams {
         val params = SessionParams(boundedSettings(settings()))
+        // The mmap backend in the pinned arm64 Mac library replaces HotSpot's SIGSEGV and
+        // SIGBUS handlers. Ordinary JVM null checks can then crash the whole process.
+        if (System.getProperty("os.name").orEmpty().startsWith("Mac")) params.setPosixDiskIO()
         dhtState?.load()?.let { saved -> try { restoreDht(params, saved) } catch (_: Exception) { } }
         return params
     }

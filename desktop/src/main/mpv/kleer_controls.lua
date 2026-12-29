@@ -1,5 +1,5 @@
 -- Kleer's desktop controls. Draw in mpv's own video surface so the same controls work
--- on the Mac software renderer and on the native Windows and Linux video windows.
+-- on the Mac render surface and on the native Windows and Linux video windows.
 local mp = require "mp"
 local assdraw = require "mp.assdraw"
 local overlay = mp.create_osd_overlay("ass-events")
@@ -220,7 +220,8 @@ local function toolbar()
     x=width-margin-11
     button("fullscreen","fullscreen",x,y,fullscreen and "Exit fullscreen" or "Fullscreen")
     button("tracks","tracks",x-55,y,"Audio & subtitles",page=="audio" or page=="sub")
-    button("loudness","loudness",x-110,y,"Loudness equalization · "..(enabled() and "On" or "Off"),enabled())
+    local loudness = enabled()
+    button("loudness","loudness",x-110,y,"Loudness equalization · "..(loudness and "On" or "Off"),loudness)
     if area("speed",x-204,y-22,64,44,"Playback speed") then rect(x-204,y-18,64,36,18,white,0.16) end
     text(x-172,y,speed(num("speed",1)),18,5,page=="speed" and mint or white,true)
     if mp.get_time()<noticeUntil then bubble(width/2,99,notice)
@@ -230,8 +231,9 @@ end
 local function options()
     local rows = {}
     if page == "speed" then
+        local current = num("speed")
         for _,v in ipairs({0.5,0.75,1,1.25,1.5,1.75,2}) do
-            rows[#rows+1] = {label=v==1 and "Normal" or speed(v), value=v, selected=num("speed")==v}
+            rows[#rows+1] = {label=v==1 and "Normal" or speed(v), value=v, selected=current==v}
         end
         return rows
     end
@@ -337,6 +339,9 @@ local function redraw()
     ass = assdraw.ass_new()
     toolbar()
     if page then menu() end
+    -- Updating an unchanged overlay asks mpv for another full video frame even while paused.
+    -- Keep rebuilding hit areas above, but only submit a new drawing when something changed.
+    if overlay.data==ass.text and overlay.res_x==width and overlay.res_y==height then return end
     overlay.res_x, overlay.res_y, overlay.data = width, height, ass.text
     overlay:update()
 end
@@ -350,6 +355,7 @@ tick = mp.add_periodic_timer(1/30,function()
     if opacity <= 0 then
         tick:kill()
         overlay:remove()
+        overlay.data=""
         controls,hovered={},nil
         subtitleSpace(false)
     elseif dirty or opacity<1 or now-lastDraw>0.10 then
@@ -395,6 +401,7 @@ activate = function(b)
     elseif id=="speed" then changePage(page~="speed" and "speed" or nil)
     elseif id=="audio" or id=="sub" then changePage(id)
     elseif id=="select" then
+        if page=="sub" then message("subtitle-selected") end
         mp.set_property(({audio="aid",sub="sid",speed="speed"})[page],tostring(b.value))
         changePage(nil)
     elseif id=="play" then mp.commandv("cycle","pause")
@@ -482,7 +489,7 @@ mp.add_forced_key_binding("mouse_move","move",function()
     if lastX~=x or lastY~=y then focus=nil end
     lastX,lastY=x,y
     reveal()
-    if drag=="volume" then pointer(); adjust(pressed) end
+    if drag=="volume" then mx,my=x/scale,y/scale; adjust(pressed) end
 end)
 mp.add_forced_key_binding("mouse_leave","leave",function()
     pressed,drag=nil,nil

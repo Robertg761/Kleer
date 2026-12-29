@@ -8,17 +8,24 @@ through libmpv instead of Media3.
 
 Use an arm64 JDK 17 with JAVA_HOME set, Xcode Command Line Tools, Python 3.9 or later
 and Rust 1.85.1 via rustup. From the repo root run `desktop/scripts/package-macos.sh`.
-The script runs a local video test, signs the bundle ad hoc and installs the pinned
+The script runs the desktop tests, signs the bundle ad hoc and installs the pinned
 `dmgbuild` tools in a temporary Python environment. Packaging needs network access.
-It builds and verifies `dist/release/kleer-desktop-X.Y.Z-macos-arm64.dmg`.
+It builds and verifies `dist/release/kleer-desktop-X.Y.Z-macos-arm64.dmg`, including loading
+the Rust core from the mounted disk image.
 
 Open the disk image and drag Kleer onto the Applications shortcut in the same window.
 If an older image shows only Kleer, press **Shift–Command–A** in a second Finder
 window to open Applications. After copying, eject the disk image and open Kleer from Applications.
 The bundled Java runtime, libtorrent4j and libmpv require no separate installation.
 
-The player uses libmpv software rendering in a Swing panel. Use Space to pause, arrows to seek,
-F for fullscreen and Escape to return. Data lives in `~/Library/Application Support/Kleer`
+The player uses VideoToolbox when supported. A dedicated thread renders libmpv frames into
+IOSurfaces for Core Animation at the display's backing resolution. The pool starts with
+three slots and grows to at most eight if the compositor is holding older frames.
+If the graphics context cannot start, Kleer falls back to software rendering.
+Set `KLEER_MAC_RENDERER=software` to force that path for diagnosis.
+
+Use Space to pause, arrows to seek, F for fullscreen and Escape to return.
+Data lives in `~/Library/Application Support/Kleer`
 and cache files in `~/Library/Caches/Kleer`. The packaging script preserves the display version
 and uses a positive major number for the internal jpackage build version.
 
@@ -44,6 +51,38 @@ The updater verifies both the release feed and the downloaded disk image with Kl
 This protects subsequent in-app updates. It does not grant Apple approval to new downloads.
 If a check fails, keep the installed copy and try again later. The release page remains available
 for manual installation. See [release setup](../docs/building.md#macos-update-signing) for build details.
+
+### Headless playback checks
+
+From the repository root, run the desktop tests and the optional local benchmark with an arm64 JDK.
+
+```sh
+KLEER_REQUIRE_GPU=1 ./gradlew -p desktop test
+KLEER_MAC_RENDERER=software ./gradlew -p desktop test
+./gradlew -p desktop checkMacPlaybackWindow
+KLEER_MAC_RENDERER=software ./gradlew -p desktop checkMacPlaybackWindow
+./gradlew -p desktop benchmarkMacPlayback
+```
+
+The tests use temporary profiles, local fixtures, loopback HTTP and a private loopback
+torrent with discovery disabled. Audio goes to a file or a null device.
+
+`test` runs with headless AWT. The separate `checkMacPlaybackWindow` task needs a
+logged-in Mac with WindowServer. It keeps a non-focusing window outside all displays
+and samples only that window in memory. This catches a Swing panel covering the
+loading screen, a white flash during transitions and a GPU frame that never reaches
+the window compositor. It holds three pictures in use on the GPU path and checks
+that new pictures still appear. It also checks a mouse click on Pause, a paused resize,
+Space to resume and the return to Compose after stopping. The test sends events
+directly to its own window without moving the pointer or taking keyboard focus.
+Its native probe is compiled only for this test and stays out of the distributed app.
+
+The benchmark generates silent H.264 and HEVC clips using AVFoundation. It measures six seconds per video size
+after warmup and reports completed offscreen frames, mpv drops, process CPU (100% per core)
+and the 95th percentile wait for the Swing event thread. It requires the GPU path and measures
+rendering up to the Core Animation layer. Display presentation and audio output need separate checks.
+See the [Apple Silicon validation report](../docs/validation/macos.md) for the measurements,
+test conditions and limits of the headless checks.
 
 ## Linux and Windows
 

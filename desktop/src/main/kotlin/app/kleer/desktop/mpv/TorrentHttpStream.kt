@@ -10,11 +10,11 @@ import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import java.io.Closeable
 import java.io.IOException
-import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.security.SecureRandom
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.runBlocking
 
 /**
@@ -24,34 +24,35 @@ import kotlinx.coroutines.runBlocking
  */
 internal class TorrentHttpStream(layout: TorrentLayout, private val file: TorrentFile, private val source: VerifiedPieceSource,
     extension: String?) : Closeable {
-    private val layout = layout.copy(files = layout.files.toList())
+    private val layout = layout.copy(files = layout.files.toList()).also { it.validate() }
     private val cache = VerifiedPieceCache()
+    private val active = AtomicReference<PieceReader?>()
     private val token = ByteArray(24).also(SecureRandom()::nextBytes).joinToString("") { "%02x".format(it) }
     private val path = "/$token/video${extension?.let { ".$it" }.orEmpty()}"
     private val workers = Executors.newCachedThreadPool { task -> Thread(task, "kleer-torrent-http").apply { isDaemon = true } }
-    private val server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 16).apply {
+    private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 16).apply {
         executor = workers
         createContext("/") { exchange -> exchange.use { serve(it) } }
         start()
     }
     /** Bytes handed to mpv so far. */
     val transferred = AtomicLong(0)
+    val fileSize get() = file.size
     val url: String get() = "http://127.0.0.1:${server.address.port}$path"
-
-    init { this.layout.validate() }
 
     private fun serve(exchange: HttpExchange) {
         if (exchange.requestURI.rawPath != path || exchange.requestMethod !in setOf("GET", "HEAD")) {
             exchange.sendResponseHeaders(404, -1); return
         }
         val size = file.size
-        val range = exchange.requestHeaders.getFirst("Range")?.let(::parseRange)
+        val header = exchange.requestHeaders.getFirst("Range")
+        val range = header?.let(::parseRange)
         val start = range?.first ?: 0L
-        if (start >= size && size > 0) {
+        val end = (range?.second ?: (size - 1)).coerceAtMost(size - 1)
+        if (header != null && (range == null || start >= size || end < start)) {
             exchange.responseHeaders.add("Content-Range", "bytes */$size")
             exchange.sendResponseHeaders(416, -1); return
         }
-        val end = (range?.second ?: (size - 1)).coerceAtMost(size - 1)
         val length = end - start + 1
         exchange.responseHeaders.add("Accept-Ranges", "bytes")
         exchange.responseHeaders.add("Content-Type", "application/octet-stream")
@@ -60,25 +61,34 @@ internal class TorrentHttpStream(layout: TorrentLayout, private val file: Torren
             exchange.responseHeaders.add("Content-Length", length.toString())
             exchange.sendResponseHeaders(if (range != null) 206 else 200, -1); return
         }
-        exchange.sendResponseHeaders(if (range != null) 206 else 200, length)
         val reader = PieceReader(layout, file, source, cache)
         try {
+            // One mpv demuxer consumes this private URL. A seek opens the next range before
+            // the old response can detect a closed socket. Cancel its piece wait and priorities
+            // now, or a missing piece holds the shared cache lock across the whole seek.
+            active.getAndSet(reader)?.close()
+            exchange.sendResponseHeaders(if (range != null) 206 else 200, length)
             reader.seek(start, length)
-            val buffer = ByteArray(256 * 1024)
-            var remaining = length
-            val out = exchange.responseBody
-            while (remaining > 0) {
-                val count = runBlocking { reader.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt()) }
-                if (count <= 0) break
-                out.write(buffer, 0, count)
-                remaining -= count
-                transferred.addAndGet(count.toLong())
+            val buffer = ByteArray(minOf(256 * 1024, layout.pieceLength))
+            runBlocking {
+                var remaining = length
+                val out = exchange.responseBody
+                while (remaining > 0) {
+                    val count = reader.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
+                    if (count <= 0) break
+                    out.write(buffer, 0, count)
+                    remaining -= count
+                    transferred.addAndGet(count.toLong())
+                }
             }
         } catch (_: IOException) {
             // mpv closed the connection to seek elsewhere; normal.
         } catch (_: Exception) {
             // The session ended or failed; the engine reports that through the session's state.
-        } finally { reader.close() }
+        } finally {
+            active.compareAndSet(reader, null)
+            reader.close()
+        }
     }
 
     private fun parseRange(header: String): Pair<Long, Long?>? {
@@ -88,10 +98,13 @@ internal class TorrentHttpStream(layout: TorrentLayout, private val file: Torren
             val suffix = to.toLongOrNull() ?: return null
             return (file.size - suffix).coerceAtLeast(0) to null
         }
-        return from.toLong() to to.toLongOrNull()
+        val start = from.toLongOrNull() ?: return null
+        val end = if (to.isEmpty()) null else to.toLongOrNull() ?: return null
+        return start to end
     }
 
     override fun close() {
+        active.getAndSet(null)?.close()
         server.stop(0)
         workers.shutdownNow()
     }

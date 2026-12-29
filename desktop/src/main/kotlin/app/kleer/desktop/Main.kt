@@ -3,6 +3,7 @@ package app.kleer.desktop
 import android.content.Context
 import androidx.activity.compose.BackDispatcher
 import androidx.compose.runtime.*
+import androidx.compose.ui.awt.ComposeWindow
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isAltPressed
@@ -30,12 +31,17 @@ import app.kleer.ui.LocalDesktopHover
 import app.kleer.ui.PhoneShell
 import app.kleer.ui.TvShell
 import java.awt.AWTEvent
+import java.awt.Color
+import java.awt.Container
 import java.awt.Toolkit
 import java.awt.event.MouseEvent
 import java.io.File
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import org.jetbrains.skiko.SkiaLayer
 
 /**
  * Kleer for desktop. The television layout (remote-style focus, big-screen artwork) is the default and is
@@ -46,11 +52,12 @@ import kotlinx.coroutines.withTimeoutOrNull
 fun main(args: Array<String>) {
     System.setProperty("kleer.version", System.getProperty("kleer.version") ?: "0.1.0")
     DesktopNative.prepareTorrent() // Before anything touches AWT (see there).
-    runCatching { // X11 window class "kleer" instead of the main class name.
+    // Open the same retryable core KleerApp awaits, in parallel with window and font setup.
+    AddonRuntime.core(Context.application)
+    if (Platform.linux) runCatching { // X11 window class "kleer" instead of the main class name.
         val toolkit = Toolkit.getDefaultToolkit()
         toolkit.javaClass.getDeclaredField("awtAppClassName").apply { isAccessible = true }.set(toolkit, "kleer")
     }
-    KeyRepeat.install()
     val television = System.getenv("KLEER_LAYOUT") != "phone"
     val incoming = args.firstOrNull()?.let(::classifyArgument)
     // The mouse's Back button is Android's Back.
@@ -84,8 +91,13 @@ fun main(args: Array<String>) {
                     else -> false
                 }
             }) {
+            val focused = androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
+            LaunchedEffect(focused) { if (!focused) KeyRepeat.reset() }
             window.minimumSize = java.awt.Dimension(960, 600)
-            window.contentPane.background = java.awt.Color.BLACK
+            DisposableEffect(window) {
+                window.configureVideoBackground()
+                onDispose { }
+            }
             if (Platform.mac) LaunchedEffect(Unit) {
                 // Sparkle and Command-Q request an application quit. Use the same save path as the close button.
                 val desktop = java.awt.Desktop.getDesktop()
@@ -98,6 +110,19 @@ fun main(args: Array<String>) {
             ScaledForLayout(television) { KleerApp(television, incoming) }
         }
     }
+}
+
+// Swing briefly exposes the window and Skia backing panel when it adds or removes
+// the video Canvas. Their default Aqua gray flashes through even with a black content pane.
+internal fun ComposeWindow.configureVideoBackground() {
+    contentPane.background = Color.BLACK
+    if (!Platform.mac) return
+    background = Color.BLACK
+    fun darkenSurface(container: Container) {
+        if (container is SkiaLayer) container.background = Color.BLACK
+        else container.components.filterIsInstance<Container>().forEach(::darkenSurface)
+    }
+    darkenSurface(contentPane)
 }
 
 /** What a command-line argument asks for. */
@@ -147,8 +172,10 @@ internal val LocalWindowDensity = compositionLocalOf<Density?> { null }
         try {
             val context = Context.application
             val opened = AddonRuntime.core(context, retryFailed = attempt > 0).await()
-            PlaybackSettingsRuntime.coordinator(context, opened).initialize().await()
-            PlaybackRuntime.controller(context, opened)
+            val settings = PlaybackSettingsRuntime.coordinator(context, opened).initialize()
+            // Profile storage and device hostname lookup can both block.
+            withContext(Dispatchers.IO) { app.kleer.account.AccountRuntime.sync(opened) }
+            settings.await()
             core = opened
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (error: Exception) { System.err.println("Kleer: startup failed: ${error.javaClass.simpleName}"); failure = app.kleer.StartupProblem.Other }

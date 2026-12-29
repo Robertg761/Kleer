@@ -11,7 +11,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * The embedded video surface uses a native window on Linux and Windows and a software renderer on macOS.
+ * The embedded video surface uses a native window on Linux and Windows and libmpv's render API on macOS.
  * Without a native surface on Linux or Windows, mpv opens its own window.
  *
  * Carries player commands back to Kleer, including fullscreen and loudness equalization.

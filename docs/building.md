@@ -108,9 +108,10 @@ has finished, its artifacts have expired, or lookup is unavailable, the normal
 full build runs. Direct version tag pushes also build from source. Manual runs
 keep their test version and are never promoted.
 
-The macOS job uses an Apple Silicon runner, JDK 17 and Rust 1.85.1. It tests video
-rendering and checks the Applications shortcut, Finder layout, app signature,
-version and arm64 libraries inside the mounted disk image.
+The macOS job uses an Apple Silicon runner, JDK 17 and Rust 1.85.1. It tests the
+native core, desktop navigation and local video and torrent playback. It checks
+the Applications shortcut, Finder layout, app signature, version and arm64
+libraries inside the mounted disk image and loads the packaged Rust bridge.
 See the [Mac build instructions](../desktop/README.md#macos-apple-silicon).
 
 ### macOS update signing

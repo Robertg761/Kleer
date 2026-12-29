@@ -447,6 +447,7 @@ private fun Modifier.topFade(height: Dp): Modifier = drawWithContent {
  * focus moving across posters recomposes the hero and the focused card, never the shelf list.
  */
 @Composable private fun TvHome(env: HomeEnv, featured: List<HeroTitle>) {
+    val rows = rememberLazyListState()
     val heroFocus = remember { HeroFocus() }
     val shelfEnv = remember(env, heroFocus) { env.withHeroFocus { heroFocus.pending = it } }
     // A press of the remote ends the wait for the saved control: from then on focus is where the viewer puts it.
@@ -454,7 +455,7 @@ private fun Modifier.topFade(height: Dp): Modifier = drawWithContent {
         val rowsNeeded = 12.dp + 46.dp + TvPosterSlot + 8.dp
         val infoHeight = minOf(maxHeight * .46f, maxHeight - rowsNeeded).coerceIn(190.dp, 300.dp)
         // The hero is composed ahead of the list so the primary action is the first thing focus search enters.
-        TvHero(featured, heroFocus, env, infoHeight, maxHeight * .76f)
+        TvHero(featured, heroFocus, env, infoHeight, maxHeight * .76f, rows)
         val pivotPx = with(LocalDensity.current) { 58.dp.toPx() }
         CompositionLocalProvider(LocalBringIntoViewSpec provides remember(pivotPx) { ShelfPivot(pivotPx) }) {
             // Only one shelf fits under the billboard, so the next one down was not laid out when Down was pressed:
@@ -462,14 +463,14 @@ private fun Modifier.topFade(height: Dp): Modifier = drawWithContent {
             // first card of a shelf landed on the seventh of the next). The list is laid out a shelf further than the
             // screen ([lookahead]); the shelf pivot does not depend on the list's height.
             val beyond = TvPosterSlot + 64.dp
-            LazyColumn(Modifier.fillMaxSize().padding(top = infoHeight).lookahead(beyond),
+            LazyColumn(Modifier.fillMaxSize().padding(top = infoHeight).lookahead(beyond), state = rows,
                 verticalArrangement = Arrangement.spacedBy(cinemaMetrics().shelfGap),
                 contentPadding = PaddingValues(top = 12.dp, bottom = 27.dp + beyond)) { homeRows(shelfEnv) }
         }
     }
 }
 
-@Composable private fun BoxScope.TvHero(featured: List<HeroTitle>, heroFocus: HeroFocus, env: HomeEnv, infoHeight: Dp, heroHeight: Dp) {
+@Composable private fun BoxScope.TvHero(featured: List<HeroTitle>, heroFocus: HeroFocus, env: HomeEnv, infoHeight: Dp, heroHeight: Dp, rows: LazyListState) {
     val reduced = LocalMotion.current.reduced
     val resumed = rememberIsResumed()
     val exploring = rememberTouchExploration()
@@ -499,7 +500,7 @@ private fun Modifier.topFade(height: Dp): Modifier = drawWithContent {
             Box(Modifier.fillMaxSize().background(CinemaScrims.heroBottom))
         }
     }
-    Column(Modifier.align(Alignment.TopStart).zIndex(1f).fillMaxWidth().height(infoHeight)
+    Column(Modifier.align(Alignment.TopStart).zIndex(1f).fillMaxWidth().height(infoHeight).scrollHomeRows(rows)
         .padding(start = env.gutterStart, end = env.gutterEnd, top = 27.dp)) {
         Box(Modifier.weight(1f).widthIn(max = 560.dp).fillMaxWidth(), contentAlignment = Alignment.BottomStart) {
             if (hero != null) HeroCopy(hero, titleLines = 1, synopsisLines = 2, showSynopsis = roomy, logoWidth = 280.dp, logoHeight = 60.dp)

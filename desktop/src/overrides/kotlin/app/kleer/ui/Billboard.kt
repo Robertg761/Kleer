@@ -5,7 +5,6 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -24,17 +23,13 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.layout.Arrangement
 import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
 import coil3.SingletonImageLoader
@@ -43,6 +38,8 @@ import coil3.Image
 import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
+import coil3.size.Precision
+import coil3.size.Scale
 import coil3.size.Size
 import app.kleer.core.LibraryEntry
 import app.kleer.core.MediaItem
@@ -65,9 +62,13 @@ internal fun MediaItem.toHero(eyebrow: String?): HeroTitle = HeroTitle(
         rating = rating, genres = genres, kind = if (type == "series") "Series" else null),
     eyebrow = eyebrow)
 
-/** Big-screen artwork request. A fixed size makes a preloaded bitmap the exact one the visible image asks for. */
-private fun heroRequest(context: coil3.PlatformContext, url: String, size: Size): ImageRequest =
-    ImageRequest.Builder(context).data(url).size(size).diskCachePolicy(CachePolicy.DISABLED).build()
+/**
+ * Match AsyncImage's Crop settings when preloading. The execute() defaults (FIT/EXACT) would decode
+ * a portrait twice or enlarge a small source just to put it in the cache.
+ */
+internal fun heroRequest(context: coil3.PlatformContext, url: String, size: Size): ImageRequest =
+    ImageRequest.Builder(context).data(url).size(size).scale(Scale.FILL).precision(Precision.INEXACT)
+        .diskCachePolicy(CachePolicy.DISABLED).build()
 
 /**
  * Backdrop that changes only once the next image is decoded, so a rotation or a focus change crossfades two
@@ -76,7 +77,7 @@ private fun heroRequest(context: coil3.PlatformContext, url: String, size: Size)
 @Composable private fun rememberPreloaded(art: String?, size: Size): String? {
     val context = LocalPlatformContext.current
     var shown by remember { mutableStateOf(art) }
-    LaunchedEffect(art) {
+    LaunchedEffect(context, art, size) {
         if (art != shown) {
             // A picture that does not load leaves the one on screen in place rather than an empty frame.
             if (art == null || SingletonImageLoader.get(context).execute(heroRequest(context, art, size)) is SuccessResult) shown = art
@@ -89,15 +90,17 @@ private fun heroRequest(context: coil3.PlatformContext, url: String, size: Size)
 private const val KenBurnsMs = 7_000
 
 @Composable private fun KenBurns(enabled: Boolean, content: @Composable () -> Unit) {
+    if (!enabled) {
+        content()
+        return
+    }
     val progress = remember { Animatable(0f) }
-    LaunchedEffect(enabled) { if (enabled) progress.animateTo(1f, tween(KenBurnsMs, easing = Motion.Decelerate)) }
+    LaunchedEffect(progress) { progress.animateTo(1f, tween(KenBurnsMs, easing = Motion.Decelerate)) }
     Box(Modifier.fillMaxSize().graphicsLayer {
-        if (enabled) {
-            val scale = 1.04f + .05f * progress.value
-            scaleX = scale; scaleY = scale
-            translationX = -size.width * .012f * progress.value
-            transformOrigin = TransformOrigin(.7f, .4f)
-        }
+        val scale = 1.04f + .05f * progress.value
+        scaleX = scale; scaleY = scale
+        translationX = -size.width * .012f * progress.value
+        transformOrigin = TransformOrigin(.7f, .4f)
     }) { content() }
 }
 
@@ -117,7 +120,8 @@ private const val KenBurnsMs = 7_000
     }) { current ->
         if (current == null) Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(CinemaColors.Surface2, CinemaColors.Canvas))))
         else KenBurns(kenBurns && !motion.reduced) {
-            AsyncImage(heroRequest(context, current, size), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alignment = alignment)
+            val request = remember(context, current, size) { heroRequest(context, current, size) }
+            AsyncImage(request, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alignment = alignment)
         }
     }
 }
@@ -146,7 +150,7 @@ private fun isDarkLogo(image: Image): Boolean {
 @Composable private fun HeroLogo(url: String, modifier: Modifier, alignment: Alignment, onReady: () -> Unit, onFailed: () -> Unit) {
     var dark by remember(url) { mutableStateOf(false) }
     val context = LocalPlatformContext.current
-    val request = remember(url) { ImageRequest.Builder(context).data(url).diskCachePolicy(CachePolicy.DISABLED).build() }
+    val request = remember(context, url) { ImageRequest.Builder(context).data(url).diskCachePolicy(CachePolicy.DISABLED).build() }
     AsyncImage(request, null, modifier, contentScale = ContentScale.Fit, alignment = alignment,
         colorFilter = if (dark) ColorFilter.tint(Color.White, BlendMode.SrcIn) else null,
         onSuccess = { result -> dark = isDarkLogo(result.result.image); onReady() }, onError = { onFailed() })

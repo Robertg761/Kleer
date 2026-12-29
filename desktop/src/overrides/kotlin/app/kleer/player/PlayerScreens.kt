@@ -110,7 +110,7 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
     }
     // Once a picture has been on screen the video stays up through seeks and pauses; Kleer's own screens show only
     // before the first picture, after the end and on failure.
-    var pictureShown by remember { mutableStateOf(false) }
+    var pictureShown by remember(state.sourceGeneration) { mutableStateOf(false) }
     LaunchedEffect(state.phase, state.sourceGeneration) {
         when (state.phase) {
             PlaybackPhase.PLAYING, PlaybackPhase.PAUSED -> pictureShown = true
@@ -159,16 +159,18 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
     BackHandler { if (picking) closePicker(true) else if (DesktopWindow.fullscreen.value) DesktopWindow.setFullscreen(false) else leave() }
 
     Box(modifier.fillMaxSize().background(Color.Black)) {
-        // The canvas exists for the whole player screen (mpv is created against it) and is shown only with a picture.
-        val canvas = remember {
-            if (app.kleer.desktop.Platform.mac) app.kleer.desktop.mpv.MacVideoPanel() else VideoCanvas()
+        // On Mac the Swing host covers Compose even when its Canvas is hidden. Mount it
+        // only for video. The other platforms need a window id before mpv can start.
+        val mac = app.kleer.desktop.Platform.mac
+        if (!mac || videoVisible) {
+            CompositionLocalProvider(LocalDensity provides (LocalWindowDensity.current ?: LocalDensity.current)) {
+                SwingPanel(
+                    factory = { if (mac) app.kleer.desktop.mpv.MacVideoPanel() else VideoCanvas() },
+                    modifier = Modifier.fillMaxSize(), background = Color.Black,
+                    update = { it.isVisible = videoVisible },
+                )
+            }
         }
-        // The native surface must cover the whole window even when the surrounding menus are scaled.
-        CompositionLocalProvider(LocalDensity provides (LocalWindowDensity.current ?: LocalDensity.current)) {
-            SwingPanel(factory = { canvas }, modifier = Modifier.fillMaxSize(), background = Color.Black,
-                update = { it.isVisible = videoVisible })
-        }
-        // SwingPanel clears its bounds even while hidden. Draw Compose overlays above it.
         when {
             picking -> Box(Modifier.fillMaxSize().background(CinemaColors.Canvas), contentAlignment = Alignment.Center) {
                 EpisodePicker(seasons, title, playing = false, progress = { null },
@@ -180,26 +182,27 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
             state.phase == PlaybackPhase.ENDED -> EndedCard(controller, title, episodeLabel, nextEpisodeLabel, onNextEpisode, leave,
                 onEpisodes = if (canPick) ::openPicker else null)
             !videoVisible -> PlayerPreparingLayer(backdrop, logo, title, episodeLabel,
-                state.busyStatus() ?: state.recoveryStatus() ?: LOADING_STATUS, leave, remember { FocusRequester() },
-                interactive = true, pictureInPicture = false, cancelLooksFocused = false)
+                state.busyStatus() ?: state.recoveryStatus() ?: LOADING_STATUS, leave,
+                interactive = true, pictureInPicture = false)
         }
     }
 }
 
 @Composable private fun FailureCard(state: PlaybackState, title: String, onRetry: () -> Unit, onChooseSource: () -> Unit, onBack: () -> Unit) {
-    val retryFocus = remember { FocusRequester() }
+    val first = remember { FocusRequester() }
+    val retryable = state.failure?.retryable == true
     Column(Modifier.fillMaxSize().padding(48.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
         if (title.isNotBlank()) CinemaText(title, style = CinemaStyle.TitleL, textAlign = TextAlign.Center, maxLines = 2)
         Spacer(Modifier.height(16.dp))
         CinemaText(state.failureText().orEmpty(), muted = true, textAlign = TextAlign.Center, modifier = Modifier.widthIn(max = 640.dp))
         Spacer(Modifier.height(28.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (state.failure?.retryable == true) CinemaButton("Try again", onRetry, Modifier.focusRequester(retryFocus), variant = ButtonVariant.Primary)
-            CinemaButton("Choose another source", onChooseSource)
+            if (retryable) CinemaButton("Try again", onRetry, Modifier.focusRequester(first), variant = ButtonVariant.Primary)
+            CinemaButton("Choose another source", onChooseSource, if (retryable) Modifier else Modifier.focusRequester(first))
             CinemaButton("Back", onBack)
         }
     }
-    LaunchedEffect(Unit) { runCatching { retryFocus.requestFocus() } }
+    LaunchedEffect(retryable) { first.requestFocus() }
 }
 
 @Composable private fun EndedCard(controller: PlaybackController, title: String, episodeLabel: String?, nextEpisodeLabel: String?,

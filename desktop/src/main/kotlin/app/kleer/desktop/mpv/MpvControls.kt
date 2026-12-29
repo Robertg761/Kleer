@@ -1,5 +1,6 @@
 package app.kleer.desktop.mpv
 
+import app.kleer.desktop.Platform
 import app.kleer.player.LanguageNames
 import java.io.File
 
@@ -8,6 +9,9 @@ internal object MpvControls {
     private val resources get() = System.getProperty("compose.application.resources.dir")?.let(::File)
 
     fun configure(player: Mpv) {
+        // On the Mac, mpv would cancel MBTN_LEFT when a slider drag crosses its window-move threshold.
+        // Kleer owns the window, so a drag inside the video always belongs to the controls.
+        if (Platform.mac) runCatching { player.option("window-dragging", "no") }
         // Keep mpv's own controls as a fallback until Kleer's bundled script has initialized.
         runCatching { player.option("osc", "yes") } // Some system builds omit scripting.
         val fonts = resources?.resolve("osd-fonts")?.takeIf { it.isDirectory } ?: return

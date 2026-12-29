@@ -54,7 +54,7 @@ import kotlinx.coroutines.launch
             val armed = remember { booleanArrayOf(false) }
             BoxWithConstraints {
             val sheetMax = maxHeight * .9f
-            Column(Modifier.onPreviewKeyEvent { event ->
+            Column(Modifier.desktopNavigation().onPreviewKeyEvent { event ->
                 if (event.key != Key.DirectionCenter && event.key != Key.Enter && event.key != Key.NumPadEnter) false
                 else {
                     if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) armed[0] = true

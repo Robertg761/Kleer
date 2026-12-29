@@ -789,7 +789,7 @@ private fun AddonSwitch(checked: Boolean, description: String, onToggle: () -> U
 private fun AddonManagementDialog(title: String, television: Boolean, onDismiss: () -> Unit,
     content: @Composable ColumnScope.() -> Unit) {
     Dialog(onDismissRequest = onDismiss) {
-        Column(Modifier.fillMaxWidth()
+        Column(Modifier.fillMaxWidth().desktopNavigation()
             // Compose 1.7 spends an unhandled Back on a focus Exit from the focused field; Back must dismiss the dialog.
             .onKeyEvent { event ->
                 if (event.key != Key.Back) false else { if (event.type == KeyEventType.KeyUp) onDismiss(); true }
