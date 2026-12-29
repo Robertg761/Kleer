@@ -70,7 +70,7 @@ class BrowseAccessibilityTest {
         compose.onNodeWithContentDescription("Remove The Film from library").assertExists()
     }
 
-    @Test fun emptySourcePickerOffersProviderSetupAndRefresh() {
+    @Test fun emptySourcePickerWithNoProviderOffersSetup() {
         val model = model()
         var setup = false
         val media = MediaItem("film", "movie", "The Film", payload = buildJsonObject {})
@@ -82,7 +82,7 @@ class BrowseAccessibilityTest {
         }
         compose.onNodeWithText("Add a source addon").performClick()
         assertTrue(setup)
-        compose.onNodeWithText("Refresh sources").assertExists()
+        compose.onNodeWithText("None of your addons offers sources", substring = true).assertIsDisplayed()
     }
     @Test fun restoredSourceMetadataFailureOffersEnabledRefresh() {
         val source = MutableStateFlow(CoreSnapshot())
@@ -95,7 +95,7 @@ class BrowseAccessibilityTest {
         }
         compose.runOnIdle { source.value = CoreSnapshot(selectedMetaId = "film", detailsLoading = false,
             errors = listOf(CoreError(CoreOperation.DETAILS, "film", CoreErrorCategory.NETWORK))) }
-        compose.onNodeWithText("Refresh sources").assertIsEnabled().performClick()
+        compose.onNodeWithText("Try again").assertIsEnabled().performClick()
         compose.runOnIdle { assertTrue(commands.filterIsInstance<CoreCommand.LoadDetails>().last().forceReload) }
     }
 
@@ -241,7 +241,9 @@ class BrowseAccessibilityTest {
             val inMore = label.startsWith("Start ") || label.startsWith("Choose source")
             if (inMore) {
                 compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasContentDescription("More actions for The Film"))
-                compose.onNodeWithContentDescription("More actions for The Film").performClick()
+                compose.onNodeWithContentDescription("More actions for The Film").performSemanticsAction(SemanticsActions.RequestFocus)
+                compose.onNodeWithContentDescription("More actions for The Film").assertIsFocused()
+                    .performKeyInput { pressKey(Key.DirectionCenter) }
                 compose.onNodeWithContentDescription(label).performClick()
             } else {
                 compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasContentDescription(label))

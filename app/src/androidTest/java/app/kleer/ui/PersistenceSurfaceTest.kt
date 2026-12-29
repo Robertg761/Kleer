@@ -66,6 +66,7 @@ class PersistenceSurfaceTest {
             // Models a final-progress callback arriving after returning from Player to sources.
             driver.errors = """[{"operation":"STORAGE","category":"STORAGE","key":"library"}]"""
             compose.waitUntil(5_000) { core.state.value.errors.any { it.requestKey == "runtime-library" } }
+            compose.waitUntil(5_000) { compose.onAllNodesWithText("Library and playback history could not be saved.").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("Library and playback history could not be saved.").assertIsDisplayed()
             compose.onNodeWithText("Retry saving library").performClick()
             compose.waitUntil(5_000) { driver.actions.any { it.contains("RetryLibraryPersistence") } }

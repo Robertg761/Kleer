@@ -98,7 +98,8 @@ class DetailRedesignTest {
         } }
         compose.onNodeWithText("Play S1 · E1").performClick()
         compose.runOnIdle { assertEquals("series" to "s1e1", streams) }
-        compose.onNodeWithContentDescription("Mark The Show watched").performClick()
+        compose.onNodeWithContentDescription("More actions for The Show").performClick()
+        compose.onNodeWithText("Mark watched").performClick()
         compose.onNodeWithText("Marked as watched").assertIsDisplayed()
         compose.onNodeWithText("Undo").performClick()
         compose.runOnIdle {
