@@ -7,6 +7,31 @@ python3 -m fixtures.server --port 8765
 python3 -m unittest discover -s fixtures/tests -v
 ```
 
+## Audio language and forced subtitles
+
+`playback/src/androidTest/assets/audio-languages.mkv` is a silent test clip used only by
+`Media3LanguagePreferencesTest`. The three audio tracks represent German (default), English
+and French commentary. One German subtitle is forced and the other is marked as default.
+To regenerate the clip from a blank frame and silence, run the following from the repository root with FFmpeg 7.1.
+
+```sh
+tmp=$(mktemp -d)
+printf '1\n00:00:00,000 --> 00:00:35,000\nForced sign\n' > "$tmp/forced.srt"
+printf '1\n00:00:00,000 --> 00:00:35,000\nFull subtitles\n' > "$tmp/full.srt"
+ffmpeg -f lavfi -i 'color=black:size=64x64:rate=1:duration=36' \
+  -f lavfi -i 'anullsrc=channel_layout=mono:sample_rate=8000' -i "$tmp/forced.srt" -i "$tmp/full.srt" \
+  -map 0:v -map 1:a -map 1:a -map 1:a -map 2:s -map 3:s \
+  -c:v libx264 -preset ultrafast -g 2 -pix_fmt yuv420p -c:a aac -ar 8000 -c:s srt \
+  -metadata:s:a:0 language=ger -disposition:a:0 default -metadata:s:a:1 language=eng -disposition:a:1 0 \
+  -metadata:s:a:2 language=fre -metadata:s:a:2 title=Commentary -disposition:a:2 0 \
+  -metadata:s:s:0 language=ger -disposition:s:0 forced -metadata:s:s:1 language=ger -disposition:s:1 default \
+  -t 36 -fflags +bitexact playback/src/androidTest/assets/audio-languages.mkv
+rm "$tmp/forced.srt" "$tmp/full.srt"
+rmdir "$tmp"
+```
+
+## Connecting to the fixture server
+
 For an Android emulator, expose the host listener and advertise the emulator's host address in returned playback/subtitle URLs:
 
 ```sh

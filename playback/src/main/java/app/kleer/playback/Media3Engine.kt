@@ -16,6 +16,8 @@ import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import androidx.media3.exoplayer.trackselection.ExoTrackSelection
+import androidx.media3.exoplayer.trackselection.MappingTrackSelector.MappedTrackInfo
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
@@ -29,6 +31,26 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.*
+
+/**
+ * Media3 1.5 selects forced text against its automatic audio choice, then applies track overrides.
+ * A manual choice or a switch away from commentary can change the language. Use that audio for
+ * text selection too, but only if its group is present in this period. Keep the user's preferences.
+ */
+@androidx.annotation.OptIn(UnstableApi::class)
+private class PlaybackTrackSelector(context: Context) : DefaultTrackSelector(context) {
+    override fun selectTextTrack(mappedTrackInfo: MappedTrackInfo, rendererFormatSupports: Array<Array<IntArray>>,
+        params: Parameters, selectedAudioLanguage: String?): android.util.Pair<ExoTrackSelection.Definition, Int>? {
+        val audio = params.overrides.values.firstOrNull { choice ->
+            choice.type == C.TRACK_TYPE_AUDIO && (0 until mappedTrackInfo.rendererCount).any { index ->
+                mappedTrackInfo.getTrackGroups(index).indexOf(choice.mediaTrackGroup) != C.INDEX_UNSET
+            }
+        }
+        val language = if (audio == null) selectedAudioLanguage else
+            audio.trackIndices.firstOrNull()?.let { audio.mediaTrackGroup.getFormat(it).language }
+        return super.selectTextTrack(mappedTrackInfo, rendererFormatSupports, params, language)
+    }
+}
 
 /** Public controls and callbacks run on the application main dispatcher. */
 @androidx.annotation.OptIn(UnstableApi::class)
@@ -366,6 +388,7 @@ class Media3Engine internal constructor(
                 established = { hasPlayed }))
         }
         val created = ExoPlayer.Builder(context, renderers).setMediaSourceFactory(sources)
+            .setTrackSelector(PlaybackTrackSelector(context))
             .setLoadControl(kleerLoadControl(Runtime.getRuntime().maxMemory())).build()
         player = created
         directContainer = if (direct) container else null
