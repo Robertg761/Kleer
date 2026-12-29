@@ -60,7 +60,7 @@ cc -shared -fPIC -O2 -I"$java_home/include" -I"$java_home/include/$jni" \
 if [[ "$jni" == darwin ]]; then
   clang -O2 -fobjc-arc -Wall -Werror -dynamiclib "$desktop/native/macos-video.m" \
     -I"$java_home/include" -I"$java_home/include/darwin" -L"$java_home/lib" -ljawt \
-    -L"$out" -lmpv.2 -Wl,-rpath,@loader_path -framework Foundation -framework QuartzCore -framework IOSurface -framework OpenGL \
+    -L"$out" -lmpv.2 -Wl,-rpath,@loader_path -framework Foundation -framework QuartzCore -framework IOSurface -framework OpenGL -framework Metal \
     -install_name @rpath/libkleer_video.dylib -o "$out/libkleer_video.dylib"
 fi
 echo "Native libraries in $out"

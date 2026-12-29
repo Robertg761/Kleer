@@ -21,6 +21,8 @@ The bundled Java runtime, libtorrent4j and libmpv require no separate installati
 The player uses VideoToolbox when supported. A dedicated thread renders libmpv frames into
 IOSurfaces for Core Animation at the display's backing resolution. The pool starts with
 three slots and grows to at most eight if the compositor is holding older frames.
+If all eight remain busy, the player switches to a single private render target and
+lets Metal manage the display buffers for the rest of playback.
 If the graphics context cannot start, Kleer falls back to software rendering.
 Set `KLEER_MAC_RENDERER=software` to force that path for diagnosis.
 

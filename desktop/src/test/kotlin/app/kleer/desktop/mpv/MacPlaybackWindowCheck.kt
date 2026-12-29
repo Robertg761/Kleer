@@ -31,7 +31,7 @@ import kotlinx.serialization.json.put
 internal object MacPlaybackWindowCheck {
     private interface Probe : Library {
         fun samplePlayerWindow(pixels: IntArray, width: Int, height: Int): Int
-        fun holdPlayerFrame(): Int
+        fun holdUntilMetal(): Int
         fun releasePlayerFrames()
     }
 
@@ -104,10 +104,10 @@ internal object MacPlaybackWindowCheck {
             await("test pattern", 1280) { controller.state.value.phase == PlaybackPhase.PLAYING && pattern() }
             val gpu = checkNotNull(MacVideo.current.get()).accelerated
             check(gpu == (System.getenv("KLEER_MAC_RENDERER") != "software"))
-            fun awaitMotion(label: String, changes: Int) {
+            fun awaitMotion(label: String, changes: Int, width: Int = 1280) {
                 val previous = pixels.copyOf()
                 var seen = 0
-                await(label, 1280) {
+                await(label, width) {
                     // Exclude the toolbar. A ticking progress indicator can hide a frozen movie.
                     if (pattern() && (160 * 20 until 160 * 67).count { pixels[it] != previous[it] } > 200) {
                         pixels.copyInto(previous)
@@ -119,8 +119,8 @@ internal object MacPlaybackWindowCheck {
             awaitMotion("motion inside video", 2)
             if (gpu) {
                 try {
-                    await("three retained pictures", 1280) { probe.holdPlayerFrame() == 3 }
-                    awaitMotion("motion while the original buffers are busy", 4)
+                    await("Metal presentation when the surface pool is busy", 1280) { probe.holdUntilMetal() != 0 }
+                    awaitMotion("motion while the original buffers are busy", 12)
                 } finally { probe.releasePlayerFrames() }
             }
             // Dispatch to our own panel only. This also exercises the conversion
@@ -148,6 +148,7 @@ internal object MacPlaybackWindowCheck {
                 }
             }
             await("resume by keyboard", 960) { controller.state.value.phase == PlaybackPhase.PLAYING && pattern() }
+            awaitMotion("motion after resizing and resuming", 3, width = 960)
             SwingUtilities.invokeAndWait { controller.stop() }
             await("Compose UI after stopping", 960) { loading() }
         } finally {

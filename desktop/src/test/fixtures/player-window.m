@@ -16,16 +16,24 @@ static NSWindow *playerWindow(void) {
     return nil;
 }
 
-// Keep three successive pictures in use, as a slow compositor or screen recorder can.
-static IOSurfaceRef held[3];
+// Hold every directly presented surface until the renderer switches to Metal.
+// WindowServer can already be holding some, so we may see fewer than eight.
+static IOSurfaceRef held[8];
 static int count;
-int holdPlayerFrame(void) {
+int holdUntilMetal(void) {
+    __block BOOL switched = NO;
     dispatch_sync(dispatch_get_main_queue(), ^{
-        if (count == 3) return;
         for (CALayer *layer in playerWindow().contentView.layer.sublayers) {
             if (![layer isMemberOfClass:CALayer.class]) continue;
             id value = layer.contents;
             if (!value || CFGetTypeID((__bridge CFTypeRef)value) != IOSurfaceGetTypeID()) continue;
+            for (CALayer *child in layer.sublayers) {
+                if ([child isKindOfClass:CAMetalLayer.class]) {
+                    switched = YES;
+                    return;
+                }
+            }
+            if (count == sizeof(held) / sizeof(*held)) return;
             IOSurfaceRef surface = (__bridge IOSurfaceRef)value;
             for (int i = 0; i < count; i++) if (held[i] == surface) return;
             held[count++] = (IOSurfaceRef)CFRetain(surface);
@@ -33,7 +41,7 @@ int holdPlayerFrame(void) {
             return;
         }
     });
-    return count;
+    return switched;
 }
 
 void releasePlayerFrames(void) {
@@ -47,8 +55,13 @@ void releasePlayerFrames(void) {
 int samplePlayerWindow(uint32_t *pixels, int width, int height) {
     @autoreleasepool {
         __block CGWindowID window = kCGNullWindowID;
+        __block int points = 0;
         dispatch_sync(dispatch_get_main_queue(), ^{
-            window = (CGWindowID)playerWindow().windowNumber;
+            NSWindow *player = playerWindow();
+            window = (CGWindowID)player.windowNumber;
+            // A window snapshot can include a compositor scale transform.
+            // AWT sizes are in points, independent of the captured image size.
+            points = (int)NSWidth(player.contentView.bounds);
         });
         if (window == kCGNullWindowID) return -1;
         CGImageRef image = CGWindowListCreateImage(CGRectNull, kCGWindowListOptionIncludingWindow,
@@ -58,12 +71,10 @@ int samplePlayerWindow(uint32_t *pixels, int width, int height) {
         CGContextRef context = CGBitmapContextCreate(pixels, width, height, 8, width * 4, rgb,
             kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst);
         CGColorSpaceRelease(rgb);
-        if (context) {
-            CGContextDrawImage(context, CGRectMake(0, 0, width, height), image);
-            CGContextRelease(context);
-        }
-        int result = context ? (int)CGImageGetWidth(image) : 0;
+        if (!context) { CGImageRelease(image); return 0; }
+        CGContextDrawImage(context, CGRectMake(0, 0, width, height), image);
+        CGContextRelease(context);
         CGImageRelease(image);
-        return result;
+        return points;
     }
 }

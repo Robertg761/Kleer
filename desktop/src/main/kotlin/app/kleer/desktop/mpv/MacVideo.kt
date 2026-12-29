@@ -129,7 +129,7 @@ internal class MacVideo(handle: Pointer, preferGpu: Boolean) : AutoCloseable {
                 val h = next.height
                 if (native != 0L) {
                     if (!MacGpu.draw(native, w, h)) {
-                        // The compositor still has every surface. Consume the frame instead of blocking mpv.
+                        // A drawable can be unavailable during a display change. Keep mpv advancing.
                         api.mpv_render_context_render(context, skip)
                         continue
                     }

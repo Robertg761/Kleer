@@ -35,11 +35,24 @@ pressing Space, and the Compose screen after stopping.
 
 Repeated sampling during 4K playback revealed a separate problem. WindowServer
 occasionally held all three IOSurfaces in use, so the renderer skipped frames
-while the playback clock advanced. mpv's drop counter missed these skips. The
-renderer now adds surfaces only when the existing ones are busy, with a hard
-limit of eight. The GPU window test holds three pictures in use and checks for
-four further changes inside the movie. The original three-slot pool failed this
-check and the new pool passed.
+while the playback clock advanced. mpv's drop counter missed these skips. Kleer
+0.1.20 grew the pool from three surfaces to eight on demand. It passed the
+initial check with three pictures held in use.
+
+Further tests of 0.1.20 reproduced a freeze with all eight surfaces busy.
+In a 30-second 4K60 Main 10 run without any artificially retained pictures,
+the renderer presented ten frames and then skipped over 1,800 while the
+playback clock kept advancing. Kleer 0.1.21 keeps the direct path when a
+surface is free. When all eight are busy it switches to a private render
+target and copies each picture on the GPU into a Metal drawable.
+
+The window check now holds successive pictures until the switch, requires
+twelve more visible changes in the movie and checks motion again after
+resizing and resuming. It measures window size in points because macOS can
+scale an offscreen snapshot. A separate 30-second 4K60 Main 10 run held the
+original pictures throughout five resizes. The longest interval between
+observed picture changes was 49 ms, with no solid white or black samples
+during sustained playback. Keyboard pause and resume both worked afterwards.
 
 Six additional runs used the packaged runtime with 1080p60 H.264, 4K60 HEVC
 and 4K60 HEVC Main 10, once per renderer. They exercised the seek bar, episode
