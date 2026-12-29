@@ -14,9 +14,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * What the facade sends the core's player around a change of episode. The stand-in core below does the two things of
- * the real one that matter here: loading another episode clears the saved position and keeps the previous episode's
- * id, and only a TimeChanged names the playing video. The real core is run in CoreEpisodeProgressIntegrationTest.
+ * The native player holds the saved place until a TimeChanged adopts the selected episode. A Seek only
+ * changes the position. CoreEpisodeProgressIntegrationTest exercises this contract against the real core.
  */
 class EpisodePlaceTest {
     private val addonUrl = "https://addon.test/manifest.json"
@@ -43,7 +42,6 @@ class EpisodePlaceTest {
                     val loaded = args.obj("args")
                     selected = buildJsonObject { put("metaRequest", loaded.getValue("metaRequest")); put("streamRequest", loaded.getValue("streamRequest")) }
                     val playing = loaded.obj("streamRequest").obj("path").str("id")
-                    if (state.str("video_id") != playing) state = JsonObject(state + ("timeOffset" to JsonPrimitive(1)))
                     sent += "Load $playing"
                 }
                 "Unload" -> { selected = null; sent += "Unload" }
@@ -52,7 +50,10 @@ class EpisodePlaceTest {
                     when (args.str("action")) {
                         "TimeChanged" -> {
                             val playing = selected?.obj("streamRequest")?.obj("path")?.str("id")
-                            if (state.str("video_id") != playing) state = JsonObject(state + ("video_id" to JsonPrimitive(playing)))
+                            if (state.str("video_id") != playing) {
+                                val marker = if (state.long("timeOffset") > state.long("duration") * 0.9) 1 else 0
+                                state = JsonObject(state + mapOf("video_id" to JsonPrimitive(playing), "timeOffset" to JsonPrimitive(marker)))
+                            }
                             if (values.long("time") > state.long("timeOffset")) state = JsonObject(state + mapOf<String, JsonElement>(
                                 "timeOffset" to values.getValue("time"), "duration" to values.getValue("duration")))
                             sent += "TimeChanged ${values.long("time")}/${values.long("duration")}"
@@ -98,14 +99,14 @@ class EpisodePlaceTest {
 
     @Test fun anEpisodeNothingWasReportedOfGivesThePlaceBack() = with("tt1:1:2", 300_000, 600_000) { core, native ->
         core.start("tt1:1:3")
-        assertEquals("the core cleared the place when it loaded the other episode", Triple("tt1:1:2", 1L, 600_000L), native.place())
+        assertEquals(Triple("tt1:1:2", 300_000L, 600_000L), native.place())
         core.send(CoreCommand.StopPlayback)
-        assertEquals(listOf("Load tt1:1:3", "Seek 300000/600000", "Unload"), native.sent)
+        assertEquals(listOf("Load tt1:1:3", "Unload"), native.sent)
         assertEquals(Triple("tt1:1:2", 300_000L, 600_000L), native.place())
         // A second Stop (the player is stopped again before the next title is prepared) adds nothing.
         core.send(CoreCommand.StopPlayback)
         assertEquals("Unload", native.sent.last())
-        assertEquals(4, native.sent.size)
+        assertEquals(3, native.sent.size)
     }
 
     @Test fun aPlaceAlreadyInTheCreditsMovesOnToTheEpisodeThatWasOpened() = with("tt1:1:2", 590_000, 600_000) { core, native ->

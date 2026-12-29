@@ -54,8 +54,17 @@ class CoreRetryIntegrationTest {
             await { Json.parseToJsonElement(host.snapshot()).jsonObject.obj("addonDetails").obj("remoteAddon").obj("content").str("type") == "Ready" }
 
             core.dispatch(CoreCommand.InstallAddon("$base/manifest.json"))
-            core.dispatch(CoreCommand.LoadCatalog())
-            await { count("/catalog/movie/slow.json") == 1L && core.state.value.catalogRows.any { it.catalogId == "healthy" && it.items.isNotEmpty() } }
+            // A slow preview must let both the command and the background poll publish a catalog.
+            val preview = async { core.previewAddon("$base/pending/manifest.json") }
+            try {
+                await { count("/pending/manifest.json") == 1L }
+                withTimeout(3_000) {
+                    core.dispatch(CoreCommand.LoadCatalog())
+                    await { count("/catalog/movie/slow.json") == 1L && core.state.value.catalogRows.any { it.catalogId == "healthy" && it.items.isNotEmpty() } }
+                }
+                assertTrue(preview.isActive)
+            } finally { get("/release/preview") }
+            assertNotNull(preview.await())
             val healthyBefore = core.state.value.catalogRows.single { it.catalogId == "healthy" }.items.map { it.id }
             val slowKey = core.state.value.catalogRows.single { it.catalogId == "slow" }.key
             core.dispatch(CoreCommand.RetryCatalog(slowKey))

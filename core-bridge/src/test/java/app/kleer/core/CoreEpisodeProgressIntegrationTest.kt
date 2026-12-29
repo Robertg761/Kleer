@@ -128,9 +128,11 @@ class CoreEpisodeProgressIntegrationTest {
         assertEquals(Triple(episode(1), 120_000L, 600_000L), Triple(before.videoId, before.positionMs, before.durationMs))
         // Next episode is pressed, and the viewer backs out while it is still loading.
         start(episode(2))
+        assertEquals("Opening another episode must not publish a reset", before, facade.state.value.library.single { it.id == series })
         stop()
         val after = place()
         assertEquals(Triple(episode(1), 120_000L, 600_000L), Triple(after.videoId, after.positionMs, after.durationMs))
+        assertEquals("An abandoned episode is not a new viewing or a sync edit", before, after)
         // The same after a first try of an episode further on that never reported either.
         start(episode(3))
         stop()
@@ -138,5 +140,6 @@ class CoreEpisodeProgressIntegrationTest {
         stop()
         val again = place()
         assertEquals(Triple(episode(1), 120_000L, 600_000L), Triple(again.videoId, again.positionMs, again.durationMs))
+        assertEquals(before, again)
     }
 }

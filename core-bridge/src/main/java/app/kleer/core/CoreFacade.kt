@@ -47,13 +47,16 @@ class CoreFacade internal constructor(nativeDriver: CoreDriver,
     }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val commands = Mutex()
+    // The native model has just one selection in each of these fields. A retry can have the same URL or id.
+    // Only read or replace these owners under commands. A late waiter must never act on its replacement.
+    private var manifestGeneration = 0L
+    private var detailsGeneration = 0L
+    private var playbackGeneration = 0L
     private val mutableState = MutableStateFlow(CoreSnapshot())
     val state: StateFlow<CoreSnapshot> = mutableState.asStateFlow()
     @Volatile private var raw = JsonObject(emptyMap())
     /** The native revision [lastSource] was read at; see [CoreDriver.revision]. */
     private var lastRevision = -1L
-    /** Where the title was before the loaded video replaced it, until something of that video is reported. */
-    private var placeBeforePlayback: LibraryEntry? = null
     @Volatile private var closed = false
     private var commandError: CoreError? = null
     private var managementPersistenceError: CoreError? = null
@@ -107,8 +110,10 @@ class CoreFacade internal constructor(nativeDriver: CoreDriver,
                 }
                 delay(FAST_POLL_MS)
                 if (interval > FAST_POLL_MS) withTimeoutOrNull(interval - FAST_POLL_MS) { wake.receive() }
-                try { commands.withLock { if (refresh()) activeUntilMs = nowMs() + ACTIVE_WINDOW_MS } }
-                catch (_: Exception) { fail(CoreOperation.RUNTIME, CoreErrorCategory.UNAVAILABLE) }
+                commands.withLock {
+                    try { if (refresh()) activeUntilMs = nowMs() + ACTIVE_WINDOW_MS }
+                    catch (_: Exception) { fail(CoreOperation.RUNTIME, CoreErrorCategory.UNAVAILABLE) }
+                }
             }
         }
     }
@@ -141,23 +146,88 @@ class CoreFacade internal constructor(nativeDriver: CoreDriver,
             projected.streamsLoading, projected.searchLoading, projected.catalogHasNextPage, projected.rememberedStreams)
         return true
     }
-    private fun fail(operation: CoreOperation, category: CoreErrorCategory) {
+    private fun fail(operation: CoreOperation, category: CoreErrorCategory): CoreCommandResult.Failure {
         diagnostics.record(operation, category)
-        commandError = CoreError(operation, "command", category)
+        val error = CoreError(operation, "command", category)
+        commandError = error
+        lastError = error
         val old = mutableState.value
         mutableState.value = CoreSnapshot(old.addons, old.catalogRows, old.searchRows, old.details, old.streams, old.library,
             old.errors.filter { it.requestKey != "command" && it.requestKey != "addon-preferences" && it.requestKey != "import-registry" } + listOfNotNull(commandError, managementPersistenceError, importPersistenceError), old.loading, old.searchQuery, old.selectedMetaId, old.selectedVideoId, old.selectedCatalog, old.subtitles, old.subtitlesLoading, old.subtitlesVideoId, old.detailsLoading,
             old.streamsLoading, old.searchLoading, old.catalogHasNextPage, old.rememberedStreams)
+        return CoreCommandResult.Failure(error)
     }
     suspend fun dispatch(command: CoreCommand) { dispatchWithResult(command) }
-    /** Captures synchronous rejection under the command mutex; native async errors remain in state. */
-    suspend fun dispatchWithResult(command: CoreCommand): CoreCommandResult = withContext(Dispatchers.IO) {
-        commands.withLock {
-            commandError = null
-            try {
-                check(!closed) { "Core is closed" }
+    /**
+     * Each network-dependent command starts a request, then checks it under the lock one poll at a time.
+     * The check and the action it enables must stay together. For instance, another title cannot be loaded
+     * between checking the selected metadata and marking its episodes watched. Only the delay is unlocked.
+     */
+    private class Pending(
+        val current: () -> Boolean,
+        val ready: () -> Boolean,
+        val onCancel: (() -> Unit)? = null,
+        val complete: () -> Pending? = { null },
+    ) {
+        val deadline = nowMs() + 35_000
+    }
+    private class Rejected(val category: CoreErrorCategory) : Exception()
+
+    private suspend fun execute(operation: CoreOperation, begin: () -> Pending?): CoreCommandResult {
+        var waiting: Pending? = null
+        var account: String? = null
+        try {
+            while (true) {
+                commands.withLock {
+                    try {
+                        if (waiting == null) {
+                            check(!closed)
+                            commandError = null
+                            account = authKey()
+                            waiting = begin()
+                        }
+                        while (true) {
+                            refresh()
+                            val request = waiting ?: return CoreCommandResult.Success
+                            if (closed || account != authKey() || !request.current()) {
+                                // A newer request owns the field and its error state.
+                                return CoreCommandResult.Failure(CoreError(operation, "command", CoreErrorCategory.CANCELLED))
+                            }
+                            if (!request.ready()) {
+                                if (nowMs() >= request.deadline) return fail(operation, CoreErrorCategory.TIMEOUT)
+                                break
+                            }
+                            currentCoroutineContext().ensureActive()
+                            waiting = request.complete()
+                        }
+                    } catch (cancelled: CancellationException) { throw cancelled }
+                    catch (error: Rejected) { return fail(operation, error.category) }
+                    catch (_: UnsupportedOperationException) { return fail(operation, CoreErrorCategory.UNSUPPORTED) }
+                    catch (_: IllegalArgumentException) { return fail(operation, CoreErrorCategory.INVALID_INPUT) }
+                    catch (_: CoreStorageException) { return fail(CoreOperation.STORAGE, CoreErrorCategory.STORAGE) }
+                    catch (_: Exception) { return fail(operation, CoreErrorCategory.UNAVAILABLE) }
+                }
+                delay(40)
+            }
+        } catch (cancelled: CancellationException) {
+            val request = waiting
+            if (request?.onCancel != null) withContext(NonCancellable) {
+                commands.withLock {
+                    if (!closed && account == authKey() && request.current()) {
+                        request.onCancel.invoke()
+                        fail(operation, CoreErrorCategory.CANCELLED)
+                    }
+                }
+            }
+            throw cancelled
+        }
+    }
+
+    suspend fun dispatchWithResult(command: CoreCommand): CoreCommandResult =
+        withContext(Dispatchers.IO) {
+            execute(operation(command)) {
                 when (command) {
-                    is CoreCommand.InstallAddon -> preview(command.manifestUrl)?.let { installDescriptor(it.descriptor) }
+                    is CoreCommand.InstallAddon -> return@execute preview(command.manifestUrl) { installDescriptor(it.descriptor) }
                     is CoreCommand.InstallPreview -> installDescriptor(command.preview.descriptor)
                     is CoreCommand.RemoveAddon -> {
                         val addon = descriptor(command.addonKey)
@@ -231,54 +301,24 @@ class CoreFacade internal constructor(nativeDriver: CoreDriver,
                         send("Ctx", "Ctx", "RewindLibraryItem", JsonPrimitive(command.id))
                     }
                     is CoreCommand.SetWatched -> {
-                        if (command.videoId == null && command.type == "series") markSeries(command.id, command.watched)
-                        else if (command.videoId == null && state.value.library.any { it.id == command.id })
+                        if (command.videoId == null && command.type != "series" && state.value.library.any { it.id == command.id })
                             send("Ctx", "Ctx", "LibraryItemMarkAsWatched", obj("id" to command.id, "is_watched" to command.watched))
-                        else {
-                            ensureDetails(command.type, command.id)
-                            if (command.videoId == null) send("MetaDetails", "MetaDetails", "MarkAsWatched", JsonPrimitive(command.watched))
+                        else return@execute withDetails(command.type, command.id) {
+                            if (command.videoId == null && command.type == "series") markSeries(command.id, command.watched)
+                            else if (command.videoId == null) send("MetaDetails", "MetaDetails", "MarkAsWatched", JsonPrimitive(command.watched))
                             else {
                                 val video = findMedia(command.type, command.id).arr("videos").firstOrNull { (it as? JsonObject)?.str("id") == command.videoId }
                                     ?: throw IllegalArgumentException()
                                 send("MetaDetails", "MetaDetails", "MarkVideoAsWatched", JsonArray(listOf(video, JsonPrimitive(command.watched))))
                             }
+                            null
                         }
                     }
-                    is CoreCommand.StartPlayback -> {
-                        progressFlushedAt = null
-                        val s = command.selection
-                        val imported = s.importedMedia
-                        if (imported == null) {
-                            // Addon payload fields never opt into trusted inline metadata.
-                            require(!s.videoId.startsWith("kleer-import:") && !command.metaId.startsWith("kleer-import:"))
-                            ensureDetails(s.type, command.metaId)
-                            refresh()
-                            placeBeforePlayback = state.value.library.firstOrNull { it.id == command.metaId && it.type == s.type }
-                                ?.takeIf { it.videoId != null && it.videoId != s.videoId }
-                            val meta = raw.obj("metaDetails").arr("metaItems").mapNotNull { it as? JsonObject }
-                                .firstOrNull { it.obj("content").str("type") == "Ready" }?.obj("request") ?: throw IllegalArgumentException()
-                            val streamRequest = request(transport(s.stream.addonKey), "stream", s.type, s.videoId)
-                            load("Player", "Player", obj("stream" to JsonObject(s.stream.payload.filterKeys { it != "title" || "description" !in s.stream.payload }),
-                                "streamRequest" to streamRequest, "metaRequest" to meta, "subtitlesPath" to path("subtitles", s.type, s.videoId)))
-                            awaitPlayer(s, command.metaId, meta, streamRequest)
-                        } else {
-                            placeBeforePlayback = null
-                            val trusted = requireNotNull(imports).requireCurrent(imported)
-                            require(s.type == "other" && s.videoId == trusted.id && s.metaId == trusted.id && command.metaId == trusted.id)
-                            require(s.stream.addonKey == IMPORT_ADDON_KEY && s.stream.payload == trusted.descriptor().payload)
-                            val meta = request(IMPORT_BASE, "meta", "other", trusted.id)
-                            val streamRequest = request(IMPORT_BASE, "stream", "other", trusted.id)
-                            val localMeta = trusted.metadata()
-                            load("Player", "Player", obj("stream" to trusted.descriptor().payload, "streamRequest" to streamRequest,
-                                "metaRequest" to meta, "subtitlesPath" to null, "localMeta" to localMeta))
-                            awaitPlayer(s, trusted.id, meta, streamRequest, localMeta)
-                        }
-                    }
+                    is CoreCommand.StartPlayback -> return@execute startPlayback(command)
                     is CoreCommand.SetVideoParameters -> send("Player", "Player", "VideoParamsChanged", obj("videoParams" to obj(
                         "hash" to command.videoHash, "size" to command.videoSize, "filename" to command.filename)))
                     is CoreCommand.ReportPlayback -> {
                         require(command.positionMs >= 0 && command.durationMs >= 0)
-                        placeBeforePlayback = null
                         adoptPlayingVideo()
                         send("Player", "Player", if (command.seek) "Seek" else "TimeChanged",
                             obj("time" to command.positionMs, "duration" to command.durationMs, "device" to "Kleer"))
@@ -298,26 +338,25 @@ class CoreFacade internal constructor(nativeDriver: CoreDriver,
                     }
                     CoreCommand.RetryLibraryPersistence -> send("Ctx", "Ctx", "RetryLibraryPersistence")
                     CoreCommand.RetryProfilePersistence -> { saveManagement(); send("Ctx", "Ctx", "RetryProfilePersistence") }
-                    CoreCommand.StopPlayback -> {
-                        progressFlushedAt = null
-                        leaveUnplayedVideo(); driver.dispatch("Player", obj("action" to "Unload"))
-                    }
+                    CoreCommand.StopPlayback -> stopPlayback()
                 }
-                refresh()
-            } catch (cancelled: CancellationException) {
-                if (command is CoreCommand.StartPlayback) {
-                    driver.dispatch("Player", obj("action" to "Unload"))
-                    fail(CoreOperation.PLAYBACK, CoreErrorCategory.CANCELLED)
-                }
-                throw cancelled
+                null
             }
-            catch (_: UnsupportedOperationException) { fail(operation(command), CoreErrorCategory.UNSUPPORTED) }
-            catch (_: IllegalArgumentException) { fail(operation(command), CoreErrorCategory.INVALID_INPUT) }
-            catch (_: CoreStorageException) { fail(CoreOperation.STORAGE, CoreErrorCategory.STORAGE) }
-            catch (_: Exception) { fail(operation(command), CoreErrorCategory.UNAVAILABLE) }
-            commandError?.let(CoreCommandResult::Failure) ?: CoreCommandResult.Success
         }
+    private fun stopPlayback() {
+        playbackGeneration++
+        // Until the first report the native player still holds the saved episode. Unload leaves it
+        // untouched. The one exception is a viewer who already reached the previous episode's credits.
+        if (progressFlushedAt == null) {
+            val saved = raw.obj("player").obj("libraryItem").obj("state")
+            val duration = saved.long("duration")
+            if (saved.str("video_id") != null && duration > 0 && saved.long("timeOffset") > duration * 0.9)
+                adoptPlayingVideo()
+        }
+        progressFlushedAt = null
+        driver.dispatch("Player", obj("action" to "Unload"))
     }
+
     /** Called only after explicit user import and native file resolution. No decoder starts here. */
     suspend fun registerImportedTorrent(infoHash: String, fileIndex: Int, name: String, source: ImportedSource): ImportedMediaResult = withContext(Dispatchers.IO) {
         commands.withLock {
@@ -393,13 +432,9 @@ class CoreFacade internal constructor(nativeDriver: CoreDriver,
         }
     }
     suspend fun previewAddon(manifestUrl: String): AddonPreview? = withContext(Dispatchers.IO) {
-        commands.withLock {
-            check(!closed) { "Core is closed" }
-            commandError = null
-            try { preview(manifestUrl) }
-            catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { fail(CoreOperation.INSTALL, CoreErrorCategory.INVALID_INPUT); null }
-        }
+        var result: AddonPreview? = null
+        val outcome = execute(CoreOperation.INSTALL) { preview(manifestUrl) { result = it } }
+        result.takeIf { outcome == CoreCommandResult.Success }
     }
     suspend fun configurationUrl(addonKey: String): String? = withContext(Dispatchers.IO) {
         commands.withLock { configureUrl(descriptor(addonKey)) }
@@ -413,27 +448,33 @@ class CoreFacade internal constructor(nativeDriver: CoreDriver,
         if (marker < 0 || value.substring(marker, end) != "/manifest.json") return null
         return value.substring(0, marker) + "/configure" + value.substring(end)
     }
-    private suspend fun preview(input: String): AddonPreview? {
+    private fun preview(input: String, accept: (AddonPreview) -> Unit): Pending {
         val normalized = if (input.startsWith("stremio://", true)) "https://" + input.substringAfter("://") else input
-        val uri = URI(normalized)
+        val uri = URI.create(normalized)
         require(uri.scheme in listOf("http", "https") && !uri.host.isNullOrBlank() && uri.rawPath.endsWith("/manifest.json") && uri.rawFragment == null)
-        // A user preview is a fresh attempt, including the same URL after a transient error.
+        val generation = ++manifestGeneration
         driver.dispatch("AddonDetails", obj("action" to "Unload"))
         load("AddonDetails", "AddonDetails", obj("transportUrl" to normalized))
-        val loaded = withTimeoutOrNull(35_000) {
-            while (true) {
-                refresh()
-                val remote = raw.obj("addonDetails").obj("remoteAddon")
-                val status = remote.obj("content")
-                when (status.str("type")) {
-                    "Ready" -> return@withTimeoutOrNull status.obj("content")
-                    "Err" -> return@withTimeoutOrNull null
-                }
-                delay(40)
+        fun remote() = raw.obj("addonDetails").obj("remoteAddon")
+        return Pending(current = { generation == manifestGeneration }, ready = {
+            when (remote().obj("content").str("type")) {
+                "Ready" -> true
+                "Err" -> throw Rejected(CoreErrorCategory.NETWORK)
+                else -> false
             }
-            @Suppress("UNREACHABLE_CODE") null
+        }) {
+            val loaded = remote().obj("content").obj("content")
+            if (selectedManifest() != loaded.str("transportUrl") || loaded.str("transportUrl") == null)
+                throw Rejected(CoreErrorCategory.INVALID_RESPONSE)
+            accept(describeAddon(loaded))
+            null
         }
-        if (loaded == null) { fail(CoreOperation.INSTALL, CoreErrorCategory.NETWORK); return null }
+    }
+    // AddonDetails.selected and the returned descriptor both use the core's canonical URL. The loadable
+    // wrapper itself uses a different, snake_case field name.
+    private fun selectedManifest() = raw.obj("addonDetails").obj("selected").str("transportUrl")
+
+    private fun describeAddon(loaded: JsonObject): AddonPreview {
         val manifest = loaded.obj("manifest")
         val projected = CoreProjection.project(obj("ctx" to obj("profile" to obj("addons" to JsonArray(listOf(loaded)))))).addons.single()
         return AddonPreview(projected.manifestId, projected.name, SafeDiagnostics.displayText(manifest.str("description").orEmpty()),
@@ -451,7 +492,7 @@ class CoreFacade internal constructor(nativeDriver: CoreDriver,
             .firstOrNull { it.obj("manifest").str("id") == "com.linvo.cinemeta" }?.str("transportUrl")
         try {
             val url = commands.withLock {
-                if (closed) return
+                if (closed || manifestGeneration != 0L) return
                 val url = bundled() ?: return
                 driver.dispatch("AddonDetails", obj("action" to "Unload"))
                 load("AddonDetails", "AddonDetails", obj("transportUrl" to url))
@@ -460,11 +501,11 @@ class CoreFacade internal constructor(nativeDriver: CoreDriver,
             val loaded = withTimeoutOrNull(timeoutMs) {
                 while (true) {
                     val outcome = commands.withLock {
-                        if (closed) return@withTimeoutOrNull null
+                        if (closed || manifestGeneration != 0L) return@withTimeoutOrNull null
                         refresh()
                         val remote = raw.obj("addonDetails").obj("remoteAddon")
                         // Someone else's preview replaced this request: leave it to them.
-                        if (remote.str("transportUrl") != url) return@withTimeoutOrNull null
+                        if (selectedManifest() != url) return@withTimeoutOrNull null
                         remote.obj("content")
                     }
                     when (outcome.str("type")) {
@@ -476,21 +517,23 @@ class CoreFacade internal constructor(nativeDriver: CoreDriver,
                 @Suppress("UNREACHABLE_CODE") null
             } ?: return
             commands.withLock {
-                if (closed || bundled() != url) return
+                if (closed || manifestGeneration != 0L || bundled() != url || loaded.str("transportUrl") != url) return
                 installDescriptor(loaded)
                 refresh()
             }
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { commands.withLock { fail(CoreOperation.INSTALL, CoreErrorCategory.NETWORK) } }
     }
-    private fun details(type: String, id: String, videoId: String?) = load("MetaDetails", "MetaDetails", obj(
-        "metaPath" to path("meta", type, id), "streamPath" to videoId?.let { path("stream", type, it) }, "guessStream" to false))
+    private fun details(type: String, id: String, videoId: String?) {
+        detailsGeneration++
+        load("MetaDetails", "MetaDetails", obj("metaPath" to path("meta", type, id),
+            "streamPath" to videoId?.let { path("stream", type, it) }, "guessStream" to false))
+    }
     /**
      * Marks a whole series (issue #69): watched ticks every episode already released (specials
      * aside), unwatched clears every episode. The core applies each action before the next.
      */
-    private suspend fun markSeries(id: String, watched: Boolean) {
-        ensureDetails("series", id)
+    private fun markSeries(id: String, watched: Boolean) {
         val videos = findMedia("series", id).arr("videos").mapNotNull { it as? JsonObject }
         val now = System.currentTimeMillis()
         fun released(video: JsonObject) = video.str("released")
@@ -506,66 +549,71 @@ class CoreFacade internal constructor(nativeDriver: CoreDriver,
             }
         }
     }
-    private suspend fun ensureDetails(type: String, id: String) {
-        if (state.value.details?.let { it.type == type && it.id == id } == true) return
+    private fun withDetails(type: String, id: String, playback: Long? = null, action: () -> Pending?): Pending? {
+        fun ready() = state.value.details?.let { it.type == type && it.id == id } == true
+        if (ready()) return action()
         details(type, id, null)
-        check(withTimeoutOrNull(35_000) { while (true) { refresh(); if (state.value.details?.let { it.id == id && it.type == type } == true) return@withTimeoutOrNull true; delay(40) }; false } == true)
+        val generation = detailsGeneration
+        return Pending(
+            current = { generation == detailsGeneration && (playback == null || playback == playbackGeneration) },
+            ready = {
+                val snapshot = state.value
+                if (!snapshot.detailsLoading && !ready()) {
+                    snapshot.errors.firstOrNull { it.operation == CoreOperation.DETAILS }?.let { throw Rejected(it.category) }
+                }
+                ready()
+            },
+            complete = action,
+        )
     }
-    /** Player performs its own metadata request; MetaDetails readiness is not history readiness. */
-    private suspend fun awaitPlayer(selection: SelectedStream, metaId: String, metaRequest: JsonObject, expectedStream: JsonObject, localMeta: JsonObject? = null) {
-        val outcome = withTimeoutOrNull(35_000) {
-            while (true) {
-                refresh()
-                val player = raw.obj("player")
-                val selected = player.obj("selected")
-                if (selected.obj("metaRequest") != metaRequest || selected.obj("streamRequest") != expectedStream ||
-                    (localMeta != null && selected.obj("localMeta").str("id") != localMeta.str("id")) ||
-                    (localMeta == null && selected["localMeta"] != null && selected["localMeta"] != JsonNull))
-                    return@withTimeoutOrNull CoreErrorCategory.CANCELLED
-                state.value.errors.firstOrNull { it.requestKey == "player-metadata" }?.let { return@withTimeoutOrNull it.category }
-                val item = player.obj("libraryItem")
-                if (item.str("_id") == metaId && item.str("type") == selection.type) return@withTimeoutOrNull null
-                delay(40)
-            }
-            @Suppress("UNREACHABLE_CODE") CoreErrorCategory.UNAVAILABLE
+
+    private fun startPlayback(command: CoreCommand.StartPlayback): Pending? {
+        val s = command.selection
+        val imported = s.importedMedia
+        val generation = ++playbackGeneration
+        if (imported != null) {
+            val trusted = requireNotNull(imports).requireCurrent(imported)
+            require(s.type == "other" && s.videoId == trusted.id && s.metaId == trusted.id && command.metaId == trusted.id)
+            require(s.stream.addonKey == IMPORT_ADDON_KEY && s.stream.payload == trusted.descriptor().payload)
+            return loadPlayer(s, trusted.id, generation, request(IMPORT_BASE, "meta", "other", trusted.id),
+                request(IMPORT_BASE, "stream", "other", trusted.id), trusted.metadata())
         }
-        // Null also represents a successful identity match; recheck the authoritative identity.
-        val item = raw.obj("player").obj("libraryItem")
-        if (outcome != null) fail(CoreOperation.PLAYBACK, outcome)
-        else if (item.str("_id") != metaId || item.str("type") != selection.type)
-            fail(CoreOperation.PLAYBACK, CoreErrorCategory.TIMEOUT)
+        // Addon payload fields never opt into trusted inline metadata.
+        require(!s.videoId.startsWith("kleer-import:") && !command.metaId.startsWith("kleer-import:"))
+        return withDetails(s.type, command.metaId, generation) {
+            val meta = raw.obj("metaDetails").arr("metaItems").mapNotNull { it as? JsonObject }
+                .firstOrNull { it.obj("content").str("type") == "Ready" }?.obj("request") ?: throw IllegalArgumentException()
+            loadPlayer(s, command.metaId, generation, meta, request(transport(s.stream.addonKey), "stream", s.type, s.videoId))
+        }
     }
-    /** The video the core's player has loaded, when the title's saved place still names another one. */
-    private fun unadoptedVideo(): String? {
-        val player = raw.obj("player")
-        val playing = player.obj("selected").obj("streamRequest").obj("path").str("id") ?: return null
-        val item = player.obj("libraryItem").takeIf { it.isNotEmpty() } ?: return null
-        return playing.takeIf { item.obj("state").str("video_id") != it }
+
+    /** Player performs its own metadata request. A cancelled start can unload only the player it loaded. */
+    private fun loadPlayer(s: SelectedStream, metaId: String, generation: Long, meta: JsonObject,
+        stream: JsonObject, localMeta: JsonObject? = null): Pending {
+        progressFlushedAt = null
+        val payload = if (localMeta != null) s.stream.payload else
+            JsonObject(s.stream.payload.filterKeys { it != "title" || "description" !in s.stream.payload })
+        val args = obj("stream" to payload, "streamRequest" to stream, "metaRequest" to meta,
+            "subtitlesPath" to if (localMeta == null) path("subtitles", s.type, s.videoId) else null)
+        load("Player", "Player", if (localMeta == null) args else JsonObject(args + ("localMeta" to localMeta)))
+        return Pending(current = {
+            val selected = raw.obj("player").obj("selected")
+            generation == playbackGeneration && selected.obj("metaRequest") == meta && selected.obj("streamRequest") == stream &&
+                (if (localMeta != null) selected.obj("localMeta").str("id") == localMeta.str("id")
+                else selected["localMeta"] == null || selected["localMeta"] == JsonNull)
+        }, ready = {
+            state.value.errors.firstOrNull { it.requestKey == "player-metadata" }?.let { throw Rejected(it.category) }
+            val item = raw.obj("player").obj("libraryItem")
+            item.str("_id") == metaId && item.str("type") == s.type
+        }, onCancel = ::stopPlayback)
     }
-    /**
-     * The core keeps one place per title: a video's id, a position and a length. Loading another episode clears the
-     * position at once but keeps the previous episode's id and length until a TimeChanged arrives, and a Seek, which
-     * is how every playback's first report is sent, moves the position and the length and never the id. Until the
-     * second report a card therefore named the previous episode with the new one's length, and each change of the
-     * library put its position back to the start. An empty TimeChanged names the playing video and changes nothing
-     * else, so the report that follows describes one video. The state read here can be a moment old; a repeated empty
-     * TimeChanged is harmless, and a missed one is made up by the next report.
-     */
+    /** Seek sets the position without changing the episode. Name the new video before its first Seek. */
     private fun adoptPlayingVideo() {
-        if (unadoptedVideo() != null) send("Player", "Player", "TimeChanged", obj("time" to 0, "duration" to 0, "device" to "Kleer"))
-    }
-    /**
-     * A video that was loaded and stopped before anything of it was reported (backed out of while it loaded, a source
-     * that never started). The core cleared the title's place when it loaded, so the episode the viewer was in the
-     * middle of came back as that episode from its start. The place is put back as it was. Only a place already in
-     * the closing credits is not: the viewer had finished that episode, and the one just opened is next.
-     */
-    private fun leaveUnplayedVideo() {
-        val before = placeBeforePlayback ?: return
-        placeBeforePlayback = null
-        if (unadoptedVideo() == null || raw.obj("player").obj("libraryItem").str("_id") != before.id) return
-        if (before.durationMs > 0 && before.positionMs > before.durationMs / 10 * 9) adoptPlayingVideo()
-        else send("Player", "Player", "Seek", obj("time" to before.positionMs.coerceAtLeast(0), "duration" to before.durationMs.coerceAtLeast(0), "device" to "Kleer"))
+        val player = raw.obj("player")
+        val playing = player.obj("selected").obj("streamRequest").obj("path").str("id") ?: return
+        val item = player.obj("libraryItem")
+        if (item.isNotEmpty() && item.obj("state").str("video_id") != playing)
+            send("Player", "Player", "TimeChanged", obj("time" to 0, "duration" to 0, "device" to "Kleer"))
     }
     // ---- Kleer account sync (docs/superpowers/specs/2026-12-02-tv-phone-sync.md); driven by account.AccountSync ----
 
