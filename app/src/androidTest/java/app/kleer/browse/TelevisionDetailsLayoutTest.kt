@@ -63,7 +63,7 @@ class TelevisionDetailsLayoutTest {
             .getUnclippedBoundsInRoot()
         val viewport = compose.onNodeWithTag("details-viewport").getUnclippedBoundsInRoot()
         assertTrue("$description must fit horizontally in the TV viewport", action.left >= viewport.left && action.right <= viewport.right)
-        assertTrue("$description must fit vertically in the TV viewport", action.top >= viewport.top && action.bottom <= viewport.bottom)
+        assertTrue("$description at $action must fit vertically in $viewport", action.top >= viewport.top && action.bottom <= viewport.bottom)
     }
 
     @Test fun movieEntryShowsArtworkMetadataAndFocusedPrimaryActionWithoutScrolling() {
@@ -172,14 +172,17 @@ class TelevisionDetailsLayoutTest {
 
         compose.onNodeWithContentDescription("Choose an episode of The Film")
             .performKeyInput { pressKey(Key.DirectionCenter) }
-        compose.onNodeWithContentDescription("Play The Film, S1 · E1 · Chapter 1").assertIsFocused()
-        compose.onNodeWithText("Season 2").performScrollTo().performSemanticsAction(SemanticsActions.RequestFocus)
+        moveFromFirstEpisodeToSeason(2)
+        val before = compose.onNodeWithText("Season 2").fetchSemanticsNode().boundsInRoot.top
         compose.onNodeWithText("Season 2").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
 
         compose.onNodeWithText("Season 2").assertIsFocused().assertIsDisplayed().assertIsSelected()
+        assertEquals(before, compose.onNodeWithText("Season 2").fetchSemanticsNode().boundsInRoot.top, 1f)
         compose.onNodeWithContentDescription("Play The Film, S2 · E1 · Chapter 1").assertIsDisplayed()
         compose.onNodeWithText("Season 2").performKeyInput { pressKey(Key.DirectionDown) }
         compose.onNodeWithContentDescription("Play The Film, S2 · E1 · Chapter 1").assertIsFocused()
+            .performKeyInput { pressKey(Key.DirectionUp) }
+        compose.onNodeWithText("Season 2").assertIsFocused()
     }
 
     @Test fun choosingSeasonContainingFocusedEpisodeKeepsSeasonChipVisible() {
@@ -193,12 +196,19 @@ class TelevisionDetailsLayoutTest {
 
         compose.onNodeWithContentDescription("Choose an episode of The Film")
             .performKeyInput { pressKey(Key.DirectionCenter) }
-        compose.onNodeWithContentDescription("Play The Film, S1 · E1 · Chapter 1").assertIsFocused()
-        compose.onNodeWithText("Season 1").performScrollTo().performSemanticsAction(SemanticsActions.RequestFocus)
+        moveFromFirstEpisodeToSeason(1)
         compose.onNodeWithText("Season 1").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
 
         compose.onNodeWithText("Season 1").assertIsFocused().assertIsDisplayed().assertIsSelected()
         compose.onNodeWithContentDescription("Play The Film, S1 · E1 · Chapter 1").assertIsDisplayed()
+    }
+
+    private fun moveFromFirstEpisodeToSeason(season: Int) {
+        // Entering the row always lands on the selected chip. Move across with the remote.
+        compose.onNodeWithContentDescription("Play The Film, S1 · E1 · Chapter 1").assertIsFocused()
+            .performKeyInput { pressKey(Key.DirectionUp) }
+        compose.onNodeWithText("All seasons").assertIsFocused().performKeyInput { pressKey(Key.DirectionRight) }
+        if (season == 2) compose.onNodeWithText("Season 1").assertIsFocused().performKeyInput { pressKey(Key.DirectionRight) }
     }
 
     private fun seriesWithSeasons() = film("series", (1..2).flatMap { season -> (1..8).map { episode ->
@@ -224,8 +234,7 @@ class TelevisionDetailsLayoutTest {
     private fun enterSeasonThenFocusHeroAction(description: String) {
         compose.onNodeWithContentDescription("Choose an episode of The Film")
             .performKeyInput { pressKey(Key.DirectionCenter) }
-        scrollDetailsTo(hasText("Season 2"))
-        compose.onNodeWithText("Season 2").performSemanticsAction(SemanticsActions.RequestFocus)
+        moveFromFirstEpisodeToSeason(2)
         compose.onNodeWithText("Season 2").performKeyInput { pressKey(Key.DirectionCenter) }
         compose.onNodeWithText("Season 2").assertIsFocused().assertIsDisplayed()
         scrollDetailsTo(hasContentDescription(description))
@@ -261,6 +270,11 @@ class TelevisionDetailsLayoutTest {
         enterSeasonThenFocusHeroAction("Mark The Film watched")
         compose.onNodeWithContentDescription("Mark The Film watched").performKeyInput { pressKey(Key.DirectionCenter) }
 
+        compose.mainClock.advanceTimeBy(500)
+        val undo = compose.onNodeWithContentDescription("Undo marking The Film watched").assertIsDisplayed().assertIsFocused()
+        val viewport = compose.onNodeWithTag("details-viewport").getUnclippedBoundsInRoot()
+        assertTrue(undo.getUnclippedBoundsInRoot().bottom < viewport.top + (viewport.bottom - viewport.top) / 2)
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
         compose.onNodeWithContentDescription("Mark The Film unwatched").assertIsFocused().assertIsDisplayed()
         assertFullyVisible("Mark The Film unwatched")
         compose.runOnIdle { assertTrue(model.state.value.library.single().watched) }
@@ -284,7 +298,22 @@ class TelevisionDetailsLayoutTest {
         compose.onNodeWithContentDescription("Resume The Film").assertIsDisplayed()
     }
 
-    @Test fun clearingProgressAfterSeasonNavigationFocusesRemainingPrimaryAction() {
+    @Test fun progressSyncReplacesTheFocusedChooseSourceButtonWithResume() {
+        val model = model()
+        val title = film()
+        var library by mutableStateOf(emptyList<LibraryEntry>())
+        compose.setContent { TelevisionViewport {
+            DetailScreen(BrowseUiState(metaId = "film", details = title, library = library), model, {}, onStreams = { _, _ -> })
+        } }
+        compose.onNodeWithContentDescription("Play The Film").assertIsFocused().performKeyInput { pressKey(Key.DirectionRight) }
+        compose.onNodeWithContentDescription("Choose source for The Film").assertIsFocused()
+        compose.runOnIdle {
+            library = listOf(LibraryEntry("film", "movie", "The Film", null, true, false, "film", 60_000, 120_000))
+        }
+        compose.onNodeWithContentDescription("Resume The Film").assertIsFocused().assertIsDisplayed()
+    }
+
+    @Test fun clearingAndRestoringProgressAfterSeasonNavigationKeepsFocusOnAPrimaryAction() {
         val series = seriesWithSeasons()
         val entry = LibraryEntry("film", "series", "The Film", null, false, false, "2:1", 60_000, 120_000)
         val (model, _) = statefulSeriesModel(series, entry)
@@ -298,12 +327,17 @@ class TelevisionDetailsLayoutTest {
         compose.onNodeWithText("Season 2").assertIsFocused().assertIsDisplayed()
         // Remove from Continue Watching is under More on a TV (issue #34).
         scrollDetailsTo(hasContentDescription("More actions for The Film"))
-        compose.onNodeWithContentDescription("More actions for The Film").performClick()
+        compose.onNodeWithContentDescription("More actions for The Film").performSemanticsAction(SemanticsActions.RequestFocus)
+        compose.onNodeWithContentDescription("More actions for The Film").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
         compose.onNodeWithContentDescription("Remove The Film from Continue Watching").performClick()
 
         compose.onNodeWithContentDescription("Choose an episode of The Film").assertIsFocused().assertIsDisplayed()
         assertFullyVisible("Choose an episode of The Film")
         compose.onNodeWithContentDescription("Resume The Film").assertDoesNotExist()
         compose.runOnIdle { assertEquals(0L, model.state.value.library.single().positionMs) }
+        compose.runOnIdle { model.undoClearProgress() }
+        compose.onNodeWithContentDescription("Resume The Film").assertIsFocused().assertIsDisplayed()
+        assertFullyVisible("Resume The Film")
+        compose.runOnIdle { assertEquals(entry.positionMs, model.state.value.library.single().positionMs) }
     }
 }

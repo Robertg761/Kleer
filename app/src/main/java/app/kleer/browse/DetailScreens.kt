@@ -496,6 +496,25 @@ private val TvDetailPeek = 64.dp
     val featureOverflow = if (television) featureButtons - featureInline.toSet() else emptyList()
 
     if (television) {
+        val showMore = resuming || featureOverflow.isNotEmpty()
+        // Clearing progress, undoing it or syncing another device can replace the focused button.
+        // Keep the page still and only move focus if the previous action has gone away.
+        // Capture this before the old node detaches. Android can assign focus to a different
+        // part of the page in the same frame, before a launched effect gets to run.
+        val previousAction = remember(resuming, showMore) { focus() }
+        LaunchedEffect(resuming, showMore) {
+            val disappeared = when (previousAction) {
+                "play", "choose-source", "episodes", "play-first" -> resuming
+                "resume" -> !resuming
+                "more" -> !showMore
+                else -> false
+            }
+            if (disappeared) onFocused(when {
+                resuming -> "resume"
+                media.videos.isEmpty() -> "play"
+                else -> "episodes"
+            })
+        }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             val center = Modifier.align(Alignment.CenterVertically)
             if (resuming) {
@@ -528,7 +547,7 @@ private val TvDetailPeek = 64.dp
                 center.then(restorationFocus("watched", focus, onFocused)).width(196.dp)
                     .actionDescription(if (watched) "Mark ${media.name} unwatched" else "Mark ${media.name} watched"),
                 variant = glass, icon = watchedIcon(watched))
-            if (resuming || featureOverflow.isNotEmpty()) CinemaButton("More", { moreOpen = true },
+            if (showMore) CinemaButton("More", { moreOpen = true },
                 center.then(restorationFocus("more", focus, onFocused)).actionDescription("More actions for ${media.name}"),
                 variant = glass, icon = Icons.Default.MoreVert)
             featureInline.firstOrNull()?.let { app.kleer.features.FeatureTitleButton(it, center, focus, onFocused) }

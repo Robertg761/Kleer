@@ -577,12 +577,19 @@ internal val PhoneShortcut = mutableStateOf<String?>(null)
             catalogReturn++
         }
         else if (!television) { section = "Home"; model.openHome() }
-        else if (homeRailElsewhere) runCatching { railFocus.getValue("Home").requestFocus() }
-        // Back in a section's content goes to that section on the rail; Back on the rail goes Home.
-        else if (section != "Home" && !railHasFocus) runCatching { railFocus.getValue(section).requestFocus() }
         else {
-            if (section != "Home") { section = "Home"; model.openHome() }
-            homeRailRequested = true
+            // A system Back can arrive without a preview key. Stop both the cold-start and section
+            // entry attempts here, or a pending retry takes focus straight back off the rail.
+            userKeyed = true
+            catalogReturn = 0
+            when {
+                homeRailElsewhere -> runCatching { railFocus.getValue("Home").requestFocus() }
+                section != "Home" && !railHasFocus -> runCatching { railFocus.getValue(section).requestFocus() }
+                else -> {
+                    if (section != "Home") { section = "Home"; model.openHome() }
+                    homeRailRequested = true
+                }
+            }
         }
     }
     LaunchedEffect(catalogReturn) {

@@ -91,8 +91,11 @@ internal class DetailScrollSpec(private val hidden: Float = 0f, reduced: Boolean
     /** [hidden] is how much of the list's height lies below the screen's edge (see [DetailLookahead]). */
     override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
         val visible = (containerSize - hidden).coerceAtLeast(size)
+        // TV buttons grow to 105% around their centre after focus moves. Leave the extra 2.5%
+        // at either edge so a button flush with the viewport doesn't lose its top or bottom.
+        val edge = minOf(kotlin.math.ceil(size * .025f), (visible - size) / 2)
         return when {
-            offset >= 0f && offset + size <= visible -> 0f
+            offset >= 0f && offset + size <= visible -> offset - offset.coerceIn(edge, visible - size - edge)
             offset >= 0f -> offset - visible * .3f
             else -> offset + size - visible * .8f
         }
