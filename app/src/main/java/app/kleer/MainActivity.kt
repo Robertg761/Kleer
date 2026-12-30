@@ -1,6 +1,5 @@
 package app.kleer
 
-import android.app.UiModeManager
 import android.app.PictureInPictureParams
 import android.content.pm.PackageManager
 import android.graphics.Rect
@@ -35,6 +34,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+
+internal fun isTelevisionUiMode(uiMode: Int): Boolean =
+    (uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION
 
 class MainActivity : ComponentActivity() {
     private fun installShortcuts() {
@@ -71,7 +73,7 @@ class MainActivity : ComponentActivity() {
         if (intent.action == app.kleer.playback.PlaybackRuntime.ACTION_OPEN_PLAYER) openPlayerRequest++
         if (savedInstanceState == null) pending.accept(intent)
         app.kleer.playback.DeviceVideoSupport.warmUp()
-        val television = getSystemService(UiModeManager::class.java).currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
+        val television = isTelevisionUiMode(resources.configuration.uiMode)
         this.television = television
         if (!television) {
             if (savedInstanceState == null) shortcut(intent)
