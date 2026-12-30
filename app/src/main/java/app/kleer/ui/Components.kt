@@ -237,13 +237,18 @@ internal fun focusRingOutline(shape: androidx.compose.ui.graphics.Shape, size: a
             .clip(CinemaShapes.Card).then(if (tv) Modifier else Modifier.indication(interaction, LocalIndication.current))) {
             CinemaArtwork(art, title, Modifier.matchParentSize(), showName = false, alignment = artAlignment)
             Box(Modifier.matchParentSize().cachedLayer().background(CinemaScrims.cardBottom))
-            if (playGlyph) Box(Modifier.align(Alignment.Center).size(if (tv) 46.dp else 42.dp).clip(CinemaShapes.Circle)
-                .background(if (focused && tv) CinemaColors.FocusFill else Color.Black.copy(alpha = .5f))
-                .border(1.5.dp, Color.White.copy(alpha = .7f), CinemaShapes.Circle), contentAlignment = Alignment.Center) {
-                Icon(Icons.Default.PlayArrow, null, Modifier.size(26.dp), tint = if (focused && tv) CinemaColors.OnLight else Color.White)
-            }
-            Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(Modifier.matchParentSize().padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.Bottom)) {
+                // Reserve the title and progress first. A centered play circle could cover the title on TV.
+                if (playGlyph) {
+                    val size = if (tv) 46.dp else 42.dp
+                    Box(Modifier.align(Alignment.CenterHorizontally).weight(1f, fill = false).padding(bottom = 4.dp)
+                        .sizeIn(maxWidth = size, maxHeight = size).aspectRatio(1f).clip(CinemaShapes.Circle)
+                        .background(if (focused && tv) CinemaColors.FocusFill else Color.Black.copy(alpha = .5f))
+                        .border(1.5.dp, Color.White.copy(alpha = .7f), CinemaShapes.Circle), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Default.PlayArrow, null, Modifier.size(26.dp), tint = if (focused && tv) CinemaColors.OnLight else Color.White)
+                    }
+                }
                 Row(verticalAlignment = Alignment.Bottom) {
                     Column(Modifier.weight(1f)) {
                         CinemaText(title, style = CinemaStyle.TitleS, maxLines = 1)
