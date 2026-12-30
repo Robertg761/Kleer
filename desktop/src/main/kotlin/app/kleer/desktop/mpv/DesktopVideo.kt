@@ -46,6 +46,8 @@ object DesktopVideo {
     /** Send window changes and input to the engine that is drawing (the newest one). */
     private fun active() = synchronized(engines) { engines.lastOrNull() }
     fun keypress(name: String) { active()?.keypress(name) }
+    internal fun showPrompt(label: String, onClick: (Long) -> Unit) = active()?.showPrompt(label, onClick)
+    internal fun notice(label: String) { active()?.notice(label) }
     internal fun mouse(x: Int, y: Int, pressed: Boolean? = null) { active()?.mouse(x, y, pressed) }
     internal fun windowFullscreen(on: Boolean) { active()?.windowFullscreen(on) }
     internal fun engineCreated(engine: MpvEngine) = synchronized(engines) { engines.add(engine) }

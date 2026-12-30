@@ -45,7 +45,7 @@ class MpvControlsTest {
         renderer = checkNotNull(MacVideo.current.get())
         renderer.resize(width, height, direct = false) {}
         player.listen { event ->
-            if (event is Mpv.Event.ClientMessage && event.args.firstOrNull() == "kleer") messages.add(event.args[1])
+            if (event is Mpv.Event.ClientMessage && event.args.firstOrNull() == "kleer") messages.add(event.args.drop(1).joinToString(" "))
         }
         MpvControls.load(player)
         assertTrue(player.command("loadfile", clip.absolutePath))
@@ -57,6 +57,46 @@ class MpvControlsTest {
     @AfterTest fun dispose() {
         player.destroy()
         dir.deleteRecursively()
+    }
+
+    @Test fun episodePromptOutlivesTheToolbarAndOnlyTheButtonPressedCanBeActivated() {
+        MpvControls.updatePrompt(player, "Skip intro", 17)
+        waitFor("intro over the video") { green(760, 413) > 180 }
+        waitFor("toolbar hidden, prompt still up") {
+            player.double("sub-pos") == 95.0 && green(45, 550) < 150 && green(760, 413) > 180
+        }
+        // A resize while the toolbar timer is stopped also moves the hit area (1.5× controls here).
+        width = 1920
+        height = 1080
+        renderer.resize(width, height, direct = false)
+        waitFor("scaled prompt without toolbar") { green(1620, 800) > 180 && green(68, 1005) < 150 }
+        click(1733, 800)
+        expect("prompt 17")
+        width = 960
+        height = 600
+        renderer.resize(width, height, direct = false)
+        waitFor("toolbar and prompt after click") { green(45, 550) > 180 && green(760, 413) > 180 }
+
+        // A menu owns its rectangle. A click there must never reach the prompt underneath.
+        click(741, 550)
+        waitFor("speed menu covering prompt") { green(760, 413) < 55 }
+        key("ESC")
+        waitFor("prompt restored") { green(760, 413) > 180 }
+
+        // The intro ended between mouse down and up. Do not activate either the old or new button.
+        MpvControls.mouse(player, 835, 413, true)
+        MpvControls.updatePrompt(player, null, 17)
+        waitFor("intro removed") { green(760, 413) < 150 }
+        MpvControls.updatePrompt(player, "Next episode", 18)
+        waitFor("next episode") { green(760, 413) > 180 }
+        MpvControls.mouse(player, 835, 413, false)
+        click(835, 413)
+        expect("prompt 18")
+        MpvControls.updatePrompt(player, null, 18)
+        waitFor("next episode removed") { green(760, 413) < 150 }
+        click(835, 413)
+        key("ESC")
+        expect("back")
     }
 
     @Test fun packagedControlsRenderAndHandleClicksAtWindowAndFullscreenSizes() {

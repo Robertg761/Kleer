@@ -11,6 +11,7 @@ local controls, visibleUntil, opacity = {}, 0, 0
 local activate, menuKey
 local chapters, languages = {}, {}
 local notice, noticeUntil = "", 0
+local prompt
 local lastVideoClick
 local mac = mp.get_property("platform") == "darwin"
 local white, mint, ink, secondary = "FAF6F2", "BBE277", "0A0704", "CEC1B4" -- ASS is BGR
@@ -96,6 +97,10 @@ local function icon(name, x, y, color)
         ass:move_to(x-6,y-10); ass:line_to(x+10,y); ass:line_to(x-6,y+10)
     elseif name == "pause" then
         for _,i in ipairs({-5,5}) do ass:round_rect_cw(x+i-2.6,y-9,x+i+2.6,y+9,1.4) end
+    elseif name == "skip" or name == "next" then
+        ass:move_to(x-10,y-8); ass:line_to(x+1,y); ass:line_to(x-10,y+8)
+        if name == "next" then ass:round_rect_cw(x+4,y-8,x+7,y+8,1)
+        else ass:move_to(x,y-8); ass:line_to(x+11,y); ass:line_to(x,y+8) end
     elseif name == "forward" or name == "rewind" then
         local d = name == "forward" and 1 or -1
         arc(x,y+1,10.5, d==1 and -0.48 or math.pi*1.5, d==1 and math.pi*1.5 or math.pi*3+0.48, 2)
@@ -228,6 +233,16 @@ local function toolbar()
     elseif hovered and hovered.label and not page then bubble(hovered.x+hovered.w/2,bar-37,hovered.label) end
 end
 
+-- Keep the button in one place above the timeline, even when moving the pointer brings the toolbar back.
+local function episodeButton()
+    local x,y = width-214,height-210
+    local hover = area("prompt",x,y,178,46,nil,prompt.token)
+    rect(x-1,y-1,180,48,24,ink,0.55)
+    rect(x,y,178,46,23,hover and "D8F3A6" or mint)
+    icon(prompt.label=="Next episode" and "next" or "skip",x+27,y+23,ink)
+    text(x+101,y+23,prompt.label,20,5,ink,true)
+end
+
 local function options()
     local rows = {}
     if page == "speed" then
@@ -333,12 +348,23 @@ local function subtitleSpace(visible)
 end
 local function redraw()
     if not size() then return end
-    subtitleSpace(true)
-    pointer()
+    subtitleSpace(opacity>0)
     controls, hovered = {}, nil
+    if opacity<=0 and not prompt then
+        overlay:remove()
+        overlay.data=""
+        return
+    end
+    pointer()
     ass = assdraw.ass_new()
-    toolbar()
+    if opacity>0 then toolbar() end
     if page then menu() end
+    if prompt and not page and drag~="seek" then
+        local fade=opacity
+        opacity=1
+        episodeButton()
+        opacity=fade
+    end
     -- Updating an unchanged overlay asks mpv for another full video frame even while paused.
     -- Keep rebuilding hit areas above, but only submit a new drawing when something changed.
     if overlay.data==ass.text and overlay.res_x==width and overlay.res_y==height then return end
@@ -354,10 +380,7 @@ tick = mp.add_periodic_timer(1/30,function()
     opacity = clamp(remaining/0.18,0,1)
     if opacity <= 0 then
         tick:kill()
-        overlay:remove()
-        overlay.data=""
-        controls,hovered={},nil
-        subtitleSpace(false)
+        redraw()
     elseif dirty or opacity<1 or now-lastDraw>0.10 then
         redraw()
         dirty,lastDraw=false,now
@@ -397,7 +420,8 @@ activate = function(b)
         return
     end
     local id = b.id
-    if id=="tracks" then changePage((page~="audio" and page~="sub") and "audio" or nil)
+    if id=="prompt" then mp.commandv("script-message","kleer","prompt",b.value)
+    elseif id=="tracks" then changePage((page~="audio" and page~="sub") and "audio" or nil)
     elseif id=="speed" then changePage(page~="speed" and "speed" or nil)
     elseif id=="audio" or id=="sub" then changePage(id)
     elseif id=="select" then
@@ -439,7 +463,8 @@ local function adjust(b)
 end
 local function mouseButton(event)
     reveal()
-    if #controls==0 then redraw() end
+    -- A mouse move may already have called reveal(), before the first frame of the toolbar.
+    if #controls==0 or controls[1].id=="prompt" then redraw() end
     local b=point()
     if event.event=="down" or event.event=="press" then
         pressed=b
@@ -478,6 +503,12 @@ mp.register_script_message("kleer-notice",function(value)
     notice,noticeUntil=value,mp.get_time()+2
     reveal()
 end)
+mp.register_script_message("kleer-prompt",function(label,token)
+    prompt = label~="" and token and {label=label,token=token} or nil
+    redraw()
+end)
+-- A visible prompt needs a fresh hit area on resize even when the toolbar timer has stopped.
+mp.observe_property("osd-dimensions","native",function() if prompt then redraw() end end)
 mp.register_event("seek",reveal)
 mp.register_event("file-loaded",function()
     title = title~="" and title or mp.get_property("title","Kleer")

@@ -221,7 +221,7 @@ import app.kleer.update.UpdatePhase
             supporting = "Skip ${skipStepLabel(prefs.seekStepMs)} · Rewind ${rewindLabel(prefs.resumeRewindMs).lowercase()}",
             icon = KleerIcons.Replay, onClick = { toggle("skip") })
         if (expanded == "skip") {
-            if (app.kleer.player.usesKleerPlaybackControls) ChoiceRow(INTROS_SETTING, prefs.skipIntros, app.kleer.playback.IntroSkipMode.entries.map { it.label() to it }, KleerIcons.FastForward) { value ->
+            ChoiceRow(INTROS_SETTING, prefs.skipIntros, app.kleer.playback.IntroSkipMode.entries.map { it.label() to it }, KleerIcons.FastForward) { value ->
                 update { it.copy(skipIntros = value) }
             }
             ChoiceRow(REWIND_SETTING, prefs.resumeRewindMs, app.kleer.playback.ResumeRewind.CHOICES.map { rewindLabel(it) to it },

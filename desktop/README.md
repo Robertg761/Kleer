@@ -114,6 +114,11 @@ and Enter to select. Escape closes a menu first, then exits fullscreen, then lea
 The button at the bottom right, a double-click on the video and **F** all toggle fullscreen. Use Space to
 pause or play, Left and Right to seek, **J** and **#** to cycle subtitles and audio, and **N** for the next episode.
 
+When community timestamps are available, **Skip intro** and **Skip recap** appear over the video. Under
+**Settings → Playback → Skipping & resume → Intros and recaps**, you can turn them off or have Kleer skip each
+part once per viewing. For episodes longer than five minutes, **Next episode** appears during the credits or
+near the end if another episode is available.
+
 **Loudness equalization** is under **Settings → Playback** and **CC → Audio**. While watching, use the waveform
 button or press **Ctrl+L** to switch it on or off. **Command+L** also works on macOS. The setting starts off
 and is saved on this computer.
