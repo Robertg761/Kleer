@@ -9,6 +9,18 @@ import org.junit.Test
 class EpisodeNavigationTest {
     private fun v(id: String, s: Int?, e: Int?, date: String? = null) = VideoInfo(id, "A story", s, e, date)
     private fun media(vararg videos: VideoInfo) = MediaItem("show", "series", "Show", videos = videos.toList(), payload = buildJsonObject {})
+
+    @Test fun repeatedEpisodeIdsProduceOneFocusableRowPerVideo() {
+        val first = v("show:1:1", 1, 1)
+        val second = v("show:1:2", 1, 2)
+        val show = media(first, second, first)
+        for (season in listOf(null, 1)) {
+            val rows = detailRows(show, season)
+            assertEquals(listOf(first, second), rows.filterIsInstance<DetailRow.Episode>().map { it.video })
+            assertEquals(rows.size, rows.distinctBy { it.key }.size)
+        }
+    }
+
     @Test fun unwatchedEpisodeFilterRespectsSeasonAndKeepsTheShowAllHeader() {
         val show = media(v("a", 1, 1).copy(watched = true), v("b", 1, 2), v("c", 2, 1).copy(watched = true))
         val one = detailRows(show, 1, hideWatched = true)

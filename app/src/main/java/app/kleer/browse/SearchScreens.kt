@@ -76,7 +76,9 @@ internal fun catalogChipLabel(name: String, type: String): String {
     return if (base.contains(word, ignoreCase = true) || base.contains(type, ignoreCase = true)) base else "$base $word"
 }
 
-internal class GenreSource(val addonKey: String, val type: String, val catalogId: String, val genres: List<String>)
+internal class GenreSource(val addonKey: String, val type: String, val catalogId: String, val genres: List<String>) {
+    val key = "$addonKey/${typedIdKey(type, catalogId)}"
+}
 
 /** Genres come from the first enabled catalog that declares a `genre` extra with options. */
 internal fun genreSource(addons: List<AddonInfo>): GenreSource? = genreSources(addons).firstOrNull()
@@ -86,7 +88,7 @@ private fun genreSources(addons: List<AddonInfo>) = addons.asSequence().filter {
         val genre = catalog.extra.firstOrNull { it.name == "genre" && it.options.isNotEmpty() } ?: return@mapNotNull null
         GenreSource(addon.key, catalog.type, catalog.id, genre.options.distinct())
     }
-}.toList()
+}.distinctBy { it.key }.toList()
 
 /** How long typing pauses before a phone runs the search. */
 internal const val TypedSearchDelayMs = 350L
@@ -213,8 +215,8 @@ internal fun typedSearch(typed: String, current: String): String? {
     val rows = allRows.filter {
         discovering || resultType == "All" || it.type == if (resultType == "Movies") "movie" else "series"
     }
-    val merged = rows.flatMap { it.items }.distinctBy { it.type + ":" + it.id }
-    val everything = if (rows.size == allRows.size) merged else allRows.flatMap { it.items }.distinctBy { it.type + ":" + it.id }
+    val merged = rows.flatMap { it.items }.distinctBy { it.type to it.id }
+    val everything = if (rows.size == allRows.size) merged else allRows.flatMap { it.items }.distinctBy { it.type to it.id }
     // A search for a person reads as their movies, their series, then titles about them; a title search stays one grid.
     val sections = remember(merged, everything, state.query, discovering) {
         if (discovering) listOf(SearchSection("results", null, merged)) else searchSections(everything, merged, state.query)
@@ -240,8 +242,7 @@ internal fun typedSearch(typed: String, current: String): String? {
     val failedRows = allRows.filter { row -> row.error?.let { it.category != app.kleer.core.CoreErrorCategory.UNAVAILABLE } == true }
     val catalogsWithGenres = remember(state.addons) { genreSources(state.addons) }
     var genreKey by rememberSaveable { mutableStateOf("") }
-    fun GenreSource.key() = "$addonKey/$type/$catalogId"
-    val genres = catalogsWithGenres.firstOrNull { it.key() == genreKey } ?: catalogsWithGenres.firstOrNull()
+    val genres = catalogsWithGenres.firstOrNull { it.key == genreKey } ?: catalogsWithGenres.firstOrNull()
     val genreArt = remember(state.catalogRows, genres) { genres?.let { genreArtwork(state.catalogRows, it.genres) }.orEmpty() }
     val trending = if (!discovering && !hasQuery) (state.searchTrendingRows ?: state.catalogRows).firstOrNull { it.items.isNotEmpty() } else null
     val chooserVisible = showCatalogs && (discovering || !hasQuery)
@@ -398,11 +399,11 @@ internal fun typedSearch(typed: String, current: String): String? {
                         CinemaText(if (discovering) "All catalogs" else "Browse catalogs", style = CinemaStyle.TitleM, semanticHeading = true)
                         val labelled = state.addons.filter { it.enabled }.flatMap { addon ->
                             addon.catalogs.map { Triple(addon, it, catalogChipLabel(it.name, it.type)) }
-                        }
+                        }.distinctBy { (addon, item, _) -> Triple(addon.key, item.type, item.id) }
                         val ambiguous = labelled.groupingBy { it.third }.eachCount().filterValues { it > 1 }.keys
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             labelled.forEach { (addon, item, label) ->
-                                key(addon.key + item.type + item.id) {
+                                key(addon.key, item.type, item.id) {
                                     CinemaChip(if (label in ambiguous) "$label · ${addon.displayName}" else label,
                                         selectedAddon == addon.key && selectedCatalog == item.id && selectedType == item.type, {
                                             selectedAddon = addon.key; selectedCatalog = item.id; selectedType = item.type
@@ -489,7 +490,7 @@ internal fun typedSearch(typed: String, current: String): String? {
                                     return "${addon.displayName} · ${shelfTitle(catalog.name, source.type).heading}"
                                 }
                                 if (catalogsWithGenres.size == 1) CinemaText(label(genres), muted = true)
-                                else ChoiceRow("Genre catalog", genres.key(), catalogsWithGenres.map { label(it) to it.key() },
+                                else ChoiceRow("Genre catalog", genres.key, catalogsWithGenres.map { label(it) to it.key },
                                     KleerIcons.Tune) { genreKey = it }
                             }
                         }
@@ -714,7 +715,7 @@ internal fun typedSearch(typed: String, current: String): String? {
     }
 }
 
-private fun cellKey(media: MediaItem) = media.type + ":" + media.id
+private fun cellKey(media: MediaItem) = media.titleKey
 
 /**
  * Poster cells for [items]. On TV, with [cells] and [onMove], each placed card files its requester in [cells] under

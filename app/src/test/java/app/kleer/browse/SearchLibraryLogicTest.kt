@@ -6,6 +6,7 @@ import app.kleer.core.AddonInfo
 import app.kleer.core.CatalogRow
 import app.kleer.core.LibraryEntry
 import app.kleer.core.MediaItem
+import app.kleer.ui.titleKey
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
@@ -13,6 +14,7 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -58,6 +60,26 @@ class SearchLibraryLogicTest {
             if (background != null) put("background", background)
         })
 
+    @Test fun homeFocusFindsTheSameTitleAfterReorderingAMixedRow() {
+        val film = media("see-all", "Film")
+        val series = media("see-all", "Series", "series")
+        val row = CatalogRow("a:row", "a", "", "popular", "Mixed", listOf(series, film), false)
+        val key = row.cardFocusKey(series)
+        assertNotEquals(row.cardFocusKey(film), key)
+        val reordered = row.copy(items = listOf(film, series))
+        assertEquals("Series", heroForCard(key, BrowseUiState(catalogRows = listOf(reordered)))?.name)
+    }
+
+    @Test fun colonsInATitleTypeOrIdKeepBothRelatedTitlesAndTheirFocusTargets() {
+        val genres = listOf("Sports")
+        val first = media("sport:1", "One", "tv", genres)
+        val second = media("1", "Two", "tv:sport", genres)
+        val row = CatalogRow("row", "a", "", "popular", "Mixed", listOf(first, second, first), false)
+        assertEquals(listOf(first, second), similarTitles(media("0", "Current", genres = genres), listOf(row)))
+        assertNotEquals(similarFocusKey(first), similarFocusKey(second))
+        assertEquals(first.titleKey, entry(first.id, first.name, first.type).titleKey)
+    }
+
     @Test fun searchRanksExactThenPrefixThenWordMatchesAndKeepsOrderOtherwise() {
         val items = listOf(media("1", "Breaking Bad: El Camino"), media("2", "The Breaking Point"), media("3", "Breaking Bad", "series"),
             media("4", "Better Call Saul"), media("5", "Breaking Bad Movie"))
@@ -82,6 +104,13 @@ class SearchLibraryLogicTest {
         // The type filter keeps the reading and the headings; it only drops what it hides.
         val moviesOnly = searchSections(tomHanks, tomHanks.filter { it.type == "movie" }, "tom hanks")
         assertEquals(listOf("Movies with Tom Hanks", "About Tom Hanks"), moviesOnly.map { it.title })
+    }
+
+    @Test fun anAddonTypeNamedAboutHasItsOwnSectionInPersonSearch() {
+        val results = tomHanks + media("a1", "A Film", "about")
+        val sections = searchSections(results, results, "tom hanks")
+        assertEquals(4, sections.size)
+        assertEquals(sections.size, sections.distinctBy { it.key }.size)
     }
 
     @Test fun aMisspelledNameTakesItsSpellingFromTheResults() {

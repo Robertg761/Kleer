@@ -38,7 +38,7 @@ internal object FeatureRows {
         feedsHero: Boolean = false): CatalogRow =
         CatalogRow(key = "$AddonKey:$key", addonKey = AddonKey, type = type,
             catalogId = (if (feedsHero) HERO else NO_HERO) + "\n" + (seeAllPane?.let { featurePaneRoute(it, seeAllArgument) } ?: ""),
-            name = name, items = items.distinctBy { it.type + it.id }, loading = loading, error = error)
+            name = name, items = items.distinctBy { it.type to it.id }, loading = loading, error = error)
 
     fun isFeatureRow(row: CatalogRow) = row.addonKey == AddonKey
     /** Whether [row] may fill the billboard: every addon row does; an inserted one only when it said so. */

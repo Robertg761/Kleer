@@ -129,7 +129,7 @@ internal class HistoryRowsTransform(
             // Each row once, each title once in a row: Home keys rows and cards, and a repeat would crash it.
             val shown = HistoryPicks.fresh(cache.rows, HistoryPicks.known(env.core.state.value.library))
                 .distinctBy { it.key }
-                .map { FeatureRows.row(it.key, it.name, it.type, it.items.distinctBy { item -> item.type + item.id }) }
+                .map { FeatureRows.row(it.key, it.name, it.type, it.items) }
             rows.value = shown; active.value = shown.isNotEmpty()
         }
 

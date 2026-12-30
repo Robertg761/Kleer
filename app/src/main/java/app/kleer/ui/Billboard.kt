@@ -57,7 +57,7 @@ import app.kleer.core.MediaItem
 private val YearPattern = Regex("""\d{4}""")
 
 internal fun MediaItem.toHero(eyebrow: String?): HeroTitle = HeroTitle(
-    key = "$type:$id", id = id, type = type, name = name.trim().ifEmpty { "Untitled" },
+    key = titleKey, id = id, type = type, name = name.trim().ifEmpty { "Untitled" },
     backdrop = background, poster = poster, logo = logo, synopsis = description?.takeIf { it.isNotBlank() },
     facts = MetaFacts(year = releaseInfo?.let { YearPattern.find(it)?.value }, runtime = formatRuntime(runtime),
         rating = rating, genres = genres, kind = if (type == "series") "Series" else null),

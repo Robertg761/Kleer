@@ -284,6 +284,9 @@ class BrowseFiltersTest {
         // A film and a series may share an id: both stay.
         val series = MediaItem("a", "series", "Series a", payload = buildJsonObject { put("id", "a") })
         assertEquals(2, FeatureRows.row("mix", "Mixed", "", listOf(a, series)).items.size)
+        val channel = MediaItem("sport", "tv", "Sport", payload = buildJsonObject { })
+        val other = MediaItem("port", "tvs", "Port", payload = buildJsonObject { })
+        assertEquals(listOf(channel, other), FeatureRows.row("mix", "Mixed", "", listOf(channel, other, channel)).items)
     }
 
     @Test fun aLaterRowWithAKeyAlreadySeenIsLeftOutOfHome() {

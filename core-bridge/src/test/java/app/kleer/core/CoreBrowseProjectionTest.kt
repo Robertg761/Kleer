@@ -6,6 +6,21 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CoreBrowseProjectionTest {
+    @Test fun repeatedCatalogPagesKeepEachTypeAndIdOnceEvenWhenTheyContainColons() {
+        val snapshot = CoreProjection.project(Json.parseToJsonElement("""{
+          "discover":{"selected":{"request":{"base":"https://provider.test"}}, "catalog":[
+            {"request":{"base":"https://provider.test","path":{"type":"tv","id":"top"}},
+             "content":{"type":"Ready","content":[
+               {"type":"tv","id":"sport:1","name":"First"},
+               {"type":"tv:sport","id":"1","name":"Second"}]}},
+            {"content":{"type":"Ready","content":[
+               {"type":"tv","id":"sport:1","name":"Repeated"},
+               {"type":"movie","id":"1","name":"Third"}]}}
+          ]}
+        }""").jsonObject)
+        assertEquals(listOf("First", "Second", "Third"), snapshot.catalogRows.single().items.map { it.name })
+    }
+
     @Test fun catalogManifestChoicesAndLimitsAreProjected() {
         val snapshot = CoreProjection.project(Json.parseToJsonElement("""{
           "ctx":{"profile":{"addons":[{"transportUrl":"https://provider.test/manifest.json","manifest":{

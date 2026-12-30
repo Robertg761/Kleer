@@ -35,6 +35,7 @@ import app.kleer.ui.LocalTelevision
 import app.kleer.ui.PosterCard
 import app.kleer.ui.SettingsCard
 import app.kleer.ui.rememberFocusOnAppear
+import app.kleer.ui.titleKey
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -155,7 +156,7 @@ internal object TvSearchPage : FeaturePane {
         }
         val matching = query.isNotEmpty() && env.state.query == query
         val results = if (matching) env.state.searchRows else emptyList()
-        val rows = results.filter { it.items.isNotEmpty() }
+        val rows = results.filter { it.items.isNotEmpty() }.distinctBy { it.key }
         LaunchedEffect(typed, rows.isNotEmpty()) {
             if (typed?.done == true && rows.isNotEmpty()) {
                 androidx.compose.runtime.withFrameNanos { }
@@ -180,7 +181,7 @@ internal object TvSearchPage : FeaturePane {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         CinemaText(row.name, style = CinemaStyle.BodyL)
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(horizontal = 2.dp)) {
-                            itemsIndexed(row.items.take(20), key = { _, it -> it.id }) { index, item ->
+                            itemsIndexed(row.items.take(20), key = { _, it -> it.titleKey }) { index, item ->
                                 PosterCard(item.name, item.poster, { env.openTitle(item.type, item.id) },
                                     if (rowIndex == 0 && index == 0) Modifier.focusRequester(first).then(rememberFocusOnAppear(tv)) else Modifier, showTitle = true)
                             }

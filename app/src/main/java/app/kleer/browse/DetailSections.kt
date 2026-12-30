@@ -33,7 +33,7 @@ import app.kleer.ui.*
 internal fun similarTitles(current: MediaItem, rows: List<CatalogRow>, limit: Int = 20): List<MediaItem> {
     val candidates = rows.flatMap { it.items }
         .filterNot { it.id == current.id && it.type == current.type }
-        .distinctBy { it.type + ":" + it.id }
+        .distinctBy { it.type to it.id }
     val wanted = current.genres.map { it.lowercase() }.toSet()
     if (wanted.isNotEmpty()) {
         val overlapping = candidates.map { it to it.genres.count { genre -> genre.lowercase() in wanted } }.filter { it.second > 0 }
@@ -45,7 +45,7 @@ internal fun similarTitles(current: MediaItem, rows: List<CatalogRow>, limit: In
     return candidates.filter { it.type == current.type }.take(limit)
 }
 
-internal fun similarFocusKey(item: MediaItem) = "more:${item.type}:${item.id}"
+internal fun similarFocusKey(item: MediaItem) = "more:${item.titleKey}"
 
 /** Released / runtime / country / crew as label-value pairs; empty when the addon supplied none of them. */
 internal fun detailFacts(media: MediaItem): List<Pair<String, String>> = buildList {
@@ -165,7 +165,7 @@ internal fun castFocusKey(name: String) = "cast:$name"
 }
 
 internal fun shelfFocusKey(shelf: app.kleer.features.FeatureShelf, card: app.kleer.features.ShelfCard) =
-    "shelf:${shelf.key}:${card.type}:${card.id}"
+    "shelf:${shelf.key}:${typedIdKey(card.type, card.id)}"
 
 /**
  * A feature module's row (a film's series) drawn like More like this. The page's own title is marked "This film" and
@@ -173,12 +173,13 @@ internal fun shelfFocusKey(shelf: app.kleer.features.FeatureShelf, card: app.kle
  */
 @Composable internal fun FeatureShelfRow(shelf: app.kleer.features.FeatureShelf, library: List<app.kleer.core.LibraryEntry>,
     focus: () -> String, onFocused: (String) -> Unit, onOpen: (String, String) -> Unit, gutter: Dp, modifier: Modifier = Modifier) {
-    val watched = remember(library) { library.filter { it.watched }.map { it.type + ":" + it.id }.toSet() }
-    PosterShelf(shelf.heading, shelf.cards, { shelfFocusKey(shelf, it) }, focus, onFocused, gutter, modifier) { card, cardModifier ->
+    val watched = remember(library) { library.filter { it.watched }.map { it.type to it.id }.toSet() }
+    val cards = remember(shelf.cards) { shelf.cards.distinctBy { it.type to it.id } }
+    PosterShelf(shelf.heading, cards, { shelfFocusKey(shelf, it) }, focus, onFocused, gutter, modifier) { card, cardModifier ->
         PosterCard(card.name, card.poster, { if (!card.current) onOpen(card.type, card.id) },
             cardModifier.semantics { contentDescription = SafeDiagnostics.displayText(
                 card.name + (card.caption?.let { ", $it" } ?: "") + if (card.current) ", this film" else "") },
-            caption = card.caption, watched = "${card.type}:${card.id}" in watched,
+            caption = card.caption, watched = (card.type to card.id) in watched,
             badge = if (card.current) "This film" else null, showTitle = true)
     }
 }
