@@ -20,6 +20,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import app.kleer.addons.configurationQr
+import app.kleer.core.account.SignInCode
 import app.kleer.ui.*
 
 private val AccountPaneWidth = 640.dp
@@ -104,7 +105,7 @@ private fun AccountMessage.Tone.feedback() = when (this) {
 @Composable private fun EmailStep(c: AccountController, busy: Boolean, focus: FocusRequester) {
     var email by remember { mutableStateOf("") }
     Title("Your email")
-    Body("We'll email you a 6-digit code. There's no password, and the first code creates your account.")
+    Body("We'll email you a sign-in code. There's no password, and the first code creates your account.")
     TvSafeTextField(email, { email = it }, "Email", fieldModifier = Modifier.testTag("account-email"), focusRequester = focus,
         placeholder = "you@example.com", enabled = !busy, imeAction = ImeAction.Send, input = FieldInput.Email, onImeAction = { c.sendCode(email) })
     CinemaButton(if (busy) "Sending…" else "Email me a code", { c.sendCode(email) }, Modifier.fillMaxWidth(),
@@ -113,12 +114,15 @@ private fun AccountMessage.Tone.feedback() = when (this) {
 
 @Composable private fun CodeStep(c: AccountController, step: AccountStep.Code, busy: Boolean, doing: String?, focus: FocusRequester) {
     var code by remember(step) { mutableStateOf("") }
+    val valid = SignInCode.isValid(code)
     Title("Check your email")
-    Body("Type the 6-digit code we sent to ${step.email}.")
-    TvSafeTextField(code, { code = it.filter(Char::isDigit).take(6) }, "Code", fieldModifier = Modifier.testTag("account-code"),
-        focusRequester = focus, placeholder = "123456", enabled = !busy, imeAction = ImeAction.Done, input = FieldInput.OneTimeCode, onImeAction = { if (!busy && code.length == 6) c.verify(code) })
+    Body("Enter the full code from the latest email we sent to ${step.email}.")
+    TvSafeTextField(code, { code = SignInCode.normalize(it) }, "Code", fieldModifier = Modifier.testTag("account-code"),
+        focusRequester = focus, enabled = !busy, imeAction = ImeAction.Done, input = FieldInput.OneTimeCode,
+        onImeAction = { if (!busy && valid) c.verify(code) })
+    if (!valid && code.length >= SignInCode.lengths.first) Body("Enter only the digits in the sign-in code.")
     CinemaButton(if (doing == AccountController.Doing.VERIFY) "Signing in…" else "Sign in", { c.verify(code) }, Modifier.fillMaxWidth(),
-        variant = ButtonVariant.Primary, enabled = !busy && code.length == 6)
+        variant = ButtonVariant.Primary, enabled = !busy && valid)
     CinemaButton(if (doing == AccountController.Doing.CODE) "Sending…" else "Send a new code", { c.sendCode(step.email) },
         Modifier.fillMaxWidth(), enabled = !busy)
 }
