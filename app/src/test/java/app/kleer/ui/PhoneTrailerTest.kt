@@ -52,7 +52,7 @@ class PhoneTrailerTest {
         val standIn = TvShellDriver.standInCore(trailers = trailers).also { core = it }
         compose.mainClock.autoAdvance = false
         compose.setContent { KleerTheme(false) { PhoneShell(standIn, null, {}) } }
-        val poster = hasClickAction() and hasContentDescription("View details for War")
+        val poster = hasClickAction() and hasContentDescription("Choose an episode of War")
         var waited = 0
         while (compose.onAllNodes(poster).fetchSemanticsNodes().isEmpty() && waited++ < 60) settle(100)
         tap(poster); settle(1_000)

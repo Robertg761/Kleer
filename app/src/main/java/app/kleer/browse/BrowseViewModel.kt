@@ -23,7 +23,9 @@ data class BrowseUiState(
     /** A title just taken out of Continue Watching while Undo is still offered: its place is not cleared yet. */
     val clearedProgress: LibraryEntry? = null,
     /** Search's trending suggestions when a feature filter stays out of Search; null: they come from [catalogRows]. */
-    val searchTrendingRows: List<CatalogRow>? = null)
+    val searchTrendingRows: List<CatalogRow>? = null,
+    /** Home's episode shortcut opens the title at its episode list, without selecting a video for playback. */
+    val startAtEpisodes: Boolean = false)
 
 /** Where recent searches outlive the process; kept on this device only. */
 interface RecentSearchStore {
@@ -80,6 +82,7 @@ class BrowseViewModel internal constructor(private val source: StateFlow<CoreSna
         streamsLoading = savedStateHandle.get<String>("browse.video") != null,
         selectedCatalog = restoredCatalog(), discovering = restoredCatalog() != null,
         metaId = savedStateHandle["browse.meta"], videoId = savedStateHandle["browse.video"],
+        startAtEpisodes = savedStateHandle["browse.episodes"] ?: false,
         recentSearches = runCatching { recentStore?.load() }.getOrNull().orEmpty().take(8)))
     val state: StateFlow<BrowseUiState> = mutableState.asStateFlow()
     private var mediaType: String? = savedStateHandle["browse.type"]
@@ -145,6 +148,7 @@ class BrowseViewModel internal constructor(private val source: StateFlow<CoreSna
         savedStateHandle["browse.type"] = mediaType
         savedStateHandle["browse.meta"] = current.metaId
         savedStateHandle["browse.video"] = current.videoId
+        savedStateHandle["browse.episodes"] = current.startAtEpisodes
         savedStateHandle["browse.resume"] = resumeOverride
         val selected = current.selectedCatalog
         savedStateHandle["browse.catalog.addon"] = selected?.addonKey
@@ -269,11 +273,11 @@ class BrowseViewModel internal constructor(private val source: StateFlow<CoreSna
         else send(CoreCommand.RetryCatalog(row.key))
     }
     fun retrySearch() { if (state.value.query.isNotBlank()) send(CoreCommand.Search(state.value.query, forceReload = true)) }
-    fun openDetails(type: String, id: String) {
+    fun openDetails(type: String, id: String, startAtEpisodes: Boolean = false) {
         startNavigation()
         mediaType = type; resumeOverride = null
         val cached = source.value.takeIf { it.selectedMetaId == id && it.details?.let { media -> media.id == id && media.type == type } == true }
-        mutableState.value = state.value.copy(metaId = id, videoId = null, details = cached?.details,
+        mutableState.value = state.value.copy(metaId = id, videoId = null, details = cached?.details, startAtEpisodes = startAtEpisodes,
             streams = emptyList(), loading = cached?.detailsLoading ?: true, detailsLoading = cached?.detailsLoading ?: true, streamsLoading = false, message = null)
         persistSelection()
         send(CoreCommand.LoadDetails(type, id))
@@ -383,7 +387,7 @@ class BrowseViewModel internal constructor(private val source: StateFlow<CoreSna
         startNavigation()
         mediaType = result.type
         resumeOverride = if (result.startOver) 0 else null
-        mutableState.value = state.value.copy(metaId = result.metaId, videoId = result.videoId,
+        mutableState.value = state.value.copy(metaId = result.metaId, videoId = result.videoId, startAtEpisodes = false,
             details = null, streams = emptyList(), message = result.message, loading = false)
         persistSelection()
         project(source.value)

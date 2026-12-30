@@ -54,7 +54,7 @@ class PhoneFilmSeriesTest {
         settle(2_000)
         // Interstellar, third in Continue watching (stands in for The Dark Knight here). A phone composes only the
         // first two cards of that row, so the row is scrolled to it first.
-        val war = hasContentDescription("View details for War")
+        val war = hasContentDescription("Choose an episode of War")
         val poster = hasClickAction() and hasContentDescription("View details for Interstellar")
         var waited = 0
         while (compose.onAllNodes(war).fetchSemanticsNodes().isEmpty() && waited++ < 60) settle(100)

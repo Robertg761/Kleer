@@ -65,6 +65,38 @@ class TvHomeFocusTest {
         assertEquals("Resume Dexter", focused())
     }
 
+    @Test fun infoAndHeldOkReachEpisodesWithoutChangingCardTraversalOrResuming() {
+        val core = TvShellDriver.standInCore(withEpisodes = true, noSources = true)
+        withShell(core) {
+            press(KeyEvent.KEYCODE_DPAD_DOWN)
+            press(KeyEvent.KEYCODE_DPAD_RIGHT)
+            assertEquals("Resume Dexter", focused())
+            compose.onNodeWithContentDescription("Choose an episode of Dexter").assertIsDisplayed().assertHasClickAction().assertIsNotFocused()
+            compose.onNodeWithContentDescription("Choose an episode of Interstellar").assertDoesNotExist()
+            RatingsTestSetup.shot(compose, "home-continue-tv", ::settle)
+            press(KeyEvent.KEYCODE_INFO)
+            awaitFocus("Play The title's page, S1 · E1 · Chapter 1.1")
+            RatingsTestSetup.shot(compose, "choose-episode-tv", ::settle)
+            assertEquals("w2", core.state.value.selectedMetaId)
+            assertNull(core.state.value.selectedVideoId)
+            press(KeyEvent.KEYCODE_BACK)
+            awaitFocus("Resume Dexter")
+            press(KeyEvent.KEYCODE_DPAD_LEFT)
+            assertEquals("Resume War", focused())
+            tv.hold(KeyEvent.KEYCODE_DPAD_CENTER)
+            compose.onNodeWithContentDescription("View details for War").assertHasClickAction()
+            compose.onNodeWithText("Choose an episode").performClick()
+            awaitFocus("Play The title's page, S1 · E1 · Chapter 1.1")
+            assertEquals("w1", core.state.value.selectedMetaId)
+            assertNull(core.state.value.selectedVideoId)
+            press(KeyEvent.KEYCODE_BACK)
+            awaitFocus("Resume War")
+            press(KeyEvent.KEYCODE_DPAD_CENTER)
+            settle(1_000)
+            assertEquals("w1:1:4", core.state.value.selectedVideoId)
+        }
+    }
+
     @Test fun theBillboardComesBackOnTheSameTitleAndButton() = withShell {
         // A focused card puts its title on the billboard; Up reaches that title's actions.
         press(KeyEvent.KEYCODE_DPAD_DOWN)
@@ -132,5 +164,7 @@ class TvHomeFocusTest {
     private fun awaitFocus(expected: String) = tv.awaitFocus(expected)
     private fun settle(ms: Long) = tv.settle(ms)
     private fun press(key: Int) = tv.press(key)
-    private fun withShell(test: () -> Unit) { try { tv.start(); test() } finally { tv.close() } }
+    private fun withShell(core: CoreFacade = TvShellDriver.standInCore(), test: () -> Unit) {
+        try { tv.start(core); test() } finally { tv.close() }
+    }
 }

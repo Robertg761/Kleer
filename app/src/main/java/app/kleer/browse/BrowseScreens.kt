@@ -104,15 +104,26 @@ private val TvPosterSlot = TvPosterWidth * 1.5f + 28.dp
 @Stable private class HomeEnv(
     val state: BrowseUiState, val model: BrowseViewModel, val television: Boolean, val gutterStart: Dp, val gutterEnd: Dp,
     val focusKey: () -> String, val onFocusKey: (String) -> Unit, val showProvider: Boolean,
-    val onOpen: (String, String) -> Unit, val onResume: ((LibraryEntry) -> Unit)?, val onHeroFocus: (HeroTitle) -> Unit,
+    val onOpen: (String, String) -> Unit, val onResume: ((LibraryEntry) -> Unit)?, val onChooseEpisode: (LibraryEntry) -> Unit,
+    val onHeroFocus: (HeroTitle) -> Unit,
     val onAddons: () -> Unit, val spotlitKey: () -> String = { "" }, val onUserKey: () -> Unit = {},
     val onClearProgress: ((LibraryEntry) -> Unit)? = null) {
     fun withHeroFocus(onHeroFocus: (HeroTitle) -> Unit) = HomeEnv(state, model, television, gutterStart, gutterEnd, focusKey,
-        onFocusKey, showProvider, onOpen, onResume, onHeroFocus, onAddons, spotlitKey, onUserKey, onClearProgress)
+        onFocusKey, showProvider, onOpen, onResume, onChooseEpisode, onHeroFocus, onAddons, spotlitKey, onUserKey, onClearProgress)
+
+    fun episodeAction(entry: LibraryEntry): (() -> Unit)? {
+        if (entry.type != "series") return null
+        return {
+            // A mouse can click a different card from the one holding keyboard focus.
+            if (television) { onUserKey(); onFocusKey(resumeFocusKey(entry)) }
+            onChooseEpisode(entry)
+        }
+    }
 }
 
 @Composable fun HomeScreen(incoming: BrowseUiState, model: BrowseViewModel, onOpen: (String, String) -> Unit, onResume: ((LibraryEntry) -> Unit)? = null,
     resetFocus: Boolean = false, onScrolled: (Boolean) -> Unit = {},
+    onChooseEpisode: (LibraryEntry) -> Unit = { onOpen(it.type, it.id) },
     /** Removes a title's place from Continue watching (the shell stops its playback first); the core's own call when absent. */
     onClearProgress: ((LibraryEntry) -> Unit)? = null, onAddons: () -> Unit) {
     // Opening a catalog (a shelf's "See all") swaps the shelves for that catalog a frame before Home goes: Home keeps
@@ -198,9 +209,11 @@ private val TvPosterSlot = TvPosterWidth * 1.5f + 28.dp
     val spotlitKey = remember { { spotlit } }
     val latestOpen by rememberUpdatedState(onOpen)
     val latestResume by rememberUpdatedState(onResume)
+    val latestChooseEpisode by rememberUpdatedState(onChooseEpisode)
     val latestAddons by rememberUpdatedState(onAddons)
     val open = remember { { type: String, id: String -> latestOpen(type, id) } }
     val resume: ((LibraryEntry) -> Unit)? = if (onResume == null) null else remember { { entry: LibraryEntry -> latestResume?.invoke(entry); Unit } }
+    val chooseEpisode = remember { { entry: LibraryEntry -> latestChooseEpisode(entry) } }
     val addons = remember { { latestAddons() } }
     val latestClear by rememberUpdatedState(onClearProgress)
     val clearProgress: (LibraryEntry) -> Unit = remember { { entry -> latestClear?.invoke(entry) ?: model.clearProgress(entry) } }
@@ -208,7 +221,7 @@ private val TvPosterSlot = TvPosterWidth * 1.5f + 28.dp
         HomeEnv(state, model, television,
             gutterStart = if (television) railInset + 20.dp else gutter, gutterEnd = if (television) 48.dp else gutter,
             focusKey = focusKey, onFocusKey = onFocusKey, showProvider = showProvider, onOpen = open, onResume = resume,
-            onHeroFocus = {}, onAddons = addons, spotlitKey = spotlitKey, onUserKey = endRestore, onClearProgress = clearProgress)
+            onChooseEpisode = chooseEpisode, onHeroFocus = {}, onAddons = addons, spotlitKey = spotlitKey, onUserKey = endRestore, onClearProgress = clearProgress)
     }
     // After a successful retry, transfer the remote to a recovered title only if it is still on Retry.
     LaunchedEffect(state.catalogRows) {
@@ -724,7 +737,8 @@ internal fun failedShelves(rows: List<CatalogRow>) =
     val metrics = cinemaMetrics()
     val television = env.television
     Column(verticalArrangement = Arrangement.spacedBy(metrics.headerGap)) {
-        SectionHeader("Continue watching", Modifier.padding(start = env.gutterStart, end = env.gutterEnd))
+        SectionHeader("Continue watching", Modifier.padding(start = env.gutterStart, end = env.gutterEnd),
+            supporting = "Hold OK for options".takeIf { television && !LocalDesktopHover.current })
         val bleed = metrics.focusBleed
         val padStart = (env.gutterStart - bleed).coerceAtLeast(0.dp)
         val padEnd = (env.gutterEnd - bleed).coerceAtLeast(0.dp)
@@ -734,6 +748,7 @@ internal fun failedShelves(rows: List<CatalogRow>) =
             LibraryActions(entry, onDismiss = { actionsFor = null },
                 onPrimary = { env.onResume?.invoke(entry) ?: env.onOpen(entry.type, entry.id) },
                 onDetails = { env.onOpen(entry.type, entry.id) },
+                onChooseEpisode = env.episodeAction(entry),
                 onToggleWatched = { env.model.setWatched(entry.type, entry.id, !entry.watched) },
                 onClearProgress = { env.onClearProgress?.invoke(entry) ?: env.model.clearProgress(entry) },
                 onRemove = { env.model.setLibrary(entry.type, entry.id, false) })
@@ -757,23 +772,34 @@ internal fun failedShelves(rows: List<CatalogRow>) =
                 contentPadding = PaddingValues(start = padStart, end = padEnd)) {
                 items(cards, key = ::resumeFocusKey) { entry ->
                     val open = { env.onOpen(entry.type, entry.id) }
+                    val name = entry.name.trim().ifEmpty { "Untitled" }
+                    val chooseEpisode = env.episodeAction(entry)
                     // TV: Menu or a held OK opens the title's actions, as in Library (issue #73); it used to open the
                     // title page. Also offered as an accessibility action.
                     val card = (if (television) Modifier.holdForActions { actionsFor = entry.titleKey }
                         .semantics { customActions = listOf(CustomAccessibilityAction("More actions") { actionsFor = entry.titleKey; true }) }
                         else Modifier.detailsShortcut("View details", open))
                         .then(restoreFocus(resumeFocusKey(entry), env.focusKey, env.onFocusKey))
+                        .onPreviewKeyEvent { event ->
+                            if (chooseEpisode == null || (event.key != Key.Info && event.key != Key.I)) false
+                            else { if (event.type == KeyEventType.KeyUp) chooseEpisode(); true }
+                        }
                     Box(Modifier.animateItem()) {
-                        BackdropCard(entry.name.trim().ifEmpty { "Untitled" }, entry.poster, { env.onResume?.invoke(entry) ?: open() }, card,
+                        BackdropCard(name, entry.poster, { env.onResume?.invoke(entry) ?: open() }, card,
                             supporting = listOfNotNull(episodeCaption(entry), app.kleer.features.playedOn(entry)).joinToString(" · ").ifBlank { null }, remaining = remainingLabel(entry),
                             progress = progressFraction(entry), playGlyph = true,
-                            description = "Resume ${entry.name.trim().ifEmpty { "Untitled" }}", artAlignment = BiasAlignment(0f, -.35f),
+                            description = "Resume $name", artAlignment = BiasAlignment(0f, -.35f),
                             onFocus = { focused ->
                                 if (focused) env.onHeroFocus(entry.toHero(env.state))
                             })
-                        // Touch has no Menu key or long press on a D-pad: a small info affordance opens the details page.
-                        if (!television) CinemaIconButton(Icons.Default.Info, "View details for ${entry.name}", open,
-                            Modifier.align(Alignment.TopEnd).padding(6.dp), variant = ButtonVariant.Glass, size = ButtonSize.Compact)
+                        // Desktop uses the TV layout too. The corner is a separate touch/mouse target, with
+                        // a solid fill over bright artwork. Info and held OK keep one D-pad stop per card.
+                        val corner = Modifier.align(Alignment.TopEnd).padding(bleed + 6.dp)
+                        if (chooseEpisode != null) CinemaIconButton(Icons.Default.Info, "Choose an episode of $name", chooseEpisode,
+                            corner.focusProperties { canFocus = !television }, variant = ButtonVariant.Secondary,
+                            size = if (television) ButtonSize.Compact else ButtonSize.Regular)
+                        else if (!television) CinemaIconButton(Icons.Default.Info, "View details for $name", open,
+                            corner, variant = ButtonVariant.Glass, size = ButtonSize.Compact)
                     }
                 }
             }

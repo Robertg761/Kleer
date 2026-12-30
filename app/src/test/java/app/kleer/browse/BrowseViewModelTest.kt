@@ -189,6 +189,30 @@ class BrowseViewModelTest {
         assertEquals("kitsu:123:7", restored.state.value.videoId)
         assertEquals(listOf(CoreCommand.LoadDetails::class, CoreCommand.LoadStreams::class), commands.map { it::class })
     }
+    @Test fun restoringTheEpisodeShortcutDoesNotResumeAnOldSourceRequest() {
+        val id = "kitsu:123"
+        val source = MutableStateFlow(CoreSnapshot(selectedMetaId = id, details = media(id)))
+        val handle = SavedStateHandle()
+        val commands = mutableListOf<CoreCommand>()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        fun model() = BrowseViewModel(source, { commands += it }, scope, handle)
+        try {
+            val first = model()
+            first.openDetails("series", id)
+            first.openStreams("series", "kitsu:123:7")
+            assertTrue(commands.last() is CoreCommand.LoadStreams)
+            commands.clear()
+            first.openDetails("series", id, startAtEpisodes = true)
+            val restored = model()
+            assertTrue(restored.state.value.startAtEpisodes)
+            assertNull(restored.state.value.videoId)
+            assertEquals(2, commands.size)
+            assertTrue(commands.all { it is CoreCommand.LoadDetails && it.type == "series" && it.id == id })
+            restored.openDetails("series", id)
+            assertFalse(restored.state.value.startAtEpisodes)
+        } finally { scope.cancel() }
+    }
+
     @Test fun processRestorationRetainsSubmittedSearchAndCatalogSelection() {
         val source = MutableStateFlow(CoreSnapshot())
         val handle = SavedStateHandle()
