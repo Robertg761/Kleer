@@ -106,6 +106,26 @@ class TvNavigationTest {
         press(KEYCODE_DPAD_UP, "Resume War")
     }
 
+    @Test fun titlesWithTheSameJoinedTypeAndIdStayReachableInLibraryAndHome() {
+        // Both used to have the key "movies42". Library crashed and Home silently dropped the second.
+        tv.start(TvShellDriver.standInCore(library = listOf(
+            TvShellDriver.watching("s42", "movie", "First", null, 2, "2026-11-14T05:00:00Z"),
+            TvShellDriver.watching("42", "movies", "Second", null, 2, "2026-11-13T05:00:00Z")
+        )))
+        press(KEYCODE_DPAD_LEFT, "Home")
+        repeat(2) { tv.press(KEYCODE_DPAD_DOWN, 500) }
+        press(KEYCODE_DPAD_CENTER, "All", 2_000)
+        press(KEYCODE_DPAD_DOWN, "Resume First")
+        press(KEYCODE_DPAD_RIGHT, "Resume Second")
+        press(KEYCODE_DPAD_LEFT, "Resume First")
+        press(KEYCODE_DPAD_DOWN, "First")
+        press(KEYCODE_DPAD_RIGHT, "Second")
+        press(KEYCODE_BACK, "Library", 1_500)
+        press(KEYCODE_BACK, "Home", 1_500)
+        compose.onNodeWithContentDescription("Resume First").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Resume Second").assertIsDisplayed()
+    }
+
     @Test fun backFromAddonsOpenedOnTheRailReturnsToTheRail() {
         tv.start()
         press(KEYCODE_DPAD_LEFT, "Home")

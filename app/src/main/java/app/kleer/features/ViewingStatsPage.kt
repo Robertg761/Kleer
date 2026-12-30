@@ -49,6 +49,7 @@ import app.kleer.ui.SettingsCard
 import app.kleer.ui.rememberFocusOnAppear
 import app.kleer.ui.restorationFocus
 import app.kleer.ui.tvReadingStop
+import app.kleer.ui.typedIdKey
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -181,9 +182,10 @@ internal object ViewingStatsPage : FeaturePane {
                     val first = remember { FocusRequester() }
                     val last = remember { arrayOfNulls<FocusRequester>(1) }
                     val firstComposed = remember { booleanArrayOf(false) }
+                    val titles = remember(t.topTitles) { t.topTitles.distinctBy { it.type to it.id }.take(10) }
                     LazyRow((if (tv) Modifier.focusProperties { enter = { last[0] ?: if (firstComposed[0]) first else FocusRequester.Default } }.focusGroup() else Modifier),
                         horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(horizontal = 2.dp)) {
-                        itemsIndexed(t.topTitles.take(10), key = { _, it -> it.id }) { index, title ->
+                        itemsIndexed(titles, key = { _, it -> typedIdKey(it.type, it.id) }) { index, title ->
                             val own = remember { FocusRequester() }
                             DisposableEffect(own, index) {
                                 if (index == 0) firstComposed[0] = true
@@ -192,7 +194,7 @@ internal object ViewingStatsPage : FeaturePane {
                             PosterCard(title.name, title.poster, { env.openTitle(title.type, title.id) },
                                 (if (tv) Modifier.focusRequester(own).then(if (index == 0) Modifier.focusRequester(first) else Modifier)
                                     .onFocusChanged { if (it.isFocused) last[0] = own } else Modifier)
-                                    .then(restorationFocus("title:${title.id}", { focus }) { focus = it }),
+                                    .then(restorationFocus("title:${typedIdKey(title.type, title.id)}", { focus }) { focus = it }),
                                 caption = title.caption, showTitle = true)
                         }
                     }

@@ -98,7 +98,7 @@ internal class CoreProjector {
             val key = opaqueKey(request.toString())
             val items = pages.flatMap { page -> ready(page)?.let { it as? JsonArray }?.mapNotNull { it as? JsonObject }?.map(::media) ?: emptyList() }
                 // Addons can repeat an id across pages or within one; list keys must be unique.
-                .distinctBy { it.type + ":" + it.id }
+                .distinctBy { it.type to it.id }
             val rowError = pages.firstNotNullOfOrNull { error(it.obj("content"), operation, key) }
             val type = path.str("type").orEmpty(); val id = path.str("id").orEmpty()
             val name = addons.find { it.key == addonKey }?.catalogs?.find { it.type == type && it.id == id }?.name ?: "Catalog"

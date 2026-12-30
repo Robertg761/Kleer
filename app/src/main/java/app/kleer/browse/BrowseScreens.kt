@@ -217,7 +217,7 @@ private val TvPosterSlot = TvPosterWidth * 1.5f + 28.dp
             val provider = key.removePrefix("retry:")
             val rows = state.catalogRows.filter { it.addonKey == provider }
             if (rows.none { it.items.isEmpty() && (it.error != null || it.loading) }) {
-                rows.firstOrNull { it.items.isNotEmpty() }?.let { focus = "${it.key}:${it.items.first().id}" }
+                rows.firstOrNull { it.items.isNotEmpty() }?.let { focus = it.cardFocusKey(it.items.first()) }
             }
         }
     }
@@ -271,7 +271,7 @@ private fun rowEyebrow(row: CatalogRow) = shelfTitle(row.name, row.type).heading
 private fun featuredTitles(rows: List<CatalogRow>): List<HeroTitle> {
     val row = rows.firstOrNull { it.key != "kleer:recent" && it.items.isNotEmpty() && app.kleer.features.FeatureRows.feedsHero(it) } ?: return emptyList()
     val eyebrow = rowEyebrow(row)
-    val items = row.items.distinctBy { it.type + it.id }
+    val items = row.items.distinctBy { it.type to it.id }
     val withArt = items.filter { it.background != null }
     return (if (withArt.size >= 2) withArt else items).take(5).map { it.toHero(eyebrow) }
 }
@@ -319,21 +319,25 @@ internal fun backdropForPoster(poster: String?): String? =
 private fun LibraryEntry.toHero(state: BrowseUiState): HeroTitle =
     toHero(state.catalogRows.firstNotNullOfOrNull { row -> row.items.firstOrNull { it.id == id && it.type == type } })
 
-private fun resumeFocusKey(entry: LibraryEntry) = "resume:${entry.type}:${entry.id}"
+private fun resumeFocusKey(entry: LibraryEntry) = "resume:${entry.titleKey}"
+
+// A title can appear in several rows, and a mixed row can contain a film and series with the same id.
+private fun CatalogRow.cardPrefix() = "card:${key.length}:$key:"
+internal fun CatalogRow.cardFocusKey(item: MediaItem) = cardPrefix() + item.titleKey
 
 /** The billboard title a card proposes when it gains focus, found again from that card's focus key. */
 internal fun heroForCard(key: String, state: BrowseUiState): HeroTitle? {
     if (key.isEmpty() || onBillboard(key)) return null
-    state.library.firstOrNull { it.canResume && resumeFocusKey(it) == key }?.let { return it.toHero(state) }
-    for (row in state.catalogRows) if (key.startsWith(row.key + ":")) {
-        row.items.firstOrNull { "${row.key}:${it.id}" == key }?.let { return it.toHero(shelfTitle(row.name, row.type).heading) }
+    if (key.startsWith("resume:")) return state.library.firstOrNull { it.canResume && resumeFocusKey(it) == key }?.toHero(state)
+    for (row in state.catalogRows) if (key.startsWith(row.cardPrefix())) {
+        row.items.firstOrNull { row.cardFocusKey(it) == key }?.let { return it.toHero(shelfTitle(row.name, row.type).heading) }
     }
     return null
 }
 
 private fun LibraryEntry.toHero(catalog: MediaItem?): HeroTitle {
     val base = catalog?.toHero(null)
-    return HeroTitle(key = "resume:$type:$id", id = id, type = type, name = name.trim().ifEmpty { "Untitled" },
+    return HeroTitle(key = resumeFocusKey(this), id = id, type = type, name = name.trim().ifEmpty { "Untitled" },
         backdrop = base?.backdrop ?: backdropForPoster(poster), poster = poster ?: base?.poster, logo = base?.logo, synopsis = base?.synopsis,
         facts = base?.facts ?: MetaFacts(), eyebrow = listOfNotNull("Up next", episodeCaption(this), remainingLabel(this)).joinToString(" · "), resume = this)
 }
@@ -662,10 +666,10 @@ private fun LazyListScope.homeRows(env: HomeEnv) {
     }
     // The addon name is only worth showing when titles alone cannot tell two shelves apart.
     val failures = failedShelves(state.catalogRows)
-    val rows = state.catalogRows.filterNot { it.items.isEmpty() && it.error != null }
+    val rows = state.catalogRows.filterNot { it.items.isEmpty() && it.error != null }.distinctBy { it.key }
     val titles = rows.map { shelfTitle(it.name, it.type) }
     val repeated = titles.groupingBy { it.heading }.eachCount()
-    items(rows.size, key = { rows[it].key }) { index ->
+    items(rows.size, key = { "row:${rows[it].key}" }) { index ->
         val row = rows[index]
         val title = titles[index]
         ShelfContent(row, state.addons.firstOrNull { it.key == row.addonKey }?.displayName.orEmpty(), env.focusKey, env.onFocusKey, env.onOpen,
@@ -724,9 +728,9 @@ internal fun failedShelves(rows: List<CatalogRow>) =
         val bleed = metrics.focusBleed
         val padStart = (env.gutterStart - bleed).coerceAtLeast(0.dp)
         val padEnd = (env.gutterEnd - bleed).coerceAtLeast(0.dp)
-        val cards = remember(entries) { entries.distinctBy { it.type + it.id } }
+        val cards = remember(entries) { entries.distinctBy { it.type to it.id } }
         var actionsFor by rememberSaveable { mutableStateOf<String?>(null) }
-        cards.firstOrNull { it.type + ":" + it.id == actionsFor }?.let { entry ->
+        actionsFor?.let { key -> cards.firstOrNull { it.titleKey == key } }?.let { entry ->
             LibraryActions(entry, onDismiss = { actionsFor = null },
                 onPrimary = { env.onResume?.invoke(entry) ?: env.onOpen(entry.type, entry.id) },
                 onDetails = { env.onOpen(entry.type, entry.id) },
@@ -751,12 +755,12 @@ internal fun failedShelves(rows: List<CatalogRow>) =
         CompositionLocalProvider(LocalBringIntoViewSpec provides rememberRowScroll(padStart, padEnd)) {
             LazyRow(state = rowState, horizontalArrangement = Arrangement.spacedBy(metrics.cardGap - bleed * 2),
                 contentPadding = PaddingValues(start = padStart, end = padEnd)) {
-                items(cards, key = { it.type + it.id }) { entry ->
+                items(cards, key = ::resumeFocusKey) { entry ->
                     val open = { env.onOpen(entry.type, entry.id) }
                     // TV: Menu or a held OK opens the title's actions, as in Library (issue #73); it used to open the
                     // title page. Also offered as an accessibility action.
-                    val card = (if (television) Modifier.holdForActions { actionsFor = entry.type + ":" + entry.id }
-                        .semantics { customActions = listOf(CustomAccessibilityAction("More actions") { actionsFor = entry.type + ":" + entry.id; true }) }
+                    val card = (if (television) Modifier.holdForActions { actionsFor = entry.titleKey }
+                        .semantics { customActions = listOf(CustomAccessibilityAction("More actions") { actionsFor = entry.titleKey; true }) }
                         else Modifier.detailsShortcut("View details", open))
                         .then(restoreFocus(resumeFocusKey(entry), env.focusKey, env.onFocusKey))
                     Box(Modifier.animateItem()) {
@@ -867,7 +871,7 @@ internal enum class ShelfPhase { Loading, Content, Error, Empty }
     val motion = LocalMotion.current
     val seeAll = onMore != null && row.items.isNotEmpty()
     val exploreDescription = "Explore $heading from $provider"
-    val items = remember(row.items) { row.items.distinctBy { it.type + it.id } }
+    val items = remember(row.items) { row.items.distinctBy { it.type to it.id } }
     // Retry keeps the message and its button where they are ("Retrying…") until posters arrive or it fails again.
     // The button used to be replaced by the loading row at once, so on a TV focus was thrown elsewhere.
     var retrying by remember { mutableStateOf(false) }
@@ -877,7 +881,7 @@ internal enum class ShelfPhase { Loading, Content, Error, Empty }
     val landOnFirst = remember(phase) { television && phase == ShelfPhase.Content && retrying && retryFocused[0] }
     LaunchedEffect(phase) {
         if (phase != ShelfPhase.Loading) retrying = false
-        if (landOnFirst) items.firstOrNull()?.let { onFocus("${row.key}:${it.id}") }
+        if (landOnFirst) items.firstOrNull()?.let { onFocus(row.cardFocusKey(it)) }
     }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(metrics.headerGap)) {
         SectionHeader(heading, Modifier.padding(start = gutter, end = gutterEnd), supporting = provider.takeIf { showProvider },
@@ -902,9 +906,9 @@ internal enum class ShelfPhase { Loading, Content, Error, Empty }
                             val navigate = rememberShelfNavigation(items, television, list, onMore != null)
                             LazyRow(state = list, horizontalArrangement = Arrangement.spacedBy(metrics.cardGap - bleed * 2),
                                 contentPadding = PaddingValues(start = padStart, end = padEnd)) {
-                                items(items, key = { it.type + it.id }) { media ->
+                                items(items, key = { it.titleKey }) { media ->
                                     PosterCard(media.name, media.poster, { onOpen(media.type, media.id) },
-                                        restoreFocus("${row.key}:${media.id}", focusKey, onFocus).then(navigate(media)),
+                                        restoreFocus(row.cardFocusKey(media), focusKey, onFocus).then(navigate(media)),
                                         actions = PosterActions(media) { onOpen(media.type, media.id) },
                                         width = posterWidth, showTitle = showTitle, badge = app.kleer.features.HomeCardBadges.of(row.key, media.id),
                                         onFocus = { focused -> if (focused) onPosterFocus(media) })
@@ -912,7 +916,7 @@ internal enum class ShelfPhase { Loading, Content, Error, Empty }
                                 if (onMore != null && television) item(key = "see-all") {
                                     // Remembered like a poster, so Back from the catalog it opened lands here again.
                                     SeeAllCard(posterWidth, exploreDescription, onMore,
-                                        Modifier.animateItem().then(restoreFocus("${row.key}:see-all", focusKey, onFocus)).then(navigate(null)))
+                                        Modifier.animateItem().then(restoreFocus("see-all:${row.key}", focusKey, onFocus)).then(navigate(null)))
                                 }
                             }
                         }

@@ -47,7 +47,10 @@ internal fun searchSections(all: List<MediaItem>, shown: List<MediaItem>, query:
     val (about, credited) = shown.partition { titleMentions(it.name, query) }
     val byType = credited.groupBy { it.type }
     val types = listOf("movie", "series").filter { it in byType } + byType.keys.filter { it != "movie" && it != "series" }
-    return types.map { type -> SearchSection("person:$type", "${mediaTypePlural(type)} with $person", byType.getValue(type)) } + listOfNotNull(about.takeIf { it.isNotEmpty() }?.let { SearchSection("person:about", "About $person", rankSearchResults(it, query)) })
+    return buildList {
+        for (type in types) add(SearchSection("person:type:$type", "${mediaTypePlural(type)} with $person", byType.getValue(type)))
+        if (about.isNotEmpty()) add(SearchSection("person:about", "About $person", rankSearchResults(about, query)))
+    }
 }
 
 /**
@@ -111,7 +114,7 @@ private fun spelledInTitle(title: String, words: List<String>): String? {
 
 /** One distinct piece of artwork per genre, taken from titles already loaded for Home. */
 internal fun genreArtwork(rows: List<CatalogRow>, genres: List<String>): Map<String, String> {
-    val items = rows.asSequence().flatMap { it.items.asSequence() }.distinctBy { it.type + ":" + it.id }.toList()
+    val items = rows.asSequence().flatMap { it.items.asSequence() }.distinctBy { it.type to it.id }.toList()
     val used = HashSet<String>()
     val out = LinkedHashMap<String, String>()
     for (genre in genres) {

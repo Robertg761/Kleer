@@ -9,7 +9,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items as rowItems
+import androidx.compose.foundation.lazy.itemsIndexed as rowItemsIndexed
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -74,6 +74,8 @@ internal fun libraryView(saved: List<LibraryEntry>, filter: String, sort: String
 
 private fun LibraryEntry.progress(): Float? = progressFraction(this)
 
+internal fun libraryPosterKey(type: String, id: String) = "open:${typedIdKey(type, id)}"
+
 internal fun LibraryEntry.caption(): String = when {
     // A series waiting at the start of its next episode has no place to continue from.
     canResume && !begun -> episodeCaption(this)?.let { "Next: $it" } ?: "Ready to play"
@@ -100,30 +102,34 @@ internal fun LibraryEntry.caption(): String = when {
     var opener by remember { mutableStateOf("") }
     var sortOpen by rememberSaveable { mutableStateOf(false) }
     val gridState = rememberLazyGridState()
-    val saved = state.library.filter { it.inLibrary }
-    val visible = app.kleer.features.libraryUnwatchedView(libraryView(saved, filter, sort), unwatched.on)
+    val saved = remember(state.library) { state.library.filter { it.inLibrary }.distinctBy { it.type to it.id } }
+    val visible = remember(saved, filter, sort, unwatched.on) {
+        app.kleer.features.libraryUnwatchedView(libraryView(saved, filter, sort), unwatched.on)
+    }
+    val continuing = remember(visible, filter) { if (filter == "All") visible.filter { it.canResume } else emptyList() }
     fun primary(entry: LibraryEntry) {
         if (entry.canResume && onResume != null) onResume(entry) else onOpen(entry.type, entry.id)
     }
-    val actionEntry = actionsFor?.let { key -> saved.firstOrNull { it.type + ":" + it.id == key } }
+    val actionEntry = actionsFor?.let { key -> saved.firstOrNull { it.titleKey == key } }
     // The entry can disappear (removed) while its menu is open; close with it.
     LaunchedEffect(actionEntry == null) { if (actionEntry == null) actionsFor = null }
 
     // With a remote, a title removed through its actions hands focus to the one that takes its place (or the last one).
     // Left alone, focus jumped to the first poster on screen, a row or more away from where the viewer was.
-    val posterKeys = visible.map { "open:${it.type}:${it.id}" }
-    val resumeKeys = saved.filter { it.canResume }.map { "cw:${it.type}:${it.id}" }
+    val posterKeys = remember(visible) { visible.map { libraryPosterKey(it.type, it.id) } }
+    val resumeKeys = remember(continuing) { continuing.map { "cw:${it.titleKey}" } }
     val view = "$filter|$sort|${unwatched.on}"
     val seenKeys = remember { object { var posters = posterKeys; var resumes = resumeKeys; var view = view } }
-    if (tv) LaunchedEffect(posterKeys, resumeKeys) {
+    if (tv) LaunchedEffect(view, posterKeys, resumeKeys) {
         val posters = seenKeys.posters; val resumes = seenKeys.resumes
         seenKeys.posters = posterKeys; seenKeys.resumes = resumeKeys
         // A chip or the sort changed the view: not a title leaving it.
         val sameView = view == seenKeys.view; seenKeys.view = view
+        if (!sameView) return@LaunchedEffect
         val gone = opener
         when {
             // Gone from the view: taken out of the Library, or marked watched while "Unwatched" is on.
-            gone.startsWith("open:") && gone in posters && gone !in posterKeys && sameView ->
+            gone.startsWith("open:") && gone in posters && gone !in posterKeys ->
                 (posterKeys.getOrNull(posters.indexOf(gone)) ?: posterKeys.lastOrNull())?.let { focus = it }
             gone.startsWith("cw:") && gone in resumes && gone !in resumeKeys ->
                 (resumeKeys.getOrNull(resumes.indexOf(gone)) ?: resumeKeys.lastOrNull() ?: posterKeys.firstOrNull())?.let { focus = it }
@@ -146,9 +152,9 @@ internal fun LibraryEntry.caption(): String = when {
                 else -> return false
             }
             val shown = gridState.layoutInfo.visibleItemsInfo
-            val here = shown.firstOrNull { it.key == visible[index].type + visible[index].id } ?: return false
-            val key = "open:${visible[target].type}:${visible[target].id}"
-            if (shown.any { it.key == visible[target].type + visible[target].id }) focus = key
+            val here = shown.firstOrNull { it.key == posterKeys[index] } ?: return false
+            val key = posterKeys[target]
+            if (shown.any { it.key == key }) focus = key
             else steerScope.launch {
                 gridState.scrollBy((if (up) -1 else 1) * (here.size.height + rowGapPx))
                 withFrameNanos { }
@@ -215,8 +221,7 @@ internal fun LibraryEntry.caption(): String = when {
                     }
                 }
             }
-            val continuing = visible.filter { it.canResume }
-            if (continuing.isNotEmpty() && filter == "All") item(key = "continue", span = { GridItemSpan(maxLineSpan) }) {
+            if (continuing.isNotEmpty()) item(key = "continue", span = { GridItemSpan(maxLineSpan) }) {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     SectionHeader("Continue watching", Modifier.padding(horizontal = spec.bleed))
                     // Full width, out over the grid's side padding, so the row runs to the screen's edges as Home's do;
@@ -224,13 +229,14 @@ internal fun LibraryEntry.caption(): String = when {
                     CompositionLocalProvider(LocalBringIntoViewSpec provides rememberRowScroll(spec.padding, spec.padding)) {
                     LazyRow(Modifier.bleedOver(spec.padding), contentPadding = PaddingValues(horizontal = spec.padding),
                         horizontalArrangement = Arrangement.spacedBy(if (tv) 0.dp else 12.dp)) {
-                        rowItems(continuing, key = { "cw:" + it.type + it.id }) { entry ->
+                        rowItemsIndexed(continuing, key = { index, _ -> resumeKeys[index] }) { index, entry ->
                             val name = entry.name.trim().ifEmpty { "Untitled" }
-                            val menuKey = entry.type + ":" + entry.id
+                            val menuKey = entry.titleKey
+                            val cardKey = resumeKeys[index]
                             Box {
                                 BackdropCard(name, entry.poster, { primary(entry) },
                                     // Menu or a held OK opens the title's actions here too, as on the posters below.
-                                    if (tv) restorationFocus("cw:${entry.type}:${entry.id}", { focus }) { focus = it }.holdForActions { opener = "cw:$menuKey"; actionsFor = menuKey } else Modifier,
+                                    if (tv) restorationFocus(cardKey, { focus }) { focus = it }.holdForActions { opener = cardKey; actionsFor = menuKey } else Modifier,
                                     supporting = mediaTypeSingular(entry.type), remaining = remainingLabel(entry),
                                     progress = entry.progress(), playGlyph = true, description = "Resume $name",
                                     artAlignment = BiasAlignment(0f, -.35f))
@@ -257,13 +263,14 @@ internal fun LibraryEntry.caption(): String = when {
                     CinemaButton("Show all titles", { filter = "All"; unwatched.set(false) }, variant = ButtonVariant.Secondary)
                 }
             }
-            itemsIndexed(visible, key = { _, it -> it.type + it.id }) { index, entry ->
+            itemsIndexed(visible, key = { index, _ -> posterKeys[index] }) { index, entry ->
                 val name = entry.name.trim().ifEmpty { "Untitled" }
-                val menuKey = entry.type + ":" + entry.id
-                Column(Modifier.width(spec.posterWidth + spec.bleed * 2).holdForActions { opener = "open:$menuKey"; actionsFor = menuKey }) {
+                val menuKey = entry.titleKey
+                val cardKey = posterKeys[index]
+                Column(Modifier.width(spec.posterWidth + spec.bleed * 2).holdForActions { opener = cardKey; actionsFor = menuKey }) {
                     Box {
                         PosterCard(name, entry.poster, { primary(entry) },
-                            if (tv) restorationFocus("open:${entry.type}:${entry.id}", { focus }) { focus = it }
+                            if (tv) restorationFocus(cardKey, { focus }) { focus = it }
                                 .then(gridRowEnd(index, visible.size, spec.columns))
                                 .onPreviewKeyEvent { event ->
                                     val up = event.key == Key.DirectionUp
