@@ -104,23 +104,54 @@ class NativeExecutionTests(unittest.TestCase):
             scripts = root / 'scripts'
             (scripts / 'tests').mkdir(parents=True)
             shutil.copy(ROOT / 'scripts/test-native-host.sh', scripts)
+            shutil.copy(ROOT / 'scripts/host-jni.py', scripts)
+            core = root / 'vendor/stremio-core'
+            bridge = root / 'vendor/stremio-core-kotlin'
+            sources = [core / 'src/player.rs', bridge / 'src/lib.rs', bridge / 'Cargo.lock',
+                       core / 'Cargo.toml', bridge / 'proto/model.proto']
+            for source in sources:
+                source.parent.mkdir(parents=True, exist_ok=True)
+                source.write_text('original')
             shutil.copy(ROOT / 'scripts/tests/android-log-stub.c', scripts / 'tests')
             (scripts / 'android-env.sh').write_text("""KLEER_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 KLEER_TOOLCHAINS="$KLEER_ROOT/tools"
 CARGO_TARGET_DIR="$KLEER_ROOT/target"
 rustc() { printf 'host: aarch64-unknown-linux-gnu\\n'; }
-cargo() { return 0; }
+cargo() {
+    out="$CARGO_TARGET_DIR/aarch64-unknown-linux-gnu/release"
+    mkdir -p "$out"
+    echo original > "$out/libstremio_core_kotlin.so"
+}
 """)
             runner = scripts / 'android-build.sh'
             runner.write_text('#!/usr/bin/env bash\n' + "printf '%s\\n' \"$@\"\n")
             runner.chmod(0o755)
-            result = subprocess.run(['bash', str(scripts / 'test-native-host.sh')], text=True, capture_output=True)
+            result = subprocess.run(['bash', '-c', 'uname() { echo Linux; }; source "$0"',
+                                     str(scripts / 'test-native-host.sh')], text=True, capture_output=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             arguments = result.stdout.splitlines()
             self.assertIn('--rerun-tasks', arguments)
             self.assertIn(':core-bridge:testDebugUnitTest', arguments)
             self.assertIn('-x', arguments)
             self.assertIn(':core-bridge:buildNative', arguments)
+            self.assertIn(':playback:buildTorrentJni', arguments)
+            self.assertIn(':playback:buildFfmpegJni', arguments)
+            directory = next(arg.split('=', 1)[1] for arg in arguments if arg.startswith('-Pkleer.nativeHostLib='))
+            library = pathlib.Path(directory) / 'libstremio_core_kotlin.so'
+            verify = ['python3', str(scripts / 'host-jni.py'), 'verify', str(library)]
+            (bridge / 'target').mkdir()
+            (bridge / 'target/generated.rs').write_text('ignored')
+            subprocess.run(verify, check=True)
+            for path in [*sources, library, library.with_suffix('.so.sha256')]:
+                with self.subTest(path=path):
+                    original = path.read_bytes()
+                    path.write_bytes(b'changed')
+                    result = subprocess.run(verify, text=True, capture_output=True)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn('scripts/test-native-host.sh', result.stderr)
+                    path.write_bytes(original)
+            library.unlink()
+            self.assertNotEqual(subprocess.run(verify, capture_output=True).returncode, 0)
 
     def _native_environment(self, overrides):
         names = ('CARGO_PROFILE_RELEASE_LTO', 'CARGO_PROFILE_RELEASE_DEBUG', 'CARGO_BUILD_JOBS')
