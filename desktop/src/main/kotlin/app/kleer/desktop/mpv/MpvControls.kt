@@ -41,6 +41,11 @@ internal object MpvControls {
             if (fullscreen) "yes" else "no")
     }
 
+    /** Only the label and an opaque click token go to Lua. Kleer owns the action and the seek destination. */
+    fun updatePrompt(player: Mpv, label: String?, token: Long) {
+        player.command("script-message-to", "kleer_controls", "kleer-prompt", label.orEmpty(), token.toString())
+    }
+
     /** Use the same localized track names as the rest of Kleer, including legacy three-letter codes. */
     fun updateLanguages(player: Mpv, codes: List<String>) {
         val names = codes.distinct().flatMap { code ->

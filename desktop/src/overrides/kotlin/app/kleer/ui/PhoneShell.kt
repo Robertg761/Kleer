@@ -564,6 +564,10 @@ import app.kleer.imports.*
                 // Video owns its composition independently of navigation fades. A route change must
                 // never retain another PlayerScreen or recreate its surface for an animation.
                 if (pane == "player") Box(Modifier.fillMaxSize().then(if (television) Modifier else topInset)) {
+                    // The browse model can still hold the previous title during a handoff or an import.
+                    val playing by player.nowPlaying.collectAsState()
+                    val series = state.details?.takeIf { !imports.hasPlayback && it.type == "series" &&
+                        it.id == playing?.metaId && state.videoId == playing?.videoId }
                     PlayerScreen(player, onChooseSource = ::leavePlayerThroughBlack,
                         onRefreshSources = if (imports.hasPlayback || state.details == null || state.videoId == null) null else {
                             { stopPlaybackForSourcePicker(player, model); model.retryStreams(); revealPlayerChange { pane = "streams" } }
@@ -577,7 +581,12 @@ import app.kleer.imports.*
                         episodeLabel = if (imports.hasPlayback) null else state.details?.videos?.firstOrNull { it.id == state.videoId }?.let(::episodeLabel),
                         backdrop = if (imports.hasPlayback) null else state.details?.let { it.background ?: it.poster },
                         logo = if (imports.hasPlayback) null else state.details?.logo,
-                        nextEpisodeLabel = if (imports.hasPlayback) null else nextEpisode(state.details, state.videoId)?.let(::episodeLabel),
+                        skipLookup = series?.let { details ->
+                            details.videos.firstOrNull { it.id == state.videoId }?.let { video ->
+                                app.kleer.player.SkipLookup.of(details.type, details.id, video.season, video.episode)
+                            }
+                        },
+                        nextEpisodeLabel = nextEpisode(series, state.videoId)?.let(::episodeLabel),
                         onNextEpisode = { nextEpisode(state.details, state.videoId)?.let { video ->
                             state.details?.let { beginQuick(it.type, it.id, video.id, startOver = true, bingeGroup = player.currentBingeGroup) }
                         } }, pictureInPicture = pictureInPicture, onPictureInPicture = onPictureInPicture,

@@ -43,6 +43,10 @@ class MpvEngine internal constructor(
     private var generation = 0L
     private var options = PlaybackOptions()
     private var seekStep = 10_000L
+    private class Prompt(val label: String, val token: Long, val onClick: (Long) -> Unit)
+    private var prompt: Prompt? = null
+    private var promptToken = 0L
+    private var controlsReady = false
     private var external = emptyList<ExternalSubtitle>()
     /** External subtitle ids already handed to mpv, mapped to mpv's track id. */
     private var loadedExternal = ConcurrentHashMap<String, Long>()
@@ -342,7 +346,13 @@ class MpvEngine internal constructor(
             is Mpv.Event.ClientMessage -> {
                 val command = event.args.getOrNull(1).orEmpty()
                 when (command) {
-                    "controls-ready" -> updateControls()
+                    "controls-ready" -> {
+                        controlsReady = true
+                        updateControls()
+                        prompt?.let { sendPrompt(it) }
+                    }
+                    "prompt" -> prompt?.takeIf { loaded && !ended && it.token == event.args.getOrNull(2)?.toLongOrNull() }
+                        ?.onClick?.invoke(positionMs)
                     "subtitle-selected" -> noteManualSubtitleChoice()
                     "loudness" -> loudness?.let { filter ->
                         submit { if (filter.acceptShortcut()) onMain(target) { DesktopVideo.command(command) } }
@@ -554,6 +564,28 @@ class MpvEngine internal constructor(
         val fullscreen = DesktopWindow.fullscreen.value
         submit { MpvControls.update(it, meta?.title, meta?.subtitle, step, fullscreen) }
     }
+
+    /** A late click or disposal belongs only to the button on the player that showed it. */
+    internal fun showPrompt(label: String, onClick: (Long) -> Unit): () -> Unit {
+        val shown = Prompt(label, ++promptToken, onClick)
+        prompt = shown
+        if (controlsReady) sendPrompt(shown)
+        return {
+            if (prompt === shown) {
+                prompt = null
+                if (controlsReady) submit { MpvControls.updatePrompt(it, null, shown.token) }
+            }
+        }
+    }
+
+    private fun sendPrompt(shown: Prompt) {
+        submit { MpvControls.updatePrompt(it, shown.label, shown.token) }
+    }
+
+    internal fun notice(label: String) {
+        submit { it.command("script-message-to", "kleer_controls", "kleer-notice", label) }
+    }
+
     internal fun windowFullscreen(on: Boolean) {
         if (Platform.mac) submit { it.set("fullscreen", if (on) "yes" else "no") }
         updateControls()
@@ -667,6 +699,8 @@ class MpvEngine internal constructor(
     }
 
     private fun detach(): MpvCommands? {
+        prompt = null
+        controlsReady = false
         val oldCommands = commands
         oldCommands?.cancel()
         commands = null

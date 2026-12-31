@@ -36,6 +36,12 @@ internal fun PlaybackState.canSkipSegment(): Boolean =
     !live && seekability != Seekability.UNSEEKABLE &&
         (phase == PlaybackPhase.PLAYING || phase == PlaybackPhase.PAUSED || phase == PlaybackPhase.BUFFERING)
 
+/** Offer Next episode from the reported credits, or in the last half minute (2.5% for longer episodes). */
+internal fun PlaybackState.inCredits(creditsStartMs: Long?, at: Long = positionMs): Boolean =
+    !live && !shortSource && durationMs > 5 * 60_000L &&
+        (phase == PlaybackPhase.PLAYING || phase == PlaybackPhase.PAUSED || phase == PlaybackPhase.BUFFERING) &&
+        (durationMs - at <= maxOf(30_000L, durationMs / 40) || creditsStartMs != null && at >= creditsStartMs)
+
 /**
  * Skipping intros and recaps by themselves ([IntroSkipMode.AUTOMATIC]), for one viewing of one episode.
  *

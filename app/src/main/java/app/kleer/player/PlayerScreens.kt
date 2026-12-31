@@ -597,13 +597,8 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
     // Derived, so the ticking position only reaches the screen when the answer changes.
     val creditsNext by remember { derivedStateOf {
         val now = ticking.value
-        val length = now.knownDuration()
-        val at = input.previewMs ?: now.positionMs
-        // Where the databases say the credits begin, when they do; otherwise the last half minute or so.
-        val creditsStart = skips.value.creditsStartMs
-        hasNextEpisode && !now.live && !now.shortSource && length != null && creditsDismissedFor != now.sourceGeneration &&
-            now.phase in setOf(PlaybackPhase.PLAYING, PlaybackPhase.PAUSED, PlaybackPhase.BUFFERING) &&
-            (length - at <= maxOf(30_000L, length / 40) || creditsStart != null && at >= creditsStart) && length > 5 * 60_000L
+        hasNextEpisode && creditsDismissedFor != now.sourceGeneration &&
+            now.inCredits(skips.value.creditsStartMs, input.previewMs ?: now.positionMs)
     } }
     val creditsFocus = remember { FocusRequester() }
     // Television: Back puts the Next episode chip away (the remote has no other way). A phone's Back leaves the player

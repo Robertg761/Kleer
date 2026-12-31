@@ -22,11 +22,52 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 /** The real Mac engine and packaged controls, with a loopback fixture, memory surface and null audio. */
 class MpvEngineTest {
+    @Test fun promptClickReturnsToKleerWithThePlayheadAndLeavesTheNextKeyAlone() = withFixture(captureFrames = true) {
+        start(hold = true, resumeMs = 15_000)
+        val renderer = checkNotNull(MacVideo.current.get())
+        val clicks = CopyOnWriteArrayList<Long>()
+        ui {
+            val remove = checkNotNull(DesktopVideo.showPrompt("Skip recap") { error("Replaced prompt") })
+            DesktopVideo.showPrompt("Skip intro") { at ->
+                check(SwingUtilities.isEventDispatchThread())
+                clicks += at
+                seekTo(55_000)
+            }
+            remove() // A late disposal cannot clear the new button.
+        }
+        await("episode prompt") {
+            var mint = false
+            renderer.paint {
+                val pixel = it.getRGB(760, 413)
+                mint = (pixel shr 8 and 255) > 200 && (pixel shr 16 and 255) in 100..150
+            }
+            mint
+        }
+        // A client message still in flight from a previous button must not activate this one.
+        assertTrue(player.command("script-message", "kleer", "prompt", "1"))
+        ui {
+            DesktopVideo.mouse(835, 413, true)
+            DesktopVideo.mouse(835, 413, false)
+        }
+        await("skip by mouse") { player.double("time-pos") == 55.0 }
+        assertEquals(listOf(15_000L), clicks)
+        runBlocking {
+            val command = async(start = CoroutineStart.UNDISPATCHED) { DesktopVideo.commands.first() }
+            ui { keypress("n") }
+            assertEquals("next", withTimeout(5_000) { command.await() })
+        }
+    }
+
     @Test fun trackpadScrollAccumulatesFractionsAndIgnoresHorizontalGestures() = withFixture {
         start(hold = true)
         await("Kleer wheel bindings") { player.get("osc") == "no" }
@@ -151,11 +192,11 @@ class MpvEngineTest {
         }
     }
 
-    private fun withFixture(test: Fixture.() -> Unit) {
-        if (Platform.mac) Fixture().use(test)
+    private fun withFixture(captureFrames: Boolean = false, test: Fixture.() -> Unit) {
+        if (Platform.mac) Fixture(captureFrames).use(test)
     }
 
-    private class Fixture : AutoCloseable {
+    private class Fixture(private val captureFrames: Boolean) : AutoCloseable {
         val dir = createTempDirectory("kleer-mpv").toFile()
         val events = CopyOnWriteArrayList<EngineEvent>()
         val requested = CountDownLatch(1)
@@ -205,7 +246,9 @@ class MpvEngineTest {
                 val current = MacVideo.current.get()
                 if (current !== surface) {
                     surface = current
-                    current?.resize(960, 600, direct = current.accelerated) {}
+                    // Initial playback can arrive before the fixture sees the surface. Apply the capture
+                    // mode here so a late attachment never switches a pixel test to direct presentation.
+                    current?.resize(960, 600, direct = current.accelerated && !captureFrames) {}
                 }
                 Thread.sleep(8)
             }

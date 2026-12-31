@@ -99,8 +99,11 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
     episodes: List<app.kleer.browse.PlayerEpisode> = emptyList(), seasonLabel: String? = null,
     previousEpisodeLabel: String? = null, onPlayEpisode: (String) -> Unit = {}, onPreviousEpisode: () -> Unit = {},
     /** Every season of the series, for the episode picker (E while the video plays, or Episodes at the end; issue #77). */
-    seasons: List<app.kleer.browse.PlayerSeason> = emptyList()) {
-    val state by controller.state.collectAsState()
+    seasons: List<app.kleer.browse.PlayerSeason> = emptyList(),
+    skipLookup: SkipLookup? = null,
+    findSkips: suspend (SkipLookup, Long?) -> SkipSegments = SkipSegmentRepository::lookup) {
+    val playback = controller.state.collectAsState()
+    val state by playback
     val leave: () -> Unit = { onStopPlayback?.invoke() ?: onChooseSource() }
     val currentLeave by rememberUpdatedState(leave)
     val currentNext by rememberUpdatedState(if (nextEpisodeLabel != null) onNextEpisode else null)
@@ -127,6 +130,7 @@ fun PlayerScreen(controller: PlaybackController, onChooseSource: () -> Unit, mod
         if (resume && controller.state.value.phase == PlaybackPhase.PAUSED) controller.resume()
     }
     val videoVisible = pictureShown && state.failure == null && state.phase != PlaybackPhase.ENDED && !picking
+    EpisodePrompts(controller, playback, videoVisible, skipLookup, findSkips, currentNext)
     LaunchedEffect(controller) {
         DesktopVideo.commands.collect { command ->
             when (command) {
