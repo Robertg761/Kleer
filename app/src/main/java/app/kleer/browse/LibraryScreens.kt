@@ -319,11 +319,12 @@ private class LibraryAction(val title: String, val description: String, val icon
 
 /** Every per-title action, one row each: a bottom sheet on phones, a centred card on TV. */
 @Composable internal fun LibraryActions(entry: LibraryEntry, onDismiss: () -> Unit, onPrimary: () -> Unit, onDetails: () -> Unit,
-    onToggleWatched: () -> Unit, onClearProgress: () -> Unit, onRemove: () -> Unit) {
+    onToggleWatched: () -> Unit, onClearProgress: () -> Unit, onRemove: () -> Unit, onChooseEpisode: (() -> Unit)? = null) {
     val name = entry.name.trim().ifEmpty { "Untitled" }
     val actions = buildList {
         if (entry.canResume) {
             add(LibraryAction("Continue watching", "Continue watching $name", Icons.Default.PlayArrow, onPrimary))
+            if (onChooseEpisode != null) add(LibraryAction("Choose an episode", "Choose an episode of $name", KleerIcons.Episodes, onChooseEpisode))
             add(LibraryAction("Details", "View details for $name", Icons.Default.Info, onDetails))
         } else add(LibraryAction("View title", "View $name", Icons.Default.Info, onPrimary))
         add(LibraryAction(if (entry.watched) "Mark unwatched" else "Mark watched",

@@ -518,6 +518,8 @@ internal val PhoneShortcut = mutableStateOf<String?>(null)
             in app.kleer.features.FeaturePaneRoutes -> leaveFeaturePane()
             "streams" -> { player.stop(); pane = streamsBack; streamsBack = "details" }
             "details" -> {
+                // A later View details should open the full title, not the shortcut's saved episode list.
+                if (!television && model.state.value.startAtEpisodes) holder.removeState("details:${model.state.value.metaId}#$visit")
                 val previous = titleTrail.lastOrNull()?.split('\n')?.takeIf { it.size >= 2 }
                 if (previous == null) {
                     titleTrail = emptyList()
@@ -645,7 +647,7 @@ internal val PhoneShortcut = mutableStateOf<String?>(null)
         // screens it gets its own mode back at once.
         if (!inPlayback) app.kleer.playback.releaseDisplayMode()
     }
-    fun open(type: String, id: String) {
+    fun open(type: String, id: String, startAtEpisodes: Boolean = false) {
         if (profilesLocked()) return
         // A kids profile refuses titles it may not show, whoever asked (app.kleer.features.kids.KidsGate).
         if (app.kleer.features.kids.KidsGate.refuses(type, id)) return
@@ -665,7 +667,9 @@ internal val PhoneShortcut = mutableStateOf<String?>(null)
                 visit++
                 holder.removeState("details:$id#$visit")
             }
-            model.openDetails(type, id)
+            // A fresh request for episodes takes precedence over a phone's last visit to this title.
+            if (!television && startAtEpisodes) holder.removeState("details:$id#$visit")
+            model.openDetails(type, id, startAtEpisodes)
             pane = "details"
         }
     }
@@ -831,6 +835,7 @@ internal val PhoneShortcut = mutableStateOf<String?>(null)
         val state = app.kleer.features.kids.KidsGate.library(shown, kidsLookups)
         when (s) {
             "Home" -> HomeScreen(state, model, ::open, onResume = ::resume, onClearProgress = ::clearProgress,
+                onChooseEpisode = { open(it.type, it.id, startAtEpisodes = true) },
                 resetFocus = homeRailRequested || railReturn != null, onScrolled = { homeScrolled = it }) { openAddons() }
             "Search" -> SearchScreen(state, model, ::open, onAddons = { openAddons() },
                 entryFocusRequest = searchEntryRequested, onEntryFocusHandled = { searchEntryRequested = false }, freshVisit = searchVisit,

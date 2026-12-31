@@ -37,6 +37,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 import app.kleer.core.*
@@ -134,7 +135,9 @@ private val TvDetailPeek = 64.dp
 @Composable fun DetailScreen(state: BrowseUiState, model: BrowseViewModel, onBack: () -> Unit,
     onClearProgress: ((LibraryEntry) -> Unit)? = null, onQuickPlay: ((String, String, Boolean) -> Unit)? = null,
     onOpenTitle: (String, String) -> Unit = { _, _ -> }, onPerson: ((String) -> Unit)? = null, onStreams: (String, String) -> Unit) {
-    val media = state.details
+    // A provider can return a bare title while the provider with its episodes is still loading.
+    // Once loading finishes, a series with no episodes falls back to the usual title page.
+    val media = state.details?.takeUnless { state.startAtEpisodes && state.detailsLoading && it.videos.isEmpty() }
     val television = LocalTelevision.current
     val entry = media?.let { item -> state.library.firstOrNull { it.id == item.id && it.type == item.type } }
     val primaryFocus = when {
@@ -159,6 +162,10 @@ private val TvDetailPeek = 64.dp
     // few seconds with Undo.
     var watchedChange by remember(media?.id) { mutableStateOf<WatchedChange?>(null) }
     val listState = rememberLazyListState()
+    val listTop = if (television) 27.dp else 12.dp
+    val rowGap = 12.dp
+    // The hero ends just above Episodes. Don't leave a sliver of its buttons in the TV's top padding.
+    val episodeOffset = with(LocalDensity.current) { (listTop - rowGap).roundToPx() }
     // The season chips' row keeps its place here, not in the row: scrolled off the page and back, a row of its own
     // started again at "All seasons", so the chosen season further along was not there for Up to reach.
     val seasonRow = rememberLazyListState()
@@ -193,12 +200,27 @@ private val TvDetailPeek = 64.dp
     suspend fun revealChosenChip() { if (!chosenChipShown()) seasonRow.scrollToItem((chosenChipIndex() - 2).coerceAtLeast(0)) }
     LaunchedEffect(media?.id, season) { if (television && media != null) revealChosenChip() }
 
+    fun showEpisodes(): Boolean {
+        val first = rows.firstOrNull { it is DetailRow.Episode } ?: return false
+        // Position the list on its next layout pass, including when a cached title is still composing.
+        listState.requestScrollToItem(rows.indexOf(DetailRow.EpisodesHeader), episodeOffset)
+        if (!television && season != null) seasonRow.requestScrollToItem((chosenChipIndex() - 1).coerceAtLeast(0))
+        focus = first.key
+        return true
+    }
+
     var previousSeason by remember { mutableStateOf(season) }
     val similarNow by rememberUpdatedState(similar)
     val shelvesNow by rememberUpdatedState(shelves)
     // Restore on entry or season navigation. Filtering and progress updates keep the current viewport.
     LaunchedEffect(media?.id, season) {
         if (media != null) {
+            // Only jump on entry. Returning from sources or changing season keeps the viewer's choice.
+            if (!initializedFocus && state.startAtEpisodes && showEpisodes()) {
+                previousSeason = season
+                initializedFocus = true
+                return@LaunchedEffect
+            }
             val visibleVideos = visibleEpisodes(media, season, hideWatched)
             val seasons = orderedSeasons(media.videos)
             val valid = buildSet {
@@ -259,18 +281,18 @@ private val TvDetailPeek = 64.dp
             heightFraction = if (television) 1f else heroFraction + .12f)
         val shown = rememberHeld(media)
         val startPad = if (landscape) artPane + 8.dp else hPad
-        val lookaheadPx = with(androidx.compose.ui.platform.LocalDensity.current) { DetailLookahead.toPx() }
+        val lookaheadPx = with(LocalDensity.current) { DetailLookahead.toPx() }
         CompositionLocalProvider(LocalBringIntoViewSpec provides if (television) LocalMotion.current.reduced.let { reduced -> remember(lookaheadPx, reduced) { DetailScrollSpec(lookaheadPx, reduced) } } else LocalBringIntoViewSpec.current) {
         LazyColumn(if (television) Modifier.fillMaxSize().lookahead(DetailLookahead) else Modifier.fillMaxSize(), state = listState,
-            contentPadding = PaddingValues(start = startPad, end = hPad, top = if (television) 27.dp else 12.dp, bottom = if (television) 40.dp + DetailLookahead else 24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            contentPadding = PaddingValues(start = startPad, end = hPad, top = listTop, bottom = if (television) 40.dp + DetailLookahead else 24.dp),
+            verticalArrangement = Arrangement.spacedBy(rowGap)) {
             // Episodes are keyed per season pick, so a new season replaces the list as a whole (and rises in) instead of
             // the episodes both seasons share sliding the length of the page while the others cross-fade over them.
             items(rows, key = { if (it is DetailRow.Episode) "${it.key}@${season ?: "all"}" else it.key }) { row ->
                 when (row) {
                     // TV: the hero is the whole first screen, minus a peek of the next section, with the copy at
                     // the bottom left over full-bleed art. Phones keep a hero sized to their content.
-                    DetailRow.Hero -> Box(Modifier.fillMaxWidth().then(if (television) Modifier.heightIn(min = maxHeight - 27.dp - TvDetailPeek)
+                    DetailRow.Hero -> Box(Modifier.fillMaxWidth().then(if (television) Modifier.heightIn(min = maxHeight - listTop - TvDetailPeek)
                         else Modifier.heightIn(min = maxHeight * heroFraction))) {
                         val phase = when { media != null -> 0; failed -> 2; else -> 1 }
                         // TV: the copy never rises into the Back pill's band at the top of the screen.
@@ -278,14 +300,8 @@ private val TvDetailPeek = 64.dp
                             animationSpec = LocalMotion.current.tween(Motion.Medium), label = "details reveal") { current ->
                             val item = shown
                             if (current == 0 && item != null) HeroContent(item, entry, model, { focus }, { focus = it }, onClearProgress, onQuickPlay,
-                                onStreams, expanded, { expanded = !expanded }, onChooseEpisodes = if (television) ({
-                                    val first = visibleEpisodes(item, season, hideWatched).firstOrNull()
-                                    val header = detailRows(item, season, about, similar.isNotEmpty(), shelfKeys).indexOfFirst { it is DetailRow.EpisodesHeader }
-                                    if (first != null && header >= 0) scope.launch {
-                                        listState.scrollToItem(header)
-                                        focus = "episode:${first.id}"
-                                    }
-                                }) else null, onMarkedWatched = {
+                                onStreams, expanded, { expanded = !expanded }, onChooseEpisodes = if (television) ({ showEpisodes() }) else null,
+                                onMarkedWatched = {
                                     watchedChange = WatchedChange("Marked as watched", "Undo marking ${item.name} watched") {
                                         model.setWatched(item.type, item.id, false)
                                     }
@@ -313,7 +329,9 @@ private val TvDetailPeek = 64.dp
                         }
                         if (television) BackPill("Back", onBack, Modifier.align(Alignment.TopStart).then(restorationFocus("back", { focus }) { focus = it }))
                     }
-                    DetailRow.EpisodesHeader -> SectionHeader("Episodes", Modifier.padding(top = 8.dp).animateItem(),
+                    // Leave room for the floating Back button when opening here on a portrait phone.
+                    DetailRow.EpisodesHeader -> SectionHeader("Episodes", Modifier.padding(
+                        top = if (state.startAtEpisodes && !television && !landscape) 56.dp else 8.dp).animateItem(),
                         actionLabel = if (hideWatched) "Show all" else "Hide watched".takeIf { media?.videos?.any { it.watched } == true },
                         onAction = if (hideWatched || media?.videos?.any { it.watched } == true) ({ hideWatched = !hideWatched }) else null,
                         supporting = if (hideWatched) "${rows.count { it is DetailRow.Episode }} unwatched"

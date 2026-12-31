@@ -59,7 +59,7 @@ class PhoneRatingsTest {
     private fun openFilm() {
         start()
         // War, first in Continue watching: the first poster a phone's Home shows (Film 1 sits further down).
-        val poster = hasClickAction() and hasContentDescription("View details for War")
+        val poster = hasClickAction() and hasContentDescription("Choose an episode of War")
         var waited = 0
         while (compose.onAllNodes(poster).fetchSemanticsNodes().isEmpty() && waited++ < 60) settle(100)
         compose.onAllNodes(poster).onFirst().performSemanticsAction(SemanticsActions.OnClick)

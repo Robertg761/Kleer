@@ -2,16 +2,22 @@ package app.kleer.browse
 
 import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.dp
 import app.kleer.core.CoreFacade
+import app.kleer.core.LibraryEntry
+import app.kleer.core.MediaItem
+import app.kleer.core.VideoInfo
 import app.kleer.ui.KleerTheme
 import app.kleer.ui.PhoneShell
 import app.kleer.ui.TvShellDriver
+import kotlinx.serialization.json.JsonObject
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Rule
@@ -35,7 +41,64 @@ class PhoneDetailTest {
     private var core: CoreFacade? = null
     private val dispatched = mutableListOf<String>()
 
-    @After fun close() { core?.close() }
+    @After fun close() { core?.close(); TvShellDriver.forgetSharedPlayer() }
+
+    @Test fun centerResumesTheSavedEpisodeInOneTap() {
+        home()
+        compose.onNodeWithContentDescription("Resume War").performTouchInput { click(center) }
+        await { core?.state?.value?.selectedVideoId == "w1:1:4" }
+        assertEquals("w1", core?.state?.value?.selectedMetaId)
+    }
+
+    @Test fun cornerOpensEpisodesAndOnlyChoosingOneAsksForSources() {
+        home()
+        shot("home")
+        val card = compose.onNodeWithContentDescription("Resume War").fetchSemanticsNode().boundsInRoot
+        val info = compose.onNodeWithContentDescription("Choose an episode of War").assertHasClickAction().assertIsDisplayed()
+            .assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
+        val button = info.fetchSemanticsNode().boundsInRoot
+        assertTrue(card.contains(button.center) && button.left > card.center.x && button.bottom < card.center.y)
+        chooseEpisode()
+        val episode = compose.onNodeWithContentDescription("Play The title's page, S1 · E2 · Chapter 1.2").assertIsDisplayed()
+        assertEquals("w1", core?.state?.value?.selectedMetaId)
+        assertNull(core?.state?.value?.selectedVideoId)
+        assertFalse(synchronized(dispatched) { dispatched.any { "\"resource\":\"stream\"" in it || it.startsWith("Player ") } })
+        shot("choose-episode")
+        episode.performTouchInput { click(center) }
+        await { core?.state?.value?.selectedVideoId == "w1:1:2" }
+    }
+
+    @Test fun reopeningEpisodesStartsOnTheSeasonInProgress() {
+        home()
+        chooseEpisode()
+        compose.onNodeWithText("Season 2").performTouchInput { click() }
+        settle(800)
+        compose.onNodeWithText("Season 2").assertIsSelected()
+        compose.onNodeWithText("Back").performTouchInput { click() }
+        settle(800)
+        chooseEpisode()
+        assertNull(core?.state?.value?.selectedVideoId)
+        compose.onNodeWithText("Back").performTouchInput { click() }
+        settle(800)
+        viewDetails()
+        compose.onNodeWithContentDescription("Resume The title's page").assertIsDisplayed()
+    }
+
+    @Test fun episodesArrivingAfterTheTitleRevealTheSeasonInProgress() {
+        val model = BrowseViewModel(TvShellDriver.standInCore().also { core = it })
+        val entry = LibraryEntry("show", "series", "Show", null, true, false, "show:8:2", 60000, 600000)
+        fun show(videos: List<VideoInfo>) = MediaItem("show", "series", "Show", videos = videos, payload = JsonObject(emptyMap()))
+        val state = mutableStateOf(BrowseUiState(metaId = entry.id, library = listOf(entry), details = show(emptyList()),
+            startAtEpisodes = true, detailsLoading = true))
+        compose.mainClock.autoAdvance = false
+        compose.setContent { KleerTheme(false) { DetailScreen(state.value, model, onBack = {}, onStreams = { _, _ -> fail() }) } }
+        settle(500)
+        val episodes = (1..10).flatMap { s -> (1..10).map { e -> VideoInfo("show:$s:$e", "Chapter $s.$e", s, e, null) } }
+        compose.runOnUiThread { state.value = state.value.copy(details = show(episodes), detailsLoading = false) }
+        settle(800)
+        compose.onNodeWithText("Season 8").assertIsDisplayed().assertIsSelected()
+        compose.onNodeWithContentDescription("Play Show, S8 · E1 · Chapter 8.1").assertIsDisplayed()
+    }
 
     @Test fun restoredSourcePickerOffersRetryWhenDetailsFail() {
         val standIn = TvShellDriver.standInCore().also { core = it }
@@ -62,9 +125,9 @@ class PhoneDetailTest {
 
     @Test fun filteringWatchedEpisodesKeepsTheHeaderInPlace() {
         val standIn = TvShellDriver.standInCore().also { core = it }
-        val show = app.kleer.core.MediaItem("show", "series", "Show", videos = (1..12).map {
-            app.kleer.core.VideoInfo("show:1:$it", "Chapter $it", 1, it, null, watched = it == 1)
-        }, payload = kotlinx.serialization.json.JsonObject(emptyMap()))
+        val show = MediaItem("show", "series", "Show", videos = (1..12).map {
+            VideoInfo("show:1:$it", "Chapter $it", 1, it, null, watched = it == 1)
+        }, payload = JsonObject(emptyMap()))
         val model = BrowseViewModel(standIn)
         compose.mainClock.autoAdvance = false
         compose.setContent {
@@ -104,14 +167,27 @@ class PhoneDetailTest {
         .filter { "MarkVideoAsWatched" in it && "w1:1:1" in it }
         .map { Regex("""(true|false)\]""").find(it)!!.groupValues[1].toBoolean() }
 
-    /** Opens War, a series in progress at S1 E4, from Continue Watching. */
-    private fun openShow() {
+    private fun home() {
         compose.mainClock.autoAdvance = false
-        val core = TvShellDriver.standInCore(withEpisodes = true, dispatched = dispatched).also { core = it }
+        val core = TvShellDriver.standInCore(withEpisodes = true, dispatched = dispatched, noSources = true).also { core = it }
         compose.setContent { KleerTheme(false) { PhoneShell(core, null, {}) } }
-        val poster = hasClickAction() and hasContentDescription("View details for War")
-        await { compose.onAllNodes(poster).fetchSemanticsNodes().isNotEmpty() }
-        compose.onAllNodes(poster).onFirst().performSemanticsAction(SemanticsActions.OnClick)
+        await { compose.onAllNodesWithContentDescription("Resume War").fetchSemanticsNodes().isNotEmpty() }
+        settle(800)
+    }
+
+    private fun chooseEpisode() {
+        compose.onNodeWithContentDescription("Choose an episode of War").performTouchInput { click(center) }
+        await { compose.onAllNodesWithText("Season 1").fetchSemanticsNodes().isNotEmpty() }
+        settle(800)
+        compose.onNodeWithText("Season 1").assertIsSelected().assertIsDisplayed()
+    }
+
+    private fun openShow() { home(); viewDetails() }
+
+    /** Open the full title page using the card's existing accessibility shortcut. */
+    private fun viewDetails() {
+        val actions = compose.onNodeWithContentDescription("Resume War").fetchSemanticsNode().config[SemanticsActions.CustomActions]
+        compose.runOnUiThread { actions.single { it.label == "View details" }.action() }
         await { compose.onAllNodes(hasContentDescription("Chapter 1.1", substring = true)).fetchSemanticsNodes().isNotEmpty() }
         settle(1_000)
     }
