@@ -1,6 +1,8 @@
 # Kleer sign-in emails
 
-Kleer asks for a six-digit **Sign-in code** on the phone, desktop and TV sign-in page.
+Kleer's email configuration sends a six-digit **Sign-in code**. The app and TV sign-in page
+accept the full [Supabase code length](https://supabase.com/docs/guides/local-development/cli/config#auth.email.otp_length)
+of 6–10 digits so a differently configured project can still verify the code.
 With email confirmation on, [Supabase uses two templates](https://supabase.com/docs/guides/auth/auth-email-passwordless#enable-email-otp).
 **Confirm sign up** handles new or unconfirmed addresses. **Magic link or OTP** handles confirmed addresses.
 Both use [the same HTML](templates/sign-in-code.html) with `{{ .Token }}` and no link.
@@ -25,6 +27,11 @@ POST `{"email":"check@example.invalid","create_user":true}` to `/auth/v1/otp`. R
 and POST `{"email":"check@example.invalid","type":"email","token":"<six digits>"}` to `/auth/v1/verify`.
 Repeat after the resend interval. Both verification responses should identify the same confirmed account.
 Keep session responses private.
+
+To check for truncation, set `otp_length = 8` in a disposable local stack and restart it.
+Request a new code. The phone and TV sign-in page should accept all eight digits, including
+any leading zeros. Use the latest email. A successful verification consumes the code even
+if a later step fails. Restore the six-digit setting after the test.
 
 ## Apply to the hosted project
 

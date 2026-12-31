@@ -2,6 +2,7 @@ package app.kleer.account
 
 import app.kleer.core.account.AccountException
 import app.kleer.core.account.AccountSync
+import app.kleer.core.account.SignInCode
 import app.kleer.core.account.TvSignInStart
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -18,7 +19,7 @@ sealed interface AccountStep {
     /** Signed out, choosing how to sign in. */
     data object Start : AccountStep
     data object Email : AccountStep
-    data class Code(val email: String, val resend: Int = 0) : AccountStep
+    data class Code(val email: String, val attempt: Int = 0) : AccountStep
     /** A TV showing its QR code while it waits for a phone. */
     data class TvCode(val code: String, val url: String) : AccountStep
     data object SignedIn : AccountStep
@@ -106,15 +107,18 @@ class AccountController(private val scope: CoroutineScope, private val sync: Acc
         run(Doing.CODE) {
             sync.requestCode(trimmed)
             if (kotlin.coroutines.coroutineContext[Job]?.isActive != true) return@run
-            go(AccountStep.Code(trimmed, previous?.let { it.resend + 1 } ?: 0), if (again) AccountMessage.success("A new code is on its way to $trimmed.") else null)
+            go(AccountStep.Code(trimmed, previous?.let { it.attempt + 1 } ?: 0), if (again) AccountMessage.success("A new code is on its way to $trimmed.") else null)
         }
     }
 
     fun verify(code: String) {
-        if (code.length != 6 || !code.all(Char::isDigit)) return
-        val email = (mutable.value.step as? AccountStep.Code)?.email ?: return
+        if (!SignInCode.isValid(code)) return
+        val step = mutable.value.step as? AccountStep.Code ?: return
         run(Doing.VERIFY) {
-            sync.signInWithCode(email, code)
+            try { sync.signInWithCode(step.email, code) } catch (e: AccountException.SignInIncomplete) {
+                if (mutable.value.step == step) go(step.copy(attempt = step.attempt + 1))
+                throw e
+            }
             go(if (pendingTvCode != null) AccountStep.ApproveTv(pendingTvCode!!) else AccountStep.SignedIn)
             if (pendingTvCode == null) askIfShared()
         }

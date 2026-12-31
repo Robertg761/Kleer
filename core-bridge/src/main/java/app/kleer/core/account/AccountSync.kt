@@ -44,7 +44,12 @@ class AccountSync(private val core: CoreFacade, private val client: AccountClien
 
     /** Phone (or desktop) sign-in with the emailed code. */
     suspend fun signInWithCode(email: String, code: String) = io {
-        signIn(client.verifyCode(email, code))
+        val token = client.verifyCode(email, code)
+        // A successful verification spends the code even if opening the Kleer session then fails.
+        try { signIn(token) } catch (e: AccountException) {
+            if (core.accountEmail.value != null) throw e
+            throw AccountException.SignInIncomplete()
+        }
     }
 
     /** Sign-in with a Supabase access token the caller already holds (tests, the desktop app). */

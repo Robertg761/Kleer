@@ -10,6 +10,7 @@ input { width: 100%; font: inherit; padding: 13px 14px; border-radius: 12px; bor
 input.code { letter-spacing: 0.3em; font-size: 22px; text-align: center; }
 button { width: 100%; margin-top: 18px; font: inherit; font-weight: 600; padding: 13px; border: 0; border-radius: 12px; background: var(--accent); color: #fff; }
 button:disabled { opacity: 0.55; }
+#change-email { background: transparent; color: var(--text); border: 1px solid #42495a; }
 .error { color: var(--error); min-height: 1.4em; margin: 12px 0 0; }
 .tvcode { font-size: 20px; letter-spacing: 0.15em; color: var(--text); font-weight: 600; }
 [hidden] { display: none !important; }

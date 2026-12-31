@@ -19,9 +19,10 @@
   </form>
 
   <form id="code-step" hidden>
-    <label for="code">The 6-digit code we emailed you</label>
-    <input id="code" class="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required>
+    <label for="code">Full code from the latest email</label>
+    <input id="code" class="code" inputmode="numeric" autocomplete="one-time-code" required>
     <button type="submit">Sign in the TV</button>
+    <button type="button" id="change-email">Change email or get a new code</button>
   </form>
 
   <div id="done" hidden><p>Done. Your TV is signing in now and will be ready in a few seconds.</p></div>

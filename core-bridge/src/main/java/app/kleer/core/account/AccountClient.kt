@@ -42,7 +42,9 @@ object UrlConnectionTransport : HttpTransport {
 /** What went wrong, in terms the Account screens can show. Never carries keys, codes or URLs. */
 sealed class AccountException(message: String) : Exception(message) {
     class Offline : AccountException("Kleer can't reach the internet right now.")
-    class WrongCode : AccountException("That code didn't work. Check it, or ask for a new one.")
+    class WrongCode : AccountException("That code is invalid or expired. Enter the full code from the latest email or ask for a new one.")
+    class RateLimited : AccountException("Too many attempts. Wait a while and try again.")
+    class SignInIncomplete : AccountException("Your code worked, but sign-in didn't finish. Request a new code to try again.")
     class Expired : AccountException("This sign-in has expired. Start again.")
     class StremioRefused : AccountException("Stremio didn't accept that email and password.")
     class Service : AccountException("Kleer's account service didn't answer. Try again in a minute.")
@@ -62,6 +64,22 @@ data class AccountAddon(val key: String, val descriptor: JsonObject, val enabled
 data class AddonChange(val key: String, val descriptor: JsonObject?, val enabled: Boolean, val removed: Boolean,
     val position: Double, val mtime: Long)
 data class SignedIn(val authKey: String, val email: String)
+
+/** Supabase email codes are configurable from 6 to 10 digits. A shorter prefix can look valid on its own. */
+object SignInCode {
+    val lengths = 6..10
+
+    /** Preserve leading zeros. Ignore grouping separators, but never turn a typo into a shorter code. */
+    fun normalize(input: String) = buildString {
+        for (c in input) when {
+            c.isWhitespace() || c == '-' -> continue
+            c.isDigit() -> append(c.digitToInt())
+            else -> append(c)
+        }
+    }
+
+    fun isValid(code: String) = code.length in lengths && code.all { it in '0'..'9' }
+}
 
 class AccountClient(private val config: AccountConfig = AccountConfig.Default,
     private val http: HttpTransport = UrlConnectionTransport) {
@@ -92,22 +110,38 @@ class AccountClient(private val config: AccountConfig = AccountConfig.Default,
     // ---- email code (Supabase Auth) ----
 
     fun requestCode(email: String) {
-        val (status, _) = call("${config.supabaseUrl}/auth/v1/otp", buildJsonObject {
+        val (status, json) = call("${config.supabaseUrl}/auth/v1/otp", buildJsonObject {
             put("email", email.trim()); put("create_user", true)
         }, authHeaders)
-        // No code exists yet, so "That code didn't work" is never the answer here: a busy or failing service says so,
-        // and anything else it turned down is about the address.
-        if (status == 429 || status >= 500) throw AccountException.Service()
-        if (status !in 200..299) throw AccountException.Refused("Kleer couldn't send a code to that address. Check the email and try again.")
+        if (status in 200..299) return
+        val error = (json as? JsonObject)?.str("error_code")
+        throw when {
+            status == 429 -> AccountException.RateLimited()
+            status !in 400..499 -> AccountException.Service()
+            error == "email_address_not_authorized" -> AccountException.Refused("Kleer can't send sign-in emails to this address yet.")
+            error == "email_address_invalid" || (error == null && (status == 400 || status == 422)) ->
+                AccountException.Refused("Kleer couldn't send a code to that address. Check the email and try again.")
+            else -> AccountException.Service()
+        }
     }
 
     /** Returns a short-lived Supabase access token, used once to open a Kleer session. */
     fun verifyCode(email: String, code: String): String {
+        val digits = SignInCode.normalize(code)
+        if (!SignInCode.isValid(digits)) throw AccountException.WrongCode()
         val (status, json) = call("${config.supabaseUrl}/auth/v1/verify", buildJsonObject {
-            put("type", "email"); put("email", email.trim()); put("token", code.filter(Char::isDigit))
+            put("type", "email"); put("email", email.trim()); put("token", digits)
         }, authHeaders)
-        if (status !in 200..299) throw AccountException.WrongCode()
-        return (json as? JsonObject)?.get("access_token")?.jsonPrimitive?.contentOrNull ?: throw AccountException.Service()
+        val response = json as? JsonObject
+        if (status == 429) throw AccountException.RateLimited()
+        if (status !in 200..299) {
+            val error = response?.str("error_code")
+            if (status in 400..499 && (error == "otp_expired" || (status == 403 && error == null)))
+                throw AccountException.WrongCode()
+            throw AccountException.Service()
+        }
+        return (response?.get("access_token") as? JsonPrimitive)?.takeIf { it.isString }?.content
+            ?.takeIf { it.isNotBlank() } ?: throw AccountException.Service()
     }
 
     // ---- Stremio-protocol calls the app makes itself ----
