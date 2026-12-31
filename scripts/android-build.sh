@@ -1,5 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# The macOS host test uses the local JDK and SDK, before Linux overrides.
+if [[ "${1:-}" == test-core ]]; then
+  shift
+  exec "$(dirname "$0")/test-native-host.sh" "$@"
+fi
 source "$(dirname "$0")/android-env.sh"
 doctor() {
   local failed=0
@@ -61,7 +66,6 @@ case "${1:-assemble}" in
   assemble-release) doctor; gradle :app:assembleRelease; ls -l "$KLEER_ROOT/app/build/outputs/apk/release/" ;;
   install-release) install_release ;;
   test) doctor; gradle testDebugUnitTest ;;
-  test-core) exec "$KLEER_ROOT/scripts/test-native-host.sh" ;;
   verify-build)
     doctor
     python3 -m unittest discover -s "$KLEER_ROOT/scripts/tests"

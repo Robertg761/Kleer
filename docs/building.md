@@ -16,7 +16,21 @@ Development native builds consistently default to `CARGO_PROFILE_RELEASE_LTO=fal
 CARGO_PROFILE_RELEASE_LTO=true CARGO_PROFILE_RELEASE_DEBUG=1 CARGO_BUILD_JOBS=4 scripts/android-build.sh native
 ```
 
-Changing these profile values can trigger a Cargo rebuild and increases memory requirements. Host JNI verification uses Gradle `--rerun-tasks` after every native rebuild, because the native shared library is built outside Gradle's test inputs; a previous up-to-date result cannot substitute for executing the rebuilt core.
+Changing these profile values can trigger a Cargo rebuild and increases memory requirements. The host JNI script uses Gradle `--rerun-tasks` to execute the tests after every build.
+
+## Host JNI tests on macOS and Linux
+
+On Apple Silicon, install the Xcode command line tools, Python 3, JDK 17, Rust 1.85.1 via rustup, and Android SDK platform 35 with build tools 35.0.0. Put Cargo and rustc on PATH. The full suite also needs Node.js with `--experimental-strip-types` on PATH for the local account service (tested with Node 24). The script uses `ANDROID_HOME` or `~/Library/Android/sdk` and skips Android native builds. It needs neither an NDK nor desktop video libraries. On Linux, use the workspace bootstrap above.
+
+```sh
+scripts/test-native-host.sh
+# Or run just the episode-progress regression
+scripts/test-native-host.sh --tests 'app.kleer.core.CoreEpisodeProgressIntegrationTest.anEpisodeStoppedBeforeAnythingPlayedLeavesThePlaceAsItWas'
+```
+
+The script builds the locked JNI crate and links a test logger on macOS. It keeps separate Cargo outputs under `.toolchains/host-test/` for each fingerprint of Rust sources, protobuf definitions, Cargo manifests and locks in both vendored core trees. You can remove old fingerprint directories between builds to reclaim space.
+
+If you pass `-Pkleer.nativeHostLib=DIR` directly, use the host’s `jni` directory produced by this script. Gradle checks the library against its adjacent `.sha256` file and the current sources before running host tests. An older or unstamped desktop library requires a rebuild with the script. This check detects accidental mismatches and assumes trusted local build outputs.
 
 ## Versions and host compatibility
 
@@ -52,7 +66,7 @@ Gradle invokes the NDK's absolute `llvm-strip` and `llvm-objcopy` paths for nati
 | `doctor` | Tool execution and real cross compilation/linking; lists attached adb devices |
 | `native` | `cargo build --locked` for arm64-v8a, armeabi-v7a, and x86_64; copies JNI libraries into the bridge build directory |
 | `assemble` | Doctor, debug APK assembly and inspected export to `dist/kleer-foundation-debug.apk` with SHA-256/manifest/ABI/notice evidence |
-| `test-core` | Real native core/JNI lifecycle on the Linux host through bridge JUnit tests |
+| `test-core` | Real native core/JNI lifecycle on Linux or macOS through bridge JUnit tests |
 | `test` | Gradle JVM unit tests |
 | `inspect APK` | All three packaged core ABIs, ELF machine values, ELF LOAD alignment and uncompressed APK native library ZIP alignment |
 | `verify-build` | Helper and fixture tests, host JNI tests, Gradle unit tests, debug APK assembly and inspected distribution export |

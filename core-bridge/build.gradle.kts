@@ -44,10 +44,19 @@ dependencies {
 }
 
 // Desktop JNI is supplemental execution evidence, never an Android instrumentation substitute.
-tasks.withType<Test>().configureEach {
-    val nativeHostLib = providers.gradleProperty("kleer.nativeHostLib")
-    if (nativeHostLib.isPresent) {
-        systemProperty("java.library.path", nativeHostLib.get())
+providers.gradleProperty("kleer.nativeHostLib").orNull?.let { directory ->
+    val hostDir = rootProject.file(directory)
+    require(directory.isNotBlank() && File.pathSeparator !in hostDir.path) {
+        "Supply one host JNI directory built by scripts/test-native-host.sh"
+    }
+    val library = hostDir.resolve(System.mapLibraryName("stremio_core_kotlin"))
+    val verifyHostJni by tasks.registering(Exec::class) {
+        commandLine("python3", rootProject.file("scripts/host-jni.py"), "verify", library)
+    }
+    tasks.withType<Test>().configureEach {
+        dependsOn(verifyHostJni)
+        inputs.file(library)
+        systemProperty("java.library.path", hostDir.absolutePath)
         systemProperty("kleer.nativeHostTest", "true")
         // The core reads its account service URL at run time; AccountSyncIntegrationTest serves one here.
         environment("KLEER_API_URL", "http://127.0.0.1:18765/functions/v1/kleer/")
