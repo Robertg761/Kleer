@@ -88,7 +88,7 @@ data class PlaybackState(val phase: PlaybackPhase = PlaybackPhase.IDLE, val posi
     /** Adaptive quality choices (empty for single-rendition sources) and whether quality is automatic. */
     val video: List<PlaybackTrack> = emptyList(), val qualityAutomatic: Boolean = true,
     val warnings: List<PlaybackWarning> = emptyList(), val reconnecting: Boolean = false,
-    /** Applies to addon/source subtitles, which Kleer renders itself. Positive values show text later. */
+    /** Applies to embedded and external subtitles. Positive values show text later. */
     val subtitleDelayMs: Long = 0, val subtitleLoading: Boolean = false, val subtitlesSearching: Boolean = false,
     /**
      * Sound timing for this video (positive plays the sound later), and whether the sound is passed through undecoded,

@@ -48,12 +48,14 @@ internal class ExternalSubtitleLoader(private val client: OkHttpClient) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CueTimeline<Cue>>?) = size > 6
     }
 
+    fun cached(subtitle: ExternalSubtitle): CueTimeline<Cue>? = synchronized(cache) { cache[subtitle.url] }
+
     /**
      * [local] supplies the bytes instead of an HTTP request (a file inside the torrent). Its URL is
      * content-addressed (info hash and file index), so the cache may reuse it across retries.
      */
     suspend fun load(subtitle: ExternalSubtitle, local: (suspend () -> Fetched)? = null): CueTimeline<Cue> {
-        synchronized(cache) { cache[subtitle.url] }?.let { return it }
+        cached(subtitle)?.let { return it }
         val timeline = withContext(Dispatchers.IO) {
             val fetched = if (local != null) local().also {
                 if (it.bytes.size > MAX_SUBTITLE_DOWNLOAD_BYTES) throw SubtitlePayloadException("Subtitle is too large")

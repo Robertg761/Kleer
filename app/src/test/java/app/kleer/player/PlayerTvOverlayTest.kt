@@ -181,12 +181,40 @@ class PlayerTvOverlayTest {
         compose.onNodeWithText("Showing briefly after a rewind").assertDoesNotExist()
         compose.runOnIdle { f.engine.emit(EngineEvent.SubtitleStatus(loading = false, delayMs = 0)) }
         compose.onNodeWithText("Showing briefly after a rewind").assertIsDisplayed()
+        compose.onNodeWithText("Subtitles after skipping back").assertIsDisplayed().assertIsOn()
+        compose.onNodeWithText("Subtitle timing · In sync").assertIsDisplayed()
         shot("subtitles-after-skipping-back")
         compose.runOnUiThread { f.engine.positionMs = START_MS + 2_000L; f.engine.emit(EngineEvent.Playing) }
         compose.waitUntil(5_000) { f.controller.state.value.subtitlesForAMomentUntilMs == null }
         compose.onNodeWithText("Showing briefly after a rewind").assertDoesNotExist()
         assertEquals(1, f.engine.momentEnds)
         assertFalse(f.controller.state.value.preferences.options.subtitlesEnabled)
+    }
+
+    @Test fun theRemoteCanEnableRewindSubtitlesAndAdjustTheirTimingWhileOff() = withPlayer { f ->
+        compose.runOnIdle {
+            f.controller.selectSubtitle(null)
+            f.engine.emit(EngineEvent.Tracks(emptyList(), listOf(PlaybackTrack("s1", "English", language = "en"))))
+        }
+        press(KeyEvent.KEYCODE_DPAD_UP)
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        press(KeyEvent.KEYCODE_DPAD_RIGHT)
+        compose.onNodeWithText("Off").assertIsFocused().assertIsSelected()
+        repeat(2) { press(KeyEvent.KEYCODE_DPAD_DOWN) }
+        val setting = compose.onNodeWithText("Subtitles after skipping back")
+        setting.assertIsDisplayed().assertIsFocused().assertIsOff()
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        setting.assertIsFocused().assertIsOn()
+        compose.onNodeWithText("Off").assertIsSelected()
+        press(KeyEvent.KEYCODE_DPAD_DOWN)
+        compose.onNodeWithText("Subtitle timing · In sync").assertIsFocused()
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        compose.onNodeWithText("−0.25s").assertIsFocused()
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        compose.onNodeWithText("Subtitle timing · -0.25s earlier").assertIsDisplayed()
+        assertEquals(-250L, f.controller.state.value.subtitleDelayMs)
+        assertFalse(f.controller.state.value.preferences.options.subtitlesEnabled)
+        assertEquals(1, f.engine.requests.size)
     }
 
     @Test fun previewCancelsWithoutSeekingAndOkCommitsAccumulatedStepsOnce() = withPlayer { f ->
@@ -341,8 +369,9 @@ class PlayerTvOverlayTest {
         val trail = mutableListOf(focused())
         repeat(8) { press(KeyEvent.KEYCODE_DPAD_DOWN); trail += focused() }
         println("audio column trail: $trail")
-        val sizeTop = compose.onNodeWithText("Subtitle size").fetchSemanticsNode().boundsInRoot.top
-        val tracksTop = compose.onNodeWithText("Subtitle tracks").fetchSemanticsNode().boundsInRoot.top
+        // The headings can be below the edge of the scroll viewport.
+        val sizeTop = compose.onNodeWithText("Subtitle size").getUnclippedBoundsInRoot().top
+        val tracksTop = compose.onNodeWithText("Subtitle tracks").getUnclippedBoundsInRoot().top
         assertTrue("size above the tracks", sizeTop < tracksTop)
         val last = trail.last()
         assertTrue("Down stays in the audio column: $trail", trail.takeLast(3).all { it == last } && last?.contains("Track") != true)
@@ -1053,6 +1082,7 @@ class PlayerTvOverlayTest {
         override fun seekTo(positionMs: Long) { seeks += positionMs; this.positionMs = positionMs }
         override fun selectAudio(trackId: String) {}
         override fun selectSubtitle(trackId: String?) {}
+        override fun setSubtitleDelay(delayMs: Long) { emit(EngineEvent.SubtitleStatus(loading = false, delayMs = delayMs)) }
         @Volatile var moments = 0
         @Volatile var momentEnds = 0
         override fun showSubtitlesForAMoment(ended: () -> Unit): Boolean { moments++; return true }

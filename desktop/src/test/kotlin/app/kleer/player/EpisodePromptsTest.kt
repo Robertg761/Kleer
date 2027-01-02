@@ -29,6 +29,8 @@ class EpisodePromptsTest {
         try {
             runDesktopComposeUiTest(width = 1280, height = 720) {
                 setContent { KleerTheme(television = true) { SettingsScreen({}, {}, playback = f.controller) } }
+                onNodeWithText("Audio & subtitles").performClick()
+                onNodeWithText("Subtitles after skipping back").assertDoesNotExist()
                 onNodeWithText("Skipping & resume").performClick()
                 onNodeWithText("Subtitles after skipping back").assertDoesNotExist()
                 onNodeWithText("Intros and recaps").performClick()

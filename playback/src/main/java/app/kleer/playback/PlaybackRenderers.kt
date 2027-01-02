@@ -8,6 +8,9 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.Renderer
+import androidx.media3.exoplayer.RendererConfiguration
+import androidx.media3.exoplayer.source.MediaSource.MediaPeriodId
+import androidx.media3.exoplayer.source.SampleStream
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.video.MediaCodecVideoRenderer
 import androidx.media3.exoplayer.video.VideoRendererEventListener
@@ -78,6 +81,7 @@ internal class KleerRenderersFactory(context: Context, private val pcmOnly: Bool
     private val soundDelay: SoundDelay = SoundDelay(),
     /** The playback thread reads the Loudness equalization setting (see [ClearerVoicesProcessor]). */
     private val clearerVoices: ClearerVoicesSwitch = ClearerVoicesSwitch()) : DefaultRenderersFactory(context) {
+    val cueHistory = MatroskaCueHistory()
     init {
         // Fall back to another (often software) decoder when the preferred hardware decoder cannot start.
         setEnableDecoderFallback(true)
@@ -90,7 +94,7 @@ internal class KleerRenderersFactory(context: Context, private val pcmOnly: Bool
         extensionRendererMode: Int, out: ArrayList<Renderer>) {
         val defaults = ArrayList<Renderer>()
         super.buildTextRenderers(context, output, outputLooper, extensionRendererMode, defaults)
-        defaults.mapTo(out) { DelayedTextRenderer(it, subtitleDelay) }
+        defaults.mapTo(out) { DelayedTextRenderer(it, subtitleDelay, cueHistory) }
     }
 
     override fun buildVideoRenderers(context: Context, extensionRendererMode: Int, mediaCodecSelector: MediaCodecSelector,
@@ -146,10 +150,48 @@ internal class SubtitleDelay {
  * and the other renderers before ending playback.
  */
 @androidx.annotation.OptIn(UnstableApi::class)
-internal class DelayedTextRenderer(private val renderer: Renderer, private val delay: SubtitleDelay) :
+internal class DelayedTextRenderer(private val renderer: Renderer, private val delay: SubtitleDelay, private val history: MatroskaCueHistory) :
     androidx.media3.exoplayer.ForwardingRenderer(renderer) {
+    override fun enable(configuration: RendererConfiguration, formats: Array<out Format>, stream: SampleStream,
+        positionUs: Long, joining: Boolean, mayRenderStartOfStream: Boolean, startPositionUs: Long,
+        offsetUs: Long, mediaPeriodId: MediaPeriodId) =
+        super.enable(configuration, formats, cueStream(formats, stream, offsetUs), positionUs, joining,
+            mayRenderStartOfStream, startPositionUs, offsetUs, mediaPeriodId)
+
+    override fun replaceStream(formats: Array<out Format>, stream: SampleStream, startPositionUs: Long,
+        offsetUs: Long, mediaPeriodId: MediaPeriodId) =
+        super.replaceStream(formats, cueStream(formats, stream, offsetUs), startPositionUs, offsetUs, mediaPeriodId)
+
+    private fun cueStream(formats: Array<out Format>, stream: SampleStream, offsetUs: Long): SampleStream =
+        if (formats.singleOrNull()?.canReplayText == true)
+            RecentCueStream(stream, offsetUs, formats.first().id, history) else stream
+
+    // ExoPlayer identifies a period's stream by reference.
+    override fun getStream() = (renderer.stream as? RecentCueStream)?.source ?: renderer.stream
+
+    override fun resetPosition(positionUs: Long) {
+        (renderer.stream as? RecentCueStream)?.clear()
+        super.resetPosition(positionUs)
+    }
+
     override fun render(positionUs: Long, elapsedRealtimeUs: Long) {
-        renderer.render(delayedRenderPositionUs(positionUs, delay.delayUs), elapsedRealtimeUs)
+        val delayUs = delay.delayUs
+        val subtitleUs = delayedRenderPositionUs(positionUs, delayUs)
+        val cues = renderer.stream as? RecentCueStream
+        if (cues != null && cues.replayIfEarlier(subtitleUs, delayUs)) {
+            val final = renderer.isCurrentStreamFinal
+            renderer.resetPosition(subtitleUs)
+            if (final) renderer.setCurrentStreamFinal()
+        }
+        renderer.render(subtitleUs, elapsedRealtimeUs)
+        // Media3 1.5 reads only one transcoded cue per render. After a seek it can take several
+        // calls to reach the line already in progress, a second apart when paused. Drain only
+        // ready samples through that position, with a cap on work per frame.
+        var remaining = 16
+        while (cues != null && renderer.readingPositionUs <= maxOf(positionUs, subtitleUs) && !renderer.hasReadStreamToEnd() &&
+            remaining-- > 0 && cues.isReady) {
+            renderer.render(subtitleUs, elapsedRealtimeUs)
+        }
     }
 
     override fun isEnded(): Boolean = renderer.isEnded || (renderer.isCurrentStreamFinal && renderer.hasReadStreamToEnd())
@@ -190,12 +232,13 @@ internal fun extensionHint(name: String?): String? = name?.substringAfterLast('/
  * Blu-ray/AVCHD (192-byte packet) transport streams get their own extractor (see Bdav.kt).
  */
 @androidx.annotation.OptIn(UnstableApi::class)
-internal fun kleerExtractors(hintExtension: String?, matroskaFrameRate: Boolean = false): ExtractorsFactory {
+internal fun kleerExtractors(hintExtension: String?, matroskaFrameRate: Boolean = false,
+    cueHistory: MatroskaCueHistory? = null): ExtractorsFactory {
     val defaults = DefaultExtractorsFactory()
         // Seek in MP3/ADTS/AMR files that have no seek table instead of reporting them unseekable.
         .setConstantBitrateSeekingEnabled(true)
         .setTsExtractorTimestampSearchBytes(TS_TIMESTAMP_SEARCH_BYTES)
-    return KleerExtractorsFactory(defaults, hintExtension, matroskaFrameRate)
+    return KleerExtractorsFactory(defaults, hintExtension, matroskaFrameRate, cueHistory)
 }
 
 /**
@@ -212,7 +255,7 @@ internal fun <T> orderWithBdav(base: List<T>, bdav: T, first: Boolean): List<T> 
  */
 @androidx.annotation.OptIn(UnstableApi::class)
 internal class KleerExtractorsFactory(private val delegate: ExtractorsFactory, private val hintExtension: String?,
-    private val matroskaFrameRate: Boolean,
+    private val matroskaFrameRate: Boolean, private val cueHistory: MatroskaCueHistory? = null,
     private val bdav: (textTranscoding: Boolean, SubtitleParser.Factory) -> Extractor = { transcoding, parsers ->
         BdavExtractor.create(transcoding, parsers, BDAV_TIMESTAMP_SEARCH_BYTES)
     }) : ExtractorsFactory {
@@ -251,7 +294,7 @@ internal class KleerExtractorsFactory(private val delegate: ExtractorsFactory, p
             val extractor = extractors[index]
             if (extractor.javaClass != MatroskaExtractor::class.java) extractor else FrameRateTaggingExtractor(
                 DurationRecordingMatroskaExtractor(subtitleParserFactory, if (textTranscoding) 0 else MatroskaExtractor.FLAG_EMIT_RAW_SUBTITLE_DATA),
-                tagFrameRate = matroskaFrameRate)
+                tagFrameRate = matroskaFrameRate, cueHistory = cueHistory)
         }
 }
 

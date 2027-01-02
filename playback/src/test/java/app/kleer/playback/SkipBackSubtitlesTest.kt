@@ -101,6 +101,23 @@ class SkipBackSubtitlesTest {
         assertNull(skipBackExternalChoice(external, null, listOf("de")))
     }
 
+    @Test fun rewindPrefersThePreviousVariantOnlyWhenStillSuitable() {
+        val tracks = listOf(
+            TrackDescription(TrackKind.TEXT, language = "en"),
+            TrackDescription(TrackKind.TEXT, language = "en", hearingImpaired = true),
+            TrackDescription(TrackKind.TEXT, language = "en", forced = true),
+            TrackDescription(TrackKind.TEXT, language = "en", codecs = "application/pgs"),
+            TrackDescription(TrackKind.TEXT, language = "fr"))
+        fun choose(index: Int, preferred: String? = "en") =
+            skipBackEmbeddedChoice(tracks, preferred, listOf("en"), previousIndex = index)
+        assertEquals(1, choose(1))
+        assertEquals(1, choose(1, null))
+        assertEquals("language changed", 4, choose(1, "fr"))
+        assertEquals("forced", 0, choose(2))
+        assertEquals("picture based", 0, choose(3))
+        assertEquals("no longer available", 0, choose(5))
+    }
+
     /** Review 91-6: the spoken language comes last, and picture subtitles are never chosen. */
     @Test fun theSpokenLanguageIsTheLastFallbackAndPicturesAreLeftOut() {
         val tracks = listOf(

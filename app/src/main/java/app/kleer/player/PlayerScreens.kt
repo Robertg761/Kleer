@@ -1678,10 +1678,7 @@ private fun PlayerPanelBody(kind: PlayerSelector, controller: PlaybackController
                     val current = controller.state.value.preferences
                     controller.updatePreferences(current.copy(resumeRewindMs = nextRewind(current.resumeRewindMs)))
                 }, supporting = REWIND_HINT, opens = false)
-                PanelSwitchRow(SKIP_BACK_SUBTITLES_SETTING, state.preferences.subtitlesOnSkipBack, {
-                    val current = controller.state.value.preferences
-                    controller.updatePreferences(current.copy(subtitlesOnSkipBack = !current.subtitlesOnSkipBack))
-                }, supporting = "Show briefly when subtitles are off")
+                SkipBackSubtitlesSetting(controller, state.preferences.subtitlesOnSkipBack, inPlayer = true)
             }
             PlayerSelector.TIME -> TimeDisplay.entries.forEach { display ->
                 val selected = state.preferences.timeDisplay == display
@@ -1735,13 +1732,14 @@ private fun ColumnScope.TracksPage(controller: PlaybackController, state: Playba
             supporting = if (state.subtitlesForAMomentUntilMs != null && !state.subtitleLoading) "Showing briefly after a rewind" else null)
         PanelRow("Automatic subtitles", { controller.selectSubtitleAutomatically() },
             selected = options.subtitlesEnabled && state.subtitles.none { it.selected })
+        SkipBackSubtitlesSetting(controller, state.preferences.subtitlesOnSkipBack, inPlayer = true)
         // A current choice inside a language list is named here, so nobody has to open lists to find it.
         subtitleChoices.firstNotNullOfOrNull { entry -> (entry as? SubtitleEntry.Language)?.tracks?.firstOrNull { it.selected } }
             ?.let { PanelNote("Current · ${subtitleTitles[it.id] ?: it.label}") }
         // Timing, size and style come before the tracks: a list of 15+ tracks used to hide them (issue #44).
-        // Timing applies to embedded tracks too as well as Kleer-rendered files.
-        if (state.subtitles.any { it.selected }) PanelRow("Subtitle timing · ${subtitleDelayLabel(state.subtitleDelayMs)}", onOpenSync,
-            icon = KleerIcons.Timer)
+        // A rewind leaves Off selected. Keep timing reachable before, during and after the brief replay.
+        if (state.subtitles.isNotEmpty() || state.subtitlesForAMomentUntilMs != null || state.subtitleDelayMs != 0L)
+            PanelRow("Subtitle timing · ${subtitleDelayLabel(state.subtitleDelayMs)}", onOpenSync, icon = KleerIcons.Timer)
         PanelSection(PlaybackSettingNames.SUBTITLE_SIZE)
         SelectedChipRow(SubtitleSize.entries, options.subtitleSize, { it.label() }) { size ->
             val current = controller.state.value.preferences

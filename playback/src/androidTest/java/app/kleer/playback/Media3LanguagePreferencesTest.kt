@@ -40,6 +40,71 @@ class Media3LanguagePreferencesTest {
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
     private fun main(action: () -> Unit) = instrumentation.runOnMainSync(action)
 
+    @Test fun skipBackKeepsTheSameTrackAndRendersTheLineAtTheAdjustedPosition() = runBlocking {
+        val fixture = Fixture("rewind-subtitles.mkv")
+        try {
+            val options = PlaybackOptions(preferredSubtitleLanguage = "en")
+            fixture.start(options)
+            fixture.await { fixture.engine.progressReady && fixture.lastTracks?.subtitles?.size == 2 }
+            val engine = fixture.engine
+            main {
+                engine.selectSubtitle(fixture.lastTracks!!.subtitles.last().id)
+                engine.seekTo(27_700)
+            }
+            fixture.expectLine("B27")
+            main { engine.setSubtitleDelay(1_000) }
+            fixture.expectLine("B26")
+            main {
+                engine.applyOptions(options.copy(subtitlesEnabled = false))
+                engine.selectSubtitle(null)
+            }
+            fixture.await { fixture.raw.currentCues.cues.isEmpty() && !fixture.raw.currentTracks.isTypeSelected(C.TRACK_TYPE_TEXT) }
+            main {
+                engine.seekTo(22_700)
+                assertTrue(engine.showSubtitlesForAMoment { fail("Embedded subtitle unavailable") })
+            }
+            fixture.expectLine("B21")
+            // Moving timing in either direction must refresh the paused frame, without a video seek.
+            main { engine.setSubtitleDelay(-1_000) }
+            fixture.expectLine("B23")
+            main { engine.setSubtitleDelay(0) }
+            fixture.expectLine("B22")
+            main {
+                assertEquals(22_700L, engine.positionMs)
+                engine.seekTo(14_700)
+            }
+            fixture.expectLine("B14")
+            main { engine.endSubtitlesForAMoment() }
+            fixture.await { fixture.raw.currentCues.cues.isEmpty() }
+        } finally { fixture.close() }
+    }
+
+    @Test fun rewindCanRecoverALineFromBeforeTheSeekClusterEvenWhenTextWasOff() = runBlocking {
+        val fixture = Fixture("rewind-subtitles.mkv")
+        try {
+            fixture.start(PlaybackOptions(preferredSubtitleLanguage = "en", subtitlesEnabled = false))
+            fixture.await { fixture.engine.progressReady && fixture.lastTracks?.subtitles?.size == 2 }
+            val engine = fixture.engine
+            // Buffer the passage once with subtitles off, then skip back across a cluster boundary.
+            main { engine.seekTo(14_700) }
+            fixture.await { fixture.raw.playbackState == Player.STATE_READY && fixture.raw.bufferedPosition >= 28_000 }
+            main { engine.seekTo(27_700) }
+            fixture.await { fixture.raw.playbackState == Player.STATE_READY }
+            main {
+                assertTrue(fixture.raw.currentCues.cues.isEmpty())
+                engine.setSubtitleDelay(1_000)
+                engine.seekTo(20_700)
+                assertTrue(engine.showSubtitlesForAMoment { fail("Embedded subtitle unavailable") })
+            }
+            fixture.expectLine("A19")
+            main { engine.setSubtitleDelay(0) }
+            fixture.expectLine("A20")
+            main { engine.seekTo(16_050) }
+            // This one already arrives in the stream. Do not replay a second copy from history.
+            fixture.expectLine("A15")
+        } finally { fixture.close() }
+    }
+
     @Test fun offFollowsThePlayingAudioAcrossOverridesAndAutomaticSelection() = runBlocking {
         val fixture = Fixture("audio-languages.mkv")
         try {
@@ -375,6 +440,7 @@ class Media3LanguagePreferencesTest {
         }
 
         fun selectedSubtitle() = lastTracks?.subtitles?.firstOrNull { it.id == "external:fixture" && it.selected }
+        suspend fun expectLine(text: String) = await { raw.currentCues.cues.singleOrNull()?.text?.toString() == text }
         fun playingAudio(language: String) = lastTracks?.audio?.singleOrNull { it.selected }?.language == language
         fun audioId(language: String) = lastTracks!!.audio.single { it.language == language }.id
         fun assertOnlyForcedGermanSelected() {

@@ -95,10 +95,10 @@ internal fun matroskaCodecFormat(format: Format, codecId: String?): Format {
  * Every Extractor method is forwarded; Media3 identifies extractors through getUnderlyingImplementation.
  */
 internal class FrameRateTaggingExtractor(private val inner: DurationRecordingMatroskaExtractor,
-    private val tagFrameRate: Boolean = true) : Extractor {
+    private val tagFrameRate: Boolean = true, private val cueHistory: MatroskaCueHistory? = null) : Extractor {
     override fun sniff(input: ExtractorInput): Boolean = inner.sniff(input)
     override fun getSniffFailureDetails(): List<SniffFailure> = inner.sniffFailureDetails
-    override fun init(output: ExtractorOutput) = inner.init(TaggingOutput(output, { id -> inner.codecIds[id] }) { id ->
+    override fun init(output: ExtractorOutput) = inner.init(TaggingOutput(output, { id -> inner.codecIds[id] }, cueHistory) { id ->
         if (tagFrameRate) inner.declaredDurationsNs[id] else null
     })
     override fun read(input: ExtractorInput, seekPosition: PositionHolder): Int = inner.read(input, seekPosition)
@@ -108,9 +108,10 @@ internal class FrameRateTaggingExtractor(private val inner: DurationRecordingMat
 }
 
 internal class TaggingOutput(private val delegate: ExtractorOutput, private val codecId: (Int) -> String? = { null },
-    private val durationNs: (Int) -> Long?) : ExtractorOutput {
+    private val cueHistory: MatroskaCueHistory? = null, private val durationNs: (Int) -> Long?) : ExtractorOutput {
     override fun track(id: Int, type: Int): TrackOutput {
         val output = delegate.track(id, type)
+        if (type == C.TRACK_TYPE_TEXT && cueHistory != null) return cueHistory.track(output)
         return if (type == C.TRACK_TYPE_VIDEO) FrameRateTrackOutput(output, { codecId(id) }) { durationNs(id) } else output
     }
     override fun endTracks() = delegate.endTracks()

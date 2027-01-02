@@ -30,6 +30,30 @@ rm "$tmp/forced.srt" "$tmp/full.srt"
 rmdir "$tmp"
 ```
 
+## Subtitles after skipping back
+
+`playback/src/androidTest/assets/rewind-subtitles.mkv` has two English tracks with a different
+line every second. For example, B21 runs from 21.250 to 22.150 on the second track. Keyframes
+are four seconds apart, so a seek can land several lines past the last keyframe.
+Regenerate it from a blank frame and silence with Bash and FFmpeg 7.1.
+
+```bash
+tmp=$(mktemp -d)
+for track in A B; do
+  for ((i=0; i<44; i++)); do
+    printf '%d\n00:00:%02d,250 --> 00:00:%02d,150\n%s%d\n\n' "$((i+1))" "$i" "$((i+1))" "$track" "$i"
+  done > "$tmp/$track.srt"
+done
+ffmpeg -f lavfi -i 'color=blue:size=96x64:rate=5:duration=45' \
+  -f lavfi -i 'anullsrc=channel_layout=mono:sample_rate=8000:duration=45' -i "$tmp/A.srt" -i "$tmp/B.srt" \
+  -map 0:v -map 1:a -map 2:s -map 3:s -metadata:s:a:0 language=eng \
+  -metadata:s:s:0 language=eng -metadata:s:s:0 title=A -metadata:s:s:1 language=eng -metadata:s:s:1 title=B \
+  -c:v libx264 -preset ultrafast -g 20 -pix_fmt yuv420p -c:a aac -c:s srt -avoid_negative_ts disabled \
+  -fflags +bitexact playback/src/androidTest/assets/rewind-subtitles.mkv
+rm "$tmp/A.srt" "$tmp/B.srt"
+rmdir "$tmp"
+```
+
 ## Connecting to the fixture server
 
 For an Android emulator, expose the host listener and advertise the emulator's host address in returned playback/subtitle URLs:

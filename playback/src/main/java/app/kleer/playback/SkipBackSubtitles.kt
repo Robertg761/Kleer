@@ -78,13 +78,16 @@ class SkipBackSubtitles {
 }
 
 /**
- * The embedded subtitle the viewer would get by turning subtitles on now: a full (not forced) track in the remembered
+ * Prefer the full track the viewer just turned off for this file. Otherwise choose a full track in the remembered
  * subtitle language, else in a device language, else in the language being spoken ([audioLanguage]); plain before SDH.
  * Picture-based tracks (PGS, VobSub, DVB) are left out: told apart by their mime type. Null when there is none (then
  * nothing is shown).
  */
 internal fun skipBackEmbeddedChoice(tracks: List<TrackDescription>, preferred: String?, deviceLanguages: List<String>,
-    audioLanguage: String? = null): Int? {
+    audioLanguage: String? = null, previousIndex: Int = -1): Int? {
+    val previous = tracks.getOrNull(previousIndex)
+    if (previous != null && !previous.forced && !previous.pictureBased &&
+        (preferred == null || sameLanguage(previous.language, preferred))) return previousIndex
     for (language in skipBackLanguages(preferred, deviceLanguages, audioLanguage)) {
         val matches = tracks.indices.filter { !tracks[it].forced && !tracks[it].pictureBased && sameLanguage(tracks[it].language, language) }
         matches.minByOrNull { if (tracks[it].hearingImpaired) 1 else 0 }?.let { return it }
@@ -104,11 +107,11 @@ internal fun skipBackExternalChoice(subtitles: List<ExternalSubtitle>, preferred
 private fun skipBackLanguages(preferred: String?, deviceLanguages: List<String>, audioLanguage: String?): List<String> =
     (listOfNotNull(preferred) + deviceLanguages + listOfNotNull(audioLanguage)).mapNotNull(::normalizePlaybackLanguage).distinct()
 
-private val PICTURE_SUBTITLES = setOf("application/pgs", "application/vobsub", "application/dvbsubs")
+internal val PICTURE_SUBTITLE_TYPES = setOf("application/pgs", "application/vobsub", "application/dvbsubs")
 
 /**
  * Drawn as pictures rather than text. Media3 may report the parsed form ("application/x-media3-cues") as the sample
  * type and keep the original type in codecs, so both are checked.
  */
 private val TrackDescription.pictureBased: Boolean
-    get() = sampleMimeType in PICTURE_SUBTITLES || codecs in PICTURE_SUBTITLES
+    get() = sampleMimeType in PICTURE_SUBTITLE_TYPES || codecs in PICTURE_SUBTITLE_TYPES

@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.SystemClock
 import android.view.accessibility.CaptioningManager
 import androidx.media3.common.*
+import androidx.media3.common.text.Cue
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
@@ -176,6 +177,9 @@ class Media3Engine internal constructor(
     /** Subtitles shown for a moment after a skip back ([SkipBackSubtitles]); the saved choice is still Off. */
     private var momentary = false
     private var momentaryJob: Job? = null
+    // Variants in the same language can have different timings. Remember the track turned off in this file only.
+    private var rewindEmbedded: Format? = null
+    private var rewindExternal: ExternalSubtitle? = null
     private var autoExternalTried = mutableSetOf<String>()
     // An automatic torrent subtitle failed (usually a slow swarm): addon subtitles go before the other torrent files.
     private var autoTorrentFailed = false
@@ -380,7 +384,8 @@ class Media3Engine internal constructor(
         dolbyVisionFailedProfiles = DolbyVisionMemory.failedProfiles(context)
         val renderers = KleerRenderersFactory(context, pcmOnly = AudioOutputPolicy.passthroughDisabled, embeddedSubtitleDelay, ::decodesBaseLayerOnly, soundDelay, clearerVoices)
         // MKV video tracks declare their frame rate only where TVs can match it; phones keep Media3's default.
-        val sources = DefaultMediaSourceFactory(data, kleerExtractors(nameHint, matroskaFrameRate = frameRate.enabled))
+        val sources = DefaultMediaSourceFactory(data, kleerExtractors(nameHint, matroskaFrameRate = frameRate.enabled,
+            cueHistory = renderers.cueHistory))
         // Torrent reads keep Media3's defaults; network sources back off longer and fail fast on dead links.
         if (direct) {
             network.start()
@@ -1015,13 +1020,16 @@ class Media3Engine internal constructor(
     override fun applyOptions(options: PlaybackOptions) = control {
         val previous = this.options
         this.options = options
-        // Settings can turn subtitles off without a track pick. Media3's forced-only selection cannot clear
-        // Kleer's separate overlay or a download that would put it back on the next seek.
-        if (previous.subtitlesEnabled && !options.subtitlesEnabled && (externalActive != null || externalLoading != null)) {
-            clearExternal()
-            // A later switch back to On can choose the remembered language again.
-            resumeSubtitleSelection()
-            emitTracks()
+        if (previous.subtitlesEnabled && !options.subtitlesEnabled) {
+            // Leave automatic addon choices eligible for a newer file match unless the viewer timed this one.
+            rewindExternal = activeEntry?.takeUnless { it.forced || (activeAutomatic && subtitleDelayMs == 0L) }
+            rewindEmbedded = if (activeEntry == null) player?.chosenEmbeddedSubtitle() else null
+            // The Settings switch must also clear Kleer's own overlay and any pending download.
+            if (externalActive != null || externalLoading != null) {
+                clearExternal()
+                resumeSubtitleSelection()
+                emitTracks()
+            }
         }
         clearerVoices.on = options.clearerVoices
         applyVideoFit()
@@ -1103,12 +1111,29 @@ class Media3Engine internal constructor(
         current.trackSelectionParameters = builder.build()
         emitTracks()
     }
+    private fun ExoPlayer.chosenEmbeddedSubtitle(): Format? {
+        // An explicit pick can precede the corresponding onTracksChanged callback.
+        val choice = trackSelectionParameters.overrides.values.firstOrNull { it.type == C.TRACK_TYPE_TEXT }
+        if (choice != null) return choice.trackIndices.firstOrNull()?.let(choice.mediaTrackGroup::getFormat)
+        return currentTracks.groups.firstNotNullOfOrNull { group ->
+            if (group.type != C.TRACK_TYPE_TEXT) null else
+                (0 until group.length).firstOrNull(group::isTrackSelected)?.let(group::getTrackFormat)
+        }
+    }
     override fun noteManualSubtitleChoice() { manualTextChoice = true; endMomentaryTracking() }
     private fun endMomentaryTracking() { momentary = false; momentaryJob?.cancel(); momentaryJob = null }
     override fun showSubtitlesForAMoment(ended: () -> Unit): Boolean {
         val current = player ?: return false
         if (options.subtitlesEnabled || externalActive != null || externalLoading != null) return false
         val preferred = normalizePlaybackLanguage(options.preferredSubtitleLanguage)
+        // Reuse an already parsed choice immediately. Never start a torrent read for a short replay.
+        val previous = rewindExternal?.takeIf { preferred == null || sameLanguage(it.language, preferred) }
+        if (previous != null) subtitleLoader.cached(previous)?.let { timeline ->
+            momentary = true
+            showExternal(previous, timeline, automatic = true)
+            emitTracks()
+            return true
+        }
         val device = Util.getSystemLanguageCodes().toList()
         class Entry(val group: Tracks.Group, val index: Int)
         val entries = current.currentTracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }.flatMap { group ->
@@ -1117,7 +1142,9 @@ class Media3Engine internal constructor(
         val audio = current.currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }.firstNotNullOfOrNull { group ->
             (0 until group.length).firstOrNull { group.isTrackSelected(it) }?.let { group.getTrackFormat(it).language }
         }
-        val embedded = skipBackEmbeddedChoice(entries.map { describe(it.group.getTrackFormat(it.index), TrackKind.TEXT) }, preferred, device, audio)
+        val embedded = skipBackEmbeddedChoice(
+            entries.map { describe(it.group.getTrackFormat(it.index), TrackKind.TEXT) }, preferred, device, audio,
+            previousIndex = entries.indexOfFirst { it.group.getTrackFormat(it.index) == rewindEmbedded })
         if (embedded != null) {
             // Only the text selection changes (the text renderer is already on for forced tracks): no re-prepare,
             // picture and sound carry on.
@@ -1261,12 +1288,13 @@ class Media3Engine internal constructor(
         val previous = subtitleDelayMs
         subtitleDelayMs = delayMs.coerceIn(-MAX_SUBTITLE_DELAY_MS, MAX_SUBTITLE_DELAY_MS)
         overlay.setDelayMs(subtitleDelayMs)
-        embeddedSubtitleDelay.delayUs = subtitleDelayMs * 1_000
-        // Media3 redraws an embedded cue only as playback moves forward, so a paused player would keep showing
-        // the cue for the old timing. Seeking to the same position re-reads the cues for the new one.
-        if (subtitleDelayMs != previous && externalActive == null) player?.let { current ->
-            if (!current.isPlaying && current.playbackState == Player.STATE_READY &&
-                current.currentTracks.isTypeSelected(C.TRACK_TYPE_TEXT)) current.seekTo(current.currentPosition)
+        if (subtitleDelayMs != previous) {
+            val delayUs = subtitleDelayMs * 1_000
+            val current = player
+            // A playback-thread message also schedules a render pass when paused. Media3 can ignore
+            // a seek to the current millisecond, leaving the old line on screen.
+            if (current == null) embeddedSubtitleDelay.delayUs = delayUs
+            else current.createMessage { _, _ -> embeddedSubtitleDelay.delayUs = delayUs }.send()
         }
         events?.invoke(EngineEvent.SubtitleStatus(externalLoading != null, subtitleDelayMs))
     }
@@ -1299,13 +1327,7 @@ class Media3Engine internal constructor(
             externalLoading = null
             externalJob = null
             if (loaded != null) {
-                externalActive = subtitle.id
-                activeEntry = subtitle
-                activeAutomatic = automatic
-                overlay.setDelayMs(subtitleDelayMs)
-                overlay.show(loaded)
-                player?.let { current -> current.trackSelectionParameters = current.trackSelectionParameters.buildUpon()
-                    .clearOverridesOfType(C.TRACK_TYPE_TEXT).setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build() }
+                showExternal(subtitle, loaded, automatic)
             } else if (onMomentaryFailure != null && momentary && !options.subtitlesEnabled) {
                 // Nothing was shown. The timeout only handles loads that are still pending.
                 endMomentaryTracking()
@@ -1322,6 +1344,16 @@ class Media3Engine internal constructor(
             emitTracks()
             events?.invoke(EngineEvent.SubtitleStatus(externalLoading != null, subtitleDelayMs))
         }
+    }
+
+    private fun showExternal(subtitle: ExternalSubtitle, timeline: CueTimeline<Cue>, automatic: Boolean) {
+        externalActive = subtitle.id
+        activeEntry = subtitle
+        activeAutomatic = automatic
+        overlay.setDelayMs(subtitleDelayMs)
+        overlay.show(timeline)
+        player?.let { current -> current.trackSelectionParameters = current.trackSelectionParameters.buildUpon()
+            .clearOverridesOfType(C.TRACK_TYPE_TEXT).setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build() }
     }
 
     /**
@@ -1426,6 +1458,7 @@ class Media3Engine internal constructor(
         recovery = RecoveryBudget(); hasPlayed = false; videoDecoderName = null; audioDecoderName = null; droppedVideoFrames = 0; recovering = false; startResolved = false; localPreview = null; directUrl = null; liveReconnects = 0; lastLiveReconnectMs = 0L
         externalActive = null; externalLoading = null; subtitleDelayMs = 0; embeddedSubtitleDelay.delayUs = 0; soundDelay.delayUs = 0; manualTextChoice = false
         momentary = false; momentaryJob?.cancel(); momentaryJob = null
+        rewindEmbedded = null; rewindExternal = null
         activeEntry = null; loadingEntry = null; activeAutomatic = false; loadingAutomatic = false; hashChecked = false
         torrentSubtitleFiles = emptyMap(); torrentSelection = null
         startupGate.cancel(); startupGate = CompletableDeferred()

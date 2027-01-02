@@ -269,12 +269,15 @@ class Media3PlaybackControlsTest {
                 return !frame.sameAs(blank)
             }
             fixture.main {
-                fixture.engine.addSubtitles(listOf(ExternalSubtitle("late", "en", fixture.subtitleUrl)))
+                // Both files are English. Only the chosen one has a gap at the uncorrected rewind position.
+                fixture.engine.addSubtitles(listOf(ExternalSubtitle("other", "en", fixture.subtitleUrl),
+                    ExternalSubtitle("late", "en", fixture.rewindSubtitleUrl)))
                 owner.selectSubtitle("external:late")
             }
             fixture.await { !owner.state.value.subtitleLoading && visible() }
             fixture.main {
                 // The Subtitles switch in Settings changes the preference directly.
+                owner.setSubtitleDelay(1_000)
                 val prefs = owner.state.value.preferences
                 owner.updatePreferences(prefs.copy(options = prefs.options.copy(subtitlesEnabled = false)))
             }
@@ -294,6 +297,10 @@ class Media3PlaybackControlsTest {
             fixture.main {
                 assertFalse(owner.state.value.preferences.options.subtitlesEnabled)
                 assertEquals(32_000L, owner.state.value.subtitlesForAMomentUntilMs)
+                owner.setSubtitleDelay(0)
+                assertFalse("The chosen file has a gap at 20 seconds", visible())
+                owner.setSubtitleDelay(1_000)
+                assertTrue("The line at 19 seconds should be visible again", visible())
             }
             fixture.commandAt(40_000) { fixture.remote.seekTo(40_000) }
             fixture.main {
@@ -452,6 +459,7 @@ class Media3PlaybackControlsTest {
         val server = MockWebServer()
         val mediaUrl: String
         val subtitleUrl: String
+        val rewindSubtitleUrl: String
         val created = AtomicInteger()
         private val commands = Collections.synchronizedList(mutableListOf<CoreCommand>())
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -469,6 +477,8 @@ class Media3PlaybackControlsTest {
             val bytes = instrumentation.context.assets.open("torrent-fixtures/test-pattern.mp4").use { it.readBytes() }
             server.dispatcher = object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse {
+                    if (request.path == "/rewind.vtt") return MockResponse().setHeader("Content-Type", "text/vtt")
+                        .setBody("WEBVTT\n\n00:00:18.500 --> 00:00:19.500\nRewind\n\n00:00:28.000 --> 00:00:41.000\nLater\n")
                     if (request.path == "/late.vtt") return MockResponse().setHeader("Content-Type", "text/vtt").setBody("WEBVTT\n\n00:00:00.000 --> 00:02:05.000\nFixture\n")
                     val range = request.getHeader("Range")?.let { Regex("bytes=(\\d+)-(\\d*)").matchEntire(it) }
                     val start = range?.groupValues?.get(1)?.toIntOrNull() ?: 0
@@ -484,6 +494,7 @@ class Media3PlaybackControlsTest {
             // MockWebServer.url may resolve its host; compute it on the instrumentation thread.
             mediaUrl = server.url("/media.mp4").toString()
             subtitleUrl = server.url("/late.vtt").toString()
+            rewindSubtitleUrl = server.url("/rewind.vtt").toString()
         }
 
         suspend fun start() {

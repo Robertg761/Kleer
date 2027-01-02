@@ -39,6 +39,7 @@ class PlaybackPreferenceAndroidTest {
                 options = PlaybackOptions(speed = 1.1f, videoFit = VideoFit.CROP),
                 seekStepMs = 20_000,
                 progressiveSeeking = false,
+                subtitlesOnSkipBack = true,
                 timeDisplay = TimeDisplay.FINISH_TIME,
             )
             val store = DataStorePlaybackPreferenceStore(createPlaybackPreferenceDataStore(

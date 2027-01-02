@@ -210,6 +210,7 @@ import app.kleer.update.UpdatePhase
             CinemaListRow("Subtitles", supporting = if (prefs.options.subtitlesEnabled) "On when available" else "Off",
                 icon = KleerIcons.Subtitles, role = Role.Switch, trailing = { Switch(prefs.options.subtitlesEnabled, null) },
                 onClick = { update { it.copy(options = it.options.copy(subtitlesEnabled = !it.options.subtitlesEnabled)) } })
+            SkipBackSubtitlesSetting(controller, prefs.subtitlesOnSkipBack)
             ChoiceRow(PlaybackSettingNames.SUBTITLE_SIZE, prefs.options.subtitleSize, SubtitleSize.entries.map { it.label() to it }, KleerIcons.Subtitles) { value ->
                 update { it.copy(options = it.options.copy(subtitleSize = value)) }
             }
@@ -226,8 +227,7 @@ import app.kleer.update.UpdatePhase
             }
             ChoiceRow(REWIND_SETTING, prefs.resumeRewindMs, app.kleer.playback.ResumeRewind.CHOICES.map { rewindLabel(it) to it },
                 KleerIcons.Replay) { value -> update { it.copy(resumeRewindMs = value) } }
-            if (app.kleer.player.usesKleerPlaybackControls) ChoiceRow(SKIP_BACK_SUBTITLES_SETTING, prefs.subtitlesOnSkipBack, listOf("On" to true, "Off" to false),
-                KleerIcons.Subtitles) { value -> update { it.copy(subtitlesOnSkipBack = value) } }
+            SkipBackSubtitlesSetting(controller, prefs.subtitlesOnSkipBack)
             if (app.kleer.playback.SeekPreviewSupport.available) ChoiceRow("Seek previews", prefs.seekPreviews,
                 listOf("On" to true, "Off" to false), KleerIcons.Forward) { value -> update { it.copy(seekPreviews = value) } }
             ChoiceRow(PlaybackSettingNames.SKIP_STEP, prefs.seekStepMs, (SkipSteps + prefs.seekStepMs).distinct().sorted().map { skipStepLabel(it) to it },

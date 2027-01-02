@@ -17,6 +17,7 @@
 | Chapters | On a phone in compact landscape, open More → Chapters. Chapter jumps become available when the video has chapters and supports seeking. On TV, OK still pauses during an intro if seeking is unavailable. |
 | Playback | Hold the picture on a phone for temporary 2× speed when supported. Release to return to the chosen rate. Swipe controls adjust window brightness on the left and media volume on the right. Vibrations and exit confirmation are optional. |
 | Audio and subtitles | Timing corrections are remembered per profile and catalog video. Reset timing clears the correction. Language choices and playback defaults stay on the device. |
+| Subtitles after skipping back | Turn it on under Audio & subtitles in Settings → Playback or in the player. Leave subtitles Off and skip back up to a minute. Subtitles appear briefly and disappear once playback catches up. Use Subtitle timing in the player to adjust the text while keeping subtitles Off. |
 | Loudness equalization | Turn it on in Settings → Playback or in the player’s Audio & subtitles menu. It softens loud scenes and lifts quiet dialogue. Surround sound plays in stereo. The player explains when audio passthrough prevents equalization. |
 | Picture in picture | Disable automatic entry to keep manual entry only. Availability depends on Android and system settings. |
 | Phone shortcuts | Hold the Android launcher icon for Continue watching or Downloads on launchers supporting dynamic shortcuts. |

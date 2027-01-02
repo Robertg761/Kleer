@@ -34,6 +34,7 @@ kotlin {
 val androidOnly = listOf(
     // playback: Media3/ExoPlayer and Android services
     "app/kleer/playback/Bdav.kt", "app/kleer/playback/DeclaredFrameRate.kt", "app/kleer/playback/DolbyVisionFallback.kt",
+    "app/kleer/playback/EmbeddedSubtitleCues.kt",
     "app/kleer/playback/ExternalSubtitles.kt", "app/kleer/playback/FrameRateEstimator.kt", "app/kleer/playback/Media3Engine.kt",
     "app/kleer/playback/Media3PlaybackSignals.kt", "app/kleer/playback/NetworkMonitor.kt", "app/kleer/playback/NoRangeCache.kt",
     "app/kleer/playback/PlaybackErrors.kt", "app/kleer/playback/PlaybackFaults.kt", "app/kleer/playback/PlaybackRenderers.kt",

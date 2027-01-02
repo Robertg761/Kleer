@@ -169,6 +169,31 @@ class TvNavigationTest {
         compose.onNodeWithText("Quick settings").assertDoesNotExist()
     }
 
+    @Test fun rewindSubtitlesAreTheSameSwitchInAudioAndSkippingSettings() {
+        tv.start()
+        press(KEYCODE_DPAD_LEFT, "Home")
+        repeat(4) { tv.press(KEYCODE_DPAD_DOWN, 500) }
+        press(KEYCODE_DPAD_CENTER, SIGN_IN_ROW, 2_000)
+        fun downTo(label: String) {
+            var presses = 0
+            while (!tv.focused().startsWith(label) && presses++ < 10) tv.press(KEYCODE_DPAD_DOWN)
+            compose.onNodeWithText(label).assertIsDisplayed().assertIsFocused()
+        }
+        downTo("Audio & subtitles")
+        tv.press(KEYCODE_DPAD_CENTER)
+        downTo("Subtitles after skipping back")
+        val row = compose.onNodeWithText("Subtitles after skipping back")
+        row.assertIsOff()
+        tv.press(KEYCODE_DPAD_CENTER)
+        row.assertIsFocused().assertIsOn()
+        downTo("Skipping & resume")
+        tv.press(KEYCODE_DPAD_CENTER)
+        downTo("Subtitles after skipping back")
+        row.assertIsOn()
+        tv.press(KEYCODE_DPAD_CENTER)
+        row.assertIsFocused().assertIsOff()
+    }
+
     @Test fun loudnessEqualizationIsReachableWithoutOpeningAPlaybackSubmenu() {
         tv.start()
         press(KEYCODE_DPAD_LEFT, "Home")
